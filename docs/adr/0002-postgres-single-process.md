@@ -1,6 +1,6 @@
 # Postgres from the start, but one server process with in-memory broadcast
 
-Plyforge stores its data in Postgres (SQLAlchemy 2 + Alembic + psycopg 3) from day one, even though v1 deliberately runs a single uvicorn process and broadcasts live updates to SSE clients in memory, behind a small publish/subscribe interface. We chose Postgres for its robustness and for room to grow, not for multi-process fan-out. We rejected multiple processes and `LISTEN/NOTIFY` to avoid overbuilding: one process easily covers a small team's tens to low hundreds of workers.
+Plyforge stores its data in Postgres (SQLAlchemy 2 + Alembic + psycopg 3) from day one, even though v1 deliberately runs a single uvicorn process and broadcasts live updates to SSE clients in memory, behind a small publish/subscribe interface. We chose Postgres over the research's SQLite recommendation, but not for multi-process fan-out. We rejected multiple processes and `LISTEN/NOTIFY` to avoid overbuilding: one process easily covers a small team's tens to low hundreds of workers.
 
 ## Considered Options
 
