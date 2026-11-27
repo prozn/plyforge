@@ -26,6 +26,14 @@ _Avoid_: API key, personal access token
 What a worker reports it can do (its operating system, CPU features, compilers, cores, memory and tablebase access), used to decide which tests it may be given.
 _Avoid_: Specs, system info
 
+**Disabled worker**:
+A worker that an approver or its owner has stopped from receiving any work on the instance until it is re-enabled.
+_Avoid_: Blocked worker, banned worker
+
+**Blocked**:
+Of a worker, shut out of one test (after a failed build, a bench mismatch or too many time losses) until it restarts or someone retries it; other tests are unaffected.
+_Avoid_: Disabled (which applies to the whole instance)
+
 ### People
 
 **Member**:
