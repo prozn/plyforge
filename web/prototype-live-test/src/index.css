@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+body { font-family: ui-sans-serif, system-ui, sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+.uplot { font-family: inherit; }
+.u-legend { color: #d4d4d8; font-size: 12px; }
