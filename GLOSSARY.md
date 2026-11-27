@@ -108,6 +108,10 @@ _Avoid_: Old, master, reference
 A weights file belonging to one engine, identified by its content hash; one is the engine's default.
 _Avoid_: Net (in formal text), NNUE file
 
+**Book**:
+An instance-wide set of opening positions that game pairs start from, identified by its content hash and shared by every engine.
+_Avoid_: Opening suite, openings file
+
 **Preset**:
 A named set of default test settings on an engine, applied on top of the engine's defaults when creating a test.
 _Avoid_: Template, profile
