@@ -112,12 +112,33 @@ function SpsaTable({ t }: { t: Test }) {
 }
 
 // ---------------------------------------------------------------- A: Report
+function resultsText(t: Test) {
+  const s = stats(t.penta); const n = pairs(t.penta);
+  const lines = [`${t.engine} #${t.id} ${t.type}: ${t.dev} vs ${t.base}`];
+  if (t.type === "SPRT") lines.push(`LLR: ${(t.llr ?? 0).toFixed(2)} (${-LLR_BOUND}, ${LLR_BOUND}) <${t.bounds![0].toFixed(2)}, ${t.bounds![1].toFixed(2)}>`);
+  lines.push(`Games: ${n * 2}  Ptnml(0-2): ${t.penta.join(", ")}`);
+  if (t.type !== "SPSA") lines.push(`Elo: ${fmtElo(t)} (95%)  nElo: ${s.nElo.toFixed(2)}`);
+  lines.push(`TC: ${t.tc}  Threads: ${t.threads}  Hash: ${t.hash}`, `https://plyforge.example/tests/${t.id}`);
+  return lines.join("\n");
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return <button onClick={() => { navigator.clipboard?.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }}
+    title={text} className="absolute top-2 right-2 rounded border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-700">
+    {done ? "Copied" : "Copy"}
+  </button>;
+}
+
 function VariantA({ t }: { t: Test }) {
   const s = stats(t.penta); const n = pairs(t.penta);
   const p = t.penta;
   return <div className="space-y-5 max-w-5xl">
     <div className="flex flex-wrap items-start justify-between gap-3"><Title t={t} /><Actions /></div>
-    <pre className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-sm leading-6 num overflow-x-auto">
+    <div className="grid md:grid-cols-[1fr_300px] gap-4">
+      <div className="relative">
+        <CopyButton text={resultsText(t)} />
+    <pre className="h-full rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-sm leading-6 num overflow-x-auto">
       {t.type === "SPRT" && <>LLR: <b className={(t.llr ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>{(t.llr ?? 0).toFixed(2)}</b> ({-LLR_BOUND}, {LLR_BOUND}) [{t.bounds![0].toFixed(2)}, {t.bounds![1].toFixed(2)}]{"\n"}</>}
       {t.type === "Fixed-games" && <>Progress: {n}/{t.targetPairs} pairs{"\n"}</>}
       {t.type === "SPSA" && <>Iterations: {n.toLocaleString()}/{t.iterations?.toLocaleString()}{"\n"}</>}
@@ -126,12 +147,15 @@ function VariantA({ t }: { t: Test }) {
       {t.type !== "SPSA" && <>Elo: <b>{fmtElo(t)}</b> (95%)  nElo: {s.nElo.toFixed(2)}{"\n"}</>}
       ETA: {eta(t)}  ·  Workers: {t.workers.filter((w) => w.status === "playing").length} playing, {t.workers.filter((w) => w.status !== "playing").length} blocked
     </pre>
+      </div>
+      <Panel title="Pentanomial (pair score)"><PentaBars t={t} h={110} /></Panel>
+    </div>
     <Panel title={t.type === "SPRT" ? "LLR" : t.type === "SPSA" ? "Parameters (normalised: (value − start) / c)" : "Elo"}><MainChart t={t} /></Panel>
     {t.type === "SPSA" && <Panel title="Parameters"><SpsaTable t={t} /></Panel>}
     {t.type === "SPRT" && <Panel title="Elo over time"><EloChart t={t} /></Panel>}
-    <Panel title="Configuration"><ConfigTable t={t} /></Panel>
-    <Panel title="Game endings"><Endings t={t} /></Panel>
     <Panel title={`Workers (${t.workers.length})`}><WorkersTable t={t} /></Panel>
+    <Panel title="Game endings"><Endings t={t} /></Panel>
+    <Panel title="Configuration"><ConfigTable t={t} /></Panel>
     {t.benchExpected && <p className="text-xs text-zinc-500">Expected bench: Dev {t.benchExpected}, Base 2790344</p>}
   </div>;
 }

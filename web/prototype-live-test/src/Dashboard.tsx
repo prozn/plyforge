@@ -33,6 +33,7 @@ function VariantA({ tests }: { tests: Test[] }) {
     ["Finished", tests.filter(done)],
   ];
   return <div className="space-y-4">
+    <PulseStrip tests={tests} />
     <div className="flex items-center gap-3">
       <h1 className="text-lg font-semibold">Tests</h1>
       <input placeholder="Filter: engine, author, branch…" className="ml-auto w-72 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm" />
@@ -98,19 +99,23 @@ function VariantB({ tests }: { tests: Test[] }) {
 }
 
 // ---------------------------------------------------------------- C: Pulse
+function PulseStrip({ tests }: { tests: Test[] }) {
+  const running = tests.filter((t) => t.state === "running");
+  const ws = running.flatMap((t) => t.workers);
+  const gpm = running.reduce((a, t) => a + t.pairRate * 120, 0);
+  return <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+    {[["Workers playing", ws.filter((w) => w.status === "playing").length], ["Threads busy", ws.filter((w) => w.status === "playing").reduce((a, w) => a + w.threads, 0)], ["Games / min", Math.round(gpm)], ["Tests running", running.length]].map(([k, v]) =>
+      <div key={k} className="rounded-lg border border-zinc-800 p-3"><div className="text-xs text-zinc-500">{k}</div><div className="text-2xl font-semibold num">{v}</div></div>)}
+  </div>;
+}
+
 function VariantC({ tests }: { tests: Test[] }) {
   const running = tests.filter((t) => t.state === "running");
-  const workers = new Map(running.flatMap((t) => t.workers.map((w) => [w.id + t.id, w] as const)));
-  const ws = [...workers.values()];
-  const gpm = running.reduce((a, t) => a + t.pairRate * 120, 0);
   const attention = tests.filter((t) => t.workers.some((w) => w.status !== "playing") && !done(t));
   const recent = tests.filter(done).slice(0, 5);
   const engines = [...new Set(tests.map((t) => t.engine))];
   return <div className="space-y-5">
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-      {[["Workers playing", ws.filter((w) => w.status === "playing").length], ["Threads busy", ws.filter((w) => w.status === "playing").reduce((a, w) => a + w.threads, 0)], ["Games / min", Math.round(gpm)], ["Tests running", running.length]].map(([k, v]) =>
-        <div key={k} className="rounded-lg border border-zinc-800 p-3"><div className="text-xs text-zinc-500">{k}</div><div className="text-2xl font-semibold num">{v}</div></div>)}
-    </div>
+    <PulseStrip tests={tests} />
     <div className="grid lg:grid-cols-[1fr_320px] gap-5 items-start">
       <div className="space-y-5">
         {engines.map((e) => {
