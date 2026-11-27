@@ -48,21 +48,21 @@ export const sourceName = (r: Resolved) => r.source === "engine" || r.source ===
 export const inputCls = "w-full rounded-md bg-zinc-900 ring-1 ring-zinc-700 px-2 py-1.5 text-sm focus:outline-none focus:ring-sky-500";
 
 /** One setting's input. Shows the inherited value as placeholder when not overridden. */
-export function SettingInput({ s, def, side, r, set, compact }: {
-  s: FormState; def: SettingDef; side?: Side; r: Resolved; set: (v: string | undefined) => void; compact?: boolean;
+export function SettingInput({ s, def, side, r, set, compact, autoFocus }: {
+  s: FormState; def: SettingDef; side?: Side; r: Resolved; set: (v: string | undefined) => void; compact?: boolean; autoFocus?: boolean;
 }) {
   const opts = optionsFor(def, s, side);
   const overridden = r.source === "form";
   const ring = overridden ? "ring-amber-500/60" : "ring-zinc-700";
   const inherited = r.chain.slice(0, 3).reduce((v, c) => (c.value ? c.value : v), "");
   if (opts) return (
-    <select value={overridden ? r.value : ""} onChange={(e) => set(e.target.value || undefined)}
+    <select autoFocus={autoFocus} value={overridden ? r.value : ""} onChange={(e) => set(e.target.value || undefined)}
       className={`${inputCls} ${ring} ${overridden ? "" : "text-zinc-400"} ${compact ? "py-1" : ""}`}>
       <option value="">{inherited || "–"} (default)</option>
       {opts.map((o) => <option key={o} value={o}>{o}</option>)}
     </select>
   );
-  return <input value={overridden ? r.value : ""} placeholder={inherited || "–"} onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)}
+  return <input autoFocus={autoFocus} value={overridden ? r.value : ""} placeholder={inherited || "–"} onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)}
     className={`${inputCls} ${ring} placeholder:text-zinc-400 ${compact ? "py-1" : ""}`} />;
 }
 
@@ -111,5 +111,22 @@ export function TypeTabs({ s, set }: { s: FormState; set: (t: FormState["type"])
   return <div className="inline-flex rounded-lg bg-zinc-900 ring-1 ring-zinc-800 p-0.5">
     {(["SPRT", "Fixed-games", "SPSA"] as const).map((t) =>
       <button key={t} onClick={() => set(t)} className={`px-3 py-1 rounded-md text-sm ${s.type === t ? "bg-zinc-700 text-white" : "text-zinc-400 hover:text-white"}`}>{t}</button>)}
+  </div>;
+}
+
+/** Bench per side: read from the commit's "Bench:" line, or typed when the workflow doesn't put it there. */
+export function BenchInput({ s, side, onChange }: { s: FormState; side: Side; onChange: (v: string) => void }) {
+  const eng = s.engine[side];
+  const ref = s.revision[side] || (side === "base" ? ENGINES[eng].baseRef : "");
+  const res = resolveRef(eng, ref);
+  const fromCommit = res?.bench;
+  const typed = s.bench[side];
+  const missing = !!res && !res.error && !fromCommit && !typed;
+  return <div>
+    <input value={typed} onChange={(e) => onChange(e.target.value)} inputMode="numeric"
+      placeholder={fromCommit ? `${fromCommit.toLocaleString()} (from commit)` : res ? "required: no Bench: in commit" : "Bench (read from commit)"}
+      className={`${inputCls} font-mono placeholder:text-zinc-400 ${typed ? "ring-amber-500/60" : missing ? "ring-rose-500/60" : ""}`} />
+    {typed && fromCommit && Number(typed.replace(/[^0-9]/g, "")) !== fromCommit &&
+      <div className="mt-1 text-[11px] text-amber-400">differs from the commit's Bench: {fromCommit.toLocaleString()}; typed value wins</div>}
   </div>;
 }

@@ -96,6 +96,7 @@ export interface FormState {
   description: string;
   engine: Record<Side, EngineId>;
   revision: Record<Side, string>; // dev: typed; base: blank = engine's default base ref
+  bench: Record<Side, string>; // typed bench; blank = read "Bench:" from the commit message
   preset: string; // "" = none
   overrides: Vals; // key or "dev.key"/"base.key" -> value; missing = not overridden
 }
@@ -104,6 +105,7 @@ export const initialState = (): FormState => ({
   type: "SPRT", title: "", description: "",
   engine: { dev: "halcyon", base: "halcyon" },
   revision: { dev: "", base: "" },
+  bench: { dev: "", base: "" },
   preset: "", overrides: {},
 });
 
@@ -142,7 +144,9 @@ export function snapshot(s: FormState) {
   const out: Record<string, unknown> = { type: s.type, title: s.title, preset: s.preset || null };
   for (const side of ["dev", "base"] as Side[]) {
     const ref = s.revision[side] || (side === "base" ? ENGINES[s.engine.base].baseRef : "");
-    out[side] = { engine: ENGINES[s.engine[side]].name, ref, ...resolveRef(s.engine[side], ref) };
+    const r = resolveRef(s.engine[side], ref);
+    const bench = s.bench[side] ? { bench: Number(s.bench[side].replace(/[^0-9]/g, "")), benchSource: "typed" } : r?.bench ? { benchSource: "commit" } : { bench: null, benchSource: "missing" };
+    out[side] = { engine: ENGINES[s.engine[side]].name, ref, ...r, ...bench };
   }
   for (const def of SETTINGS) {
     if (!appliesTo(def, s.type)) continue;

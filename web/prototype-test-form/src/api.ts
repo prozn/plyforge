@@ -6,6 +6,7 @@ export interface Api {
   setOverride: (key: string, v: string | undefined) => void;
   setEngine: (side: Side, e: EngineId) => void;
   setRevision: (side: Side, v: string) => void;
+  setBench: (side: Side, v: string) => void;
   setPreset: (p: string) => void;
   setType: (t: TestType) => void;
   setTitle: (t: string) => void;
@@ -29,6 +30,7 @@ export function makeApi(s: FormState, set: (f: (s: FormState) => FormState) => v
       return { ...s, engine: { ...s.engine, [side]: e }, overrides: o, preset };
     }),
     setRevision: (side, v) => set((s) => ({ ...s, revision: { ...s.revision, [side]: v } })),
+    setBench: (side, v) => set((s) => ({ ...s, bench: { ...s.bench, [side]: v } })),
     setPreset: (p) => set((s) => ({ ...s, preset: p })),
     setType: (t) => set((s) => ({ ...s, type: t })),
     setTitle: (t) => set((s) => ({ ...s, title: t })),
