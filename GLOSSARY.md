@@ -46,6 +46,18 @@ _Avoid_: SSPA
 A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
 _Avoid_: SSPA, tune (as a noun for the run)
 
+**Batch**:
+A run of game pairs from one test, leased to one worker until a deadline; pairs it doesn't finish go back to the test.
+_Avoid_: Job, task, workload
+
+**Iteration**:
+One game pair in an SPSA test; the unit its schedule, run length and history are counted in.
+_Avoid_: Step
+
+**Perturbation**:
+One set of signs nudging each SPSA parameter up or down, shared by a fixed number of game pairs and applied as one update.
+_Avoid_: Flip set
+
 **Pentanomial**:
 Counting results per game pair (same opening, colours swapped) in five outcome buckets, rather than per game.
 _Avoid_: Trinomial (for the per-game model)
