@@ -14,6 +14,20 @@ _Avoid_: Server, site
 A machine contributed to an instance that plays games on its behalf.
 _Avoid_: Client, node, agent
 
+### Engines
+
+**Engine**:
+A chess engine registered on the instance, made up of its source repository, how to build it and its default test settings.
+_Avoid_: Engine config, engine family
+
+**Build profile**:
+One way of compiling an engine, such as a release or tuning build.
+_Avoid_: Build config, variant, preset
+
+**Revision**:
+The exact commit one side of a test plays, given as a branch, tag or commit hash and pinned to one commit when the test is created.
+_Avoid_: Branch, version
+
 ### Testing
 
 **Test**:
@@ -35,3 +49,23 @@ _Avoid_: SSPA, tune (as a noun for the run)
 **Pentanomial**:
 Counting results per game pair (same opening, colours swapped) in five outcome buckets, rather than per game.
 _Avoid_: Trinomial (for the per-game model)
+
+**Dev**:
+The side of a test carrying the change being measured.
+_Avoid_: New, patch
+
+**Base**:
+The side of a test that Dev is measured against.
+_Avoid_: Old, master, reference
+
+**Network**:
+A weights file belonging to one engine, identified by its content hash; one is the engine's default.
+_Avoid_: Net (in formal text), NNUE file
+
+**Preset**:
+A named set of default test settings on an engine, applied on top of the engine's defaults when creating a test.
+_Avoid_: Template, profile
+
+**Reference NPS**:
+The search speed that time controls are scaled to, so a test plays at the same effective strength on fast and slow workers.
+_Avoid_: Scale NPS, base NPS
