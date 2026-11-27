@@ -14,6 +14,32 @@ _Avoid_: Server, site
 A machine contributed to an instance that plays games on its behalf.
 _Avoid_: Client, node, agent
 
+**Worker token**:
+A secret a member creates to connect their workers; any number of workers may share one, and revoking it disconnects them all.
+_Avoid_: API key, worker key
+
+### People
+
+**Member**:
+A person with an active account on an instance; can create tests and engines and run workers.
+_Avoid_: User (when the role is meant), contributor
+
+**Approver**:
+A member who moderates the instance's work: controls anyone's tests, sets priority, edits any engine and disables workers.
+_Avoid_: Moderator, reviewer
+
+**Admin**:
+An approver who also manages the instance's people and settings.
+_Avoid_: Superuser, owner (of the instance)
+
+**Owner**:
+A member allowed to edit a given engine; whoever registers an engine owns it and may add co-owners.
+_Avoid_: Maintainer, author
+
+**Invite**:
+A single-use link from an admin that lets one person join with a chosen role, without waiting for approval.
+_Avoid_: Invitation code, referral
+
 ### Engines
 
 **Engine**:
