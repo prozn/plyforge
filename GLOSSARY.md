@@ -18,6 +18,10 @@ _Avoid_: Client, node, agent
 A secret a member creates to connect their workers; any number of workers may share one, and revoking it disconnects them all.
 _Avoid_: API key, worker key
 
+**API token**:
+A secret a member creates so scripts can use the instance as them, either read-only or with their full role.
+_Avoid_: API key, personal access token
+
 **Capabilities**:
 What a worker reports it can do (its operating system, CPU features, compilers, cores, memory and tablebase access), used to decide which tests it may be given.
 _Avoid_: Specs, system info
