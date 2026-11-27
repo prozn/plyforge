@@ -104,6 +104,10 @@ _Avoid_: Net (in formal text), NNUE file
 A named set of default test settings on an engine, applied on top of the engine's defaults when creating a test.
 _Avoid_: Template, profile
 
+**Override**:
+A setting value a test's author chose in place of the default, kept even if it equals the default; a test records which of its settings are overrides.
+_Avoid_: Custom setting, change
+
 **Reference NPS**:
 The search speed that time controls are scaled to, so a test plays at the same effective strength on fast and slow workers.
 _Avoid_: Scale NPS, base NPS
