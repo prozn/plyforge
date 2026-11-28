@@ -10,6 +10,10 @@ A self-hosted chess engine testing service for a small team: an instance schedul
 One self-hosted Plyforge installation, serving one community's engines and workers.
 _Avoid_: Server, site
 
+**Public view**:
+The read-only view of an instance that people without an active account see when an admin switches it on; it shows what a member sees, minus private details.
+_Avoid_: Guest mode, anonymous access
+
 **Worker**:
 A machine contributed to an instance that plays games on its behalf.
 _Avoid_: Client, node, agent
