@@ -1,0 +1,87 @@
+import logging
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
+
+import anyio
+from fastapi import FastAPI
+
+from plyforge import problems, spa
+from plyforge.api import browser, v1
+from plyforge.bootstrap import bootstrap
+from plyforge.clock import Clock, SystemClock
+from plyforge.csrf import CsrfMiddleware
+from plyforge.db import Database, run_migrations, wait_for_database
+from plyforge.services import Services
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from fastapi.routing import APIRoute
+
+    from plyforge.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+
+def _operation_id(route: APIRoute) -> str:
+    """Pin operationIds to route names so generated client names stay stable."""
+    return route.name
+
+
+def create_app(
+    settings: Settings,
+    *,
+    database: Database | None = None,
+    clock: Clock | None = None,
+    migrate: bool = True,
+) -> FastAPI:
+    """Build the app. Nothing touches the database until the app starts."""
+    services = Services(
+        settings=settings,
+        database=database or Database.connect(settings.database_url),
+        clock=clock or SystemClock(),
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        if migrate:
+            with anyio.fail_after(settings.database_wait_seconds):
+                await wait_for_database(services.database)
+            logger.info("Running database migrations")
+            await anyio.to_thread.run_sync(run_migrations, settings.database_url)
+        services.session_secret = await bootstrap(services.database, settings)
+        logger.info("Plyforge is ready at %s", settings.public_url)
+        try:
+            yield
+        finally:
+            await services.database.dispose()
+
+    app = FastAPI(
+        title="Plyforge",
+        version=_version(),
+        openapi_url="/api/v1/openapi.json",
+        docs_url="/api/docs",
+        redoc_url=None,
+        generate_unique_id_function=_operation_id,
+        lifespan=lifespan,
+    )
+    app.state.services = services
+    app.add_middleware(CsrfMiddleware)
+    problems.install(app)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, str]:
+        await services.database.ping()
+        return {"status": "ok"}
+
+    app.include_router(browser.router)
+    app.include_router(v1.router)
+    if settings.web_dir is not None:
+        spa.install(app, settings.web_dir)
+    return app
+
+
+def _version() -> str:
+    from importlib.metadata import version  # noqa: PLC0415  # read once, at app build
+
+    return version("plyforge")

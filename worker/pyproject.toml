@@ -1,0 +1,16 @@
+[project]
+name = "plyforge-worker"
+version = "0.1.0"
+description = "Plays engine-testing games for a Plyforge instance."
+requires-python = ">=3.14"
+dependencies = ["plyforge-protocol"]
+
+[project.scripts]
+plyforge-worker = "plyforge_worker.cli:main"
+
+[tool.uv.sources]
+plyforge-protocol = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

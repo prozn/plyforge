@@ -1,0 +1,78 @@
+# Every task in the repo runs through this file. `just` comes from the
+# rust-just dev dependency: run `uv run just <recipe>` or activate the venv.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+image := "ghcr.io/prozn/plyforge:dev"
+
+# List the recipes.
+default:
+    @just --list
+
+# Install Python and web dependencies.
+setup:
+    uv sync --locked
+    pnpm -C web install --frozen-lockfile
+
+# The fast checks GitHub runs: no database or Docker needed.
+lint: lint-python lint-web api-check
+
+lint-python:
+    uv run ruff format --check
+    uv run ruff check
+    uv run ty check
+
+lint-web:
+    pnpm -C web exec biome ci .
+    pnpm -C web exec tsc --noEmit
+
+# Regenerate the API schema and client, then fail if they differ from git.
+api-check: generate
+    git diff --exit-code -- web/openapi.json web/src/api/generated
+    @untracked="$(git ls-files --others --exclude-standard -- web/openapi.json web/src/api/generated)"; \
+        if [ -n "$untracked" ]; then echo "Generated files not in git: $untracked"; exit 1; fi
+
+# Regenerate web/openapi.json and the Orval client from the server's models.
+generate:
+    uv run plyforge openapi > web/openapi.json
+    pnpm -C web run --silent generate
+
+# Apply the formatters and safe lint fixes.
+fix:
+    uv run ruff format
+    uv run ruff check --fix
+    pnpm -C web exec biome check --write .
+
+# Server scenario tests (needs Docker for Postgres).
+test *args:
+    uv run pytest {{ args }}
+
+# Fail when the ORM models and the migrations disagree (needs Docker).
+alembic-check:
+    uv run python tools/alembic_scratch.py check
+
+# Write a migration from the model changes (needs Docker).
+migration message:
+    uv run python tools/alembic_scratch.py revision --autogenerate -m "{{ message }}"
+
+test-web:
+    pnpm -C web exec vitest run
+
+# Build the instance image.
+image:
+    docker build -t {{ image }} .
+
+# Playwright against the built image, run under compose on a spare port.
+e2e: image
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PLYFORGE_VERSION=dev PLYFORGE_PORT=18080 PLYFORGE_URL=http://localhost:18080
+    compose=(docker compose -p plyforge-e2e -f compose.yml)
+    trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1' EXIT
+    "${compose[@]}" up -d --wait
+    link="$("${compose[@]}" logs app | grep -o 'http[^ ]*/setup?token=[^ ]*' | tail -n 1)"
+    pnpm -C web exec playwright install chromium
+    PLYFORGE_E2E_URL="$PLYFORGE_URL" PLYFORGE_E2E_SETUP_LINK="$link" pnpm -C web exec playwright test
+
+# Everything, as the release gate will run it. Needs Docker.
+ci: lint test alembic-check test-web e2e

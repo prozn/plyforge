@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+
+# Node builds the SPA and goes no further: the runtime image is Python only.
+FROM node:24-slim AS web
+RUN npm install --global pnpm@12.23.0
+WORKDIR /src/web
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+FROM python:3.14-slim AS python
+COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY protocol/pyproject.toml protocol/
+COPY server/pyproject.toml server/
+COPY worker/pyproject.toml worker/
+RUN uv sync --locked --no-dev --package plyforge --no-install-workspace
+COPY protocol/ protocol/
+COPY server/ server/
+RUN uv sync --locked --no-dev --package plyforge --no-editable
+
+FROM python:3.14-slim
+RUN useradd --system --uid 1000 --home-dir /app plyforge \
+    && mkdir /data && chown plyforge /data
+COPY --from=python /app/.venv /app/.venv
+COPY --from=web /src/web/dist /app/web
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PLYFORGE_WEB_DIR=/app/web
+USER plyforge
+VOLUME /data
+EXPOSE 8000
+CMD ["plyforge", "serve"]

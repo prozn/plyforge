@@ -1,0 +1,108 @@
+# Contributing to Plyforge
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `protocol/` | `plyforge-protocol`: the Pydantic models shared by the instance and its workers |
+| `server/` | `plyforge`: the instance (FastAPI, SQLAlchemy, Alembic) and its scenario tests |
+| `worker/` | `plyforge-worker`: the worker that builds engines and plays games |
+| `web/` | The React SPA (Vite, TanStack Query and Router, Tailwind, shadcn/ui) |
+| `tools/` | Scripts the `justfile` runs |
+
+The Python packages form one uv workspace on Python 3.14. `web/` is a plain pnpm package.
+
+## Getting started
+
+You need uv, pnpm and, for tests that touch a database, Docker.
+
+```sh
+uv sync
+uv run just setup       # Python and web dependencies
+uv run just             # list the recipes
+```
+
+`just` comes from the `rust-just` dev dependency, so `uv run just …` works without
+installing it. Every task has a recipe; add one rather than documenting a command.
+
+| Recipe | What it runs |
+|---|---|
+| `just lint` | `ruff format --check`, `ruff check`, ty, Biome, `tsc` and the API drift check. No database or Docker. GitHub runs this on every pull request. |
+| `just fix` | The formatters and safe lint fixes |
+| `just test` | The server's scenario tests (Docker for Postgres) |
+| `just test-web` | Vitest |
+| `just generate` | Regenerate `web/openapi.json` and the Orval client |
+| `just migration "message"` | Autogenerate an Alembic migration |
+| `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
+
+Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs on GitHub.
+
+## Coding standards
+
+### Python
+
+- `ruff format`, and the ruff rules selected in `pyproject.toml`.
+- ty must report no errors.
+- `TC` keeps runtime-only imports out of type-checking blocks where frameworks read
+  annotations: Pydantic models and SQLAlchemy models are listed as
+  `runtime-evaluated-base-classes`, and FastAPI route modules (`server/src/plyforge/api/`)
+  may import their annotation types normally. Put FastAPI dependencies in
+  `plyforge/api/deps.py` for the same reason.
+- ORM models (`plyforge.models`) stay separate from the API models
+  (`plyforge.api.schemas`) and the protocol models.
+
+### TypeScript
+
+- Biome's recommended rules, with the React hooks rules, `noExplicitAny`,
+  `noNonNullAssertion` and `noTsIgnore` as errors.
+- `tsc` with `strict` and `noUncheckedIndexedAccess`.
+
+### Lint and type findings
+
+Fix the cause, never loosen the checker config, and suppress only as a last resort.
+The rules are in [`AGENTS.md`](AGENTS.md#lint-and-type-findings).
+
+In review, a diff to the ruff or ty sections of `pyproject.toml`, `web/tsconfig.json` or
+`web/biome.json` is a hard finding unless the PR description gives its reason. Additions
+count too.
+
+### The API and its generated client
+
+- The server's Pydantic models are the source of truth ([ADR 0001](docs/adr/0001-spa-with-generated-client.md)).
+- `web/openapi.json` and `web/src/api/generated/` are generated. Never edit them by hand:
+  change the server, run `just generate` and commit the result. `just lint` regenerates
+  both and fails on any difference from git, so `git add` the regenerated files before
+  you run `just lint` locally.
+- Route function names are the `operationId`s and so the generated function names.
+  Choose them with care, and don't rename them casually.
+- Errors are RFC 9457 problem details. Raise `plyforge.problems.Problem` with a `type`
+  that names the kind of problem.
+- Lists take `limit` and `offset` and return a `Page` with `total`.
+- The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
+
+### Database
+
+- Every schema change is an Alembic migration (`just migration "…"`); migrations are
+  forward-only. `just ci` runs `alembic check`, which fails when models and migrations
+  disagree.
+
+## Tests
+
+Test behaviour through the highest seam that can see it, never private functions or
+ORM internals. Fake only true external boundaries: processes such as fastchess and
+compilers, git hosts, the clock and outgoing HTTP.
+
+- **Server scenario tests** (`server/tests/`): the real app over the httpx ASGI
+  transport against a real Postgres from testcontainers. Migrations run once per
+  session and each test runs in a transaction that is rolled back. The `instance`
+  fixture is a running instance; `start_instance` starts one, and starting it again
+  in the same test is a restart. `instance.clock` controls time.
+- **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
+- **End to end** (`web/e2e/`): Playwright against the built image under compose.
+
+New behaviour comes with tests; there is no coverage gate.
+
+## Pull requests
+
+Pull requests are squash-merged. Label them `feature`, `fix` or `breaking` for the
+release notes.

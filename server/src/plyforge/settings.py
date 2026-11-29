@@ -1,0 +1,39 @@
+from pathlib import Path
+
+from pydantic import AnyHttpUrl, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """What the instance needs before the database is reachable.
+
+    Every other setting lives in the database and is edited in the UI.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="PLYFORGE_")
+
+    # The public URL people open, used for links the instance prints.
+    url: AnyHttpUrl
+    database_url: str = "postgresql+psycopg://plyforge:plyforge@db:5432/plyforge"
+    # The built SPA; None serves only the API.
+    web_dir: Path | None = None
+    host: str = "0.0.0.0"  # noqa: S104  # the app listens inside its container
+    port: int = 8000
+    database_wait_seconds: float = 60.0
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg(cls, value: str) -> str:
+        """Accept a plain `postgresql://` URL and pick the psycopg 3 driver for it."""
+        for prefix in ("postgresql://", "postgres://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
+
+    @property
+    def public_url(self) -> str:
+        return str(self.url).rstrip("/")
+
+    @property
+    def https(self) -> bool:
+        return self.url.scheme == "https"
