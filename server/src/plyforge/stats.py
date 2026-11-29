@@ -23,7 +23,10 @@ from statistics import NormalDist
 # Normalised Elo per unit of per-game t-value: 800 / ln 10.
 NELO_PER_NT = 800 / math.log(10)
 _OUTCOMES = 5
-_REGULARISATION = 1e-3
+# Stands in for a zero count, in pairs.
+_PSEUDOCOUNT = 1e-3
+# How close to 0 or 1 a score may come before it is turned into Elo.
+_SCORE_CLAMP = 1e-3
 _NORMAL = NormalDist()
 _Z975 = _NORMAL.inv_cdf(0.975)
 
@@ -171,7 +174,7 @@ def _pdf(pentanomial: Pentanomial) -> tuple[float, _Pdf]:
     """The regularised pair count and the empirical distribution of pair scores."""
     if len(pentanomial) != _OUTCOMES:
         raise ValueError("a pentanomial has five counts")
-    counts = [count or _REGULARISATION for count in pentanomial]
+    counts = [count or _PSEUDOCOUNT for count in pentanomial]
     n = sum(counts)
     return n, [(i / (_OUTCOMES - 1), count / n) for i, count in enumerate(counts)]
 
@@ -239,7 +242,7 @@ def llr(pentanomial: Pentanomial, sprt: Sprt) -> float:
 
 
 def _logistic_elo(score: float) -> float:
-    score = min(max(score, _REGULARISATION), 1 - _REGULARISATION)
+    score = min(max(score, _SCORE_CLAMP), 1 - _SCORE_CLAMP)
     return -400 * math.log10(1 / score - 1)
 
 
@@ -388,8 +391,11 @@ def sprt_elo(pentanomial: Pentanomial, sprt: Sprt) -> SprtElo:
         drift, variance = _llr_drift_variance(pdf, s0, s1, _logistic_score(elo))
         return _Brownian(lower, upper, drift, variance).outcome_cdf(t, y)
 
-    def lower_cb(p: float) -> float:
-        """The largest Elo at which the observed outcome has probability below p."""
+    def elo_quantile(p: float) -> float:
+        """The Elo at which a worse outcome than the observed one has probability 1 - p.
+
+        p = 0.5 gives the median-unbiased estimate; p = 0.025 and 0.975 the 95% interval.
+        """
         middle, delta = (sprt.elo0 + sprt.elo1) / 2, sprt.elo1 - sprt.elo0
         widths = _FIRST_BRACKET
         while True:
@@ -404,8 +410,8 @@ def sprt_elo(pentanomial: Pentanomial, sprt: Sprt) -> SprtElo:
                 return hi if outcome_prob(lo) - (1 - p) > 0 else lo
 
     return SprtElo(
-        elo=lower_cb(0.5),
-        ci=(lower_cb(0.025), lower_cb(0.975)),
+        elo=elo_quantile(0.5),
+        ci=(elo_quantile(0.025), elo_quantile(0.975)),
         los=outcome_prob(0),
         llr=llr(pentanomial, sprt),
     )

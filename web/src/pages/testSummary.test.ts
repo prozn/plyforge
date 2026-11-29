@@ -56,7 +56,7 @@ describe("copySummary", () => {
         "Total: 12 W: 3 L: 0 D: 9",
         "Ptnml(0-2): 0, 0, 4, 1, 1",
         "nElo: 160.45 ± 131.6 (95%)",
-        "TC: 10+0.1 Threads: 1 Hash: default",
+        "TC: 10+0.1 Threads: default Hash: default",
         "https://plyforge.example/tests/42",
       ].join("\n"),
     );
@@ -73,7 +73,7 @@ describe("copySummary", () => {
       [
         "Total: 1 W: 1 L: 0 D: 0",
         "Ptnml(0-2): 0, 0, 0, 0, 0",
-        "TC: 10+0.1 Threads: 1 Hash: default",
+        "TC: 10+0.1 Threads: default Hash: default",
         "https://plyforge.example/tests/42",
       ].join("\n"),
     );

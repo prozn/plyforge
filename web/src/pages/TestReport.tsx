@@ -2,6 +2,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { type Test, TestState, useGetTest } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
 import { PageHeader, shortSha } from "./Field";
 import { copySummary, statsLines } from "./testSummary";
 
@@ -66,20 +67,20 @@ export function TestReport() {
   );
 }
 
-const COPIED_MS = 2000;
+const COPY_FEEDBACK_MS = 2000;
+const COPY_LABELS = { idle: "Copy", copied: "Copied", failed: "Copy failed" };
 
 /** Puts the Fishtest-style plain-text summary on the clipboard. */
 function CopyButton({ test }: { test: Test }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<keyof typeof COPY_LABELS>("idle");
   const copy = async () => {
     const url = new URL(`/tests/${test.id}`, window.location.origin).href;
-    await navigator.clipboard.writeText(copySummary(test, url));
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), COPIED_MS);
+    setStatus((await copyText(copySummary(test, url))) ? "copied" : "failed");
+    window.setTimeout(() => setStatus("idle"), COPY_FEEDBACK_MS);
   };
   return (
     <Button variant="outline" size="sm" className="ml-auto" onClick={copy}>
-      {copied ? "Copied" : "Copy"}
+      {COPY_LABELS[status]}
     </Button>
   );
 }

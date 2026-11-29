@@ -106,6 +106,8 @@ compilers, git hosts, the clock and outgoing HTTP.
   tested directly. Expected values come from the worked examples in the research
   (`data/stats_fixtures.json`) and from Fishtest's own code (`data/fishtest_golden.json`,
   written by `just stats-golden`), never from re-deriving the formulas in the test.
+  Where Fishtest has no Python for a value, the script may transcribe the formula from
+  a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
 - **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

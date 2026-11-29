@@ -1,8 +1,8 @@
 import type { Test } from "@/api/generated/plyforge";
 
-// Tests don't set Threads or Hash yet: each game gets one thread and the engine's own
-// Hash default. Per-side UCI options replace these when they land.
-const THREADS = 1;
+// Tests don't set Threads or Hash yet, so engines play with their own defaults.
+// Per-side UCI options replace these when they land.
+const THREADS = "default";
 const HASH = "default";
 
 function percent(fraction: number): string {

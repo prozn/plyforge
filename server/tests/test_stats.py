@@ -29,7 +29,13 @@ def cases(table: str) -> list:
 
 
 def sprt_of(case: dict) -> stats.Sprt:
-    return stats.Sprt(case["elo0"], case["elo1"], stats.EloModel(case["model"]))
+    return stats.Sprt(
+        case["elo0"],
+        case["elo1"],
+        stats.EloModel(case["model"]),
+        alpha=case.get("alpha", 0.05),
+        beta=case.get("beta", 0.05),
+    )
 
 
 @pytest.mark.parametrize("case", cases("llr"))
