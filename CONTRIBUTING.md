@@ -62,12 +62,17 @@ Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs o
 Fix the cause, never loosen the checker config, and suppress only as a last resort.
 The rules are in [`AGENTS.md`](AGENTS.md#lint-and-type-findings).
 
+In review, a diff to the ruff or ty sections of `pyproject.toml`, `web/tsconfig.json` or
+`web/biome.json` is a hard finding unless the PR description gives its reason. Additions
+count too.
+
 ### The API and its generated client
 
 - The server's Pydantic models are the source of truth ([ADR 0001](docs/adr/0001-spa-with-generated-client.md)).
 - `web/openapi.json` and `web/src/api/generated/` are generated. Never edit them by hand:
   change the server, run `just generate` and commit the result. `just lint` regenerates
-  both and fails on any difference from git.
+  both and fails on any difference from git, so `git add` the regenerated files before
+  you run `just lint` locally.
 - Route function names are the `operationId`s and so the generated function names.
   Choose them with care, and don't rename them casually.
 - Errors are RFC 9457 problem details. Raise `plyforge.problems.Problem` with a `type`
