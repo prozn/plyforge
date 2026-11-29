@@ -3,6 +3,7 @@
 import logging
 import platform
 import sys
+from http import HTTPStatus
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
@@ -12,13 +13,13 @@ import httpx
 from plyforge_protocol import Capabilities, Hello, ProblemType, Welcome
 from plyforge_worker.builds import BuildError, build_engine
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
-from plyforge_worker.games import GamesError, PairTally, play
+from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from plyforge_protocol import Batch
+    from plyforge_protocol import Batch, ReportReply
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -29,8 +30,20 @@ REPORT_INTERVAL = 30.0
 # Waits after a failure, before asking for work again.
 _RETRY_SECONDS = 30.0
 _MAX_BACKOFF_SECONDS = 300.0
+# A report is retried soon at first: a lost answer or a restart is usually brief.
+_FIRST_REPORT_RETRY_SECONDS = 0.1
 # Problems that no retry can fix: the worker stops.
 FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED, ProblemType.UPGRADE_REQUIRED})
+# Problems that mean the Batch is no longer this worker's: it drops the Batch.
+BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
+
+
+def _retryable(problem: InstanceProblem) -> bool:
+    """Whether the instance may take the same call later: it is busy or failing."""
+    return (
+        problem.status == HTTPStatus.TOO_MANY_REQUESTS
+        or problem.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    )
 
 
 class Worker:
@@ -81,24 +94,83 @@ class Worker:
             batch.pair_start,
             batch.pair_start + batch.pair_count - 1,
         )
+        tally = PairTally(pair_start=batch.pair_start)
+        stop = anyio.Event()
+        played = anyio.Event()
+        dropped = False
+        refused: InstanceProblem | None = None
+
+        async def report_regularly() -> None:
+            nonlocal dropped, refused
+            while True:
+                with anyio.move_on_after(REPORT_INTERVAL):
+                    await played.wait()
+                if played.is_set():
+                    return
+                try:
+                    reply = await self._report(batch, tally)
+                except InstanceProblem as problem:
+                    refused = problem
+                    stop.set()
+                    return
+                if reply is None or reply.action != "continue":
+                    dropped = reply is None
+                    stop.set()
+                    return
+
+        # Reports run beside the downloads, builds and games from the start, so the
+        # lease stays alive however long a build or a pair takes, and a slow retry
+        # never holds up fastchess. A report in flight is never cancelled: it finishes
+        # before the final one. Errors are kept and raised once reporting stopped.
+        failure: Exception | None = None
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(report_regularly)
+            try:
+                await self._build_and_play(batch, tally, stop)
+            except Exception as error:  # raised below, outside the task group
+                failure = error
+            played.set()
+        if refused is not None:
+            raise refused
+        # The pairs finished before a failure count too.
+        if not dropped and (failure is None or tally.finished):
+            reply = await self._report(batch, tally)
+            if reply is not None and failure is None:
+                logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
+        if failure is not None:
+            raise failure
+
+    async def _build_and_play(self, batch: Batch, tally: PairTally, stop: anyio.Event) -> None:
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
         dev = await build_engine(batch.dev, self._home)
         base = await build_engine(batch.base, self._home)
-        last_report = anyio.current_time()
+        if not stop.is_set():
+            await play(fastchess_command(fastchess, batch, dev, base), batch, tally, stop)
 
-        async def on_pair(tally: PairTally) -> bool:
-            nonlocal last_report
-            if anyio.current_time() - last_report < REPORT_INTERVAL:
-                return True
-            last_report = anyio.current_time()
-            reply = await self._instance.report(batch.id, tally.report())
-            return reply.action == "continue"
+    async def _report(self, batch: Batch, tally: PairTally) -> ReportReply | None:
+        """Send the cumulative report, retrying for as long as the instance can't take it.
 
-        tally = await play(fastchess, batch, dev, base, on_pair)
-        await self._instance.report(batch.id, tally.report())
-        logger.info("Batch %d: done, %d pairs", batch.id, sum(tally.pentanomial))
+        Returns None when the Batch is no longer this worker's, such as after its lease
+        ran out: its unfinished pairs are someone else's now.
+        """
+        report = tally.report()
+        backoff = _FIRST_REPORT_RETRY_SECONDS
+        while True:
+            try:
+                return await self._instance.report(batch.id, report)
+            except InstanceProblem as problem:
+                if problem.type in BATCH_GONE:
+                    logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
+                    return None
+                if not _retryable(problem):
+                    raise
+                logger.warning("Batch %d: report failed (%s); retrying", batch.id, problem)
+            except httpx.TransportError as error:
+                logger.warning("Batch %d: can't reach the instance (%s); retrying", batch.id, error)
+            await anyio.sleep(backoff)
+            backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 
     async def run(self) -> None:
         """Work until the instance refuses the worker for good."""

@@ -14,6 +14,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -60,6 +61,17 @@ class InstanceState(Base):
     session_secret: Mapped[bytes] = mapped_column(LargeBinary)
     # Keyed hash of the current one-time setup token; None once an admin exists.
     setup_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class InstanceSettings(Base):
+    """The single row of instance-wide settings, created on first start with defaults."""
+
+    __tablename__ = "instance_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    # How long a Batch should take to play.
+    batch_minutes: Mapped[int] = mapped_column(default=15, server_default=text("15"))
 
 
 class User(Base):
@@ -159,8 +171,8 @@ class Test(Base):
 
     tc: Mapped[str] = mapped_column(String(64))
     pairs: Mapped[int]
-    # The first pair number not yet handed out.
-    next_pair: Mapped[int] = mapped_column(default=0)
+    # Shuffles the Book: pair n plays position n of the shuffled order, wrapping.
+    opening_seed: Mapped[int]
 
     dev_engine: Mapped[Engine] = relationship(foreign_keys=[dev_engine_id], lazy="selectin")
     dev_profile: Mapped[BuildProfile] = relationship(foreign_keys=[dev_profile_id], lazy="selectin")
@@ -211,7 +223,9 @@ class Batch(Base):
     concurrency: Mapped[int]
     created_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]
-    # The latest report, from Dev's point of view.
+    # The latest report, from Dev's point of view and counting finished pairs only.
+    # `finished` holds their pair numbers as ranges, such as `0-41,43,45`.
+    finished: Mapped[str] = mapped_column(Text, server_default="")
     pentanomial: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     wins: Mapped[int] = mapped_column(default=0)
     losses: Mapped[int] = mapped_column(default=0)

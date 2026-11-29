@@ -1,0 +1,53 @@
+"""A worker's outgoing HTTP, passed to the instance with its reports under a test's control.
+
+`ReportHook` wraps the transport a worker's client uses. Ahead of each report it calls
+`before(n, request)`, with `n` counting reports from 1. `before` may raise to lose the
+report on the way, as `lose` does, return a response to answer it in the instance's
+place, or return None to let it through. Reports that reach the instance are kept, in
+order, in `delivered`.
+"""
+
+import json
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+import httpx
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+def lose(request: httpx.Request) -> None:
+    """Lose a call on the way, as a network outage or a stopped instance would."""
+    raise httpx.ConnectError("the instance is down", request=request)
+
+
+def too_many_requests() -> httpx.Response:
+    """The instance (or a proxy in front of it) asking the worker to slow down."""
+    status = HTTPStatus.TOO_MANY_REQUESTS
+    return httpx.Response(
+        status, json={"type": "about:blank", "title": status.phrase, "status": status}
+    )
+
+
+class ReportHook(httpx.AsyncBaseTransport):
+    def __init__(
+        self,
+        inner: httpx.AsyncBaseTransport,
+        before: Callable[[int, httpx.Request], httpx.Response | None],
+    ) -> None:
+        self._inner = inner
+        self._before = before
+        self.reports = 0
+        self.delivered: list[dict] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/report"):
+            return await self._inner.handle_async_request(request)
+        self.reports += 1
+        if (answer := self._before(self.reports, request)) is not None:
+            return answer
+        response = await self._inner.handle_async_request(request)
+        if response.status_code == HTTPStatus.OK:
+            self.delivered.append(json.loads(request.content))
+        return response

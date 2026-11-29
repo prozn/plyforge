@@ -195,7 +195,7 @@ export interface TestCreate {
   games: number;
   /**
      * @maxLength 64
-     * @pattern ^(\d+/)?\d+(\.\d+)?(\+\d+(\.\d+)?)?$
+     * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
      */
   tc: string;
 }

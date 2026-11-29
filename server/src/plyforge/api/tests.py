@@ -1,5 +1,6 @@
 """Tests: creating a Fixed-games test and following its results."""
 
+import secrets
 from http import HTTPStatus
 
 from fastapi import APIRouter
@@ -87,6 +88,7 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         base_sha=await _resolve(services, engine, body.base_ref),
         tc=body.tc,
         pairs=body.games // 2,
+        opening_seed=secrets.randbelow(2**31),
         batches=[],
     )
     db.add(test)

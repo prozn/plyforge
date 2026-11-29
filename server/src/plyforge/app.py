@@ -13,6 +13,7 @@ from plyforge.csrf import CsrfMiddleware
 from plyforge.db import Database, run_migrations, wait_for_database
 from plyforge.mirrors import Mirrors
 from plyforge.services import Services
+from plyforge.workers import extend_leases_after_downtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -52,6 +53,11 @@ def create_app(
             logger.info("Running database migrations")
             await anyio.to_thread.run_sync(run_migrations, settings.database_url)
         services.session_secret = await bootstrap(services.database, settings)
+        async with services.database.session() as session:
+            if extended := await extend_leases_after_downtime(session, services):
+                logger.info(
+                    "Extended %d Batch leases that ran out while Plyforge was down", extended
+                )
         logger.info("Plyforge is ready at %s", settings.public_url)
         try:
             yield

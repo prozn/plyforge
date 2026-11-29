@@ -1,0 +1,391 @@
+"""Batches: sizing, leases, expiry and reissue, idempotent reports and restarts.
+
+Each worker here is a bare protocol client, so a test decides exactly when a worker
+reports and when it goes quiet. A worker that stops reporting has died.
+"""
+
+import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import timedelta
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from conftest import hello, worker_client
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    import httpx
+    from stub_engine import StubEngineRepo
+
+    from conftest import Instance, StartInstance
+
+LEASE = timedelta(minutes=5)
+THREADS = 4
+
+
+@dataclass
+class RawWorker:
+    client: httpx.AsyncClient
+
+    async def request_batch(self) -> dict | None:
+        response = await self.client.post("/worker/batch")
+        assert response.status_code == HTTPStatus.OK, response.text
+        return response.json()["batch"]
+
+    async def report(self, batch_id: int, **report: object) -> httpx.Response:
+        return await self.client.post(f"/worker/batch/{batch_id}/report", json=report)
+
+
+async def setup_test(
+    instance: Instance, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
+) -> tuple[int, str]:
+    """Create a Fixed-games test and a worker token; returns the test ID and the token."""
+    test_id = await instance.create_stub_test(stub_engine, games, tc)
+    token = (await instance.new_worker_token())["token"]
+    return test_id, token
+
+
+@asynccontextmanager
+async def raw_worker(
+    instance: Instance, token: str, threads: int, worker_id: uuid.UUID | None = None
+) -> AsyncGenerator[RawWorker]:
+    async with worker_client(instance, token, worker_id) as client:
+        response = await client.post("/worker/hello", json=hello(threads))
+        assert response.status_code == HTTPStatus.OK, response.text
+        yield RawWorker(client)
+
+
+async def test_a_batch_fills_the_batch_length_with_whole_pairs_per_slot(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+
+    # 10+0.1 is about 16 s of clock per side, so 64 s a pair: 14 pairs per slot fill
+    # the default 15 minutes.
+    assert batch is not None
+    assert batch["concurrency"] == THREADS
+    assert batch["pair_count"] == 14 * THREADS
+
+
+async def test_a_slow_time_control_still_gives_every_slot_a_pair(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=2000, tc="600+6")
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+
+    assert batch is not None
+    assert batch["pair_count"] == THREADS
+
+
+async def test_a_fixed_games_test_is_never_handed_more_pairs_than_it_needs(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=6)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as first,
+        raw_worker(instance, token, threads=THREADS) as second,
+    ):
+        batch = await first.request_batch()
+        nothing = await second.request_batch()
+
+    assert batch is not None
+    assert (batch["pair_start"], batch["pair_count"]) == (0, 3)
+    assert nothing is None
+
+
+def drawn_pairs(pairs: str, count: int) -> dict[str, object]:
+    """A report of `count` finished pairs, numbered `pairs`, each with two draws."""
+    return {
+        "finished": pairs,
+        "pentanomial": [0, 0, count, 0, 0],
+        "wins": 0,
+        "losses": 0,
+        "draws": 2 * count,
+        "endings": {"normal": 2 * count},
+    }
+
+
+async def results(instance: Instance, test_id: int) -> dict:
+    return (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["results"]
+
+
+async def test_a_repeated_or_stale_report_never_changes_the_totals(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        replies = [
+            await worker.report(batch["id"], **drawn_pairs("0-41,43,45", 44)),
+            await worker.report(batch["id"], **drawn_pairs("0-41,43,45", 44)),
+            await worker.report(batch["id"], **drawn_pairs("0-9", 10)),
+        ]
+
+    assert [r.status_code for r in replies] == [HTTPStatus.OK] * 3
+    assert await results(instance, test_id) == {
+        "games": 88,
+        "wins": 0,
+        "losses": 0,
+        "draws": 88,
+        "pentanomial": [0, 0, 44, 0, 0],
+    }
+
+
+async def test_a_report_must_count_pairs_inside_its_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        outside = await worker.report(batch["id"], **drawn_pairs("90-99", 10))
+        miscounted = await worker.report(batch["id"], **drawn_pairs("0-9", 9))
+
+    assert outside.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert outside.json()["type"] == "report-invalid"
+    assert miscounted.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert miscounted.json()["type"] == "report-invalid"
+
+
+async def test_an_expired_batch_is_reissued_with_its_pair_range_and_opening_seed(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=400)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as dies,
+        raw_worker(instance, token, threads=THREADS) as lives,
+        raw_worker(instance, token, threads=THREADS) as later,
+    ):
+        lost = await dies.request_batch()
+        kept = await lives.request_batch()
+        assert lost is not None
+        assert kept is not None
+        instance.clock.advance(LEASE - timedelta(seconds=30))
+        await lives.report(kept["id"], **drawn_pairs("", 0))
+        instance.clock.advance(timedelta(seconds=31))
+        reissued = await later.request_batch()
+
+    assert reissued is not None
+    assert (reissued["pair_start"], reissued["pair_count"]) == (0, lost["pair_count"])
+    assert reissued["opening_seed"] == lost["opening_seed"] == kept["opening_seed"]
+    assert reissued["id"] != lost["id"]
+
+
+async def test_each_report_extends_the_lease(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=400)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as worker,
+        raw_worker(instance, token, threads=THREADS) as other,
+    ):
+        batch = await worker.request_batch()
+        assert batch is not None
+        for _ in range(3):
+            instance.clock.advance(LEASE - timedelta(seconds=1))
+            reply = await worker.report(batch["id"], **drawn_pairs("", 0))
+            assert reply.status_code == HTTPStatus.OK, reply.text
+            assert reply.json()["lease_seconds"] == LEASE.total_seconds()
+        next_batch = await other.request_batch()
+
+    assert next_batch is not None
+    assert next_batch["pair_start"] == batch["pair_count"]
+
+
+async def test_a_dead_workers_unfinished_pairs_return_and_its_late_report_is_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=400)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as dies,
+        raw_worker(instance, token, threads=THREADS) as later,
+    ):
+        batch = await dies.request_batch()
+        assert batch is not None
+        await dies.report(batch["id"], **drawn_pairs("0-41,43,45", 44))
+        instance.clock.advance(LEASE)
+        pair_42 = await later.request_batch()
+        pair_44 = await later.request_batch()
+        rest = await later.request_batch()
+        late = await dies.report(batch["id"], **drawn_pairs("0-49", 50))
+
+    assert pair_42 is not None
+    assert pair_44 is not None
+    assert rest is not None
+    # The unfinished pairs, lowest first: 42 and 44 alone, then from 46 on.
+    assert [b["pair_start"] for b in (pair_42, pair_44, rest)] == [42, 44, 46]
+    assert [b["pair_count"] for b in (pair_42, pair_44)] == [1, 1]
+    assert late.status_code == HTTPStatus.GONE
+    assert late.json()["type"] == "lease-expired"
+    assert (await results(instance, test_id))["pentanomial"] == [0, 0, 44, 0, 0]
+
+
+async def test_a_fixed_games_test_finishes_on_its_game_count_after_a_worker_dies(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    games = 8
+    test_id, token = await setup_test(instance, stub_engine, games=games)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as dies,
+        raw_worker(instance, token, threads=THREADS) as later,
+    ):
+        first = await dies.request_batch()
+        assert first is not None
+        await dies.report(first["id"], **drawn_pairs("0-1", 2))
+        assert await later.request_batch() is None
+        instance.clock.advance(LEASE)
+        second = await later.request_batch()
+        assert second is not None
+        done = await later.report(second["id"], **drawn_pairs("2-3", 2))
+        late = await dies.report(first["id"], **drawn_pairs("0-3", 4))
+        nothing = await later.request_batch()
+
+    assert (second["pair_start"], second["pair_count"]) == (2, 2)
+    assert done.json()["action"] == "stop"
+    assert late.json()["type"] == "lease-expired"
+    assert nothing is None
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"
+    assert test["results"]["games"] == games  # exactly the games asked for
+
+
+async def test_leases_that_ran_out_while_the_instance_was_down_are_extended_on_restart(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    died, survived = uuid.uuid4(), uuid.uuid4()
+    async with start_instance() as instance:
+        _, token = await setup_test(instance, stub_engine, games=400)
+        async with (
+            raw_worker(instance, token, THREADS, died) as dies,
+            raw_worker(instance, token, THREADS, survived) as survives,
+        ):
+            lost = await dies.request_batch()
+            kept = await survives.request_batch()
+            assert lost is not None
+            assert kept is not None
+            # The first worker's lease runs out while the instance is still up.
+            for _ in range(2):
+                instance.clock.advance(LEASE - timedelta(minutes=1))
+                reply = await survives.report(kept["id"], **drawn_pairs("", 0))
+                assert reply.status_code == HTTPStatus.OK, reply.text
+        # The instance is down for longer than a lease.
+        instance.clock.advance(4 * LEASE)
+
+    async with (
+        start_instance() as instance,
+        raw_worker(instance, token, THREADS, died) as dies,
+        raw_worker(instance, token, THREADS, survived) as survives,
+        raw_worker(instance, token, THREADS) as newcomer,
+    ):
+        instance.clock.advance(LEASE - timedelta(seconds=1))
+        resumed = await survives.report(kept["id"], **drawn_pairs("", 0))
+        refused = await dies.report(lost["id"], **drawn_pairs("", 0))
+        reissued = await newcomer.request_batch()
+
+    assert resumed.status_code == HTTPStatus.OK, resumed.text
+    assert refused.json()["type"] == "lease-expired", refused.text
+    assert reissued is not None
+    assert reissued["pair_start"] == lost["pair_start"]
+
+
+async def test_a_lease_reissued_the_moment_it_ran_out_stays_expired_after_a_restart(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    died = uuid.uuid4()
+    async with start_instance() as instance:
+        _, token = await setup_test(instance, stub_engine, games=2)
+        async with (
+            raw_worker(instance, token, THREADS, died) as dies,
+            raw_worker(instance, token, THREADS) as later,
+        ):
+            lost = await dies.request_batch()
+            assert lost is not None
+            instance.clock.advance(LEASE)
+            reissued = await later.request_batch()
+            assert reissued is not None
+            done = await later.report(reissued["id"], **drawn_pairs("0", 1))
+            assert done.status_code == HTTPStatus.OK, done.text
+        instance.clock.advance(4 * LEASE)
+
+    async with start_instance() as instance, raw_worker(instance, token, THREADS, died) as dies:
+        late = await dies.report(lost["id"], **drawn_pairs("0", 1))
+
+    # Its pair was played and counted by the Batch that replaced it.
+    assert late.json()["type"] == "lease-expired", late.text
+
+
+async def test_reports_that_disagree_about_the_same_pairs_are_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+    won = {
+        "finished": "0-1",
+        "pentanomial": [0, 0, 0, 0, 2],
+        "wins": 4,
+        "losses": 0,
+        "draws": 0,
+        "endings": {},
+    }
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        drawn = await worker.report(batch["id"], **drawn_pairs("0-1", 2))
+        rewritten = await worker.report(batch["id"], **won)
+        mismatched = await worker.report(batch["id"], **{**won, "wins": 0, "losses": 4})
+
+    assert drawn.status_code == HTTPStatus.OK, drawn.text
+    assert rewritten.json()["type"] == "report-invalid", rewritten.text
+    assert mismatched.json()["type"] == "report-invalid", mismatched.text
+    assert (await results(instance, test_id))["pentanomial"] == [0, 0, 2, 0, 0]
+
+
+async def test_a_reissued_batch_never_reaches_past_the_expired_range(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as dies,
+        raw_worker(instance, token, threads=2 * THREADS) as bigger,
+    ):
+        lost = await dies.request_batch()
+        assert lost is not None
+        instance.clock.advance(LEASE)
+        reissued = await bigger.request_batch()
+
+    assert reissued is not None
+    assert (reissued["pair_start"], reissued["pair_count"]) == (0, lost["pair_count"])
+
+
+async def test_a_time_control_with_no_time_is_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
+    await instance.register_engine(stub_engine.url)
+
+    replies = [
+        await instance.client.post(
+            "/api/v1/tests",
+            json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": tc, "games": 2},
+        )
+        for tc in ("0", "0+0", "0/10", "40/0")
+    ]
+
+    assert [r.status_code for r in replies] == [HTTPStatus.UNPROCESSABLE_CONTENT] * 4
