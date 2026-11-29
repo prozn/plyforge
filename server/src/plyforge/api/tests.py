@@ -33,7 +33,7 @@ def stats_of(pentanomial: list[int]) -> TestStats | None:
     nelo = stats.nelo(pentanomial)
     return TestStats(
         pairs=pairs,
-        elo=Estimate(value=elo.elo.value, error=elo.elo.error),
+        elo=Estimate(value=elo.value, error=elo.error),
         los=elo.los,
         nelo=Estimate(value=nelo.value, error=nelo.error),
     )

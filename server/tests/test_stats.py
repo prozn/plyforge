@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from plyforge import stats
@@ -44,8 +44,8 @@ def test_elo_and_nelo_match_fishtest(case: dict) -> None:
     elo = stats.elo(case["pentanomial"])
     nelo = stats.nelo(case["pentanomial"])
 
-    assert elo.elo.value == pytest.approx(case["elo"], abs=ELO_TOLERANCE)
-    assert elo.elo.error == pytest.approx(case["error"], abs=ELO_TOLERANCE)
+    assert elo.value == pytest.approx(case["elo"], abs=ELO_TOLERANCE)
+    assert elo.error == pytest.approx(case["error"], abs=ELO_TOLERANCE)
     assert elo.los == pytest.approx(case["los"], abs=ELO_TOLERANCE)
     assert nelo.value == pytest.approx(case["nelo"], abs=ELO_TOLERANCE)
     assert nelo.error == pytest.approx(case["nelo_error"], abs=ELO_TOLERANCE)
@@ -83,31 +83,37 @@ lower_elos = st.floats(min_value=-10, max_value=10)
 widths = st.floats(min_value=0.5, max_value=10)
 
 
-# Enough pairs that one game shifts the score more than the spread. On a handful of pairs,
-# or nearly all draws, the generalised LLR is not monotone (Fishtest agrees): a win can
-# raise the variance more than the score.
+# At least some pairs in each middle cell. On a handful of pairs, or nearly all draws,
+# the generalised LLR is not monotone (Fishtest agrees): a win can raise the variance
+# more than the score.
 realistic_pentanomials = st.tuples(
-    st.integers(0, 3_000),
+    st.integers(0, 30_000),
     st.integers(100, 30_000),
     st.integers(100, 60_000),
     st.integers(100, 30_000),
-    st.integers(0, 3_000),
+    st.integers(0, 30_000),
 ).map(list)
+# A pair moving up one cell: one of its games goes better for Dev.
+better_games = st.sampled_from([(0, 1), (1, 2), (1, 3), (2, 3), (3, 4)])
 
 
-@given(realistic_pentanomials, lower_elos, widths, models)
-def test_llr_rises_when_a_loss_becomes_a_win(
-    pentanomial: list[int], elo0: float, width: float, model: stats.EloModel
+@given(realistic_pentanomials, better_games, lower_elos, widths, models)
+def test_llr_rises_when_a_game_goes_better_for_dev(
+    pentanomial: list[int],
+    move: tuple[int, int],
+    elo0: float,
+    width: float,
+    model: stats.EloModel,
 ) -> None:
-    # One game of an LD pair turns from a loss into a win: LD becomes WD.
+    worse, better = move
+    # Nor is it into an empty cell, whose 1e-3 stand-in then jumps to one pair.
+    assume(pentanomial[worse] > 0 and pentanomial[better] > 0)
     improved = list(pentanomial)
-    improved[1] -= 1
-    improved[3] += 1
+    improved[worse] -= 1
+    improved[better] += 1
+    sprt = stats.Sprt(elo0, elo0 + width, model)
 
-    before = stats.llr(pentanomial, stats.Sprt(elo0, elo0 + width, model))
-    after = stats.llr(improved, stats.Sprt(elo0, elo0 + width, model))
-
-    assert after > before
+    assert stats.llr(improved, sprt) > stats.llr(pentanomial, sprt)
 
 
 @given(st.floats(min_value=1e-4, max_value=0.4))
@@ -118,13 +124,15 @@ def test_wald_bounds_are_symmetric_when_both_errors_are_equal(error: float) -> N
     assert lower < 0 < upper
 
 
-@given(pentanomials)
-def test_confidence_intervals_contain_their_estimates(pentanomial: list[int]) -> None:
-    elo = stats.elo(pentanomial).elo
-    nelo = stats.nelo(pentanomial)
+@given(st.lists(st.integers(1, 10_000), min_size=5, max_size=5))
+def test_errors_never_grow_with_the_sample(pentanomial: list[int]) -> None:
+    larger = [4 * count for count in pentanomial]
 
-    assert elo.error >= 0
-    assert nelo.error >= 0
+    # The logistic map bends Elo's interval, and clamps it near a 100% score, so only
+    # nElo's error exactly halves.
+    assert stats.elo(larger).error <= stats.elo(pentanomial).error
+    assert stats.nelo(larger).error == pytest.approx(stats.nelo(pentanomial).error / 2, rel=1e-9)
+    assert stats.nelo(larger).value == pytest.approx(stats.nelo(pentanomial).value)
 
 
 @given(pentanomials, lower_elos, widths, models)

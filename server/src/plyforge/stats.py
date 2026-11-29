@@ -87,10 +87,9 @@ class Estimate:
 
 
 @dataclass(frozen=True)
-class Elo:
+class Elo(Estimate):
     """Logistic Elo ± its 95% error, and the likelihood of superiority."""
 
-    elo: Estimate
     los: float
 
 
@@ -250,10 +249,7 @@ def elo(pentanomial: Pentanomial) -> Elo:
     mean, var = _mean_var(pdf)
     se = math.sqrt(var / n)
     error = (_logistic_elo(mean + _Z975 * se) - _logistic_elo(mean - _Z975 * se)) / 2
-    return Elo(
-        elo=Estimate(_logistic_elo(mean), error),
-        los=_NORMAL.cdf((mean - 0.5) / se),
-    )
+    return Elo(_logistic_elo(mean), error, los=_NORMAL.cdf((mean - 0.5) / se))
 
 
 def nelo(pentanomial: Pentanomial) -> Estimate:
