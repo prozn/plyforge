@@ -16,6 +16,13 @@ the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), 
 the requested number of `-rounds`, repeating the recording with renumbered games
 when more are asked for than it holds.
 
+To record a new stream, run a real fastchess release with the worker's flags
+(see `plyforge_worker.games.fastchess_command`) and two engines that play legal
+moves, such as small python-chess movers, capturing stdout:
+`fastchess -events file=- -rounds N -games 2 -repeat -engine cmd=… name=dev …
+-engine cmd=… name=base … > stream.txt`. Drop the `move` events past the first
+few, and add the stream to the list above with fastchess's own summary of it.
+
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
 binary.
 """
