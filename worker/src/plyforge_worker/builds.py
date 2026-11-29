@@ -1,0 +1,81 @@
+"""Building an engine: clone or fetch its repo, check out the pinned commit, run `make`."""
+
+import hashlib
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import anyio
+
+if TYPE_CHECKING:
+    from plyforge_protocol import BuildSpec
+
+logger = logging.getLogger(__name__)
+
+_GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
+# The end of a failed command's output kept for the error, as the instance will show it.
+LOG_TAIL_BYTES = 64 * 1024
+
+
+class BuildError(Exception):
+    """Cloning, checking out or compiling an engine failed. `log` is the output's tail."""
+
+    def __init__(self, message: str, log: str) -> None:
+        super().__init__(message)
+        self.log = log
+
+
+async def _run(command: list[str], cwd: Path | None = None) -> None:
+    result = await anyio.run_process(
+        command, cwd=cwd, env={**os.environ, **_GIT_ENV}, check=False, stderr=subprocess.STDOUT
+    )
+    if result.returncode != 0:
+        log = result.stdout[-LOG_TAIL_BYTES:].decode(errors="replace")
+        raise BuildError(f"{command[0]} {command[1]} exited with {result.returncode}", log)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+async def _mirror(spec: BuildSpec, repos: Path) -> Path:
+    """A bare mirror of the Engine's repo holding `spec.sha`, fetched only when needed."""
+    mirror = repos / f"{_digest(spec.repo_url)}.git"
+    if not mirror.exists():
+        await anyio.Path(repos).mkdir(parents=True, exist_ok=True)
+        await _run(["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(mirror)])
+    else:
+        try:
+            await _run(
+                ["git", "--git-dir", str(mirror), "cat-file", "-e", f"{spec.sha}^{{commit}}"]
+            )
+        except BuildError:
+            await _run(["git", "--git-dir", str(mirror), "fetch", "--prune", "--quiet", "origin"])
+    return mirror
+
+
+async def build_engine(spec: BuildSpec, home: Path) -> Path:
+    """Build `spec` and return the binary. A binary built before is reused."""
+    exe = f"{spec.engine}-{spec.sha[:12]}"
+    target = home / "builds" / f"{exe}-{_digest(spec.build_dir)}"
+    binary = target / spec.build_dir / exe
+    if binary.is_file():
+        return binary
+    mirror = await _mirror(spec, home / "repos")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"{exe}-", dir=target.parent))
+    try:
+        await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
+        await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
+        logger.info("Building %s at %s", spec.engine, spec.sha[:12])
+        await _run(["make", "-j", f"EXE={exe}"], cwd=scratch / spec.build_dir)
+        if not (scratch / spec.build_dir / exe).is_file():
+            raise BuildError(f"make did not produce {exe} in {spec.build_dir}", "")
+        await anyio.Path(scratch).replace(target)
+    finally:
+        await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
+    return binary

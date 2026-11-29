@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { admin } from "./admin";
 
-const username = "ada";
-const password = "e2e-password-not-secret";
+const { username, password } = admin;
 
 test("the first admin is created from the setup link and signs in", async ({ page }) => {
   const setupLink = process.env.PLYFORGE_E2E_SETUP_LINK;

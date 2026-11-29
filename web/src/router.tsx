@@ -10,8 +10,12 @@ import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated/plyforge";
 import { AppShell } from "@/pages/AppShell";
 import { Dashboard } from "@/pages/Dashboard";
+import { Engines } from "@/pages/Engines";
+import { NewTest } from "@/pages/NewTest";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
+import { TestReport } from "@/pages/TestReport";
+import { WorkerTokens } from "@/pages/WorkerTokens";
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -41,6 +45,34 @@ const dashboardRoute = createRoute({
   component: Dashboard,
 });
 
+const enginesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/engines",
+  component: Engines,
+});
+
+const newTestRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/tests/new",
+  component: NewTest,
+});
+
+const testRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/tests/$testId",
+  params: {
+    parse: ({ testId }) => ({ testId: Number(testId) }),
+    stringify: ({ testId }) => ({ testId: String(testId) }),
+  },
+  component: TestReport,
+});
+
+const workerTokensRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/worker-tokens",
+  component: WorkerTokens,
+});
+
 /** Only same-origin paths, so a crafted link can't send people elsewhere. */
 function localPath(value: unknown): string | undefined {
   return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
@@ -67,7 +99,7 @@ const setupRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  appRoute.addChildren([dashboardRoute]),
+  appRoute.addChildren([dashboardRoute, enginesRoute, newTestRoute, testRoute, workerTokensRoute]),
   signInRoute,
   setupRoute,
 ]);

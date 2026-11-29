@@ -1,6 +1,178 @@
 {
   "components": {
     "schemas": {
+      "BuildProfile": {
+        "properties": {
+          "build_dir": {
+            "title": "Build Dir",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "build_dir",
+          "is_default"
+        ],
+        "title": "BuildProfile",
+        "type": "object"
+      },
+      "Engine": {
+        "properties": {
+          "build_profiles": {
+            "items": {
+              "$ref": "#/components/schemas/BuildProfile"
+            },
+            "title": "Build Profiles",
+            "type": "array"
+          },
+          "default_base_ref": {
+            "title": "Default Base Ref",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "repo_url": {
+            "title": "Repo Url",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "repo_url",
+          "default_base_ref",
+          "build_profiles"
+        ],
+        "title": "Engine",
+        "type": "object"
+      },
+      "EngineCreate": {
+        "properties": {
+          "build_dir": {
+            "default": ".",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^(\\.|[\\w.-]+(/[\\w.-]+)*)$",
+            "title": "Build Dir",
+            "type": "string"
+          },
+          "default_base_ref": {
+            "default": "main",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Default Base Ref",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "[A-Za-z0-9]",
+            "title": "Name",
+            "type": "string"
+          },
+          "repo_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Repo Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "repo_url"
+        ],
+        "title": "EngineCreate",
+        "type": "object"
+      },
+      "EnginePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Engine"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "EnginePage",
+        "type": "object"
+      },
+      "NewWorkerToken": {
+        "description": "A worker token just created. `token` is shown this once and never again.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "created_at",
+          "last_used_at",
+          "token"
+        ],
+        "title": "NewWorkerToken",
+        "type": "object"
+      },
       "ProblemDetail": {
         "description": "An error, as RFC 9457 problem details. `type` names the kind of problem.",
         "properties": {
@@ -34,6 +206,25 @@
           "status"
         ],
         "title": "ProblemDetail",
+        "type": "object"
+      },
+      "Revision": {
+        "description": "One side's Revision: the ref as typed and the commit it was pinned to.",
+        "properties": {
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "sha"
+        ],
+        "title": "Revision",
         "type": "object"
       },
       "Role": {
@@ -90,6 +281,207 @@
         ],
         "title": "SignInRequest",
         "type": "object"
+      },
+      "Test": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "base": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dev": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "results": {
+            "$ref": "#/components/schemas/TestResults"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
+          "tc": {
+            "title": "Tc",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TestType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "state",
+          "engine",
+          "author",
+          "dev",
+          "base",
+          "tc",
+          "games",
+          "results",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "Test",
+        "type": "object"
+      },
+      "TestCreate": {
+        "description": "A Fixed-games test between two Revisions of one Engine.",
+        "properties": {
+          "base_ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Base Ref",
+            "type": "string"
+          },
+          "dev_ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Dev Ref",
+            "type": "string"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "games": {
+            "maximum": 1000000.0,
+            "minimum": 2.0,
+            "multipleOf": 2.0,
+            "title": "Games",
+            "type": "integer"
+          },
+          "tc": {
+            "maxLength": 64,
+            "pattern": "^(\\d+/)?\\d+(\\.\\d+)?(\\+\\d+(\\.\\d+)?)?$",
+            "title": "Tc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "dev_ref",
+          "base_ref",
+          "tc",
+          "games"
+        ],
+        "title": "TestCreate",
+        "type": "object"
+      },
+      "TestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Test"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "TestPage",
+        "type": "object"
+      },
+      "TestResults": {
+        "description": "Totals over every reported pair, from Dev's point of view.",
+        "properties": {
+          "draws": {
+            "title": "Draws",
+            "type": "integer"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "pentanomial": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pentanomial",
+            "type": "array"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "games",
+          "wins",
+          "losses",
+          "draws",
+          "pentanomial"
+        ],
+        "title": "TestResults",
+        "type": "object"
+      },
+      "TestState": {
+        "enum": [
+          "pending",
+          "running",
+          "finished"
+        ],
+        "title": "TestState",
+        "type": "string"
+      },
+      "TestType": {
+        "enum": [
+          "fixed_games"
+        ],
+        "title": "TestType",
+        "type": "string"
       },
       "User": {
         "properties": {
@@ -226,6 +618,89 @@
         ],
         "title": "ValidationProblemDetail",
         "type": "object"
+      },
+      "WorkerToken": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "WorkerToken",
+        "type": "object"
+      },
+      "WorkerTokenCreate": {
+        "properties": {
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "WorkerTokenCreate",
+        "type": "object"
+      },
+      "WorkerTokenPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerToken"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "WorkerTokenPage",
+        "type": "object"
       }
     }
   },
@@ -235,6 +710,174 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/engines": {
+      "get": {
+        "operationId": "list_engines",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Engines",
+        "tags": [
+          "engines"
+        ]
+      },
+      "post": {
+        "description": "Register an Engine. The instance clones its repo as a bare mirror first.",
+        "operationId": "create_engine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Engine",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}": {
+      "get": {
+        "operationId": "get_engine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Engine",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "description": "The signed-in member.",
@@ -274,6 +917,174 @@
         "summary": "Get Me",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/tests": {
+      "get": {
+        "operationId": "list_tests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Tests",
+        "tags": [
+          "tests"
+        ]
+      },
+      "post": {
+        "description": "Create a Fixed-games test, pinning both Revisions to commits.",
+        "operationId": "create_test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}": {
+      "get": {
+        "operationId": "get_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Test",
+        "tags": [
+          "tests"
         ]
       }
     },
@@ -340,6 +1151,123 @@
         "summary": "List Users",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/worker-tokens": {
+      "get": {
+        "description": "The signed-in member's worker tokens.",
+        "operationId": "list_worker_tokens",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerTokenPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Worker Tokens",
+        "tags": [
+          "workers"
+        ]
+      },
+      "post": {
+        "description": "Create a worker token. Its secret is in this reply only; the instance keeps a hash.",
+        "operationId": "create_worker_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerTokenCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewWorkerToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Worker Token",
+        "tags": [
+          "workers"
         ]
       }
     },

@@ -1,0 +1,11 @@
+# Layered over compose.yml by `just e2e`: a stub engine's bare repo, mounted
+# read-only, stands in for a git host.
+services:
+  app:
+    environment:
+      PLYFORGE_ALLOW_FILE_REPOS: "true"
+      # The repo belongs to the host user, not the container's, so git needs a
+      # safe.directory exception. `just e2e` writes it beside the repo.
+      GIT_CONFIG_GLOBAL: /e2e-repos/gitconfig
+    volumes:
+      - ${PLYFORGE_E2E_REPOS:?}:/e2e-repos:ro
