@@ -4,37 +4,14 @@ import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import httpx
-
+from conftest import HELLO, worker_client
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 
 if TYPE_CHECKING:
     from conftest import Instance
 
-HELLO = {
-    "name": "box-1",
-    "version": "0.1.0",
-    "capabilities": {"os": "linux", "arch": "x86_64", "threads": 4},
-}
 # Long enough to hold 32 random bytes after the prefix, so it can't be guessed.
 MIN_TOKEN_LENGTH = 40
-
-
-def worker_client(
-    instance: Instance,
-    token: str,
-    worker_id: uuid.UUID | None = None,
-    protocol_version: int = PROTOCOL_VERSION,
-) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=instance.transport,
-        base_url=instance.url,
-        headers={
-            "Authorization": f"Bearer {token}",
-            WORKER_ID_HEADER: str(worker_id or uuid.uuid4()),
-            PROTOCOL_VERSION_HEADER: str(protocol_version),
-        },
-    )
 
 
 async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Instance) -> None:
@@ -81,7 +58,10 @@ async def test_a_session_cookie_is_no_worker_token(instance: Instance) -> None:
     response = await instance.client.post(
         "/worker/hello",
         json=HELLO,
-        headers={WORKER_ID_HEADER: str(uuid.uuid4()), PROTOCOL_VERSION_HEADER: "1"},
+        headers={
+            WORKER_ID_HEADER: str(uuid.uuid4()),
+            PROTOCOL_VERSION_HEADER: str(PROTOCOL_VERSION),
+        },
     )
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED

@@ -10,10 +10,9 @@ from typing import TYPE_CHECKING
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from plyforge_protocol import Report, Termination
+from plyforge_protocol import Report, Termination, format_pair_ranges
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from plyforge_protocol import Batch
@@ -48,7 +47,9 @@ class PairTally:
     """Builds pentanomial pairs from fastchess `-events`, from Dev's point of view.
 
     A pair is the two games of one fastchess round: the same opening with colours
-    swapped. A pair counts once both of its games have finished.
+    swapped. Round r is pair `pair_start + r - 1`. Nothing about a pair counts, its
+    games included, until both games have finished: a pair left half-played goes
+    back to the test and is played again in full.
     """
 
     pair_start: int
@@ -57,8 +58,10 @@ class PairTally:
     losses: int = 0
     draws: int = 0
     endings: Counter[Termination] = field(default_factory=Counter)
+    finished: set[int] = field(default_factory=set)
     _games: dict[int, tuple[int, str]] = field(default_factory=dict)
-    _points: dict[int, list[float]] = field(default_factory=dict)
+    # The finished games of each round still missing its other game: points and ending.
+    _played: dict[int, list[tuple[float, object]]] = field(default_factory=dict)
 
     def feed(self, event: dict[str, object]) -> bool:
         """Take one event; returns whether it finished a pair."""
@@ -81,6 +84,18 @@ class PairTally:
         points = _DEV_POINTS.get((result, colour))
         if points is None:  # "*": the game has no result
             return False
+        pair = self._played.setdefault(round_, [])
+        pair.append((points, termination))
+        if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
+            return False
+        del self._played[round_]
+        for game_points, ending in pair:
+            self._count_game(game_points, ending)
+        self.pentanomial[int(sum(game_points for game_points, _ in pair) * 2)] += 1
+        self.finished.add(self.pair_start + round_ - 1)
+        return True
+
+    def _count_game(self, points: float, termination: object) -> None:
         if points == 1.0:
             self.wins += 1
         elif points == 0.0:
@@ -91,16 +106,10 @@ class PairTally:
             self.endings[Termination(str(termination))] += 1
         except ValueError:
             logger.warning("Unknown fastchess termination %r", termination)
-        pair = self._points.setdefault(round_, [])
-        pair.append(points)
-        if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
-            return False
-        del self._points[round_]
-        self.pentanomial[int(sum(pair) * 2)] += 1
-        return True
 
     def report(self) -> Report:
         return Report(
+            finished=format_pair_ranges(self.finished),
             pentanomial=list(self.pentanomial),
             wins=self.wins,
             losses=self.losses,
@@ -124,37 +133,35 @@ def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path) -> l
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(
-    fastchess: Path,
-    batch: Batch,
-    dev: Path,
-    base: Path,
-    on_pair: Callable[[PairTally], Awaitable[bool]],
-) -> PairTally:
-    """Play the Batch. After each finished pair, `on_pair` says whether to carry on."""
-    tally = PairTally(pair_start=batch.pair_start)
+async def play(command: list[str], batch: Batch, tally: PairTally, stop: anyio.Event) -> None:
+    """Play the Batch with a `fastchess_command`, feeding `tally` as games finish.
+
+    Setting `stop` ends fastchess.
+    """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
-    command = fastchess_command(fastchess, batch, dev, base)
     async with await anyio.open_process(
         command, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT
     ) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
         lines = BufferedByteReceiveStream(process.stdout)
-        stopped = False
-        while True:
-            try:
-                line = await lines.receive_until(b"\n", _MAX_LINE)
-            except anyio.IncompleteRead, anyio.EndOfStream:
-                break
-            if not line.startswith(EVENT_PREFIX):
-                tail.append(line.decode(errors="replace"))
-                continue
-            if tally.feed(json.loads(line)) and not await on_pair(tally):
-                stopped = True
-                process.terminate()
-                break
+
+        async def terminate_on_stop() -> None:
+            await stop.wait()
+            process.terminate()
+
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(terminate_on_stop)
+            while True:
+                try:
+                    line = await lines.receive_until(b"\n", _MAX_LINE)
+                except anyio.IncompleteRead, anyio.EndOfStream:
+                    break
+                if line.startswith(EVENT_PREFIX):
+                    tally.feed(json.loads(line))
+                else:
+                    tail.append(line.decode(errors="replace"))
+            tasks.cancel_scope.cancel()
         returncode = await process.wait()
-    if returncode != 0 and not stopped and sum(tally.pentanomial) < batch.pair_count:
+    if returncode != 0 and not stop.is_set() and len(tally.finished) < batch.pair_count:
         raise GamesError(f"fastchess exited with {returncode}", "\n".join(tail))
-    return tally

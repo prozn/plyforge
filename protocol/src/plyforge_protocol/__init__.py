@@ -5,6 +5,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
 3. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
+   Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
+   the pairs not yet reported finished go back to the test and further reports get
+   `lease-expired`. Retry a report that got no answer: replaying it counts once.
 
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`
 and `PROTOCOL_VERSION_HEADER` headers. Errors are RFC 9457 problem details whose
@@ -13,15 +16,19 @@ wall-clock time.
 """
 
 import enum
+import re
 from importlib.metadata import version
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -35,6 +42,7 @@ class ProblemType(enum.StrEnum):
     TOKEN_REVOKED = "token-revoked"  # noqa: S105  # a problem type, not a secret
     HELLO_REQUIRED = "hello-required"
     BATCH_NOT_FOUND = "batch-not-found"
+    LEASE_EXPIRED = "lease-expired"
     REPORT_INVALID = "report-invalid"
     WORKER_ID_MISSING = "worker-id-missing"
 
@@ -58,6 +66,46 @@ BuildDir = Annotated[
     Field(min_length=1, max_length=255, pattern=r"^[\w./-]+$"),
     AfterValidator(_inside_the_repo),
 ]
+
+
+_PAIR_RANGES = re.compile(r"^(\d+(-\d+)?(,\d+(-\d+)?)*)?$")
+
+
+def parse_pair_ranges(text: str) -> list[range]:
+    """The pair numbers in ranges such as `0-41,43,45`, as ascending, disjoint ranges."""
+    if not _PAIR_RANGES.match(text):
+        raise ValueError("must be pair numbers and ranges such as 0-41,43,45")
+    ranges: list[range] = []
+    for part in filter(None, text.split(",")):
+        first, _, last = part.partition("-")
+        pairs = range(int(first), int(last or first) + 1)
+        if not pairs or (ranges and pairs.start < ranges[-1].stop):
+            raise ValueError("ranges must ascend without overlapping")
+        ranges.append(pairs)
+    return ranges
+
+
+def format_pair_ranges(pairs: Iterable[int]) -> str:
+    """Pair numbers as the shortest ranges, such as `0-41,43,45`."""
+    parts: list[str] = []
+    numbers = sorted(set(pairs))
+    start = 0
+    for i, number in enumerate(numbers):
+        if i + 1 < len(numbers) and numbers[i + 1] == number + 1:
+            continue
+        first = numbers[start]
+        parts.append(str(first) if first == number else f"{first}-{number}")
+        start = i + 1
+    return ",".join(parts)
+
+
+def _valid_pair_ranges(text: str) -> str:
+    parse_pair_ranges(text)
+    return text
+
+
+# Pair numbers of a test as ranges, such as `0-41,43,45`.
+PairRanges = Annotated[str, Field(max_length=1_000_000), AfterValidator(_valid_pair_ranges)]
 
 
 class Capabilities(Message):
@@ -95,12 +143,18 @@ class BuildSpec(Message):
 
 
 class Batch(Message):
-    """A run of game pairs from one test, leased to one worker."""
+    """A contiguous run of game pairs from one test, leased to one worker.
+
+    A pair's number fixes its opening: pair n plays position n of the test's Book
+    shuffled with `opening_seed`, wrapping round when the Book runs out. A Batch
+    reissued after an expired lease keeps its pair numbers, and so its openings.
+    """
 
     id: int
     test_id: int
     pair_start: Count
     pair_count: Annotated[int, Field(ge=1)]
+    opening_seed: Count
     # Games played at once, from the worker's threads and the test's threads per game.
     concurrency: Annotated[int, Field(ge=1)]
     # A fastchess time control, such as `10+0.1`.
@@ -130,11 +184,14 @@ class Termination(enum.StrEnum):
 
 
 class Report(Message):
-    """Cumulative totals for a Batch, from Dev's point of view.
+    """Cumulative totals for a Batch's finished pairs, from Dev's point of view.
 
-    The server replaces the Batch's previous report, so sending it twice counts once.
+    Only pairs with both games played count, in every field. The instance replaces the
+    Batch's previous report, so sending it twice counts once.
     """
 
+    # The finished pairs' numbers, all inside the Batch.
+    finished: PairRanges = ""
     # Finished pairs by Dev's points in the pair: [0, 0.5, 1, 1.5, 2], so LL, LD,
     # WL+DD, WD and WW.
     pentanomial: Annotated[list[Count], Field(min_length=5, max_length=5)]
@@ -160,9 +217,12 @@ __all__ = [
     "BuildSpec",
     "Capabilities",
     "Hello",
+    "PairRanges",
     "ProblemType",
     "Report",
     "ReportReply",
     "Termination",
     "Welcome",
+    "format_pair_ranges",
+    "parse_pair_ranges",
 ]

@@ -10,6 +10,7 @@ import inspect
 import logging
 import re
 import secrets
+import uuid
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -30,10 +31,23 @@ if TYPE_CHECKING:
 from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
+from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from scratch_postgres import migrated_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
+
+
+def hello(threads: int = 4) -> dict[str, object]:
+    """A worker's `hello` body."""
+    return {
+        "name": "box-1",
+        "version": "0.1.0",
+        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads},
+    }
+
+
+HELLO = hello()
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -105,15 +119,17 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return response.json()
 
-    async def create_test(self, engine: str, dev_ref: str, base_ref: str, games: int = 12) -> dict:
-        """Create a Fixed-games test at 10+0.1."""
+    async def create_test(
+        self, engine: str, dev_ref: str, base_ref: str, games: int = 12, tc: str = "10+0.1"
+    ) -> dict:
+        """Create a Fixed-games test, at 10+0.1 unless `tc` says otherwise."""
         response = await self.client.post(
             "/api/v1/tests",
             json={
                 "engine": engine,
                 "dev_ref": dev_ref,
                 "base_ref": base_ref,
-                "tc": "10+0.1",
+                "tc": tc,
                 "games": games,
             },
         )
@@ -124,6 +140,24 @@ class Instance:
         response = await self.client.post("/api/v1/worker-tokens", json={"label": label})
         assert response.status_code == HTTPStatus.CREATED, response.text
         return response.json()
+
+
+def worker_client(
+    instance: Instance,
+    token: str,
+    worker_id: uuid.UUID | None = None,
+    protocol_version: int = PROTOCOL_VERSION,
+) -> httpx.AsyncClient:
+    """A bare worker-protocol client, for driving the protocol call by call."""
+    return httpx.AsyncClient(
+        transport=instance.transport,
+        base_url=instance.url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            WORKER_ID_HEADER: str(worker_id or uuid.uuid4()),
+            PROTOCOL_VERSION_HEADER: str(protocol_version),
+        },
+    )
 
 
 @pytest.fixture

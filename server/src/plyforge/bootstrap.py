@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
 
-from plyforge.models import InstanceState, Role, User, UserStatus
+from plyforge.models import InstanceSettings, InstanceState, Role, User, UserStatus
 from plyforge.security import keyed_hash, new_secret, new_token
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ async def bootstrap(database: Database, settings: Settings) -> bytes:
         await session.execute(
             insert(InstanceState).values(id=1, session_secret=new_secret()).on_conflict_do_nothing()
         )
+        await session.execute(insert(InstanceSettings).values(id=1).on_conflict_do_nothing())
         state = (await session.execute(select(InstanceState).with_for_update())).scalar_one()
         if await active_admin_exists(session):
             state.setup_token_hash = None
