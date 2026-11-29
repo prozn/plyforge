@@ -34,7 +34,10 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 async def get_current_user(
     request: Request, response: Response, db: Db, services: ServicesDep
 ) -> User:
-    user = await session_user(db, services, request, response)
+    # The CSRF check trusts bearer requests, so the cookie must never sign one in.
+    # API tokens aren't accepted yet, so a bearer request is unauthenticated.
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    user = None if bearer else await session_user(db, services, request, response)
     if user is None:
         raise Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
     return user

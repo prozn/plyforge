@@ -22,8 +22,8 @@ def main() -> None:
 def serve() -> None:
     import uvicorn  # noqa: PLC0415  # keep `plyforge openapi` light
 
-    from plyforge.app import create_app  # noqa: PLC0415
-    from plyforge.settings import Settings  # noqa: PLC0415
+    from plyforge.app import create_app  # noqa: PLC0415  # imported only by the command that needs it
+    from plyforge.settings import Settings  # noqa: PLC0415  # imported only by the command that needs it
 
     logging.basicConfig(
         stream=sys.stdout,
@@ -42,8 +42,8 @@ def serve() -> None:
 
 def print_openapi() -> None:
     """Dump the schema without a database, for the generated-client drift check."""
-    from plyforge.app import create_app  # noqa: PLC0415
-    from plyforge.settings import Settings  # noqa: PLC0415
+    from plyforge.app import create_app  # noqa: PLC0415  # imported only by the command that needs it
+    from plyforge.settings import Settings  # noqa: PLC0415  # imported only by the command that needs it
 
     app = create_app(Settings(url="http://localhost"))
     sys.stdout.write(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")

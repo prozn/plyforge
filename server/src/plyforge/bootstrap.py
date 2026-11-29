@@ -10,10 +10,18 @@ from plyforge.models import InstanceState, Role, User, UserStatus
 from plyforge.security import keyed_hash, new_secret, new_token
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from plyforge.db import Database
     from plyforge.settings import Settings
 
 logger = logging.getLogger(__name__)
+
+
+async def active_admin_exists(session: AsyncSession) -> bool:
+    """Whether first-admin setup is over."""
+    query = select(exists().where(User.role == Role.ADMIN, User.status == UserStatus.ACTIVE))
+    return bool(await session.scalar(query))
 
 
 async def bootstrap(database: Database, settings: Settings) -> bytes:
@@ -27,10 +35,7 @@ async def bootstrap(database: Database, settings: Settings) -> bytes:
             insert(InstanceState).values(id=1, session_secret=new_secret()).on_conflict_do_nothing()
         )
         state = (await session.execute(select(InstanceState).with_for_update())).scalar_one()
-        has_admin = await session.scalar(
-            select(exists().where(User.role == Role.ADMIN, User.status == UserStatus.ACTIVE))
-        )
-        if has_admin:
+        if await active_admin_exists(session):
             state.setup_token_hash = None
         else:
             token = new_token()

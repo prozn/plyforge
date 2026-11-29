@@ -8,12 +8,13 @@ import hmac
 from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 
 from plyforge import models
 from plyforge.api.deps import Db, ServicesDep
 from plyforge.api.schemas import SetupRequest, SignInRequest, User
 from plyforge.auth import end_session, start_session
+from plyforge.bootstrap import active_admin_exists
 from plyforge.models import Role, UserStatus
 from plyforge.problems import RESPONSES, Problem
 from plyforge.security import hash_password, keyed_hash, verify_password
@@ -27,9 +28,8 @@ async def complete_setup(
 ) -> User:
     """Create the first admin with the one-time link printed on first start."""
     state = (await db.execute(select(models.InstanceState).with_for_update())).scalar_one()
-    has_admin = await db.scalar(select(exists().where(models.User.role == Role.ADMIN)))
     if (
-        has_admin
+        await active_admin_exists(db)
         or state.setup_token_hash is None
         or not hmac.compare_digest(
             state.setup_token_hash, keyed_hash(state.session_secret, body.token)

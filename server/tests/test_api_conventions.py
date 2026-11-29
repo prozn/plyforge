@@ -117,3 +117,14 @@ async def test_the_schema_and_docs_are_served(instance: Instance) -> None:
     assert schema.status_code == HTTPStatus.OK
     assert schema.json()["paths"]["/api/v1/me"]["get"]["operationId"] == "get_me"
     assert docs.status_code == HTTPStatus.OK
+
+
+async def test_a_bearer_request_is_never_signed_in_by_the_cookie(instance: Instance) -> None:
+    """Bearer requests skip the CSRF check, so the cookie must not count for them."""
+    await instance.create_first_admin()
+
+    response = await instance.client.get(
+        "/api/v1/me", headers={"Authorization": "Bearer plf_not_a_token"}
+    )
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED

@@ -1,6 +1,6 @@
 """The scenario-test harness.
 
-The real server runs over the httpx ASGI transport against a real Postgres from
+The real instance runs over the httpx ASGI transport against a real Postgres from
 testcontainers. Alembic migrates the database once per session, and each test
 runs inside a transaction that is rolled back afterwards. Time is controlled
 through a fake clock.
@@ -8,10 +8,8 @@ through a fake clock.
 
 import inspect
 import logging
-import os
 import re
 import secrets
-import subprocess
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -23,27 +21,14 @@ import pytest
 from asgi_lifespan import LifespanManager
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
-from testcontainers.community.postgres import PostgresContainer
 
 from plyforge.app import create_app
-from plyforge.db import Database, run_migrations
+from plyforge.db import Database
 from plyforge.settings import Settings
+from scratch_postgres import migrated_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
-
-
-def _docker_host() -> str | None:
-    """Find the daemon socket when only a docker context (rootless) names it."""
-    if "DOCKER_HOST" in os.environ:
-        return os.environ["DOCKER_HOST"]
-    result = subprocess.run(
-        ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],  # noqa: S607  # resolved from PATH like any docker CLI call
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.stdout.strip() or None
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -60,11 +45,7 @@ def anyio_backend() -> str:
 
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
-    if host := _docker_host():
-        os.environ["DOCKER_HOST"] = host
-    with PostgresContainer("postgres:18", driver="psycopg") as postgres:
-        url = postgres.get_connection_url()
-        run_migrations(url)
+    with migrated_postgres() as url:
         yield url
 
 
@@ -81,17 +62,17 @@ class FakeClock:
 
 @dataclass
 class Instance:
-    """A running server as a browser would see it."""
+    """A running instance as a browser would see it."""
 
     client: httpx.AsyncClient
     clock: FakeClock
     caplog: pytest.LogCaptureFixture
 
     def setup_link(self) -> str:
-        """The most recent setup link the server printed to its log."""
+        """The most recent setup link the instance printed to its log."""
         records = [*self.caplog.get_records("setup"), *self.caplog.records]
         links = [m["link"] for r in records if (m := SETUP_LINK.search(r.getMessage()))]
-        assert links, "the server printed no setup link"
+        assert links, "the instance printed no setup link"
         return links[-1]
 
     def setup_token(self) -> str:

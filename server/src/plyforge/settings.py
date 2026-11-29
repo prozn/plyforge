@@ -15,7 +15,6 @@ class Settings(BaseSettings):
     # The public URL people open, used for links the instance prints.
     url: AnyHttpUrl
     database_url: str = "postgresql+psycopg://plyforge:plyforge@db:5432/plyforge"
-    data_dir: Path = Path("/data")
     # The built SPA; None serves only the API.
     web_dir: Path | None = None
     host: str = "0.0.0.0"  # noqa: S104  # the app listens inside its container
