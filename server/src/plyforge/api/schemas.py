@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from plyforge.models import Role, TestState, TestType, UserStatus
+from plyforge.time_control import TIME_CONTROL, checked_time_control
 from plyforge_protocol import BuildDir
 
 Username = Annotated[
@@ -62,7 +63,11 @@ class SignInRequest(Model):
 # A branch, tag or commit hash, as typed. Never an option to git.
 Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
 # A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
-TimeControl = Annotated[str, Field(max_length=64, pattern=r"^(\d+/)?\d+(\.\d+)?(\+\d+(\.\d+)?)?$")]
+TimeControl = Annotated[
+    str,
+    Field(max_length=64, pattern=TIME_CONTROL.pattern),
+    AfterValidator(checked_time_control),
+]
 
 
 class BuildProfile(Model):

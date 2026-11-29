@@ -1,7 +1,6 @@
 """The worker side of the instance: tokens, hello, handing out Batches and reports."""
 
 import math
-import re
 import secrets
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -13,6 +12,7 @@ from sqlalchemy import func, select, update
 from plyforge import models
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
+from plyforge.time_control import pair_seconds
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
@@ -41,9 +41,6 @@ SERVER_VERSION = version("plyforge")
 LEASE = timedelta(minutes=5)
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
-# Moves each side is assumed to play in a game, to estimate how long a game takes.
-MOVES_PER_SIDE = 60
-_TIME_CONTROL = re.compile(r"^(?:(?P<moves>\d+)/)?(?P<base>[\d.]+)(?:\+(?P<inc>[\d.]+))?$")
 
 _random = secrets.SystemRandom()
 
@@ -82,21 +79,13 @@ async def say_hello(
     )
 
 
-def pair_seconds(tc: str) -> float:
-    """About how long one game pair takes at a fastchess time control, with each side
-    using its whole clock over `MOVES_PER_SIDE` moves."""
-    match = _TIME_CONTROL.match(tc)
-    if match is None:
-        raise ValueError(f"not a time control: {tc}")
-    base, inc = float(match["base"]), float(match["inc"] or 0)
-    periods = MOVES_PER_SIDE / int(match["moves"]) if match["moves"] else 1
-    per_side = base * periods + inc * MOVES_PER_SIDE
-    return 2 * 2 * per_side  # two sides, two games
-
-
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:
-    """The whole pairs one game slot plays in about `batch_minutes`; at least one."""
-    return max(1, math.floor(batch_minutes * 60 / pair_seconds(tc)))
+    """The whole pairs one game slot plays in about `batch_minutes`; at least one.
+
+    A pair counts as at least a second, so a test stored before time controls were
+    checked can't stop the scheduler.
+    """
+    return max(1, math.floor(batch_minutes * 60 / max(pair_seconds(tc), 1.0)))
 
 
 async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> int:
@@ -105,7 +94,9 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     The instance was last up when it last heard from a worker: a live lease's worker
     reports well within the lease, and handing out or reporting on a Batch stamps the
     worker. Leases that ran out before then ran out while the instance was up; their
-    workers had the chance to report and didn't. Returns how many leases were extended.
+    workers had the chance to report and didn't. So did a lease that ran out at that
+    very moment, when its pairs may have just been reissued. Returns how many leases
+    were extended.
     """
     now = services.clock.now()
     last_up = await db.scalar(select(func.max(models.Worker.last_seen_at)))
@@ -113,7 +104,7 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
         return 0
     extended = await db.scalars(
         update(models.Batch)
-        .where(models.Batch.lease_expires_at >= last_up, models.Batch.lease_expires_at < now)
+        .where(models.Batch.lease_expires_at > last_up, models.Batch.lease_expires_at < now)
         .values(lease_expires_at=now + LEASE)
         .returning(models.Batch.id)
     )
@@ -151,13 +142,18 @@ def claimed_pairs(test: models.Test, now: datetime) -> list[range]:
 
 
 def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | None:
-    """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end."""
+    """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end
+    or the end of an expired Batch they belonged to."""
     start, end = 0, test.pairs
     for pairs in sorted(claimed_pairs(test, now), key=lambda r: r.start):
         if pairs.start > start:
             end = pairs.start
             break
         start = max(start, pairs.stop)
+    # Pairs of an expired Batch go out again within its range, never merged with others.
+    for batch in test.batches:
+        if now >= batch.lease_expires_at and start in _batch_pairs(batch):
+            end = min(end, batch.pair_start + batch.pair_count)
     stop = min(end, test.pairs, start + limit)
     return range(start, stop) if start < stop else None
 
@@ -238,7 +234,30 @@ def _finished_pairs(batch: models.Batch, report: Report) -> set[int]:
         raise _invalid("The game counts are not two games for each finished pair.")
     if sum(report.endings.values()) > 2 * len(finished):
         raise _invalid("The report has more game endings than games.")
+    ll, ld, middle, wd, ww = report.pentanomial
+    if (
+        report.wins < 2 * ww + wd
+        or report.losses < 2 * ll + ld
+        or report.draws < ld + wd
+        or 2 * report.wins + report.draws != ld + 2 * middle + 3 * wd + 4 * ww
+    ):
+        raise _invalid("The game counts don't match the pentanomial.")
     return finished
+
+
+def _endings(report: Report) -> dict[str, int]:
+    return {str(ending): count for ending, count in report.endings.items() if count}
+
+
+def _same_totals(batch: models.Batch, report: Report) -> bool:
+    endings = _endings(report)
+    return (batch.pentanomial, batch.wins, batch.losses, batch.draws, batch.endings) == (
+        list(report.pentanomial),
+        report.wins,
+        report.losses,
+        report.draws,
+        endings,
+    )
 
 
 async def record_report(
@@ -271,11 +290,13 @@ async def record_report(
         )
     finished = _finished_pairs(batch, report)
     known = _pair_set(batch.finished)
+    if known == finished and not _same_totals(batch, report):
+        raise _invalid("The report counts the same finished pairs differently.")
     if known <= finished:
         batch.finished = format_pair_ranges(finished)
         batch.pentanomial = list(report.pentanomial)
         batch.wins, batch.losses, batch.draws = report.wins, report.losses, report.draws
-        batch.endings = {str(k): v for k, v in report.endings.items()}
+        batch.endings = _endings(report)
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE

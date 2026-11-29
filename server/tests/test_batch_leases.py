@@ -42,12 +42,9 @@ async def setup_test(
     instance: Instance, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
 ) -> tuple[int, str]:
     """Create a Fixed-games test and a worker token; returns the test ID and the token."""
-    await instance.create_first_admin()
-    stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
-    await instance.register_engine(stub_engine.url)
-    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=games, tc=tc)
+    test_id = await instance.create_stub_test(stub_engine, games, tc)
     token = (await instance.new_worker_token())["token"]
-    return test["id"], token
+    return test_id, token
 
 
 @asynccontextmanager
@@ -161,7 +158,7 @@ async def test_a_report_must_count_pairs_inside_its_batch(
     assert miscounted.json()["type"] == "report-invalid"
 
 
-async def test_an_expired_batch_is_reissued_with_its_pair_range_and_openings(
+async def test_an_expired_batch_is_reissued_with_its_pair_range_and_opening_seed(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     _, token = await setup_test(instance, stub_engine, games=400)
@@ -229,8 +226,9 @@ async def test_a_dead_workers_unfinished_pairs_return_and_its_late_report_is_ref
     assert pair_42 is not None
     assert pair_44 is not None
     assert rest is not None
-    assert [(b["pair_start"], b["pair_count"]) for b in (pair_42, pair_44)] == [(42, 1), (44, 1)]
-    assert rest["pair_start"] == 46  # noqa: PLR2004  # the first pair after 45
+    # The unfinished pairs, lowest first: 42 and 44 alone, then from 46 on.
+    assert [b["pair_start"] for b in (pair_42, pair_44, rest)] == [42, 44, 46]
+    assert [b["pair_count"] for b in (pair_42, pair_44)] == [1, 1]
     assert late.status_code == HTTPStatus.GONE
     assert late.json()["type"] == "lease-expired"
     assert (await results(instance, test_id))["pentanomial"] == [0, 0, 44, 0, 0]
@@ -239,7 +237,8 @@ async def test_a_dead_workers_unfinished_pairs_return_and_its_late_report_is_ref
 async def test_a_fixed_games_test_finishes_on_its_game_count_after_a_worker_dies(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    test_id, token = await setup_test(instance, stub_engine, games=8)
+    games = 8
+    test_id, token = await setup_test(instance, stub_engine, games=games)
 
     async with (
         raw_worker(instance, token, threads=THREADS) as dies,
@@ -262,7 +261,7 @@ async def test_a_fixed_games_test_finishes_on_its_game_count_after_a_worker_dies
     assert nothing is None
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
-    assert test["results"]["games"] == 8  # noqa: PLR2004  # exactly the games asked for
+    assert test["results"]["games"] == games  # exactly the games asked for
 
 
 async def test_leases_that_ran_out_while_the_instance_was_down_are_extended_on_restart(
@@ -302,3 +301,91 @@ async def test_leases_that_ran_out_while_the_instance_was_down_are_extended_on_r
     assert refused.json()["type"] == "lease-expired", refused.text
     assert reissued is not None
     assert reissued["pair_start"] == lost["pair_start"]
+
+
+async def test_a_lease_reissued_the_moment_it_ran_out_stays_expired_after_a_restart(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    died = uuid.uuid4()
+    async with start_instance() as instance:
+        _, token = await setup_test(instance, stub_engine, games=2)
+        async with (
+            raw_worker(instance, token, THREADS, died) as dies,
+            raw_worker(instance, token, THREADS) as later,
+        ):
+            lost = await dies.request_batch()
+            assert lost is not None
+            instance.clock.advance(LEASE)
+            reissued = await later.request_batch()
+            assert reissued is not None
+            done = await later.report(reissued["id"], **drawn_pairs("0", 1))
+            assert done.status_code == HTTPStatus.OK, done.text
+        instance.clock.advance(4 * LEASE)
+
+    async with start_instance() as instance, raw_worker(instance, token, THREADS, died) as dies:
+        late = await dies.report(lost["id"], **drawn_pairs("0", 1))
+
+    # Its pair was played and counted by the Batch that replaced it.
+    assert late.json()["type"] == "lease-expired", late.text
+
+
+async def test_reports_that_disagree_about_the_same_pairs_are_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+    won = {
+        "finished": "0-1",
+        "pentanomial": [0, 0, 0, 0, 2],
+        "wins": 4,
+        "losses": 0,
+        "draws": 0,
+        "endings": {},
+    }
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        drawn = await worker.report(batch["id"], **drawn_pairs("0-1", 2))
+        rewritten = await worker.report(batch["id"], **won)
+        mismatched = await worker.report(batch["id"], **{**won, "wins": 0, "losses": 4})
+
+    assert drawn.status_code == HTTPStatus.OK, drawn.text
+    assert rewritten.json()["type"] == "report-invalid", rewritten.text
+    assert mismatched.json()["type"] == "report-invalid", mismatched.text
+    assert (await results(instance, test_id))["pentanomial"] == [0, 0, 2, 0, 0]
+
+
+async def test_a_reissued_batch_never_reaches_past_the_expired_range(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as dies,
+        raw_worker(instance, token, threads=2 * THREADS) as bigger,
+    ):
+        lost = await dies.request_batch()
+        assert lost is not None
+        instance.clock.advance(LEASE)
+        reissued = await bigger.request_batch()
+
+    assert reissued is not None
+    assert (reissued["pair_start"], reissued["pair_count"]) == (0, lost["pair_count"])
+
+
+async def test_a_time_control_with_no_time_is_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
+    await instance.register_engine(stub_engine.url)
+
+    replies = [
+        await instance.client.post(
+            "/api/v1/tests",
+            json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": tc, "games": 2},
+        )
+        for tc in ("0", "0+0", "0/10", "40/0")
+    ]
+
+    assert [r.status_code for r in replies] == [HTTPStatus.UNPROCESSABLE_CONTENT] * 4

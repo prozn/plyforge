@@ -24,26 +24,51 @@ moves, such as small python-chess movers, capturing stdout:
 few, and add the stream to the list above with fastchess's own summary of it.
 
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
-binary.
+binary. To stage what a worker must survive, `pause_after` pauses for `pause_seconds`
+once that many games have finished, as a long game would, and `exit_after` makes
+fastchess fail with exit status 1 once that many games have finished.
 """
 
 import json
 import shlex
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 STREAMS = Path(__file__).with_name("fastchess_streams")
 SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
 
 
-def fake_fastchess(directory: Path, stream: Path = SIX_PAIRS_DEV_AHEAD) -> Path:
+@dataclass(frozen=True)
+class Staging:
+    """When to pause or fail, counted in finished games; 0 never does."""
+
+    pause_after: int = 0
+    pause_seconds: float = 0.0
+    exit_after: int = 0
+
+    def after_game(self, finished: int) -> None:
+        sys.stdout.flush()
+        if finished == self.pause_after:
+            time.sleep(self.pause_seconds)
+        if finished == self.exit_after:
+            sys.stderr.write("fake fastchess: staged failure\n")
+            raise SystemExit(1)
+
+
+def fake_fastchess(
+    directory: Path, stream: Path = SIX_PAIRS_DEV_AHEAD, staging: Staging | None = None
+) -> Path:
     """Write an executable that behaves like fastchess replaying `stream`."""
+    staging = staging or Staging()
     launcher = directory / "fastchess"
+    staged = f"--stage {staging.pause_after} {staging.pause_seconds} {staging.exit_after}"
     launcher.write_text(
         "#!/bin/sh\n"
         f"exec {shlex.quote(sys.executable)} {shlex.quote(__file__)} "
-        f'--replay {shlex.quote(str(stream))} "$@"\n'
+        f'--replay {shlex.quote(str(stream))} {staged} "$@"\n'
     )
     launcher.chmod(0o755)
     return launcher
@@ -87,10 +112,11 @@ def _handshake(cmd: str) -> None:
 
 
 def main(argv: list[str]) -> None:
-    if len(argv) < 2 or argv[0] != "--replay":  # noqa: PLR2004  # --replay PATH
-        _fail("usage: fake_fastchess.py --replay STREAM [fastchess args]")
+    if argv[:1] != ["--replay"] or argv[2:3] != ["--stage"]:
+        _fail("usage: fake_fastchess.py --replay STREAM --stage P S E [fastchess args]")
     lines = Path(argv[1]).read_text().splitlines(keepends=True)
-    args = argv[2:]
+    staging = Staging(int(argv[3]), float(argv[4]), int(argv[5]))
+    args = argv[6:]
 
     if not any(g.get("file") == "-" for g in _option_groups(args, "-events")):
         _fail("expected -events file=-")
@@ -107,16 +133,17 @@ def main(argv: list[str]) -> None:
 
     rounds_text = _single_value(args, "-rounds")
     rounds = int(rounds_text) if rounds_text else 1
-    _replay(lines, events, rounds)
+    _replay(lines, events, rounds, staging)
 
 
-def _replay(lines: list[str], events: list[dict], rounds: int) -> None:
+def _replay(lines: list[str], events: list[dict], rounds: int, staging: Staging) -> None:
     """Write the recording, cut to `rounds` or repeated with renumbered games to reach it."""
     starts = [e for e in events if e["event"] == "game_started"]
     recorded_rounds = max(e["round"] for e in starts)
     games_per_round = len(starts) // recorded_rounds
     round_of = {e["game"]: e["round"] for e in starts}
     cycles = -(-rounds // recorded_rounds)
+    finished = 0
     for cycle in range(cycles):
         first, last = cycle == 0, cycle == cycles - 1
         for line in lines:
@@ -125,6 +152,7 @@ def _replay(lines: list[str], events: list[dict], rounds: int) -> None:
                     sys.stdout.write(line)
                 continue
             event = json.loads(line)
+            verbatim = False
             match event["event"]:
                 case "tournament_started" if first:
                     event["total_games"] = rounds * games_per_round
@@ -134,15 +162,17 @@ def _replay(lines: list[str], events: list[dict], rounds: int) -> None:
                     game_round = round_of[event["game"]] + cycle * recorded_rounds
                     if game_round > rounds:
                         continue
-                    if first:
-                        sys.stdout.write(line)
-                        continue
-                    event["game"] += cycle * recorded_rounds * games_per_round
-                    if "round" in event:
-                        event["round"] = game_round
+                    verbatim = first
+                    if not first:
+                        event["game"] += cycle * recorded_rounds * games_per_round
+                        if "round" in event:
+                            event["round"] = game_round
                 case _:
                     continue
-            sys.stdout.write(json.dumps(event, separators=(",", ":")) + "\n")
+            sys.stdout.write(line if verbatim else json.dumps(event, separators=(",", ":")) + "\n")
+            if event["event"] == "game_finished":
+                finished += 1
+                staging.after_game(finished)
         sys.stdout.flush()
 
 

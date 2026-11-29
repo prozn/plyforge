@@ -63,8 +63,8 @@ class PairTally:
     # The finished games of each round still missing its other game: points and ending.
     _played: dict[int, list[tuple[float, object]]] = field(default_factory=dict)
 
-    def feed(self, event: dict[str, object]) -> bool:
-        """Take one event; returns whether it finished a pair."""
+    def feed(self, event: dict[str, object]) -> None:
+        """Take one fastchess event."""
         match event:
             case {
                 "event": "game_started",
@@ -74,26 +74,24 @@ class PairTally:
             }:
                 self._games[game] = (round_, "white" if white == DEV else "black")
             case {"event": "game_finished", "game": int(game), "result": str(result)}:
-                return self._finish(game, result, event.get("termination"))
-        return False
+                self._finish(game, result, event.get("termination"))
 
-    def _finish(self, game: int, result: str, termination: object) -> bool:
+    def _finish(self, game: int, result: str, termination: object) -> None:
         if game not in self._games:
-            return False
+            return
         round_, colour = self._games.pop(game)
         points = _DEV_POINTS.get((result, colour))
         if points is None:  # "*": the game has no result
-            return False
+            return
         pair = self._played.setdefault(round_, [])
         pair.append((points, termination))
         if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
-            return False
+            return
         del self._played[round_]
         for game_points, ending in pair:
             self._count_game(game_points, ending)
         self.pentanomial[int(sum(game_points for game_points, _ in pair) * 2)] += 1
         self.finished.add(self.pair_start + round_ - 1)
-        return True
 
     def _count_game(self, points: float, termination: object) -> None:
         if points == 1.0:

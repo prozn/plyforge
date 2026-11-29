@@ -41,6 +41,20 @@ def upgrade() -> None:
         WHERE batches.id = counted.batch_id
         """
     )
+    # Earlier per-game counts also held games of half-played pairs, which are now
+    # played again in full. Where they don't come to two games a finished pair, rebuild
+    # them from the pentanomial, taking its WL+DD bucket as two draws.
+    op.execute(
+        """
+        UPDATE batches SET
+            wins = 2 * pentanomial[5] + pentanomial[4],
+            losses = 2 * pentanomial[1] + pentanomial[2],
+            draws = pentanomial[2] + 2 * pentanomial[3] + pentanomial[4],
+            endings = '{}'
+        WHERE wins + losses + draws
+            != 2 * (SELECT coalesce(sum(x), 0) FROM unnest(pentanomial) x)
+        """
+    )
     op.add_column(
         "tests",
         sa.Column(
