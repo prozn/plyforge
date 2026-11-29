@@ -83,6 +83,19 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
         "draws": 9,
         "pentanomial": [0, 0, 4, 1, 1],
     }
+    # Fishtest's get_elo and pentanomial nElo on the same counts.
+    assert test["stats"] == {
+        "pairs": 6,
+        "elo": {
+            "value": pytest.approx(88.616, abs=1e-3),
+            "error": pytest.approx(118.566, abs=1e-3),
+        },
+        "los": pytest.approx(0.945203, abs=1e-6),
+        "nelo": {
+            "value": pytest.approx(160.449, abs=1e-3),
+            "error": pytest.approx(131.560, abs=1e-3),
+        },
+    }
 
 
 async def test_the_worker_plays_only_the_pairs_it_was_given(
@@ -115,6 +128,7 @@ async def test_a_new_test_is_pending_with_no_results(
 
     assert before["state"] == "pending"
     assert before["results"]["games"] == 0
+    assert before["stats"] is None
 
 
 async def test_the_worker_retries_a_report_until_the_instance_answers(

@@ -33,6 +33,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just test-web` | Vitest |
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
+| `just stats-golden` | Rewrite `server/tests/data/fishtest_golden.json` by running Fishtest's pinned stats code (downloads it; needs network) |
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
 
 Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs on GitHub.
@@ -101,6 +102,10 @@ compilers, git hosts, the clock and outgoing HTTP.
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
   recorded fastchess stdout from `tools/fastchess_streams/`). Record a new stream
   rather than hand-writing one; the module docstring says how.
+- **Statistics** (`server/tests/test_stats.py`): `plyforge.stats` is pure maths, so it is
+  tested directly. Expected values come from the worked examples in the research
+  (`data/stats_fixtures.json`) and from Fishtest's own code (`data/fishtest_golden.json`,
+  written by `just stats-golden`), never from re-deriving the formulas in the test.
 - **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

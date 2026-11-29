@@ -114,6 +114,25 @@ class TestResults(Model):
     pentanomial: list[int]
 
 
+class Estimate(Model):
+    """A value ± the half-width of its 95% confidence interval."""
+
+    value: float
+    error: float
+
+
+class TestStats(Model):
+    """What the results say about Dev against Base. Every pair counts, as Fishtest does."""
+
+    pairs: int
+    # Logistic Elo under a normal approximation.
+    elo: Estimate
+    # Likelihood of superiority: the chance Dev is stronger than Base.
+    los: float
+    # Normalised Elo, whose error allows for the uncertainty in the spread.
+    nelo: Estimate
+
+
 class Test(Model):
     id: int
     type: TestType
@@ -125,6 +144,8 @@ class Test(Model):
     tc: str
     games: int
     results: TestResults
+    # None until the first pair finishes.
+    stats: TestStats | None
     created_at: datetime
     finished_at: datetime | None
 
