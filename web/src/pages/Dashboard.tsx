@@ -1,10 +1,70 @@
+import { Link } from "@tanstack/react-router";
+import { useListTests } from "@/api/generated/plyforge";
+import { buttonVariants } from "@/components/ui/button";
+import { PageHeader, shortSha } from "./Field";
+import { stateLabel } from "./TestReport";
+
 export function Dashboard() {
+  const tests = useListTests();
+  if (!tests.data) return null;
+
+  if (tests.data.items.length === 0) {
+    return (
+      <section className="rounded-xl border border-dashed px-6 py-16 text-center">
+        <h1 className="text-lg font-semibold">No tests yet</h1>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Register an Engine, then create a test and start a worker to play it.
+        </p>
+        <Link to="/tests/new" className={buttonVariants({ className: "mt-4" })}>
+          New test
+        </Link>
+      </section>
+    );
+  }
+
   return (
-    <section className="rounded-xl border border-dashed px-6 py-16 text-center">
-      <h1 className="text-lg font-semibold">No tests yet</h1>
-      <p className="text-muted-foreground mt-1 text-sm">
-        Tests will appear here once there are Engines and workers to run them.
-      </p>
-    </section>
+    <>
+      <PageHeader title="Tests">
+        <Link to="/tests/new" className={buttonVariants({ size: "sm" })}>
+          New test
+        </Link>
+      </PageHeader>
+      <table className="w-full text-sm">
+        <thead className="text-muted-foreground text-left">
+          <tr className="border-b">
+            <th className="py-2 font-medium">Test</th>
+            <th className="py-2 font-medium">State</th>
+            <th className="py-2 font-medium">Engine</th>
+            <th className="py-2 font-medium">Dev vs Base</th>
+            <th className="py-2 font-medium">TC</th>
+            <th className="py-2 text-right font-medium">Games</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tests.data.items.map((test) => (
+            <tr key={test.id} className="border-b">
+              <td className="py-2">
+                <Link
+                  to="/tests/$testId"
+                  params={{ testId: test.id }}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  #{test.id}
+                </Link>
+              </td>
+              <td className="py-2">{stateLabel(test.state)}</td>
+              <td className="py-2">{test.engine}</td>
+              <td className="py-2 font-mono text-xs">
+                {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}
+              </td>
+              <td className="py-2 font-mono text-xs">{test.tc}</td>
+              <td className="py-2 text-right tabular-nums">
+                {test.results.games} / {test.games}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

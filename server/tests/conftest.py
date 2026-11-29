@@ -15,12 +15,17 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
+from stub_engine import StubEngineRepo
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from plyforge.app import create_app
 from plyforge.db import Database
@@ -67,6 +72,9 @@ class Instance:
     client: httpx.AsyncClient
     clock: FakeClock
     caplog: pytest.LogCaptureFixture
+    # The app's transport, for clients other than the browser, such as workers.
+    transport: httpx.ASGITransport
+    url: str
 
     def setup_link(self) -> str:
         """The most recent setup link the instance printed to its log."""
@@ -88,6 +96,35 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return password
 
+    async def register_engine(
+        self, repo_url: str, name: str = "Stub", build_dir: str = "src"
+    ) -> dict:
+        response = await self.client.post(
+            "/api/v1/engines", json={"name": name, "repo_url": repo_url, "build_dir": build_dir}
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
+    async def create_test(self, engine: str, dev_ref: str, base_ref: str, games: int = 12) -> dict:
+        """Create a Fixed-games test at 10+0.1."""
+        response = await self.client.post(
+            "/api/v1/tests",
+            json={
+                "engine": engine,
+                "dev_ref": dev_ref,
+                "base_ref": base_ref,
+                "tc": "10+0.1",
+                "games": games,
+            },
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
+    async def new_worker_token(self, label: str = "home lab") -> dict:
+        response = await self.client.post("/api/v1/worker-tokens", json={"label": label})
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
 
 @pytest.fixture
 async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
@@ -107,23 +144,35 @@ StartInstance = Callable[..., AbstractAsyncContextManager[Instance]]
 
 @pytest.fixture
 def start_instance(
-    connection: AsyncConnection, database_url: str, caplog: pytest.LogCaptureFixture
+    connection: AsyncConnection,
+    database_url: str,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> StartInstance:
     """Start an instance. Starting it again in the same test models a restart."""
     caplog.set_level(logging.INFO, logger="plyforge")
     clock = FakeClock()
 
     @asynccontextmanager
-    async def start(url: str = "http://plyforge.test") -> AsyncGenerator[Instance]:
-        settings = Settings(url=url, database_url=database_url)
+    async def start(
+        url: str = "http://plyforge.test", **overrides: object
+    ) -> AsyncGenerator[Instance]:
+        settings = Settings.model_validate(
+            {
+                "url": url,
+                "database_url": database_url,
+                "data_dir": tmp_path / "data",
+                "allow_file_repos": True,
+                **overrides,
+            }
+        )
         app = create_app(settings, database=Database(connection), clock=clock, migrate=False)
+        transport = httpx.ASGITransport(app=app)
         async with (
             LifespanManager(app),
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url=url, headers=CSRF
-            ) as client,
+            httpx.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
         ):
-            yield Instance(client=client, clock=clock, caplog=caplog)
+            yield Instance(client=client, clock=clock, caplog=caplog, transport=transport, url=url)
 
     return start
 
@@ -132,3 +181,9 @@ def start_instance(
 async def instance(start_instance: StartInstance) -> AsyncGenerator[Instance]:
     async with start_instance() as running:
         yield running
+
+
+@pytest.fixture
+def stub_engine(tmp_path: Path) -> StubEngineRepo:
+    """An engine's git repo, served over `file://` as its git host."""
+    return StubEngineRepo.create(tmp_path / "hosts" / "stub-engine.git")

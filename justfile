@@ -67,12 +67,18 @@ e2e: image
     #!/usr/bin/env bash
     set -euo pipefail
     export PLYFORGE_VERSION=dev PLYFORGE_PORT=18080 PLYFORGE_URL=http://localhost:18080
-    compose=(docker compose -p plyforge-e2e -f compose.yml)
-    trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1' EXIT
+    export PLYFORGE_E2E_REPOS="$(mktemp -d)"
+    uv run python tools/stub_engine.py "$PLYFORGE_E2E_REPOS/stub-engine.git"
+    printf '[safe]\n\tdirectory = *\n' > "$PLYFORGE_E2E_REPOS/gitconfig"
+    chmod -R a+rX "$PLYFORGE_E2E_REPOS"
+    compose=(docker compose -p plyforge-e2e -f compose.yml -f web/e2e/compose.e2e.yml)
+    trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1; rm -rf "$PLYFORGE_E2E_REPOS"' EXIT
     "${compose[@]}" up -d --wait
     link="$("${compose[@]}" logs app | grep -o 'http[^ ]*/setup?token=[^ ]*' | tail -n 1)"
     pnpm -C web exec playwright install chromium
-    PLYFORGE_E2E_URL="$PLYFORGE_URL" PLYFORGE_E2E_SETUP_LINK="$link" pnpm -C web exec playwright test
+    PLYFORGE_E2E_URL="$PLYFORGE_URL" PLYFORGE_E2E_SETUP_LINK="$link" \
+        PLYFORGE_E2E_REPO_URL=file:///e2e-repos/stub-engine.git \
+        pnpm -C web exec playwright test
 
 # Everything, as the release gate will run it. Needs Docker.
 ci: lint test alembic-check test-web e2e

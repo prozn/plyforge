@@ -604,11 +604,19 @@ name = "plyforge-worker"
 version = "0.1.0"
 source = { editable = "worker" }
 dependencies = [
+    { name = "anyio" },
+    { name = "httpx" },
     { name = "plyforge-protocol" },
+    { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "plyforge-protocol", editable = "protocol" }]
+requires-dist = [
+    { name = "anyio", specifier = "==4.16.0" },
+    { name = "httpx", specifier = "==0.29.0" },
+    { name = "plyforge-protocol", editable = "protocol" },
+    { name = "pydantic", specifier = "==2.14.4" },
+]
 
 [[package]]
 name = "plyforge-workspace"

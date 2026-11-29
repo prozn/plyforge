@@ -1,16 +1,25 @@
 """FastAPI dependencies shared by the route modules."""
 
+import uuid
 from collections.abc import AsyncIterator
 from http import HTTPStatus
 from typing import Annotated
 
 from fastapi import Depends, Request, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.auth import session_user
-from plyforge.models import User
+from plyforge.models import User, Worker, WorkerToken
 from plyforge.problems import Problem
 from plyforge.services import Services
+from plyforge.workers import worker_token_hash
+from plyforge_protocol import (
+    PROTOCOL_VERSION,
+    PROTOCOL_VERSION_HEADER,
+    WORKER_ID_HEADER,
+    ProblemType,
+)
 
 
 def get_services(request: Request) -> Services:
@@ -44,3 +53,57 @@ async def get_current_user(
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_worker_token(request: Request, db: Db, services: ServicesDep) -> WorkerToken:
+    """The worker token a `/worker` call carries, once its protocol version is accepted."""
+    if request.headers.get(PROTOCOL_VERSION_HEADER) != str(PROTOCOL_VERSION):
+        raise Problem(
+            HTTPStatus.UPGRADE_REQUIRED,
+            ProblemType.UPGRADE_REQUIRED,
+            f"This instance speaks worker protocol version {PROTOCOL_VERSION}.",
+        )
+    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    token = None
+    if scheme.lower() == "bearer" and secret:
+        token = await db.scalar(
+            select(WorkerToken).where(WorkerToken.token_hash == worker_token_hash(services, secret))
+        )
+    if token is None:
+        raise Problem(
+            HTTPStatus.UNAUTHORIZED,
+            ProblemType.TOKEN_REVOKED,
+            "This worker token is not valid. It may have been revoked.",
+        )
+    token.last_used_at = services.clock.now()
+    return token
+
+
+CurrentWorkerToken = Annotated[WorkerToken, Depends(get_worker_token)]
+
+
+def get_worker_id(request: Request) -> uuid.UUID:
+    try:
+        return uuid.UUID(request.headers.get(WORKER_ID_HEADER, ""))
+    except ValueError as error:
+        raise Problem(
+            HTTPStatus.BAD_REQUEST,
+            ProblemType.WORKER_ID_MISSING,
+            f"Send the worker's UUID in the {WORKER_ID_HEADER} header.",
+        ) from error
+
+
+WorkerId = Annotated[uuid.UUID, Depends(get_worker_id)]
+
+
+async def get_worker(token: CurrentWorkerToken, worker_id: WorkerId, db: Db) -> Worker:
+    """The worker making the call. It must have said hello with this token."""
+    worker = await db.get(Worker, worker_id)
+    if worker is None or worker.token_id != token.id:
+        raise Problem(
+            HTTPStatus.CONFLICT, ProblemType.HELLO_REQUIRED, "Send hello before anything else."
+        )
+    return worker
+
+
+CurrentWorker = Annotated[Worker, Depends(get_worker)]

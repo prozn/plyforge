@@ -23,6 +23,10 @@ COPY server/ server/
 RUN uv sync --locked --no-dev --package plyforge --no-editable
 
 FROM python:3.14-slim
+# git mirrors Engine repos to resolve Revisions.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 1000 --home-dir /app plyforge \
     && mkdir /data && chown plyforge /data
 COPY --from=python /app/.venv /app/.venv

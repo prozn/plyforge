@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"  # noqa: S104  # the app listens inside its container
     port: int = 8000
     database_wait_seconds: float = 60.0
+    # Repo mirrors and, later, Networks, Books and PGNs.
+    data_dir: Path = Path("/data")
+    # Whether Engines may be registered from `file://` URLs on the instance's own
+    # disk. Off by default: it would let any member read local repositories.
+    allow_file_repos: bool = False
 
     @field_validator("database_url")
     @classmethod

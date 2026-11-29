@@ -1,6 +1,7 @@
 """ORM models. They stay separate from the Pydantic API and protocol models."""
 
 import enum
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
@@ -9,12 +10,15 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
     LargeBinary,
     MetaData,
     String,
+    UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -80,3 +84,136 @@ class Session(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime]
     expires_at: Mapped[datetime]
+
+
+class Engine(Base):
+    """A registered git repo. Its Revisions resolve against a bare mirror on `/data`."""
+
+    __tablename__ = "engines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(64))
+    repo_url: Mapped[str] = mapped_column(String(2048))
+    default_base_ref: Mapped[str] = mapped_column(String(255))
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+
+    build_profiles: Mapped[list[BuildProfile]] = relationship(
+        order_by="BuildProfile.id", lazy="selectin"
+    )
+
+
+class BuildProfile(Base):
+    """One way of compiling an Engine."""
+
+    __tablename__ = "build_profiles"
+    __table_args__ = (
+        UniqueConstraint("engine_id", "name"),
+        Index(
+            "uq_build_profiles_one_default",
+            "engine_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    is_default: Mapped[bool]
+    # Where `make` runs, relative to the repository root.
+    build_dir: Mapped[str] = mapped_column(String(255))
+
+
+class TestType(enum.StrEnum):
+    FIXED_GAMES = "fixed_games"
+
+
+class TestState(enum.StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    FINISHED = "finished"
+
+
+class Test(Base):
+    """A Fixed-games test. Each side records the typed Revision and the commit it pinned."""
+
+    __tablename__ = "tests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[TestType] = mapped_column(_enum(TestType, "test_type"))
+    state: Mapped[TestState] = mapped_column(_enum(TestState, "test_state"))
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+
+    dev_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
+    dev_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
+    dev_ref: Mapped[str] = mapped_column(String(255))
+    dev_sha: Mapped[str] = mapped_column(String(40))
+    base_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
+    base_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
+    base_ref: Mapped[str] = mapped_column(String(255))
+    base_sha: Mapped[str] = mapped_column(String(40))
+
+    tc: Mapped[str] = mapped_column(String(64))
+    pairs: Mapped[int]
+    # The first pair number not yet handed out.
+    next_pair: Mapped[int] = mapped_column(default=0)
+
+    dev_engine: Mapped[Engine] = relationship(foreign_keys=[dev_engine_id], lazy="selectin")
+    dev_profile: Mapped[BuildProfile] = relationship(foreign_keys=[dev_profile_id], lazy="selectin")
+    base_engine: Mapped[Engine] = relationship(foreign_keys=[base_engine_id], lazy="selectin")
+    base_profile: Mapped[BuildProfile] = relationship(
+        foreign_keys=[base_profile_id], lazy="selectin"
+    )
+    batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
+
+
+class WorkerToken(Base):
+    """A secret a member's workers connect with. Only a keyed hash is stored."""
+
+    __tablename__ = "worker_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime]
+    last_used_at: Mapped[datetime | None]
+
+
+class Worker(Base):
+    """A machine, identified by the UUID it created on its first run."""
+
+    __tablename__ = "workers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    token_id: Mapped[int] = mapped_column(ForeignKey("worker_tokens.id"))
+    version: Mapped[str] = mapped_column(String(64))
+    capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]
+
+
+class Batch(Base):
+    """Pairs leased to one worker, with the latest cumulative report it sent."""
+
+    __tablename__ = "batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"), index=True)
+    worker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workers.id"), index=True)
+    pair_start: Mapped[int]
+    pair_count: Mapped[int]
+    concurrency: Mapped[int]
+    created_at: Mapped[datetime]
+    lease_expires_at: Mapped[datetime]
+    # The latest report, from Dev's point of view.
+    pentanomial: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    wins: Mapped[int] = mapped_column(default=0)
+    losses: Mapped[int] = mapped_column(default=0)
+    draws: Mapped[int] = mapped_column(default=0)
+    endings: Mapped[dict[str, int]] = mapped_column(JSONB)

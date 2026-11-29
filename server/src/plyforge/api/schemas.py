@@ -1,11 +1,13 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from plyforge.models import Role, UserStatus
+from plyforge.models import Role, TestState, TestType, UserStatus
+from plyforge_protocol import BuildDir
 
 Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -55,3 +57,103 @@ class SetupRequest(Model):
 class SignInRequest(Model):
     username: str
     password: str
+
+
+# A branch, tag or commit hash, as typed. Never an option to git.
+Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
+# A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
+TimeControl = Annotated[str, Field(max_length=64, pattern=r"^(\d+/)?\d+(\.\d+)?(\+\d+(\.\d+)?)?$")]
+
+
+class BuildProfile(Model):
+    name: str
+    build_dir: str
+    is_default: bool
+
+
+class Engine(Model):
+    slug: str
+    name: str
+    repo_url: str
+    default_base_ref: str
+    build_profiles: list[BuildProfile]
+
+
+class EnginePage(Page[Engine]):
+    pass
+
+
+class EngineCreate(Model):
+    name: Annotated[str, Field(min_length=1, max_length=64, pattern=r"[A-Za-z0-9]")]
+    repo_url: Annotated[str, Field(min_length=1, max_length=2048)]
+    default_base_ref: Ref = "main"
+    # Where the default Build profile runs `make`, relative to the repository root.
+    build_dir: BuildDir = "."
+
+
+class Revision(Model):
+    """One side's Revision: the ref as typed and the commit it was pinned to."""
+
+    ref: str
+    sha: str
+
+
+class TestResults(Model):
+    """Totals over every reported pair, from Dev's point of view."""
+
+    games: int
+    wins: int
+    losses: int
+    draws: int
+    # Finished pairs by Dev's points: LL, LD, WL+DD, WD, WW.
+    pentanomial: list[int]
+
+
+class Test(Model):
+    id: int
+    type: TestType
+    state: TestState
+    engine: str
+    author: str
+    dev: Revision
+    base: Revision
+    tc: str
+    games: int
+    results: TestResults
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class TestPage(Page[Test]):
+    pass
+
+
+class TestCreate(Model):
+    """A Fixed-games test between two Revisions of one Engine."""
+
+    engine: str
+    dev_ref: Ref
+    base_ref: Ref
+    tc: TimeControl
+    games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
+
+
+class WorkerToken(Model):
+    id: int
+    label: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class WorkerTokenPage(Page[WorkerToken]):
+    pass
+
+
+class NewWorkerToken(WorkerToken):
+    """A worker token just created. `token` is shown this once and never again."""
+
+    token: str
+
+
+class WorkerTokenCreate(Model):
+    label: Annotated[str, Field(min_length=1, max_length=100)]

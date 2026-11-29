@@ -24,6 +24,64 @@ import type {
 } from '@tanstack/react-query';
 
 import { apiFetch } from '../fetcher';
+export interface BuildProfile {
+  build_dir: string;
+  is_default: boolean;
+  name: string;
+}
+
+export interface Engine {
+  build_profiles: BuildProfile[];
+  default_base_ref: string;
+  name: string;
+  repo_url: string;
+  slug: string;
+}
+
+export interface EngineCreate {
+  /**
+     * @minLength 1
+     * @maxLength 255
+     * @pattern ^[\w./-]+$
+     */
+  build_dir?: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     * @pattern ^[^\s-]\S*$
+     */
+  default_base_ref?: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     * @pattern [A-Za-z0-9]
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 2048
+     */
+  repo_url: string;
+}
+
+export interface EnginePage {
+  items: Engine[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+/**
+ * A worker token just created. `token` is shown this once and never again.
+ */
+export interface NewWorkerToken {
+  created_at: string;
+  id: number;
+  label: string;
+  last_used_at: string | null;
+  token: string;
+}
+
 /**
  * An error, as RFC 9457 problem details. `type` names the kind of problem.
  */
@@ -32,6 +90,14 @@ export interface ProblemDetail {
   status: number;
   title: string;
   type?: string;
+}
+
+/**
+ * One side's Revision: the ref as typed and the commit it was pinned to.
+ */
+export interface Revision {
+  ref: string;
+  sha: string;
 }
 
 export type Role = typeof Role[keyof typeof Role];
@@ -61,6 +127,84 @@ export interface SetupRequest {
 export interface SignInRequest {
   password: string;
   username: string;
+}
+
+/**
+ * Totals over every reported pair, from Dev's point of view.
+ */
+export interface TestResults {
+  draws: number;
+  games: number;
+  losses: number;
+  pentanomial: number[];
+  wins: number;
+}
+
+export type TestState = typeof TestState[keyof typeof TestState];
+
+
+export const TestState = {
+  pending: 'pending',
+  running: 'running',
+  finished: 'finished',
+} as const;
+
+export type TestType = typeof TestType[keyof typeof TestType];
+
+
+export const TestType = {
+  fixed_games: 'fixed_games',
+} as const;
+
+export interface Test {
+  author: string;
+  base: Revision;
+  created_at: string;
+  dev: Revision;
+  engine: string;
+  finished_at: string | null;
+  games: number;
+  id: number;
+  results: TestResults;
+  state: TestState;
+  tc: string;
+  type: TestType;
+}
+
+/**
+ * A Fixed-games test between two Revisions of one Engine.
+ */
+export interface TestCreate {
+  /**
+     * @minLength 1
+     * @maxLength 255
+     * @pattern ^[^\s-]\S*$
+     */
+  base_ref: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     * @pattern ^[^\s-]\S*$
+     */
+  dev_ref: string;
+  engine: string;
+  /**
+     * @minimum 2
+     * @maximum 1000000
+     */
+  games: number;
+  /**
+     * @maxLength 64
+     * @pattern ^(\d+/)?\d+(\.\d+)?(\+\d+(\.\d+)?)?$
+     */
+  tc: string;
+}
+
+export interface TestPage {
+  items: Test[];
+  limit: number;
+  offset: number;
+  total: number;
 }
 
 export type UserStatus = typeof UserStatus[keyof typeof UserStatus];
@@ -99,7 +243,59 @@ export interface ValidationProblemDetail {
   type?: string;
 }
 
+export interface WorkerToken {
+  created_at: string;
+  id: number;
+  label: string;
+  last_used_at: string | null;
+}
+
+export interface WorkerTokenCreate {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  label: string;
+}
+
+export interface WorkerTokenPage {
+  items: WorkerToken[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export type ListEnginesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type ListTestsParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
 export type ListUsersParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type ListWorkerTokensParams = {
   /**
    * @minimum 1
    * @maximum 200
@@ -147,6 +343,291 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListEnginesUrl = (params?: ListEnginesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/engines?${stringifiedParams}` : `/api/v1/engines`
+}
+
+/**
+ * @summary List Engines
+ */
+export const listEngines = async (params?: ListEnginesParams, options?: Parameters<typeof apiFetch>[1]): Promise<EnginePage> => {
+
+  return apiFetch<EnginePage>(getListEnginesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListEnginesQueryKey = (params?: ListEnginesParams,) => {
+    return [
+    `/api/v1/engines`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListEnginesQueryOptions = <TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListEnginesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listEngines>>> = ({ signal }) => listEngines(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListEnginesQueryResult = NonNullable<Awaited<ReturnType<typeof listEngines>>>
+export type ListEnginesQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/** @summary List Engines */
+export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListEnginesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listEngines>>,
+          TError,
+          Awaited<ReturnType<typeof listEngines>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Engines */
+export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listEngines>>,
+          TError,
+          Awaited<ReturnType<typeof listEngines>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Engines */
+export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Engines */
+export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListEnginesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateEngineUrl = () => {
+
+
+
+
+  return `/api/v1/engines`
+}
+
+/**
+ * Register an Engine. The instance clones its repo as a bare mirror first.
+ * @summary Create Engine
+ */
+export const createEngine = async (engineCreate: EngineCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getCreateEngineUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(engineCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateEngineMutationKey = () => ['createEngine'] as const;
+
+export const getCreateEngineMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEngine>>, TError,CreateEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createEngine>>, TError,CreateEngineMutationVariables, TContext> => {
+
+const mutationKey = getCreateEngineMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createEngine>>, CreateEngineMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createEngine(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateEngineMutationResult = NonNullable<Awaited<ReturnType<typeof createEngine>>>
+    export type CreateEngineMutationBody = EngineCreate
+    export type CreateEngineMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateEngineMutationVariables = {data: EngineCreate}
+
+    /**
+ * Register an Engine. The instance clones its repo as a bare mirror first.
+ * @summary Create Engine
+ */
+export const useCreateEngine = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEngine>>, TError,CreateEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createEngine>>,
+        TError,
+        CreateEngineMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateEngineMutationOptions(options), queryClient);
+    }
+
+export const getGetEngineUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}`
+}
+
+/**
+ * @summary Get Engine
+ */
+export const getEngine = async (slug: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getGetEngineUrl(slug),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetEngineQueryKey = (slug: string,) => {
+    return [
+    `/api/v1/engines/${slug}`
+    ] as const;
+    }
+
+
+export const getGetEngineQueryOptions = <TData = Awaited<ReturnType<typeof getEngine>>, TError = ValidationProblemDetail | ProblemDetail>(slug: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetEngineQueryKey(slug);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getEngine>>> = ({ signal }) => getEngine(slug, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: slug !== null && slug !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetEngineQueryResult = NonNullable<Awaited<ReturnType<typeof getEngine>>>
+export type GetEngineQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/** @summary Get Engine */
+export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngine>>,
+          TError,
+          Awaited<ReturnType<typeof getEngine>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Engine */
+export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngine>>,
+          TError,
+          Awaited<ReturnType<typeof getEngine>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Engine */
+export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Engine */
+export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngine>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetEngineQueryOptions(slug,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetMeUrl = () => {
 
@@ -250,6 +731,291 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Val
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetMeQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListTestsUrl = (params?: ListTestsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tests?${stringifiedParams}` : `/api/v1/tests`
+}
+
+/**
+ * @summary List Tests
+ */
+export const listTests = async (params?: ListTestsParams, options?: Parameters<typeof apiFetch>[1]): Promise<TestPage> => {
+
+  return apiFetch<TestPage>(getListTestsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTestsQueryKey = (params?: ListTestsParams,) => {
+    return [
+    `/api/v1/tests`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListTestsQueryOptions = <TData = Awaited<ReturnType<typeof listTests>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListTestsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListTestsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listTests>>> = ({ signal }) => listTests(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListTestsQueryResult = NonNullable<Awaited<ReturnType<typeof listTests>>>
+export type ListTestsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/** @summary List Tests */
+export function useListTests<TData = Awaited<ReturnType<typeof listTests>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListTestsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTests>>,
+          TError,
+          Awaited<ReturnType<typeof listTests>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Tests */
+export function useListTests<TData = Awaited<ReturnType<typeof listTests>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListTestsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTests>>,
+          TError,
+          Awaited<ReturnType<typeof listTests>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Tests */
+export function useListTests<TData = Awaited<ReturnType<typeof listTests>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListTestsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List Tests */
+export function useListTests<TData = Awaited<ReturnType<typeof listTests>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListTestsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTests>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListTestsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateTestUrl = () => {
+
+
+
+
+  return `/api/v1/tests`
+}
+
+/**
+ * Create a Fixed-games test, pinning both Revisions to commits.
+ * @summary Create Test
+ */
+export const createTest = async (testCreate: TestCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getCreateTestUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(testCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateTestMutationKey = () => ['createTest'] as const;
+
+export const getCreateTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTest>>, TError,CreateTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTest>>, TError,CreateTestMutationVariables, TContext> => {
+
+const mutationKey = getCreateTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTest>>, CreateTestMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createTest(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTestMutationResult = NonNullable<Awaited<ReturnType<typeof createTest>>>
+    export type CreateTestMutationBody = TestCreate
+    export type CreateTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateTestMutationVariables = {data: TestCreate}
+
+    /**
+ * Create a Fixed-games test, pinning both Revisions to commits.
+ * @summary Create Test
+ */
+export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTest>>, TError,CreateTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTest>>,
+        TError,
+        CreateTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateTestMutationOptions(options), queryClient);
+    }
+
+export const getGetTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}`
+}
+
+/**
+ * @summary Get Test
+ */
+export const getTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getGetTestUrl(testId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTestQueryKey = (testId: number,) => {
+    return [
+    `/api/v1/tests/${testId}`
+    ] as const;
+    }
+
+
+export const getGetTestQueryOptions = <TData = Awaited<ReturnType<typeof getTest>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTestQueryKey(testId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTest>>> = ({ signal }) => getTest(testId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTestQueryResult = NonNullable<Awaited<ReturnType<typeof getTest>>>
+export type GetTestQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/** @summary Get Test */
+export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTest>>,
+          TError,
+          Awaited<ReturnType<typeof getTest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Test */
+export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTest>>,
+          TError,
+          Awaited<ReturnType<typeof getTest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Test */
+export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Test */
+export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTest>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTestQueryOptions(testId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -369,6 +1135,203 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
 
 
 
+
+export const getListWorkerTokensUrl = (params?: ListWorkerTokensParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/worker-tokens?${stringifiedParams}` : `/api/v1/worker-tokens`
+}
+
+/**
+ * The signed-in member's worker tokens.
+ * @summary List Worker Tokens
+ */
+export const listWorkerTokens = async (params?: ListWorkerTokensParams, options?: Parameters<typeof apiFetch>[1]): Promise<WorkerTokenPage> => {
+
+  return apiFetch<WorkerTokenPage>(getListWorkerTokensUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListWorkerTokensQueryKey = (params?: ListWorkerTokensParams,) => {
+    return [
+    `/api/v1/worker-tokens`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListWorkerTokensQueryOptions = <TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListWorkerTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListWorkerTokensQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listWorkerTokens>>> = ({ signal }) => listWorkerTokens(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListWorkerTokensQueryResult = NonNullable<Awaited<ReturnType<typeof listWorkerTokens>>>
+export type ListWorkerTokensQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The signed-in member's worker tokens.
+ * @summary List Worker Tokens
+ */
+export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListWorkerTokensParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkerTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkerTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The signed-in member's worker tokens.
+ * @summary List Worker Tokens
+ */
+export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListWorkerTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkerTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkerTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The signed-in member's worker tokens.
+ * @summary List Worker Tokens
+ */
+export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListWorkerTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The signed-in member's worker tokens.
+ * @summary List Worker Tokens
+ */
+export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListWorkerTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkerTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListWorkerTokensQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateWorkerTokenUrl = () => {
+
+
+
+
+  return `/api/v1/worker-tokens`
+}
+
+/**
+ * Create a worker token. Its secret is in this reply only; the instance keeps a hash.
+ * @summary Create Worker Token
+ */
+export const createWorkerToken = async (workerTokenCreate: WorkerTokenCreate, options?: Parameters<typeof apiFetch>[1]): Promise<NewWorkerToken> => {
+
+  return apiFetch<NewWorkerToken>(getCreateWorkerTokenUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workerTokenCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateWorkerTokenMutationKey = () => ['createWorkerToken'] as const;
+
+export const getCreateWorkerTokenMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkerToken>>, TError,CreateWorkerTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createWorkerToken>>, TError,CreateWorkerTokenMutationVariables, TContext> => {
+
+const mutationKey = getCreateWorkerTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createWorkerToken>>, CreateWorkerTokenMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createWorkerToken(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateWorkerTokenMutationResult = NonNullable<Awaited<ReturnType<typeof createWorkerToken>>>
+    export type CreateWorkerTokenMutationBody = WorkerTokenCreate
+    export type CreateWorkerTokenMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateWorkerTokenMutationVariables = {data: WorkerTokenCreate}
+
+    /**
+ * Create a worker token. Its secret is in this reply only; the instance keeps a hash.
+ * @summary Create Worker Token
+ */
+export const useCreateWorkerToken = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkerToken>>, TError,CreateWorkerTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createWorkerToken>>,
+        TError,
+        CreateWorkerTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateWorkerTokenMutationOptions(options), queryClient);
+    }
 
 export const getCompleteSetupUrl = () => {
 

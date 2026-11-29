@@ -8,7 +8,7 @@
 | `server/` | `plyforge`: the instance (FastAPI, SQLAlchemy, Alembic) and its scenario tests |
 | `worker/` | `plyforge-worker`: the worker that builds engines and plays games |
 | `web/` | The React SPA (Vite, TanStack Query and Router, Tailwind, shadcn/ui) |
-| `tools/` | Scripts the `justfile` runs |
+| `tools/` | Scripts the `justfile` runs, and the test fakes |
 
 The Python packages form one uv workspace on Python 3.14. `web/` is a plain pnpm package.
 
@@ -97,6 +97,10 @@ compilers, git hosts, the clock and outgoing HTTP.
   session and each test runs in a transaction that is rolled back. The `instance`
   fixture is a running instance; `start_instance` starts one, and starting it again
   in the same test is a restart. `instance.clock` controls time.
+  Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
+  holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
+  recorded fastchess stdout from `tools/fastchess_streams/`). Record a new stream
+  rather than hand-writing one; the module docstring says how.
 - **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

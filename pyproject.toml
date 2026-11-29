@@ -29,7 +29,7 @@ plyforge-protocol = { workspace = true }
 plyforge-worker = { workspace = true }
 
 [tool.pytest.ini_options]
-testpaths = ["server/tests"]
+testpaths = ["server/tests", "worker/tests"]
 pythonpath = ["server/tests", "tools"]
 addopts = ["--import-mode=importlib", "--strict-markers", "-p", "anyio"]
 xfail_strict = true

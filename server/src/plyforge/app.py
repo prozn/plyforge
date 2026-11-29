@@ -6,11 +6,12 @@ import anyio
 from fastapi import FastAPI
 
 from plyforge import problems, spa
-from plyforge.api import browser, v1
+from plyforge.api import browser, engines, tests, v1, worker, worker_tokens
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
 from plyforge.db import Database, run_migrations, wait_for_database
+from plyforge.mirrors import Mirrors
 from plyforge.services import Services
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ def create_app(
         settings=settings,
         database=database or Database.connect(settings.database_url),
         clock=clock or SystemClock(),
+        mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
     )
 
     @asynccontextmanager
@@ -76,6 +78,10 @@ def create_app(
 
     app.include_router(browser.router)
     app.include_router(v1.router)
+    app.include_router(engines.router)
+    app.include_router(tests.router)
+    app.include_router(worker_tokens.router)
+    app.include_router(worker.router)
     if settings.web_dir is not None:
         spa.install(app, settings.web_dir)
     return app

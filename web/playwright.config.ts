@@ -11,5 +11,18 @@ export default defineConfig({
     baseURL: process.env.PLYFORGE_E2E_URL ?? "http://localhost:18080",
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    // Creates the first admin, whom every other flow signs in as.
+    {
+      name: "first-admin",
+      testMatch: /sign-in\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "chromium",
+      testIgnore: /sign-in\.spec\.ts/,
+      dependencies: ["first-admin"],
+      use: { ...devices["Desktop Chrome"] },
+    },
+  ],
 });

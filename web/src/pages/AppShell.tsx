@@ -5,6 +5,12 @@ import { Button } from "@/components/ui/button";
 
 const route = getRouteApi("/_app");
 
+const NAV = [
+  { to: "/", label: "Tests" },
+  { to: "/engines", label: "Engines" },
+  { to: "/worker-tokens", label: "Worker tokens" },
+] as const;
+
 /** The frame around every signed-in page. */
 export function AppShell() {
   const { me } = route.useRouteContext();
@@ -26,6 +32,18 @@ export function AppShell() {
             <img src="/icon.svg" alt="" className="size-6" />
             Plyforge
           </Link>
+          <nav className="flex items-center gap-4 text-sm">
+            {NAV.map(({ to, label }) => (
+              <Link
+                key={to}
+                to={to}
+                activeOptions={{ exact: to === "/" }}
+                className="text-muted-foreground hover:text-foreground [&.active]:text-foreground"
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
           <div className="ml-auto flex items-center gap-3 text-sm">
             <span className="text-muted-foreground" data-testid="signed-in-as">
               {me.username}
