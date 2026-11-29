@@ -15,3 +15,9 @@ Uses the five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created only when needed. See `docs/agents/domain.md`.
+
+## Lint and type findings
+
+- Fix the cause of a lint or type finding: narrow, validate or retype the value. A cast or escape hatch hides the finding instead: in TypeScript `as` (`as const` and `satisfies` are fine), a non-null `!`, `any` or `@ts-ignore`; in Python `cast()`, `Any` or a bare `# type: ignore`.
+- Keep the checker config as it is: the ruff and ty sections of `pyproject.toml`, `tsconfig.json` and `biome.json`. If a rule looks wrong for this codebase, stop and say so.
+- Suppress only as a last resort: one line, one named rule and a reason, such as `# noqa: S603  # args come from the probe table`, `# ty: ignore[invalid-argument-type]  # <reason>`, `// biome-ignore lint/style/noNonNullAssertion: <reason>` or `// @ts-expect-error <reason>`.
