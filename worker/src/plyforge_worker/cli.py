@@ -39,12 +39,6 @@ def _parser() -> argparse.ArgumentParser:
         default=default_home(),
         help="where the config and caches live (PLYFORGE_WORKER_HOME)",
     )
-    parser.add_argument(
-        "--fastchess",
-        type=Path,
-        default=env("PLYFORGE_FASTCHESS"),
-        help="use this fastchess binary instead of the pinned release",
-    )
     return parser
 
 
@@ -60,9 +54,7 @@ def main(argv: list[str] | None = None) -> None:
 
     async def run() -> None:
         async with httpx.AsyncClient(base_url=config.url, timeout=60) as http:
-            worker = Worker(
-                config, http=http, home=args.home, threads=args.threads, fastchess=args.fastchess
-            )
+            worker = Worker(config, http=http, home=args.home, threads=args.threads)
             await worker.run()
 
     try:

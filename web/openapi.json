@@ -66,7 +66,7 @@
             "default": ".",
             "maxLength": 255,
             "minLength": 1,
-            "pattern": "^(\\.|[\\w.-]+(/[\\w.-]+)*)$",
+            "pattern": "^[\\w./-]+$",
             "title": "Build Dir",
             "type": "string"
           },

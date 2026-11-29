@@ -16,7 +16,7 @@ import enum
 from importlib.metadata import version
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 __version__ = version("plyforge-protocol")
 
@@ -34,7 +34,6 @@ class ProblemType(enum.StrEnum):
     UPGRADE_REQUIRED = "upgrade-required"
     TOKEN_REVOKED = "token-revoked"  # noqa: S105  # a problem type, not a secret
     HELLO_REQUIRED = "hello-required"
-    LEASE_EXPIRED = "lease-expired"
     BATCH_NOT_FOUND = "batch-not-found"
     REPORT_INVALID = "report-invalid"
     WORKER_ID_MISSING = "worker-id-missing"
@@ -45,6 +44,20 @@ class Message(BaseModel):
 
 
 Count = Annotated[int, Field(ge=0)]
+
+
+def _inside_the_repo(path: str) -> str:
+    if path != "." and any(part in {"", ".", ".."} for part in path.split("/")):
+        raise ValueError("must be a directory inside the repository, with no . or .. parts")
+    return path
+
+
+# A directory relative to an Engine's repository root, such as `src` or `.`.
+BuildDir = Annotated[
+    str,
+    Field(min_length=1, max_length=255, pattern=r"^[\w./-]+$"),
+    AfterValidator(_inside_the_repo),
+]
 
 
 class Capabilities(Message):
@@ -78,8 +91,7 @@ class BuildSpec(Message):
     # The Revision as the test's author typed it, and the commit it was pinned to.
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-    # Relative to the repository root.
-    build_dir: str
+    build_dir: BuildDir
 
 
 class Batch(Message):
@@ -144,6 +156,7 @@ __all__ = [
     "WORKER_TOKEN_PREFIX",
     "Batch",
     "BatchOffer",
+    "BuildDir",
     "BuildSpec",
     "Capabilities",
     "Hello",

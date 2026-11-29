@@ -3,6 +3,8 @@
 import hashlib
 import io
 import os
+import platform
+import sys
 import tarfile
 from typing import TYPE_CHECKING
 
@@ -10,7 +12,12 @@ import anyio
 import httpx
 import pytest
 
-from plyforge_worker.fastchess import RELEASES, FastchessError, Release, ensure_fastchess
+from plyforge_worker.fastchess import (
+    FastchessError,
+    Release,
+    ensure_fastchess,
+    release_for_this_machine,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -81,9 +88,35 @@ def test_a_download_that_does_not_match_the_pinned_hash_is_refused(tmp_path: Pat
     assert not list(tmp_path.rglob("fastchess"))
 
 
-def test_every_pinned_release_is_at_least_1_8_3() -> None:
+@pytest.mark.parametrize(
+    ("os_name", "machine", "asset"),
+    [
+        ("linux", "x86_64", "fastchess-linux-x86-64.tar"),
+        ("linux", "aarch64", "fastchess-linux-arm64.tar"),
+        ("darwin", "x86_64", "fastchess-mac-x86-64.tar"),
+        ("darwin", "arm64", "fastchess-mac-arm64.tar"),
+        ("win32", "AMD64", "fastchess-windows-x86-64.zip"),
+        ("win32", "ARM64", "fastchess-windows-arm64.zip"),
+    ],
+)
+def test_each_platform_gets_its_upstream_release_of_at_least_1_8_3(
+    monkeypatch: pytest.MonkeyPatch, os_name: str, machine: str, asset: str
+) -> None:
     """1.8.3 is the first release with the `-events` stream the worker reads."""
-    for release in RELEASES.values():
-        numbers = tuple(int(n) for n in release.version.removeprefix("v").split("-")[0].split("."))
-        assert numbers >= (1, 8, 3)
-        assert release.url.startswith("https://github.com/Disservin/fastchess/releases/download/")
+    monkeypatch.setattr(sys, "platform", os_name)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+
+    release = release_for_this_machine()
+
+    assert release.url == (
+        f"https://github.com/Disservin/fastchess/releases/download/{release.version}/{asset}"
+    )
+    version = tuple(int(n) for n in release.version.removeprefix("v").split("-")[0].split("."))
+    assert version >= (1, 8, 3)
+
+
+def test_a_platform_without_a_release_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "sunos5")
+
+    with pytest.raises(FastchessError, match="no release"):
+        release_for_this_machine()

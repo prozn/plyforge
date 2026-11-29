@@ -96,6 +96,35 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return password
 
+    async def register_engine(
+        self, repo_url: str, name: str = "Stub", build_dir: str = "src"
+    ) -> dict:
+        response = await self.client.post(
+            "/api/v1/engines", json={"name": name, "repo_url": repo_url, "build_dir": build_dir}
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
+    async def create_test(self, engine: str, dev_ref: str, base_ref: str, games: int = 12) -> dict:
+        """Create a Fixed-games test at 10+0.1."""
+        response = await self.client.post(
+            "/api/v1/tests",
+            json={
+                "engine": engine,
+                "dev_ref": dev_ref,
+                "base_ref": base_ref,
+                "tc": "10+0.1",
+                "games": games,
+            },
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
+    async def new_worker_token(self, label: str = "home lab") -> dict:
+        response = await self.client.post("/api/v1/worker-tokens", json={"label": label})
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return response.json()
+
 
 @pytest.fixture
 async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:

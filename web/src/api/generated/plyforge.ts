@@ -42,7 +42,7 @@ export interface EngineCreate {
   /**
      * @minLength 1
      * @maxLength 255
-     * @pattern ^(\.|[\w.-]+(/[\w.-]+)*)$
+     * @pattern ^[\w./-]+$
      */
   build_dir?: string;
   /**

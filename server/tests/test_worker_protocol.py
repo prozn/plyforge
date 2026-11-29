@@ -16,12 +16,8 @@ HELLO = {
     "version": "0.1.0",
     "capabilities": {"os": "linux", "arch": "x86_64", "threads": 4},
 }
-
-
-async def new_worker_token(instance: Instance, label: str = "home lab") -> dict:
-    response = await instance.client.post("/api/v1/worker-tokens", json={"label": label})
-    assert response.status_code == HTTPStatus.CREATED, response.text
-    return response.json()
+# Long enough to hold 32 random bytes after the prefix, so it can't be guessed.
+MIN_TOKEN_LENGTH = 40
 
 
 def worker_client(
@@ -44,11 +40,11 @@ def worker_client(
 async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Instance) -> None:
     await instance.create_first_admin()
 
-    created = await new_worker_token(instance, label="home lab")
+    created = await instance.new_worker_token(label="home lab")
 
     assert created["label"] == "home lab"
     assert created["token"].startswith("plfw_")
-    assert len(created["token"]) > 40  # noqa: PLR2004  # enough entropy to be unguessable
+    assert len(created["token"]) > MIN_TOKEN_LENGTH
     listed = (await instance.client.get("/api/v1/worker-tokens")).json()
     assert listed["total"] == 1
     assert listed["items"][0]["label"] == "home lab"
@@ -57,7 +53,7 @@ async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Ins
 
 async def test_a_worker_says_hello_with_its_token(instance: Instance) -> None:
     await instance.create_first_admin()
-    token = (await new_worker_token(instance))["token"]
+    token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token) as worker:
         response = await worker.post("/worker/hello", json=HELLO)
@@ -93,7 +89,7 @@ async def test_a_session_cookie_is_no_worker_token(instance: Instance) -> None:
 
 async def test_another_protocol_version_must_upgrade(instance: Instance) -> None:
     await instance.create_first_admin()
-    token = (await new_worker_token(instance))["token"]
+    token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token, protocol_version=PROTOCOL_VERSION + 1) as worker:
         response = await worker.post("/worker/hello", json=HELLO)
@@ -104,7 +100,7 @@ async def test_another_protocol_version_must_upgrade(instance: Instance) -> None
 
 async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> None:
     await instance.create_first_admin()
-    token = (await new_worker_token(instance))["token"]
+    token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token) as worker:
         response = await worker.post("/worker/batch")
@@ -115,7 +111,7 @@ async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> No
 
 async def test_with_no_work_the_worker_is_told_when_to_ask_again(instance: Instance) -> None:
     await instance.create_first_admin()
-    token = (await new_worker_token(instance))["token"]
+    token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token) as worker:
         await worker.post("/worker/hello", json=HELLO)

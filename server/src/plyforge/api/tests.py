@@ -3,7 +3,7 @@
 from http import HTTPStatus
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 
 from plyforge import models
 from plyforge.api.deps import CurrentUser, Db, ServicesDep
@@ -94,12 +94,17 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
     return view_of(test, user.username)
 
 
+def _tests_with_authors() -> Select[models.Test, str]:
+    return select(models.Test, models.User.username).join(
+        models.User, models.User.id == models.Test.author_id
+    )
+
+
 @router.get("")
 async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
     total = await db.scalar(select(func.count()).select_from(models.Test)) or 0
     rows = await db.execute(
-        select(models.Test, models.User.username)
-        .join(models.User, models.User.id == models.Test.author_id)
+        _tests_with_authors()
         .order_by(models.Test.id.desc())
         .limit(paging.limit)
         .offset(paging.offset)
@@ -114,13 +119,7 @@ async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
 
 @router.get("/{test_id}")
 async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
-    row = (
-        await db.execute(
-            select(models.Test, models.User.username)
-            .join(models.User, models.User.id == models.Test.author_id)
-            .where(models.Test.id == test_id)
-        )
-    ).one_or_none()
+    row = (await db.execute(_tests_with_authors().where(models.Test.id == test_id))).one_or_none()
     if row is None:
         raise Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
     test, author = row

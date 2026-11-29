@@ -7,6 +7,7 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from plyforge.models import Role, TestState, TestType, UserStatus
+from plyforge_protocol import BuildDir
 
 Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -62,9 +63,6 @@ class SignInRequest(Model):
 Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
 # A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
 TimeControl = Annotated[str, Field(max_length=64, pattern=r"^(\d+/)?\d+(\.\d+)?(\+\d+(\.\d+)?)?$")]
-RelativePath = Annotated[
-    str, Field(min_length=1, max_length=255, pattern=r"^(\.|[\w.-]+(/[\w.-]+)*)$")
-]
 
 
 class BuildProfile(Model):
@@ -90,7 +88,7 @@ class EngineCreate(Model):
     repo_url: Annotated[str, Field(min_length=1, max_length=2048)]
     default_base_ref: Ref = "main"
     # Where the default Build profile runs `make`, relative to the repository root.
-    build_dir: RelativePath = "."
+    build_dir: BuildDir = "."
 
 
 class Revision(Model):
