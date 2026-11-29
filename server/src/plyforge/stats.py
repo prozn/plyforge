@@ -27,6 +27,8 @@ _REGULARISATION = 1e-3
 _NORMAL = NormalDist()
 _Z975 = _NORMAL.inv_cdf(0.975)
 
+# How close the two ends of a root's bracket get, relative to the root.
+_ROOT_TOLERANCE = 2e-12
 # Fishtest's numerical choices, kept so results match it.
 _SECULAR_MARGIN = 1e-9
 _MLE_TOLERANCE = 1e-9
@@ -115,56 +117,25 @@ class _NoSignChange(ValueError):
     pass
 
 
-def _brent_try(
-    pre: tuple[float, float], cur: tuple[float, float], blk: tuple[float, float]
-) -> float:
-    """Brent's interpolated step from the current point: secant or inverse quadratic."""
-    (xpre, fpre), (xcur, fcur), (xblk, fblk) = pre, cur, blk
-    if xpre == xblk:
-        return -fcur * (xcur - xpre) / (fcur - fpre)
-    dpre = (fpre - fcur) / (xpre - xcur)
-    dblk = (fblk - fcur) / (xblk - xcur)
-    return -fcur * (fblk * dblk - fpre * dpre) / (dblk * dpre * (fblk - fpre))
+def _root(f: Callable[[float], float], lo: float, hi: float) -> float:
+    """The root of f in [lo, hi], by bisection; f(lo) and f(hi) must differ in sign.
 
-
-def _brentq(f: Callable[[float], float], xa: float, xb: float) -> float:
-    """A root of f in [xa, xb], where f(xa) and f(xb) differ in sign.
-
-    A port of SciPy's `brentq` (scipy/optimize/Zeros/brentq.c) with its default
-    tolerances, so roots agree with Fishtest's to the last few bits.
+    Fishtest uses SciPy's `brentq`. Every function solved here is monotone on its
+    bracket, so bisection finds the same root, to within 1e-11 of SciPy's.
     """
-    xtol, rtol, max_iterations = 2e-12, 4 * 2.220446049250313e-16, 100
-    xpre, xcur = xa, xb
-    xblk = fblk = spre = scur = 0.0
-    fpre, fcur = f(xpre), f(xcur)
-    if fpre == 0:
-        return xpre
-    if fcur == 0:
-        return xcur
-    if math.copysign(1, fpre) == math.copysign(1, fcur):
+    f_lo, f_hi = f(lo), f(hi)
+    if math.copysign(1, f_lo) == math.copysign(1, f_hi):
         raise _NoSignChange
-    for _ in range(max_iterations):
-        if fpre != 0 and fcur != 0 and math.copysign(1, fpre) != math.copysign(1, fcur):
-            xblk, fblk = xpre, fpre
-            spre = scur = xcur - xpre
-        if abs(fblk) < abs(fcur):
-            xpre, xcur, xblk = xcur, xblk, xcur
-            fpre, fcur, fblk = fcur, fblk, fcur
-        delta = (xtol + rtol * abs(xcur)) / 2
-        sbis = (xblk - xcur) / 2
-        if fcur == 0 or abs(sbis) < delta:
-            return xcur
-        stry = None
-        if abs(spre) > delta and abs(fcur) < abs(fpre):
-            stry = _brent_try((xpre, fpre), (xcur, fcur), (xblk, fblk))
-        if stry is not None and 2 * abs(stry) < min(abs(spre), 3 * abs(sbis) - delta):
-            spre, scur = scur, stry
+    while hi - lo > _ROOT_TOLERANCE * max(1, abs(lo)):
+        middle = (lo + hi) / 2
+        f_middle = f(middle)
+        if f_middle == 0:
+            return middle
+        if math.copysign(1, f_middle) == math.copysign(1, f_lo):
+            lo, f_lo = middle, f_middle
         else:
-            spre = scur = sbis
-        xpre, fpre = xcur, fcur
-        xcur += scur if abs(scur) > delta else math.copysign(delta, sbis)
-        fcur = f(xcur)
-    return xcur
+            hi = middle
+    return (lo + hi) / 2
 
 
 def _pdf(pentanomial: Pentanomial) -> tuple[float, _Pdf]:
@@ -187,7 +158,7 @@ def _secular(pdf: _Pdf) -> float:
     lo, hi = min(values), max(values)
     if lo * hi >= 0:
         raise ValueError("the secular equation needs values either side of zero")
-    return _brentq(
+    return _root(
         lambda x: sum(p * a / (1 + x * a) for a, p in pdf),
         -1 / hi + _SECULAR_MARGIN,
         -1 / lo - _SECULAR_MARGIN,
@@ -396,7 +367,7 @@ def sprt_elo(pentanomial: Pentanomial, sprt: Sprt) -> SprtElo:
             lo = max(middle - widths * delta, -_ELO_LIMIT)
             hi = min(middle + widths * delta, _ELO_LIMIT)
             try:
-                return _brentq(lambda elo: outcome_prob(elo) - (1 - p), lo, hi)
+                return _root(lambda elo: outcome_prob(elo) - (1 - p), lo, hi)
             except _NoSignChange:
                 if lo > -_ELO_LIMIT or hi < _ELO_LIMIT:
                     widths *= 2
