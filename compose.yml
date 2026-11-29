@@ -1,0 +1,47 @@
+# Copy this file and .env.example (as .env) to a host, fill in .env, then run
+# `docker compose up -d`. The first start prints a one-time setup link to
+# `docker compose logs app`.
+name: plyforge
+
+services:
+  app:
+    image: ghcr.io/prozn/plyforge:${PLYFORGE_VERSION:-0}
+    restart: unless-stopped
+    ports:
+      - "${PLYFORGE_PORT:-8000}:8000"
+    environment:
+      PLYFORGE_URL: ${PLYFORGE_URL:?Set PLYFORGE_URL in .env}
+      PLYFORGE_DATABASE_URL: ${DATABASE_URL:-postgresql://plyforge:${POSTGRES_PASSWORD:-plyforge}@db:5432/plyforge}
+    volumes:
+      - data:/data
+    depends_on:
+      - db
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: plyforge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-plyforge}
+      POSTGRES_DB: plyforge
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "plyforge", "-d", "plyforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db:
+  data:

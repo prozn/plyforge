@@ -1,0 +1,87 @@
+"""Browser sessions: the cookie, its lifetime and who it signs in."""
+
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from sqlalchemy import delete, select
+
+from plyforge.models import Session, User, UserStatus
+from plyforge.security import keyed_hash, new_token
+
+if TYPE_CHECKING:
+    from fastapi import Request, Response
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from plyforge.services import Services
+
+COOKIE = "plyforge_session"
+LIFETIME = timedelta(days=30)
+# Renew a session on use once this much of its lifetime has passed.
+RENEW_AFTER = timedelta(days=1)
+
+
+def _set_cookie(response: Response, services: Services, token: str) -> None:
+    response.set_cookie(
+        COOKIE,
+        token,
+        max_age=int(LIFETIME.total_seconds()),
+        httponly=True,
+        samesite="lax",
+        secure=services.settings.https,
+        path="/",
+    )
+
+
+async def start_session(
+    db: AsyncSession, services: Services, user: User, response: Response
+) -> None:
+    token = new_token()
+    now = services.clock.now()
+    db.add(
+        Session(
+            token_hash=keyed_hash(services.session_secret, token),
+            user_id=user.id,
+            created_at=now,
+            expires_at=now + LIFETIME,
+        )
+    )
+    _set_cookie(response, services, token)
+
+
+async def end_session(
+    db: AsyncSession, services: Services, request: Request, response: Response
+) -> None:
+    if token := request.cookies.get(COOKIE):
+        await db.execute(
+            delete(Session).where(Session.token_hash == keyed_hash(services.session_secret, token))
+        )
+    response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=services.settings.https)
+
+
+async def session_user(
+    db: AsyncSession, services: Services, request: Request, response: Response
+) -> User | None:
+    """The active member the session cookie signs in, renewing the session on use."""
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return None
+    now = services.clock.now()
+    row = (
+        await db.execute(
+            select(Session, User)
+            .join(User, User.id == Session.user_id)
+            .where(Session.token_hash == keyed_hash(services.session_secret, token))
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    session, user = row
+    if session.expires_at <= now or user.status != UserStatus.ACTIVE:
+        await db.delete(session)
+        await db.commit()
+        return None
+    if session.expires_at - now < LIFETIME - RENEW_AFTER:
+        session.expires_at = now + LIFETIME
+        await db.commit()
+        _set_cookie(response, services, token)
+    return user

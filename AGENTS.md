@@ -2,6 +2,10 @@
 
 A modern take on OpenBench: a lightweight web UI and orchestrator that distributes engine-testing work to worker instances.
 
+## Coding standards
+
+The layout, recipes and coding standards are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run `uv run just lint` before you finish, and `uv run just ci` when the change touches behaviour.
+
 ## Agent skills
 
 ### Issue tracker
