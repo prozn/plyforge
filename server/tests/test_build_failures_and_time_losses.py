@@ -3,7 +3,7 @@
 A worker whose build fails reports it with the end of the build log and never
 retries on its own. Crashes, time forfeits, illegal moves, disconnects and stalls
 count as normal results, but a worker whose time forfeits pass 5% of its games on a
-test is Blocked from it.
+test, once it has played at least 50 there, is Blocked from it.
 """
 
 from http import HTTPStatus
@@ -142,16 +142,16 @@ async def test_time_forfeits_past_5_percent_block_the_worker_but_still_count(
     test_id, token = await setup_test(instance, stub_engine, games=2000)
 
     async with (
-        raw_worker(instance, token, threads=THREADS) as flaky,
+        raw_worker(instance, token, threads=4) as flaky,  # a Batch of over 31 pairs
         raw_worker(instance, token, threads=THREADS) as steady,
     ):
         batch = await flaky.request_batch()
         assert batch is not None
-        assert batch["pair_count"] > 21  # noqa: PLR2004  # room for both reports
+        assert batch["pair_count"] > 31  # noqa: PLR2004  # room for both reports
         first = batch["pair_start"]
-        # 2 of 40 games is 5%, which doesn't pass it; 3 of 42 does.
-        at_limit = await flaky.report(batch["id"], **forfeited_pairs(first, 20, 2))
-        past_it = await flaky.report(batch["id"], **forfeited_pairs(first, 21, 3))
+        # 3 of 60 games is 5%, which doesn't pass it; 4 of 62 does.
+        at_limit = await flaky.report(batch["id"], **forfeited_pairs(first, 30, 3))
+        past_it = await flaky.report(batch["id"], **forfeited_pairs(first, 31, 4))
         again = await flaky.request_batch(bench=False)
         other = await steady.request_batch(bench=False)
 
@@ -161,14 +161,30 @@ async def test_time_forfeits_past_5_percent_block_the_worker_but_still_count(
     assert again is None
     # Its unfinished pairs went straight back to the test.
     assert other is not None
-    assert other["pair_start"] == first + 21
+    assert other["pair_start"] == first + 31
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "running"
-    assert test["results"]["games"] == 42  # noqa: PLR2004  # the forfeits count as wins
-    assert test["results"]["wins"] == 3  # noqa: PLR2004
+    assert test["results"]["games"] == 62  # noqa: PLR2004  # the forfeits count as wins
+    assert test["results"]["wins"] == 4  # noqa: PLR2004
     [row, _] = await workers_of(instance, test_id)
     assert row["block"]["reason"] == "time_losses"
-    assert (row["block"]["time_forfeits"], row["block"]["games"]) == (3, 42)
+    assert (row["block"]["time_forfeits"], row["block"]["games"]) == (4, 62)
+
+
+async def test_time_forfeits_in_fewer_than_50_games_never_block(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        # A quarter of 48 games lost on time: too few games to judge the worker by.
+        reply = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 24, 12))
+
+    assert reply.json()["action"] == "continue"
+    [row] = await workers_of(instance, test_id)
+    assert row["block"] is None
 
 
 async def test_after_a_retry_earlier_time_forfeits_no_longer_count(
@@ -179,7 +195,7 @@ async def test_after_a_retry_earlier_time_forfeits_no_longer_count(
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        stopped = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 2, 1))
+        stopped = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 25, 3))
         [row] = await workers_of(instance, test_id)
         await instance.client.post(f"/api/v1/tests/{test_id}/workers/{row['id']}/retry")
         retried = await worker.request_batch()
@@ -200,7 +216,7 @@ async def test_after_a_restart_earlier_time_forfeits_no_longer_count(
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        stopped = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 2, 1))
+        stopped = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 25, 3))
         await worker.restart()
         restarted = await worker.request_batch()
         assert restarted is not None

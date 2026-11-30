@@ -47,8 +47,10 @@ if TYPE_CHECKING:
 SERVER_VERSION = version("plyforge")
 # A Batch's lease lasts this long after it is handed out or last reported on.
 LEASE = timedelta(minutes=5)
-# A worker whose time forfeits on a test pass this share of its games there is Blocked.
+# A worker whose time forfeits on a test pass this share of its games there is Blocked,
+# once it has played at least MIN_TIME_FORFEIT_GAMES there: fewer say little about it.
 MAX_TIME_FORFEIT_SHARE = 0.05
+MIN_TIME_FORFEIT_GAMES = 50
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
 
@@ -509,7 +511,8 @@ async def record_failure(
 
 def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
     """A Block if the worker's time forfeits on the test pass MAX_TIME_FORFEIT_SHARE of
-    its games there, since it last restarted or was retried."""
+    its games there, since it last restarted or was retried, once those games reach
+    MIN_TIME_FORFEIT_GAMES."""
     batches = [
         batch
         for batch in test.batches
@@ -517,7 +520,7 @@ def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBloc
     ]
     games = sum(batch.wins + batch.losses + batch.draws for batch in batches)
     forfeits = sum(batch.endings.get(Termination.TIME_FORFEIT, 0) for batch in batches)
-    if forfeits <= games * MAX_TIME_FORFEIT_SHARE:
+    if games < MIN_TIME_FORFEIT_GAMES or forfeits <= games * MAX_TIME_FORFEIT_SHARE:
         return None
     return models.TestBlock(
         reason=models.BlockReason.TIME_LOSSES, time_forfeits=forfeits, games=games
@@ -537,8 +540,8 @@ async def record_report(
     or an older report arriving late) leaves the totals alone. A finished test still
     stores its Batches' reports, but they no longer change its results, and the worker
     is told to stop. So is a worker whose time forfeits now pass MAX_TIME_FORFEIT_SHARE
-    of its games on the test: its results count, but it is Blocked from the test and
-    the Batch's unfinished pairs go back to it at once.
+    of at least MIN_TIME_FORFEIT_GAMES games on the test: its results count, but it is
+    Blocked from the test and the Batch's unfinished pairs go back to it at once.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
