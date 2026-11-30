@@ -1,0 +1,200 @@
+"""The CPU topology probe, run against recorded topologies, and the choice of CPUs.
+
+`tools/fake_topology.py` says where each recorded topology came from.
+"""
+
+import os
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+from fake_topology import macos_sysctl, sysfs_tree, windows_buffer
+
+from plyforge_worker.cpus import (
+    CoreClass,
+    Cores,
+    CpuChoiceError,
+    CpuRequest,
+    Topology,
+    choose_cpus,
+    linux_topology,
+    macos_topology,
+    probe_topology,
+    windows_topology,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_a_linux_machine_without_core_types_is_one_class(tmp_path: Path) -> None:
+    topology = linux_topology(sysfs_tree("linux-x86_64-vm-4cpu", tmp_path))
+
+    assert topology.classes == (CoreClass("all cores", cores=((0,), (1,), (2,), (3,))),)
+    assert (topology.classes[0].physical, topology.classes[0].logical) == (4, 4)
+    assert topology.source == "sysfs topology, no core types"
+
+
+def test_intel_hybrid_classes_come_from_the_pmu_cpu_lists(tmp_path: Path) -> None:
+    topology = linux_topology(sysfs_tree("linux-i5-14600k-hybrid", tmp_path))
+
+    p_cores, e_cores = topology.classes
+    assert p_cores.name == "P-cores"
+    assert p_cores.cores == ((0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11))
+    assert (p_cores.physical, p_cores.logical) == (6, 12)
+    assert e_cores.name == "E-cores"
+    assert (e_cores.physical, e_cores.logical) == (8, 8)
+    assert topology.source == "sysfs cpu_core/cpu_atom"
+
+
+def test_arm_classes_come_from_cpu_capacity_fastest_first(tmp_path: Path) -> None:
+    topology = linux_topology(sysfs_tree("linux-rk3588-arm64", tmp_path))
+
+    fast, slow = topology.classes
+    assert fast == CoreClass("capacity 1024", cores=((4,), (5,), (6,), (7,)))
+    assert slow == CoreClass("capacity 414", cores=((0,), (1,), (2,), (3,)))
+    assert topology.source == "sysfs cpu_capacity"
+
+
+def test_cpus_the_worker_may_not_use_are_left_out(tmp_path: Path) -> None:
+    tree = sysfs_tree("linux-i5-14600k-hybrid", tmp_path)
+
+    topology = linux_topology(tree, allowed={0, 1, 2, 12, 13})
+
+    p_cores, e_cores = topology.classes
+    assert p_cores.cores == ((0, 1), (2,))
+    assert e_cores.cores == ((12,), (13,))
+
+
+def test_windows_classes_come_from_the_efficiency_class_highest_first() -> None:
+    topology = windows_topology(windows_buffer("windows-i5-1235u"))
+
+    p_cores, e_cores = topology.classes
+    assert p_cores == CoreClass("efficiency class 1", cores=((0, 1), (2, 3)))
+    assert e_cores.cores == tuple((cpu,) for cpu in range(4, 12))
+    assert topology.source == "GetLogicalProcessorInformationEx"
+
+
+def test_windows_leaves_out_processors_outside_the_affinity_mask() -> None:
+    topology = windows_topology(windows_buffer("windows-i5-1235u"), allowed={0, 2, 3, 4})
+
+    assert [c.cores for c in topology.classes] == [((0,), (2, 3)), ((4,),)]
+
+
+def test_macos_classes_are_its_perflevels_as_counts() -> None:
+    sysctls = macos_sysctl("macos-m2-pro-12core")
+
+    topology = macos_topology(sysctls.get)
+
+    assert topology.classes == (
+        CoreClass("Performance", counts=(8, 8)),
+        CoreClass("Efficiency", counts=(4, 4)),
+    )
+    assert not topology.named_cpus
+    assert topology.source == "sysctl hw.perflevel"
+
+
+def test_a_mac_without_perflevels_is_one_class() -> None:
+    sysctls = {"hw.physicalcpu": 4, "hw.logicalcpu": 8}
+
+    topology = macos_topology(sysctls.get)
+
+    assert topology.classes == (CoreClass("all cores", counts=(4, 8)),)
+    assert topology.source == "sysctl hw.physicalcpu, no core types"
+
+
+def hybrid(tmp_path: Path) -> Topology:
+    """An i5-14600K: P-cores 0-11 in SMT pairs, E-cores 12-19."""
+    return linux_topology(sysfs_tree("linux-i5-14600k-hybrid", tmp_path))
+
+
+def mac() -> Topology:
+    """An M2 Pro: 8 Performance and 4 Efficiency cores."""
+    return macos_topology(macos_sysctl("macos-m2-pro-12core").get)
+
+
+def test_by_default_a_worker_plays_on_one_cpu_per_fast_core(tmp_path: Path) -> None:
+    plan = choose_cpus(hybrid(tmp_path), CpuRequest(), platform_name="linux")
+
+    assert plan.cpus == (0, 2, 4, 6, 8, 10)
+    assert plan.threads == len(plan.cpus)
+    assert plan.idle == ("P-cores: 6 SMT siblings", "E-cores: all 8 cores")
+
+
+def test_on_windows_too_the_default_leaves_smt_siblings_and_e_cores_idle() -> None:
+    topology = windows_topology(windows_buffer("windows-i5-1235u"))
+
+    plan = choose_cpus(topology, CpuRequest(), platform_name="win32")
+
+    assert plan.cpus == (0, 2)
+
+
+def test_threads_takes_that_many_fast_cores(tmp_path: Path) -> None:
+    plan = choose_cpus(hybrid(tmp_path), CpuRequest(threads=4), platform_name="linux")
+
+    assert plan.cpus == (0, 2, 4, 6)
+    assert plan.idle == ("P-cores: 2 of 6 cores, 4 SMT siblings", "E-cores: all 8 cores")
+
+
+def test_threads_never_reaches_smt_siblings(tmp_path: Path) -> None:
+    with pytest.raises(CpuChoiceError, match="--cores all or --cpus"):
+        choose_cpus(hybrid(tmp_path), CpuRequest(threads=7), platform_name="linux")
+    with pytest.raises(CpuChoiceError, match="--cpus"):
+        choose_cpus(
+            hybrid(tmp_path), CpuRequest(threads=15, cores=Cores.ALL), platform_name="linux"
+        )
+
+
+def test_cores_all_adds_the_slower_classes_after_the_fast_one(tmp_path: Path) -> None:
+    plan = choose_cpus(hybrid(tmp_path), CpuRequest(cores=Cores.ALL), platform_name="linux")
+
+    assert plan.cpus == (0, 2, 4, 6, 8, 10, *range(12, 20))
+    assert plan.idle == ("P-cores: 6 SMT siblings",)
+
+
+def test_cpus_names_exactly_the_cpus_smt_siblings_included(tmp_path: Path) -> None:
+    plan = choose_cpus(hybrid(tmp_path), CpuRequest(cpus=(0, 1, 12)), platform_name="linux")
+
+    assert plan.cpus == (0, 1, 12)
+    assert plan.threads == len(plan.cpus)
+
+
+def test_threads_with_cpus_takes_the_first_of_them(tmp_path: Path) -> None:
+    topology = hybrid(tmp_path)
+
+    plan = choose_cpus(topology, CpuRequest(threads=2, cpus=(5, 4, 3)), platform_name="linux")
+
+    assert plan.cpus == (5, 4)
+    with pytest.raises(CpuChoiceError, match="--threads 4"):
+        choose_cpus(topology, CpuRequest(threads=4, cpus=(5, 4, 3)), platform_name="linux")
+
+
+def test_cpus_the_worker_cannot_use_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(CpuChoiceError, match="20, 31"):
+        choose_cpus(hybrid(tmp_path), CpuRequest(cpus=(0, 20, 31)), platform_name="linux")
+
+
+def test_macos_defaults_to_its_performance_cores_unpinned() -> None:
+    plan = choose_cpus(mac(), CpuRequest(), platform_name="darwin")
+
+    assert plan.threads == 8  # noqa: PLR2004  # the M2 Pro's Performance cores
+    assert plan.cpus is None
+    assert plan.idle == ("Efficiency: all 4 cores",)
+    assert choose_cpus(mac(), CpuRequest(cores=Cores.ALL), platform_name="darwin").threads == 12  # noqa: PLR2004
+
+
+def test_cpus_on_macos_is_an_error() -> None:
+    with pytest.raises(CpuChoiceError, match="macOS"):
+        choose_cpus(mac(), CpuRequest(cpus=(0, 1)), platform_name="darwin")
+
+
+@pytest.mark.native
+def test_the_probe_reads_this_machines_topology() -> None:
+    """Runs on the real machine: `just test-worker` includes it."""
+    topology = probe_topology()
+
+    assert topology.classes
+    assert all(c.physical >= 1 and c.logical >= c.physical for c in topology.classes)
+    if sys.platform == "linux":
+        assert topology.named_cpus
+        assert topology.cpus() <= os.sched_getaffinity(0)

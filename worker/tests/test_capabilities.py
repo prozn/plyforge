@@ -4,8 +4,12 @@ fastchess."""
 import os
 from pathlib import Path
 
-from plyforge_protocol import Batch
-from plyforge_worker.capabilities import syzygy_pieces
+import pytest
+from fake_toolchain import BASICS, FakeTools
+from pydantic import ValidationError
+
+from plyforge_protocol import Batch, Capabilities, OperatingSystem
+from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_pieces
 from plyforge_worker.games import fastchess_command
 
 SHA = "0" * 40
@@ -89,3 +93,34 @@ def test_a_test_needing_syzygy_adjudicates_with_the_workers_tables() -> None:
 
     assert "-tb" not in plain
     assert needed[needed.index("-tb") : needed.index("-tb") + 4] == ["-tb", "/tb", "-tbpieces", "6"]
+
+
+def test_single_threaded_games_are_pinned_to_the_cpu_list() -> None:
+    command = fastchess_command(
+        Path("fc"), batch(), (Path("d"), Path("b")), "1+0", affinity=(0, 2, 4, 5)
+    )
+
+    assert command[command.index("-use-affinity") + 1] == "0,2,4-5"
+
+
+def test_multi_threaded_games_and_workers_without_a_list_are_not() -> None:
+    threaded = fastchess_command(
+        Path("fc"), batch(base_threads=2), (Path("d"), Path("b")), "1+0", affinity=(0, 2)
+    )
+    unlisted = fastchess_command(Path("fc"), batch(), (Path("d"), Path("b")), "1+0")
+
+    assert "-use-affinity" not in threaded
+    assert "-use-affinity" not in unlisted
+
+
+@pytest.mark.anyio
+async def test_capabilities_report_the_cpu_list_in_use() -> None:
+    machine = await probe_machine(ProbeOptions(threads=2, cpus=(4, 6)), FakeTools(BASICS))
+
+    assert machine.capabilities.threads == 2  # noqa: PLR2004  # one per CPU
+    assert machine.capabilities.cpu_list == [4, 6]
+
+
+def test_a_cpu_list_names_one_cpu_per_thread() -> None:
+    with pytest.raises(ValidationError, match="one distinct CPU for each thread"):
+        Capabilities(os=OperatingSystem.LINUX, arch="x86_64", threads=3, cpu_list=[0, 2])

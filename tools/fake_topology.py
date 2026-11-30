@@ -1,0 +1,45 @@
+"""Recorded CPU topologies for the worker's topology probe.
+
+The files in `topology_outputs/` are real, recorded with `just record-topology` unless
+noted, and each name says where it came from:
+
+- `linux-x86_64-vm-4cpu.sysfs`: a 4-CPU x86-64 Linux VM on a Ryzen 9 5900XT, no SMT
+  visible, `cpu_capacity` 1024 everywhere.
+- `linux-i5-14600k-hybrid.sysfs`: written by hand, not recorded: an i5-14600K as
+  fishtest#2450 reports it, `cpu_core` 0-11 (6 P-cores with HT) and `cpu_atom` 12-19,
+  with `cpu_capacity` 1024 everywhere as the kernel leaves it on hybrid parts with SMT.
+- `linux-rk3588-arm64.sysfs`: written by hand, not recorded: an RK3588, four
+  Cortex-A55 at capacity 414 (CPUs 0-3) and four Cortex-A76 at 1024 (CPUs 4-7).
+- `windows-i5-1235u.hex`: built by hand, not recorded: the
+  `RelationProcessorCore` records of an i5-1235U as fishtest#2450 reports them, two
+  P-cores with HT at efficiency class 1 (processors 0-3) and eight E-cores at class 0
+  (4-11).
+- `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8
+  Performance and 4 Efficiency cores.
+
+Replace the hand-written ones with recordings when such a machine is at hand.
+"""
+
+import json
+from pathlib import Path
+
+OUTPUTS = Path(__file__).with_name("topology_outputs")
+
+
+def sysfs_tree(name: str, root: Path) -> Path:
+    """Write a recorded `<name>.sysfs` out as files under `root`, which stands for `/sys`."""
+    for line in (OUTPUTS / f"{name}.sysfs").read_text().splitlines():
+        relative, _, contents = line.partition(": ")
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents + "\n")
+    return root
+
+
+def windows_buffer(name: str) -> bytes:
+    return bytes.fromhex((OUTPUTS / f"{name}.hex").read_text().strip())
+
+
+def macos_sysctl(name: str) -> dict[str, int | str]:
+    """A recorded machine's `hw.*` sysctls; look one up with `.get`."""
+    return json.loads((OUTPUTS / f"{name}.json").read_text())

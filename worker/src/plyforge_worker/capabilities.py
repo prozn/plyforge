@@ -109,6 +109,8 @@ class ProbeOptions:
     """The operator's say over what the worker reports."""
 
     threads: int
+    # The CPUs it plays on, one per thread, where it pins them.
+    cpus: tuple[int, ...] | None = None
     # Pin a C compiler pair's paths.
     cc: str | None = None
     cxx: str | None = None
@@ -146,6 +148,7 @@ def machine_of(
             tools=toolchain.versions(),
             cpu_flags=toolchain.cpu_flags(),
             syzygy=pieces,
+            cpu_list=None if options.cpus is None else list(options.cpus),
         ),
         toolchain=toolchain,
         syzygy_path=options.syzygy if pieces is not None else None,

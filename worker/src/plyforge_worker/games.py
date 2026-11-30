@@ -2,7 +2,6 @@
 
 import json
 import logging
-import subprocess
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -11,8 +10,11 @@ import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
 
 from plyforge_protocol import Report, Termination, format_pair_ranges
+from plyforge_worker.cpus import format_cpu_list
+from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from plyforge_protocol import Batch
@@ -116,21 +118,34 @@ class PairTally:
         )
 
 
-def fastchess_command(
-    fastchess: Path, batch: Batch, engines: tuple[Path, Path], tc: str, syzygy: str | None = None
+def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker's setup
+    fastchess: Path,
+    batch: Batch,
+    engines: tuple[Path, Path],
+    tc: str,
+    syzygy: str | None = None,
+    *,
+    affinity: Sequence[int] | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
     `tc`: the test's time control scaled to this worker's speed. Without a Book, games
     start from the initial position.
 
     Each engine gets its side's `Threads` when that is more than the UCI default of one.
-    A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`."""
+    A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`.
+
+    With an `affinity` CPU list, single-threaded games pin each game slot to one of its
+    CPUs, both engines sharing it; fastchess pins nothing when an engine has more
+    threads."""
     dev_options = [f"option.Threads={batch.dev_threads}"] if batch.dev_threads > 1 else []
     base_options = [f"option.Threads={batch.base_threads}"] if batch.base_threads > 1 else []
     dev, base = engines
     tablebases = []
     if batch.syzygy is not None and syzygy is not None:
         tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
+    pinned = []
+    if affinity and batch.dev_threads == batch.base_threads == 1:
+        pinned = ["-use-affinity", format_cpu_list(affinity)]
     return [
         str(fastchess),
         "-events", "file=-",
@@ -140,20 +155,28 @@ def fastchess_command(
         "-repeat",
         "-recover",
         *tablebases,
+        *pinned,
         "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,
         "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}", *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(command: list[str], batch: Batch, tally: PairTally, stop: anyio.Event) -> None:
+async def play(
+    command: list[str],
+    batch: Batch,
+    tally: PairTally,
+    stop: anyio.Event,
+    *,
+    cpus: Sequence[int] | None = None,
+) -> None:
     """Play the Batch with a `fastchess_command`, feeding `tally` as games finish.
+    fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
+    given.
 
     Setting `stop` ends fastchess.
     """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
-    async with await anyio.open_process(
-        command, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT
-    ) as process:
+    async with await open_process(command, cpus=cpus) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
         lines = BufferedByteReceiveStream(process.stdout)
@@ -164,6 +187,7 @@ async def play(command: list[str], batch: Batch, tally: PairTally, stop: anyio.E
 
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(terminate_on_stop)
+            tasks.start_soon(keep_children_out_of_ecoqos, process)
             while True:
                 try:
                     line = await lines.receive_until(b"\n", _MAX_LINE)

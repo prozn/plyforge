@@ -7,15 +7,17 @@ the CPU to the clock speed it holds under load.
 
 import logging
 import re
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
 
 from plyforge_protocol import MAX_BENCH, BenchFailure, BenchReport, BenchResult
+from plyforge_worker.pinning import run_process
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from plyforge_protocol import Side
 
 logger = logging.getLogger(__name__)
@@ -66,37 +68,33 @@ def _checked(nodes: int, nps: int, output: str) -> tuple[int, int]:
     return nodes, nps
 
 
-async def _bench_once(binary: Path) -> tuple[int, int]:
+async def _bench_once(binary: Path, cpu: int | None) -> tuple[int, int]:
     # The bench runs in the binary's own directory, where a path relative to the
     # worker's, such as one under a `.dev/worker` home, no longer leads to it.
     binary = Path(await anyio.Path(binary).absolute())
     try:
         with anyio.fail_after(BENCH_TIMEOUT_SECONDS):
-            result = await anyio.run_process(
-                [str(binary), "bench"],
-                cwd=binary.parent,
-                stdin=subprocess.DEVNULL,
-                stderr=subprocess.STDOUT,
-                check=False,
+            returncode, output = await run_process(
+                [str(binary), "bench"], cpus=None if cpu is None else (cpu,), cwd=binary.parent
             )
     except TimeoutError as error:
         raise BenchError(f"{binary.name} bench timed out", "") from error
     except OSError as error:  # the binary wouldn't start
         raise BenchError(f"{binary.name} bench could not start: {error}", "") from error
-    output = result.stdout.decode(errors="replace")
-    if result.returncode != 0:
-        raise BenchError(
-            f"{binary.name} bench exited with {result.returncode}", output[-_LOG_TAIL_CHARS:]
-        )
+    if returncode != 0:
+        raise BenchError(f"{binary.name} bench exited with {returncode}", output[-_LOG_TAIL_CHARS:])
     return parse_bench(output)
 
 
-async def bench_every_slot(binary: Path, slots: int) -> BenchResult:
-    """`binary bench` on `slots` processes at once, each slot's result in order."""
+async def bench_every_slot(
+    binary: Path, slots: int, cpus: Sequence[int] | None = None
+) -> BenchResult:
+    """`binary bench` on `slots` processes at once, each slot's result in order. With a
+    CPU list, slot i's copy runs on `cpus[i]`, the CPU fastchess gives that slot."""
     results: list[tuple[int, int]] = [(0, 0)] * slots
 
     async def run(slot: int) -> None:
-        results[slot] = await _bench_once(binary)
+        results[slot] = await _bench_once(binary, None if cpus is None else cpus[slot])
 
     try:
         async with anyio.create_task_group() as tasks:
@@ -107,15 +105,18 @@ async def bench_every_slot(binary: Path, slots: int) -> BenchResult:
     return BenchResult(nodes=[n for n, _ in results], nps=[float(s) for _, s in results])
 
 
-async def bench_engines(dev: Path, base: Path, slots: int) -> BenchReport | BenchFailure:
+async def bench_engines(
+    dev: Path, base: Path, slots: int, cpus: Sequence[int] | None = None
+) -> BenchReport | BenchFailure:
     """Both engines' benches on every slot, after a warm-up run of Base's, or which of
-    them failed and how. The failure's output goes to the log."""
+    them failed and how; each slot on its CPU in `cpus`, if given. The failure's output
+    goes to the log."""
     side: Side = "base"
     try:
-        await bench_every_slot(base, slots)
-        base_result = await bench_every_slot(base, slots)
+        await bench_every_slot(base, slots, cpus)
+        base_result = await bench_every_slot(base, slots, cpus)
         side = "dev"
-        dev_result = await bench_every_slot(dev, slots)
+        dev_result = await bench_every_slot(dev, slots, cpus)
     except BenchError as error:
         logger.error("%s bench failed: %s\n%s", side, error, error.log)  # the log is the detail
         return BenchFailure(failed=side, error=str(error)[:500])

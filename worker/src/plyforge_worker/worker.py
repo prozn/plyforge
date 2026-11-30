@@ -49,6 +49,8 @@ _FIRST_REPORT_RETRY_SECONDS = 0.1
 FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED, ProblemType.UPGRADE_REQUIRED})
 # Problems that mean the Batch is no longer this worker's: it drops the Batch.
 BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
+# `platform.machine()` on x86-64 Linux and Windows.
+X86_ARCHES = frozenset({"x86_64", "amd64"})
 
 
 def _retryable(problem: InstanceProblem) -> bool:
@@ -216,7 +218,8 @@ class Worker:
         dev, base = engines
         if stop.is_set():
             return True
-        report = (await bench_engines(dev, base, batch.concurrency)).model_copy(
+        cpus = machine.capabilities.cpu_list
+        report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
             update=_compiled(compilers)
         )
         try:
@@ -232,8 +235,12 @@ class Worker:
         logger.info(
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
-        command = fastchess_command(fastchess, batch, (dev, base), reply.tc, machine.syzygy_path)
-        await play(command, batch, tally, stop)
+        # fastchess's own pinning works on x86 only: it can't read ARM Linux's topology.
+        affinity = cpus if machine.capabilities.arch.lower() in X86_ARCHES else None
+        command = fastchess_command(
+            fastchess, batch, (dev, base), reply.tc, machine.syzygy_path, affinity=affinity
+        )
+        await play(command, batch, tally, stop, cpus=cpus)
         return True
 
     async def _build_both(

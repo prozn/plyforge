@@ -35,6 +35,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
 | `just record-toolchain` | Record this machine's compiler outputs into `tools/toolchain_outputs/` for the probe tests |
+| `just record-topology NAME` | Record this machine's CPU topology into `tools/topology_outputs/` for the topology probe tests |
 | `just stats-golden` | Rewrite `server/tests/data/fishtest_golden.json` by running Fishtest's pinned stats code (downloads it; needs network) |
 | `just serve`, `just worker` and friends | A local instance and worker for manual testing; see [below](#running-a-local-instance-and-worker) |
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
@@ -56,7 +57,9 @@ state in `.dev/` and a Postgres container called `plyforge-dev-db` on port 55432
    `uv run just worker`. It needs git, `make` and a C/C++ compiler to build engines,
    and network access on its first run to download fastchess. At startup it probes
    its toolchain and logs what it found; `--cc`/`--cxx` pin a compiler's paths,
-   `--hide clang` leaves one out and `--syzygy DIR` points it at Syzygy tables.
+   `--hide clang` leaves one out and `--syzygy DIR` points it at Syzygy tables. It
+   plays on one CPU per physical core of the fastest cores and logs what it leaves
+   idle; `--threads N`, `--cores all` and `--cpus 0,2,4-7` change that.
 4. **Register an engine and start a test:** on the Engines page, add a repository
    whose build directory produces an engine with `make EXE=<name>`, as OpenBench
    expects. The dev instance also accepts `file://` URLs for repositories on your
@@ -150,6 +153,11 @@ compilers, git hosts, the clock and outgoing HTTP.
   Record a new output with `just record-toolchain` rather than writing one, and add
   where it came from to `fake_toolchain.py`'s list. Tests marked `native` run the real
   tools; `just test-worker` includes them.
+- **CPU topology and pinning** (`worker/tests/test_cpus.py`, `test_pinning.py`): the
+  topology probe runs against recorded sysfs trees, Windows processor records and macOS
+  sysctls in `tools/topology_outputs/`, loaded by `tools/fake_topology.py`. Record a new
+  one with `just record-topology` and add where it came from to that file's list. The
+  pinning tests start real processes on Linux.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

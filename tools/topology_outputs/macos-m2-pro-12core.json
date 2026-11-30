@@ -1,0 +1,11 @@
+{
+  "hw.nperflevels": 2,
+  "hw.perflevel0.name": "Performance",
+  "hw.perflevel0.physicalcpu": 8,
+  "hw.perflevel0.logicalcpu": 8,
+  "hw.perflevel1.name": "Efficiency",
+  "hw.perflevel1.physicalcpu": 4,
+  "hw.perflevel1.logicalcpu": 4,
+  "hw.physicalcpu": 12,
+  "hw.logicalcpu": 12
+}
