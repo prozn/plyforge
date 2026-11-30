@@ -38,9 +38,7 @@ async def create_sprt_test(
     games: int | None = None,
 ) -> int:
     """Create an SPRT test of the stub engine's `patch` against `main`; returns its ID."""
-    await instance.create_first_admin()
-    stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
-    await instance.register_engine(stub_engine.url)
+    await instance.register_stub_engine(stub_engine)
     response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, games))
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]
@@ -59,7 +57,7 @@ async def play_until_idle(instance: Instance, start_worker: StartWorker) -> None
 async def test_an_sprt_test_is_created_with_its_wald_bounds(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    await instance.create_stub_test(stub_engine, games=12)
+    await instance.register_stub_engine(stub_engine)
 
     response = await instance.client.post(
         "/api/v1/tests",
@@ -94,6 +92,8 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "alpha": 0}, id="alpha-zero"),
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "beta": 0.5}, id="beta-a-coin-toss"),
         pytest.param("sprt", {"elo0": 0, "elo1": 500}, id="elo1-out-of-range"),
+        pytest.param("sprt", {"elo0": 0, "elo1": 1e-14}, id="bounds-too-close"),
+        pytest.param("sprt", {"elo0": 0, "elo1": 2, "alpha": 1e-320}, id="alpha-vanishing"),
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "model": "bayes"}, id="unknown-model"),
         pytest.param("fixed_games", None, id="fixed-games-without-games"),
     ],
@@ -101,7 +101,7 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
 async def test_an_sprt_test_needs_sound_hypotheses(
     instance: Instance, stub_engine: StubEngineRepo, type_: str, sprt: dict | None
 ) -> None:
-    await instance.create_stub_test(stub_engine, games=12)
+    await instance.register_stub_engine(stub_engine)
 
     response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, type_=type_))
 
@@ -131,14 +131,14 @@ async def test_an_sprt_test_may_have_no_maximum(
 async def test_a_rejected_sprt_says_what_is_wrong(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    await instance.create_stub_test(stub_engine, games=12)
+    await instance.register_stub_engine(stub_engine)
 
     response = await instance.client.post("/api/v1/tests", json=sprt_test({"elo0": 2, "elo1": 2}))
 
     assert response.json()["errors"] == [
         {
             "loc": ["body", "sprt"],
-            "msg": "Elo1 must be greater than Elo0.",
+            "msg": "Elo1 must be at least 0.01 greater than Elo0.",
             "type": "value_error",
         }
     ]

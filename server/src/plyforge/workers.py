@@ -45,6 +45,8 @@ IDLE_RETRY_SECONDS = 30.0
 _random = secrets.SystemRandom()
 # Pair numbers are Postgres integers: a test with no maximum ends here.
 _LAST_PAIR = 2**31 - 1
+# The states in which a test takes new Batches.
+_OPEN_STATES = (models.TestState.PENDING, models.TestState.RUNNING)
 
 
 def new_worker_token() -> str:
@@ -168,14 +170,14 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     settings = await db.get_one(models.InstanceSettings, 1)
     concurrency = Capabilities.model_validate(worker.capabilities).threads
     test_ids = await db.scalars(
-        select(models.Test.id)
-        .where(models.Test.state.in_([models.TestState.PENDING, models.TestState.RUNNING]))
-        .order_by(models.Test.id)
+        select(models.Test.id).where(models.Test.state.in_(_OPEN_STATES)).order_by(models.Test.id)
     )
     for test_id in test_ids.all():
+        # The state is checked again under the lock: a report may have finished the
+        # test since the IDs were read.
         test = await db.scalar(
             select(models.Test)
-            .where(models.Test.id == test_id)
+            .where(models.Test.id == test_id, models.Test.state.in_(_OPEN_STATES))
             .with_for_update(skip_locked=True, of=models.Test)
         )
         if test is None:
@@ -204,7 +206,8 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
 
 async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> BatchOffer:
     db.add(batch)
-    test.state = models.TestState.RUNNING
+    if test.state == models.TestState.PENDING:
+        test.state = models.TestState.RUNNING
     await db.flush()
     offer = Batch(
         id=batch.id,
@@ -263,13 +266,15 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
-def sprt_verdict(pentanomial: list[int], sprt: stats.Sprt) -> models.Verdict | None:
-    """Passed once the LLR reaches the upper Wald bound, failed once it reaches the lower."""
-    llr = stats.llr(pentanomial, sprt)
+def sprt_verdict(llr: float, sprt: stats.Sprt) -> models.Verdict | None:
+    """Passed once the LLR crosses the upper Wald bound, failed once it crosses the lower.
+
+    Crossing is strict, as in OpenBench and Fishtest: an LLR on a bound decides nothing.
+    """
     lower, upper = sprt.bounds
-    if llr >= upper:
+    if llr > upper:
         return models.Verdict.PASSED
-    if llr <= lower:
+    if llr < lower:
         return models.Verdict.FAILED
     return None
 
@@ -298,15 +303,19 @@ def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
     return point
 
 
-def _finish_if_done(test: models.Test, now: datetime) -> None:
+def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime) -> None:
     """Finish the test once its LLR crosses a bound or it reaches its last pair.
 
-    A crossing gives an SPRT its verdict, and the totals it was reached on stay its
-    results from then on."""
+    `point` is the history point just added for the test's current totals. A crossing
+    gives an SPRT its verdict, and the totals it was reached on stay its results from
+    then on. A test with no maximum ends at the last pair number, verdict or not."""
     pentanomial = test.reported_pentanomial
     sprt = test.sprt
-    verdict = None if sprt is None else sprt_verdict(pentanomial, sprt)
-    if verdict is None and (test.pairs is None or sum(pentanomial) < test.pairs):
+    verdict = None
+    if sprt is not None and point.llr is not None:
+        verdict = sprt_verdict(point.llr, sprt)
+    last = _LAST_PAIR if test.pairs is None else test.pairs
+    if verdict is None and sum(pentanomial) < last:
         return
     if verdict is not None:
         test.verdict = verdict
@@ -360,8 +369,9 @@ async def record_report(
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
     if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
-        test.latest_point = results_point(test, now)
-        _finish_if_done(test, now)
+        point = results_point(test, now)
+        test.latest_point = point
+        _finish_if_done(test, point, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())

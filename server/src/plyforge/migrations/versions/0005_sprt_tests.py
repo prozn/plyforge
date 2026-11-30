@@ -28,6 +28,8 @@ VERDICT = postgresql.ENUM("passed", "failed", name="verdict", create_type=False)
 _points = sa.table(
     "results_points",
     sa.column("id", sa.Integer()),
+    sa.column("test_id", sa.Integer()),
+    sa.column("at", sa.DateTime(timezone=True)),
     sa.column("pentanomial", postgresql.ARRAY(sa.Integer())),
     sa.column("elo", sa.Float()),
     sa.column("elo_error", sa.Float()),
@@ -35,8 +37,24 @@ _points = sa.table(
     sa.column("nelo", sa.Float()),
     sa.column("nelo_error", sa.Float()),
 )
+_batches = sa.table(
+    "batches",
+    sa.column("test_id", sa.Integer()),
+    sa.column("pentanomial", postgresql.ARRAY(sa.Integer())),
+)
 # Worked out for every point, so filled in for the points that exist.
 _EVERY_POINT = ("elo", "elo_error", "los", "nelo", "nelo_error")
+
+
+def _plain_statistics(pentanomial: list[int]) -> dict[str, float]:
+    elo, nelo = stats.elo(pentanomial), stats.nelo(pentanomial)
+    return {
+        "elo": elo.value,
+        "elo_error": elo.error,
+        "los": elo.los,
+        "nelo": nelo.value,
+        "nelo_error": nelo.error,
+    }
 
 
 def upgrade() -> None:
@@ -59,12 +77,13 @@ def upgrade() -> None:
     op.add_column("tests", sa.Column("verdict_draws", sa.Integer(), nullable=True))
 
     _add_point_statistics()
+    _add_missing_points()
     _add_latest_point()
 
 
 def _add_point_statistics() -> None:
-    """Give every history point its statistics. Points so far are all Fixed-games ones,
-    so they need only the plain Elo, LOS and nElo. They are worked out with today's
+    """Give every history point its statistics. Tests so far are all Fixed-games ones,
+    so their points need only the plain Elo, LOS and nElo. They are worked out with today's
     `plyforge.stats`, which is what the API computed on every read until now."""
     for column in ("llr", "sprt_elo", "sprt_elo_low", "sprt_elo_high", "sprt_los"):
         op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
@@ -72,20 +91,39 @@ def _add_point_statistics() -> None:
         op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
     bind = op.get_bind()
     for point_id, pentanomial in bind.execute(sa.select(_points.c.id, _points.c.pentanomial)):
-        elo, nelo = stats.elo(pentanomial), stats.nelo(pentanomial)
         bind.execute(
             _points.update()
             .where(_points.c.id == point_id)
-            .values(
-                elo=elo.value,
-                elo_error=elo.error,
-                los=elo.los,
-                nelo=nelo.value,
-                nelo_error=nelo.error,
-            )
+            .values(**_plain_statistics(pentanomial))
         )
     for column in _EVERY_POINT:
         op.alter_column("results_points", column, nullable=False)
+
+
+def _add_missing_points() -> None:
+    """Add a point now for every test whose Batches count pairs its newest point lacks.
+
+    The stats block reads a test's newest point, so it must have the test's counts.
+    Tests with results from before history points existed (0004) have no point at all.
+    """
+    bind = op.get_bind()
+    totals: dict[int, list[int]] = {}
+    for test_id, pentanomial in bind.execute(sa.select(_batches.c.test_id, _batches.c.pentanomial)):
+        counted = totals.get(test_id, [0] * 5)
+        totals[test_id] = [a + b for a, b in zip(counted, pentanomial, strict=True)]
+    # Oldest first, so each test's newest point is the one left in the dict.
+    points = sa.select(_points.c.test_id, _points.c.pentanomial).order_by(_points.c.id)
+    newest = dict(bind.execute(points).all())
+    for test_id, pentanomial in totals.items():
+        if sum(pentanomial) > 0 and newest.get(test_id) != pentanomial:
+            bind.execute(
+                _points.insert().values(
+                    test_id=test_id,
+                    at=sa.func.now(),
+                    pentanomial=pentanomial,
+                    **_plain_statistics(pentanomial),
+                )
+            )
 
 
 def _add_latest_point() -> None:

@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from plyforge import models, stats
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
@@ -160,7 +161,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         # The session may hold Batches it loaded before another request's report.
         .execution_options(populate_existing=True)
     )
-    test, author = rows.one()
+    test, author = rows.unique().one()
     latest = test.latest_point
     services.events.publish(
         test_id,
@@ -230,8 +231,13 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
 
 
 def _tests_with_authors() -> Select[models.Test, str]:
-    return select(models.Test, models.User.username).join(
-        models.User, models.User.id == models.Test.author_id
+    """Tests with their authors' usernames. Batches and the latest history point join
+    into the same statement, so the results and their statistics come from one snapshot
+    even while reports commit (ADR 0003). Read rows with `.unique()`."""
+    return (
+        select(models.Test, models.User.username)
+        .join(models.User, models.User.id == models.Test.author_id)
+        .options(joinedload(models.Test.batches), joinedload(models.Test.latest_point))
     )
 
 
@@ -245,7 +251,7 @@ async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
         .offset(paging.offset)
     )
     return TestPage(
-        items=[view_of(test, author) for test, author in rows.tuples()],
+        items=[view_of(test, author) for test, author in rows.unique().all()],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -254,7 +260,8 @@ async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
 
 @router.get("/{test_id}")
 async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
-    row = (await db.execute(_tests_with_authors().where(models.Test.id == test_id))).one_or_none()
+    rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
+    row = rows.unique().one_or_none()
     if row is None:
         raise test_not_found(test_id)
     test, author = row

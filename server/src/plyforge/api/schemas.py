@@ -239,7 +239,10 @@ class TestUpdated(Model):
 # such extreme hypotheses in every model.
 ELO_BOUND_LIMIT = 200
 EloBound = Annotated[float, Field(ge=-ELO_BOUND_LIMIT, le=ELO_BOUND_LIMIT)]
-ErrorRate = Annotated[float, Field(gt=0, lt=0.5)]
+# Error rates and bound gaps below these give infinite Wald bounds, or hypotheses the
+# LLR maths can't tell apart.
+ErrorRate = Annotated[float, Field(ge=0.001, lt=0.5)]
+MIN_BOUND_GAP = 0.01
 
 
 class SprtCreate(Model):
@@ -253,8 +256,8 @@ class SprtCreate(Model):
 
     @model_validator(mode="after")
     def _ordered(self) -> SprtCreate:
-        if self.elo1 <= self.elo0:
-            raise ValueError("Elo1 must be greater than Elo0.")
+        if self.elo1 - self.elo0 < MIN_BOUND_GAP:
+            raise ValueError(f"Elo1 must be at least {MIN_BOUND_GAP} greater than Elo0.")
         return self
 
 

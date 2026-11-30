@@ -168,8 +168,6 @@ export function NewTest() {
                     name="games"
                     type="number"
                     required={type === "fixed_games"}
-                    min={2}
-                    step={2}
                     defaultValue={type === "sprt" ? undefined : DEFAULT_GAMES}
                   />
                 )}

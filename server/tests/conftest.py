@@ -151,14 +151,18 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return response.json()
 
-    async def create_stub_test(
-        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
-    ) -> int:
-        """Sign in the first admin, register the stub engine with a `patch` branch, and
-        create a Fixed-games test of `patch` against `main`; returns the test's ID."""
+    async def register_stub_engine(self, stub_engine: StubEngineRepo) -> None:
+        """Sign in the first admin and register the stub engine with a `patch` branch."""
         await self.create_first_admin()
         stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
         await self.register_engine(stub_engine.url)
+
+    async def create_stub_test(
+        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
+    ) -> int:
+        """Register the stub engine with a `patch` branch, and create a Fixed-games
+        test of `patch` against `main`; returns the test's ID."""
+        await self.register_stub_engine(stub_engine)
         test = await self.create_test("stub", dev_ref="patch", base_ref="main", games=games, tc=tc)
         return test["id"]
 

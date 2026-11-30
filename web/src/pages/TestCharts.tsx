@@ -92,7 +92,10 @@ function signed(value: number): string {
   return `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
 }
 
-/** The hover box: pairs, the time the point was reported, and Elo at that point. */
+/**
+ * The hover box: pairs, the time the point was reported, and the Elo the chart draws
+ * there, read from the chart's own series so it always matches the line.
+ */
 function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
   const box = document.createElement("div");
   box.className =
@@ -105,15 +108,18 @@ function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
         (u) => {
           const index = u.cursor.idx;
           const point = index == null ? undefined : points.current[index];
-          if (!point || u.cursor.left == null || u.cursor.top == null) {
+          if (index == null || !point || u.cursor.left == null || u.cursor.top == null) {
+            box.hidden = true;
+            return;
+          }
+          const [, values, lows, highs] = u.data;
+          const [value, low, high] = [values?.[index], lows?.[index], highs?.[index]];
+          if (value == null || low == null || high == null) {
             box.hidden = true;
             return;
           }
           box.hidden = false;
-          const unbiased = point.sprt_elo;
-          const elo = unbiased
-            ? `Elo ${signed(unbiased.value)} [${signed(unbiased.low)}, ${signed(unbiased.high)}]`
-            : `Elo ${signed(point.elo.value)} ± ${point.elo.error.toFixed(1)}`;
+          const elo = `Elo ${signed(value)} [${signed(low)}, ${signed(high)}]`;
           box.textContent = `${point.pairs.toLocaleString()} pairs · ${new Date(point.at).toLocaleString()} · ${elo}`;
           const flip = u.cursor.left > u.over.clientWidth / 2;
           box.style.left = flip ? "" : `${u.cursor.left + 12}px`;

@@ -170,12 +170,12 @@ export interface SignInRequest {
  */
 export interface SprtCreate {
   /**
-     * @exclusiveMinimum 0
+     * @minimum 0.001
      * @exclusiveMaximum 0.5
      */
   alpha?: number;
   /**
-     * @exclusiveMinimum 0
+     * @minimum 0.001
      * @exclusiveMaximum 0.5
      */
   beta?: number;

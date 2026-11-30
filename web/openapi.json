@@ -386,14 +386,14 @@
           "alpha": {
             "default": 0.05,
             "exclusiveMaximum": 0.5,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.001,
             "title": "Alpha",
             "type": "number"
           },
           "beta": {
             "default": 0.05,
             "exclusiveMaximum": 0.5,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.001,
             "title": "Beta",
             "type": "number"
           },
