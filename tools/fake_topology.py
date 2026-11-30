@@ -14,6 +14,8 @@ noted, and each name says where it came from:
   `RelationProcessorCore` records of an i5-1235U as fishtest#2450 reports them, two
   P-cores with HT at efficiency class 1 (processors 0-3) and eight E-cores at class 0
   (4-11).
+- `windows-i5-1235u-x86.hex`: built by hand, not recorded: the same records as 32-bit
+  Python receives them, with 4-byte affinity masks.
 - `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8
   Performance and 4 Efficiency cores.
 

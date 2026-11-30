@@ -40,7 +40,6 @@ async def open_process(
     *,
     cpus: Sequence[int] | None,
     cwd: Path | None = None,
-    stdout: int | None = subprocess.PIPE,
 ) -> Process:
     """Start `command` on `cpus`, or anywhere the worker may run when None, with stdin
     closed and stderr merged into stdout."""
@@ -51,7 +50,7 @@ async def open_process(
             list(command),
             cwd=cwd,
             stdin=subprocess.DEVNULL,
-            stdout=stdout,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             creationflags=windows.CREATE_SUSPENDED,
         )
@@ -65,7 +64,11 @@ async def open_process(
     if cpus is not None and sys.platform == "linux":
         command = _pinned_command(command, cpus)
     return await anyio.open_process(
-        list(command), cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT
+        list(command),
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
     )
 
 

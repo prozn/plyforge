@@ -1,7 +1,8 @@
 """Win32 calls through ctypes: the processor topology, hard affinity and EcoQoS.
 
-Windows only. Each function raises OSError when a call fails. Processor numbers are
-those of processor group 0, the group `SetProcessAffinityMask` works in.
+Windows only. Each function raises OSError when a call fails. CPU n of processor group
+g is CPU 64g + n, as the topology probe numbers them. Affinity masks cover one group,
+the process's primary group, so the worker plays only on CPUs in its own group.
 """
 
 import ctypes
@@ -9,10 +10,11 @@ import sys
 from ctypes import wintypes
 from typing import TYPE_CHECKING
 
+from plyforge_worker.cpus import GROUP_SIZE, RELATION_PROCESSOR_CORE
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-RELATION_PROCESSOR_CORE = 0
 ERROR_INSUFFICIENT_BUFFER = 122
 PROCESS_SET_INFORMATION = 0x0200
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -25,7 +27,14 @@ CREATE_SUSPENDED = 0x00000004
 PROCESS_POWER_THROTTLING = 4
 PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1
 PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1
-_GROUP_SIZE = 64
+
+
+class _GroupAffinity(ctypes.Structure):
+    _fields_ = (
+        ("Mask", ctypes.c_size_t),
+        ("Group", wintypes.WORD),
+        ("Reserved", wintypes.WORD * 3),
+    )
 
 
 class _PowerThrottlingState(ctypes.Structure):
@@ -69,6 +78,13 @@ def _kernel32() -> ctypes.CDLL:
         raise OSError("not Windows")
     kernel32 = loader("kernel32", use_last_error=True)
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentThread.restype = wintypes.HANDLE
+    kernel32.GetThreadGroupAffinity.argtypes = (wintypes.HANDLE, ctypes.POINTER(_GroupAffinity))
+    kernel32.GetProcessGroupAffinity.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.USHORT),
+        ctypes.POINTER(wintypes.USHORT),
+    )
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenThread.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
@@ -119,15 +135,50 @@ def processor_cores() -> bytes:
     return buffer.raw[: length.value]
 
 
+def _worker_group(kernel32: ctypes.CDLL) -> int:
+    """The calling thread's processor group, which the worker's affinity mask is over."""
+    affinity = _GroupAffinity()
+    if not kernel32.GetThreadGroupAffinity(kernel32.GetCurrentThread(), ctypes.byref(affinity)):
+        raise _failed("GetThreadGroupAffinity")
+    return affinity.Group
+
+
+def _process_group(kernel32: ctypes.CDLL, handle: int) -> int:
+    """The processor group of a process just created, which has one."""
+    count = wintypes.USHORT(1)
+    groups = (wintypes.USHORT * 1)()
+    if not kernel32.GetProcessGroupAffinity(handle, ctypes.byref(count), groups):
+        raise _failed("GetProcessGroupAffinity")
+    return groups[0]
+
+
 def allowed_cpus() -> set[int]:
-    """The processors the worker's own affinity mask allows."""
+    """The CPUs the worker's own affinity mask allows, in its processor group."""
     kernel32 = _kernel32()
     process, system = ctypes.c_size_t(0), ctypes.c_size_t(0)
     if not kernel32.GetProcessAffinityMask(
         kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(system)
     ):
         raise _failed("GetProcessAffinityMask")
-    return {bit for bit in range(_GROUP_SIZE) if process.value >> bit & 1}
+    first = _worker_group(kernel32) * GROUP_SIZE
+    return {first + bit for bit in range(GROUP_SIZE) if process.value >> bit & 1}
+
+
+def _group_mask(kernel32: ctypes.CDLL, handle: int, cpus: Collection[int]) -> int:
+    """The affinity mask over `cpus` for the process `handle`, whose processor group
+    must be theirs: Windows may start a child in another group than its parent's, and a
+    mask can't reach outside the process's own group."""
+    groups = {cpu // GROUP_SIZE for cpu in cpus}
+    if len(groups) != 1:
+        raise OSError(f"CPUs {sorted(cpus)} are not all in one processor group")
+    (group,) = groups
+    started = _process_group(kernel32, handle)
+    if started != group:
+        raise OSError(
+            f"the process started in processor group {started}, so it can't be pinned to "
+            f"CPUs in group {group}"
+        )
+    return sum(1 << (cpu - group * GROUP_SIZE) for cpu in set(cpus))
 
 
 def _opt_out_of_ecoqos(kernel32: ctypes.CDLL, handle: int) -> None:
@@ -190,7 +241,7 @@ def start_suspended(pid: int, cpus: Collection[int] | None) -> None:
         raise _failed("OpenProcess")
     try:
         if cpus is not None:
-            mask = sum(1 << cpu for cpu in set(cpus))
+            mask = _group_mask(kernel32, handle, cpus)
             if not kernel32.SetProcessAffinityMask(handle, mask):
                 raise _failed("SetProcessAffinityMask")
         _opt_out_of_ecoqos(kernel32, handle)

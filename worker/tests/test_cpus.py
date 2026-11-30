@@ -32,7 +32,7 @@ def test_a_linux_machine_without_core_types_is_one_class(tmp_path: Path) -> None
 
     assert topology.classes == (CoreClass("all cores", cores=((0,), (1,), (2,), (3,))),)
     assert (topology.classes[0].physical, topology.classes[0].logical) == (4, 4)
-    assert topology.source == "sysfs topology, no core types"
+    assert topology.source == "sysfs topology, one Core class"
 
 
 def test_intel_hybrid_classes_come_from_the_pmu_cpu_lists(tmp_path: Path) -> None:
@@ -81,6 +81,24 @@ def test_windows_leaves_out_processors_outside_the_affinity_mask() -> None:
     assert [c.cores for c in topology.classes] == [((0,), (2, 3)), ((4,),)]
 
 
+def test_32_bit_python_reads_windows_records_with_4_byte_masks() -> None:
+    topology = windows_topology(windows_buffer("windows-i5-1235u-x86"))
+
+    assert [c.cores for c in topology.classes] == [
+        ((0, 1), (2, 3)),
+        tuple((cpu,) for cpu in range(4, 12)),
+    ]
+
+
+def test_without_cpu_sysfs_each_allowed_cpu_is_a_core_of_one_class(tmp_path: Path) -> None:
+    """As in a container that masks /sys/devices/system/cpu: the CPUs the worker may
+    use are still known, so it can still pin to them."""
+    topology = linux_topology(tmp_path, allowed={4, 5, 6, 7})
+
+    assert topology.classes == (CoreClass("all cores", cores=((4,), (5,), (6,), (7,))),)
+    assert topology.source == "sched_getaffinity, no CPU sysfs, so SMT unknown"
+
+
 def test_macos_classes_are_its_perflevels_as_counts() -> None:
     sysctls = macos_sysctl("macos-m2-pro-12core")
 
@@ -100,7 +118,7 @@ def test_a_mac_without_perflevels_is_one_class() -> None:
     topology = macos_topology(sysctls.get)
 
     assert topology.classes == (CoreClass("all cores", counts=(4, 8)),)
-    assert topology.source == "sysctl hw.physicalcpu, no core types"
+    assert topology.source == "sysctl hw.physicalcpu, one Core class"
 
 
 def hybrid(tmp_path: Path) -> Topology:
@@ -180,7 +198,8 @@ def test_macos_defaults_to_its_performance_cores_unpinned() -> None:
     assert plan.threads == 8  # noqa: PLR2004  # the M2 Pro's Performance cores
     assert plan.cpus is None
     assert plan.idle == ("Efficiency: all 4 cores",)
-    assert choose_cpus(mac(), CpuRequest(cores=Cores.ALL), platform_name="darwin").threads == 12  # noqa: PLR2004
+    every_core = choose_cpus(mac(), CpuRequest(cores=Cores.ALL), platform_name="darwin")
+    assert every_core.threads == 12  # noqa: PLR2004  # the M2 Pro's 8 + 4 cores
 
 
 def test_cpus_on_macos_is_an_error() -> None:

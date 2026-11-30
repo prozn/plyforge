@@ -174,6 +174,12 @@ def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topol
         core = tuple(sorted(s for s in siblings if s in usable)) or (cpu,)
         cores.setdefault(core)
     by_first = sorted(cores, key=lambda core: core[0])
+    if not by_first and allowed:
+        # No CPU sysfs, as in some containers: the allowed CPUs are still known, though
+        # not which are SMT siblings.
+        unknown = tuple((cpu,) for cpu in sorted(allowed))
+        source = "sched_getaffinity, no CPU sysfs, so SMT unknown"
+        return Topology((CoreClass("all cores", cores=unknown),), source)
 
     pmu_lists = {
         name: found
@@ -204,19 +210,34 @@ def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topol
         )
         return Topology(classes, "sysfs cpu_capacity")
     return Topology(
-        (CoreClass("all cores", cores=tuple(by_first)),), "sysfs topology, no core types"
+        (CoreClass("all cores", cores=tuple(by_first)),), "sysfs topology, one Core class"
     )
 
 
 # A SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX record: Relationship and Size, then for a
 # PROCESSOR_RELATIONSHIP its Flags, EfficiencyClass, 20 reserved bytes and GroupCount,
-# then GroupCount GROUP_AFFINITY entries of a 64-bit Mask, a Group and 6 reserved bytes.
+# then GroupCount GROUP_AFFINITY entries of a pointer-sized Mask, a Group and 6
+# reserved bytes: 16 bytes each in 64-bit Python, 12 in 32-bit.
 _RECORD_HEAD = struct.Struct("<II")
 _PROCESSOR = struct.Struct("<BB20xH")
-_GROUP_AFFINITY = struct.Struct("<QH6x")
+_GROUP_AFFINITY = {16: struct.Struct("<QH6x"), 12: struct.Struct("<IH6x")}
 _GROUP_MASK_OFFSET = 32
 RELATION_PROCESSOR_CORE = 0
-_GROUP_SIZE = 64
+# Processors per Windows processor group: CPU n of group g is CPU 64g + n.
+GROUP_SIZE = 64
+
+
+def _record_cpus(record: bytes, groups: int) -> list[int]:
+    """The CPUs in a processor record's `groups` GROUP_AFFINITY entries, whose size the
+    record's own size gives; none if that size is one this parser doesn't know."""
+    entry = _GROUP_AFFINITY.get((len(record) - _GROUP_MASK_OFFSET) // groups) if groups else None
+    if entry is None:
+        return []
+    cpus: list[int] = []
+    for index in range(groups):
+        mask, group = entry.unpack_from(record, _GROUP_MASK_OFFSET + index * entry.size)
+        cpus += [group * GROUP_SIZE + bit for bit in range(GROUP_SIZE) if mask >> bit & 1]
+    return cpus
 
 
 def windows_topology(buffer: bytes, allowed: Collection[int] | None = None) -> Topology:
@@ -233,11 +254,7 @@ def windows_topology(buffer: bytes, allowed: Collection[int] | None = None) -> T
             break
         if relationship == RELATION_PROCESSOR_CORE:
             _flags, efficiency, groups = _PROCESSOR.unpack_from(buffer, offset + _RECORD_HEAD.size)
-            cpus: list[int] = []
-            for index in range(groups):
-                at = offset + _GROUP_MASK_OFFSET + index * _GROUP_AFFINITY.size
-                mask, group = _GROUP_AFFINITY.unpack_from(buffer, at)
-                cpus += [group * _GROUP_SIZE + bit for bit in range(_GROUP_SIZE) if mask >> bit & 1]
+            cpus = _record_cpus(buffer[offset : offset + size], groups)
             core = tuple(cpu for cpu in cpus if allowed is None or cpu in allowed)
             if core:
                 by_class.setdefault(efficiency, []).append(core)
@@ -245,7 +262,7 @@ def windows_topology(buffer: bytes, allowed: Collection[int] | None = None) -> T
     source = "GetLogicalProcessorInformationEx"
     if len(by_class) <= 1:
         cores = sorted((core for group in by_class.values() for core in group), key=min)
-        return Topology((CoreClass("all cores", cores=tuple(cores)),), f"{source}, no core types")
+        return Topology((CoreClass("all cores", cores=tuple(cores)),), f"{source}, one Core class")
     classes = tuple(
         CoreClass(
             f"efficiency class {efficiency}", cores=tuple(sorted(by_class[efficiency], key=min))
@@ -278,7 +295,7 @@ def macos_topology(sysctl: Sysctl) -> Topology:
     logical = _count(sysctl, "hw.logicalcpu") or physical
     return Topology(
         (CoreClass("all cores", counts=(physical, logical)),),
-        "sysctl hw.physicalcpu, no core types",
+        "sysctl hw.physicalcpu, one Core class",
     )
 
 
