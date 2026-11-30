@@ -417,15 +417,16 @@ def sprt_elo(pentanomial: Pentanomial, sprt: Sprt) -> SprtElo:
     )
 
 
-def eta(pentanomial: Pentanomial, sprt: Sprt) -> Eta:
+def eta(pentanomial: Pentanomial, sprt: Sprt, current_llr: float | None = None) -> Eta:
     """The chance an SPRT passes and the pairs it still needs, from its current LLR.
 
     The LLR is taken as Brownian motion with the drift and variance of the observed
     score, and the classic SPRT pass probability and expected duration (Fishtest's SPRT
     calculator) are applied from where it is now. This is a plug-in estimate: it ignores
     the uncertainty in the observed score, so it is overconfident early in a test.
+    Pass `current_llr` when it is already worked out for these counts.
     """
-    current = llr(pentanomial, sprt)
+    current = llr(pentanomial, sprt) if current_llr is None else current_llr
     lower, upper = sprt.bounds
     if current <= lower:
         return Eta(pass_probability=0.0, remaining_pairs=0.0)

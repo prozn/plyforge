@@ -31,7 +31,12 @@ _points = sa.table(
     sa.column("pentanomial", postgresql.ARRAY(sa.Integer())),
     sa.column("elo", sa.Float()),
     sa.column("elo_error", sa.Float()),
+    sa.column("los", sa.Float()),
+    sa.column("nelo", sa.Float()),
+    sa.column("nelo_error", sa.Float()),
 )
+# Worked out for every point, so filled in for the points that exist.
+_EVERY_POINT = ("elo", "elo_error", "los", "nelo", "nelo_error")
 
 
 def upgrade() -> None:
@@ -59,22 +64,28 @@ def upgrade() -> None:
 
 def _add_point_statistics() -> None:
     """Give every history point its statistics. Points so far are all Fixed-games ones,
-    so they need only the plain Elo. It is worked out with today's `plyforge.stats`,
-    which is what the API computed for them on every read until now."""
+    so they need only the plain Elo, LOS and nElo. They are worked out with today's
+    `plyforge.stats`, which is what the API computed on every read until now."""
     for column in ("llr", "sprt_elo", "sprt_elo_low", "sprt_elo_high", "sprt_los"):
         op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
-    op.add_column("results_points", sa.Column("elo", sa.Float(), nullable=True))
-    op.add_column("results_points", sa.Column("elo_error", sa.Float(), nullable=True))
+    for column in _EVERY_POINT:
+        op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
     bind = op.get_bind()
     for point_id, pentanomial in bind.execute(sa.select(_points.c.id, _points.c.pentanomial)):
-        elo = stats.elo(pentanomial)
+        elo, nelo = stats.elo(pentanomial), stats.nelo(pentanomial)
         bind.execute(
             _points.update()
             .where(_points.c.id == point_id)
-            .values(elo=elo.value, elo_error=elo.error)
+            .values(
+                elo=elo.value,
+                elo_error=elo.error,
+                los=elo.los,
+                nelo=nelo.value,
+                nelo_error=nelo.error,
+            )
         )
-    op.alter_column("results_points", "elo", nullable=False)
-    op.alter_column("results_points", "elo_error", nullable=False)
+    for column in _EVERY_POINT:
+        op.alter_column("results_points", column, nullable=False)
 
 
 def _add_latest_point() -> None:

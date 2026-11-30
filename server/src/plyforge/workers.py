@@ -278,8 +278,16 @@ def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
     """A history point of the test's results now, with its statistics worked out."""
     pentanomial = test.pentanomial
     elo = stats.elo(pentanomial)
+    nelo = stats.nelo(pentanomial)
     point = models.ResultsPoint(
-        test_id=test.id, at=at, pentanomial=pentanomial, elo=elo.value, elo_error=elo.error
+        test_id=test.id,
+        at=at,
+        pentanomial=pentanomial,
+        elo=elo.value,
+        elo_error=elo.error,
+        los=elo.los,
+        nelo=nelo.value,
+        nelo_error=nelo.error,
     )
     if (sprt := test.sprt) is not None:
         result = stats.sprt_elo(pentanomial, sprt)

@@ -282,9 +282,13 @@ class ResultsPoint(Base):
     at: Mapped[datetime]
     # The test's pentanomial over every finished pair at that moment.
     pentanomial: Mapped[list[int]] = mapped_column(ARRAY(Integer))
-    # Logistic Elo under a normal approximation, and its 95% half-width.
+    # Logistic Elo under a normal approximation, its 95% half-width and the likelihood
+    # of superiority; normalised Elo and its 95% half-width.
     elo: Mapped[float] = mapped_column(Float)
     elo_error: Mapped[float] = mapped_column(Float)
+    los: Mapped[float] = mapped_column(Float)
+    nelo: Mapped[float] = mapped_column(Float)
+    nelo_error: Mapped[float] = mapped_column(Float)
     # SPRT only: the LLR, and the median-unbiased logistic Elo with its 95% interval
     # and likelihood of superiority.
     llr: Mapped[float | None] = mapped_column(Float)

@@ -49,14 +49,13 @@ def sprt_settings_of(sprt: stats.Sprt) -> SprtSettings:
     )
 
 
-def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats | None:
-    """An SPRT's statistics. The LLR and median-unbiased Elo were worked out when the
-    latest history point was added, from the same counts as the results: points are
-    added whenever the counts grow, and never after the verdict froze them."""
-    point = test.latest_point
+def sprt_stats_of(
+    test: models.Test, sprt: stats.Sprt, point: models.ResultsPoint
+) -> SprtStats | None:
+    """An SPRT's statistics, from its latest history point. Only the ETA is worked out
+    here, from the stored LLR, since it depends on how many pairs the test has left."""
     if (
-        point is None
-        or point.llr is None
+        point.llr is None
         or point.sprt_elo is None
         or point.sprt_elo_low is None
         or point.sprt_elo_high is None
@@ -66,7 +65,7 @@ def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats | None:
     pentanomial = test.pentanomial
     eta = None
     if test.state != models.TestState.FINISHED:
-        estimate = stats.eta(pentanomial, sprt)
+        estimate = stats.eta(pentanomial, sprt, current_llr=point.llr)
         remaining = estimate.remaining_pairs
         if test.pairs is not None:  # it stops at its maximum, verdict or not
             remaining = min(remaining, test.pairs - sum(test.reported_pentanomial))
@@ -82,19 +81,21 @@ def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats | None:
 
 
 def stats_of(test: models.Test) -> TestStats | None:
-    pentanomial = test.pentanomial
-    pairs = sum(pentanomial)
-    if pairs == 0:
+    """The results' statistics, as worked out when the latest history point was added.
+
+    That point has the same counts as the results: points are added whenever the counts
+    grow, and never after an SPRT's verdict froze them. None before the first pair.
+    """
+    point = test.latest_point
+    if point is None:
         return None
-    elo = stats.elo(pentanomial)
-    nelo = stats.nelo(pentanomial)
     sprt = test.sprt
     return TestStats(
-        pairs=pairs,
-        elo=Estimate(value=elo.value, error=elo.error),
-        los=elo.los,
-        nelo=Estimate(value=nelo.value, error=nelo.error),
-        sprt=None if sprt is None else sprt_stats_of(test, sprt),
+        pairs=sum(point.pentanomial),
+        elo=Estimate(value=point.elo, error=point.elo_error),
+        los=point.los,
+        nelo=Estimate(value=point.nelo, error=point.nelo_error),
+        sprt=None if sprt is None else sprt_stats_of(test, sprt, point),
     )
 
 
