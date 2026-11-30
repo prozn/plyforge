@@ -3,11 +3,11 @@
     uv run just stats-golden
 
 This downloads `LLRcalc`, `stat_util`, `sprt`, `brownian` and the test page's
-`http/template_helpers` (for nElo) from Fishtest at a pinned commit, checks their
-SHA-256, and runs them over the inputs in `server/tests/data/stats_fixtures.json` (the
-worked examples from `docs/research/sprt-elo-maths.md`) plus the extra cases below. It
-writes the results to `server/tests/data/fishtest_golden.json`. Commit that file; the
-tests compare `plyforge.stats` against it.
+`http/template_helpers` (for nElo) from Fishtest at a pinned commit and runs them over
+the inputs in `server/tests/data/stats_fixtures.json` (the worked examples from
+`docs/research/sprt-elo-maths.md`) plus the extra cases below. It writes the results to
+`server/tests/data/fishtest_golden.json`. Commit that file; the tests compare
+`plyforge.stats` against it.
 
 Fishtest's code needs SciPy and MarkupSafe, which Plyforge does not depend on, so the
 recipe runs this with `uv run --with`. `template_helpers` also imports the web app's
@@ -19,7 +19,6 @@ and expected duration from its SPRT calculator (`server/fishtest/static/js/sprt.
 The golden file says so in `eta_source`.
 """
 
-import hashlib
 import importlib
 import json
 import math
@@ -36,13 +35,13 @@ COMMIT = "ea59d0c793613882480198bf5402401054046ad7"
 BASE_URL = (
     f"https://raw.githubusercontent.com/official-stockfish/fishtest/{COMMIT}/server/fishtest/"
 )
-SHA256 = {
-    "stats/LLRcalc.py": "6e2cc30a55da03233e82d4ef97f1aa50118ce6732d11d8d3a756a656f5eecb94",
-    "stats/stat_util.py": "43fc43adfe5bbbc682520af0024cdef98a6bf71c1dc286cf70349eb71ae2793f",
-    "stats/sprt.py": "f638a60b2454fc5288e4dfc4b80c72989de8a28719919bcbe2ab963e68844313",
-    "stats/brownian.py": "50ce84c434becb6c61ec19f31f3f13a0280738b62d04e527da0ef40f7f5b4d15",
-    "http/template_helpers.py": "f65808dcb5bd36422985b7ac931509f16dc4288b34495e0d7ce9364e06aed2b3",
-}
+FILES = [
+    "stats/LLRcalc.py",
+    "stats/stat_util.py",
+    "stats/sprt.py",
+    "stats/brownian.py",
+    "http/template_helpers.py",
+]
 # The names template_helpers imports from the web app's fishtest.util.
 UTIL_NAMES = [
     "diff_url",
@@ -69,12 +68,10 @@ def fetch_fishtest(into: Path) -> tuple[ModuleType, ModuleType]:
         package.mkdir(parents=True, exist_ok=True)
         (package / "__init__.py").touch()
     (root / "util.py").write_text("".join(f"{name} = None\n" for name in UTIL_NAMES))
-    for name, digest in SHA256.items():
-        with urllib.request.urlopen(BASE_URL + name, timeout=30) as response:  # noqa: S310  # a pinned https URL
-            body = response.read()
-        if hashlib.sha256(body).hexdigest() != digest:
-            sys.exit(f"{name} does not match its pinned SHA-256")
-        (root / name).write_bytes(body)
+    for name in FILES:
+        # The URL names a commit, so its content cannot change.
+        with urllib.request.urlopen(BASE_URL + name, timeout=30) as response:  # noqa: S310  # a commit-pinned https URL
+            (root / name).write_bytes(response.read())
     sys.path.insert(0, str(into))
     for module in ("LLRcalc", "stat_util", "sprt"):
         importlib.import_module(f"fishtest.stats.{module}")
