@@ -8,14 +8,12 @@ the CPU to the clock speed it holds under load.
 import logging
 import re
 import subprocess
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+from typing import Literal
 
 import anyio
 
 from plyforge_protocol import MAX_BENCH, BenchFailure, BenchReport, BenchResult
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +64,9 @@ def _checked(nodes: int, nps: int, output: str) -> tuple[int, int]:
 
 
 async def _bench_once(binary: Path) -> tuple[int, int]:
+    # The bench runs in the binary's own directory, where a path relative to the
+    # worker's, such as one under a `.dev/worker` home, no longer leads to it.
+    binary = Path(await anyio.Path(binary).absolute())
     try:
         with anyio.fail_after(BENCH_TIMEOUT_SECONDS):
             result = await anyio.run_process(
