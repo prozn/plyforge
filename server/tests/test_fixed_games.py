@@ -5,59 +5,21 @@ real compiler and `make`, and plays through a fake fastchess that replays a
 recorded `-events` stream.
 """
 
-import uuid
-from collections.abc import AsyncGenerator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-import httpx
 import pytest
-from fake_fastchess import Staging, fake_fastchess
+from fake_fastchess import Staging
 from report_hook import ReportHook, lose, too_many_requests
 
 from plyforge_worker import worker as worker_loop
-from plyforge_worker.config import WorkerConfig
 from plyforge_worker.games import GamesError
-from plyforge_worker.worker import Worker
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
+    import httpx
     from stub_engine import StubEngineRepo
 
-    from conftest import Instance
-
-
-StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
-
-
-@pytest.fixture
-def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
-    """Start a real worker loop against the instance, with the fake fastchess."""
-
-    @asynccontextmanager
-    async def start(
-        token: str,
-        threads: int,
-        transport: httpx.AsyncBaseTransport | None = None,
-        staging: Staging | None = None,
-    ) -> AsyncGenerator[Worker]:
-        config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
-        async with httpx.AsyncClient(
-            transport=transport or instance.transport, base_url=instance.url
-        ) as http:
-            worker = Worker(
-                config,
-                http=http,
-                home=tmp_path / "worker",
-                threads=threads,
-                fastchess=fake_fastchess(tmp_path, staging=staging),
-            )
-            await worker.hello()
-            yield worker
-
-    return start
+    from conftest import Instance, StartWorker
 
 
 async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
@@ -95,6 +57,7 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
             "value": pytest.approx(160.449, abs=1e-3),
             "error": pytest.approx(131.560, abs=1e-3),
         },
+        "sprt": None,
     }
 
 

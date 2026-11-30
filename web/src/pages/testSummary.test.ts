@@ -12,15 +12,62 @@ const finished: Test = {
   base: { ref: "main", sha: "b".repeat(40) },
   tc: "10+0.1",
   games: 12,
+  sprt: null,
+  verdict: null,
   results: { games: 12, wins: 3, losses: 0, draws: 9, pentanomial: [0, 0, 4, 1, 1] },
   stats: {
     pairs: 6,
     elo: { value: 88.61601932493127, error: 118.5664468777145 },
     los: 0.9452032356943892,
     nelo: { value: 160.4491691049963, error: 131.55950915674046 },
+    sprt: null,
   },
   created_at: "2026-11-29T10:00:00Z",
   finished_at: "2026-11-29T10:05:00Z",
+};
+
+const sprtSettings = {
+  elo0: 0,
+  elo1: 2,
+  model: "normalized",
+  alpha: 0.05,
+  beta: 0.05,
+  lower: -2.9444389791664403,
+  upper: 2.9444389791664403,
+} as const satisfies Test["sprt"];
+
+const running: Test = {
+  ...finished,
+  type: "sprt",
+  state: "running",
+  games: 20000,
+  sprt: sprtSettings,
+  finished_at: null,
+  stats: {
+    pairs: 6,
+    elo: { value: 88.61601932493127, error: 118.5664468777145 },
+    los: 0.9452032356943892,
+    nelo: { value: 160.4491691049963, error: 131.55950915674046 },
+    sprt: {
+      llr: 1.4321,
+      elo: 3.456,
+      elo_low: -1.234,
+      elo_high: 8.765,
+      los: 0.8123,
+      eta: { pass_probability: 0.7345, remaining_pairs: 1234.4 },
+    },
+  },
+};
+
+const passed: Test = {
+  ...running,
+  state: "finished",
+  verdict: "passed",
+  finished_at: "2026-11-29T10:05:00Z",
+  stats: running.stats && {
+    ...running.stats,
+    sprt: running.stats.sprt && { ...running.stats.sprt, llr: 2.9567, eta: null },
+  },
 };
 
 describe("statsLines", () => {
@@ -31,6 +78,28 @@ describe("statsLines", () => {
       "Elo: 88.62 ± 118.57 (95%)  LOS: 94.5%",
       "nElo: 160.45 ± 131.56 (95%)",
     ]);
+  });
+
+  it("adds an SPRT's LLR, median-unbiased Elo and ETA", () => {
+    expect(statsLines(running)).toEqual([
+      "Games: 12 of 20000  Pairs: 6  W: 3  L: 0  D: 9",
+      "Ptnml(0-2): [0, 0, 4, 1, 1]",
+      "LLR: 1.43 (-2.94, 2.94) [0.00, 2.00] nElo",
+      "Elo: 3.46 [-1.23, 8.77] (95%, median-unbiased)  LOS: 81.2%",
+      "nElo: 160.45 ± 131.56 (95%)",
+      "ETA: 1,234 pairs  Pass chance: 73.5%",
+    ]);
+  });
+
+  it("drops the ETA once an SPRT has its verdict", () => {
+    expect(statsLines(passed)).toContain("LLR: 2.96 (-2.94, 2.94) [0.00, 2.00] nElo");
+    expect(statsLines(passed).some((line) => line.startsWith("ETA"))).toBe(false);
+  });
+
+  it("names logistic bounds Elo", () => {
+    const logistic: Test = { ...running, sprt: { ...sprtSettings, model: "logistic" } };
+
+    expect(statsLines(logistic)).toContain("LLR: 1.43 (-2.94, 2.94) [0.00, 2.00] Elo");
   });
 
   it("leaves out the statistics until a pair has finished", () => {
@@ -53,6 +122,21 @@ describe("copySummary", () => {
     expect(copySummary(finished, "https://plyforge.example/tests/42")).toBe(
       [
         "Elo: 88.62 ± 118.6 (95%) LOS: 94.5%",
+        "Total: 12 W: 3 L: 0 D: 9",
+        "Ptnml(0-2): 0, 0, 4, 1, 1",
+        "nElo: 160.45 ± 131.6 (95%)",
+        "TC: 10+0.1 Threads: default Hash: default",
+        "https://plyforge.example/tests/42",
+      ].join("\n"),
+    );
+  });
+
+  it("leads an SPRT's block with its verdict and LLR, as Fishtest does", () => {
+    expect(copySummary(passed, "https://plyforge.example/tests/42")).toBe(
+      [
+        "Passed SPRT",
+        "LLR: 2.96 (-2.94, 2.94) <0.00, 2.00> nElo",
+        "Elo: 3.46 [-1.23, 8.77] (95%) LOS: 81.2%",
         "Total: 12 W: 3 L: 0 D: 9",
         "Ptnml(0-2): 0, 0, 4, 1, 1",
         "nElo: 160.45 ± 131.6 (95%)",

@@ -24,6 +24,14 @@
         "title": "BuildProfile",
         "type": "object"
       },
+      "EloModel": {
+        "enum": [
+          "logistic",
+          "normalized"
+        ],
+        "title": "EloModel",
+        "type": "string"
+      },
       "Engine": {
         "properties": {
           "build_profiles": {
@@ -238,6 +246,17 @@
           "elo": {
             "$ref": "#/components/schemas/Estimate"
           },
+          "llr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llr"
+          },
           "pairs": {
             "title": "Pairs",
             "type": "integer"
@@ -246,7 +265,8 @@
         "required": [
           "at",
           "pairs",
-          "elo"
+          "elo",
+          "llr"
         ],
         "title": "ResultsPoint",
         "type": "object"
@@ -325,6 +345,154 @@
         "title": "SignInRequest",
         "type": "object"
       },
+      "SprtCreate": {
+        "description": "An SPRT's hypotheses, in normalised Elo unless `model` says logistic.",
+        "properties": {
+          "alpha": {
+            "default": 0.05,
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Alpha",
+            "type": "number"
+          },
+          "beta": {
+            "default": 0.05,
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Beta",
+            "type": "number"
+          },
+          "elo0": {
+            "maximum": 200.0,
+            "minimum": -200.0,
+            "title": "Elo0",
+            "type": "number"
+          },
+          "elo1": {
+            "maximum": 200.0,
+            "minimum": -200.0,
+            "title": "Elo1",
+            "type": "number"
+          },
+          "model": {
+            "$ref": "#/components/schemas/EloModel",
+            "default": "normalized"
+          }
+        },
+        "required": [
+          "elo0",
+          "elo1"
+        ],
+        "title": "SprtCreate",
+        "type": "object"
+      },
+      "SprtEta": {
+        "description": "Where a running SPRT is heading, if Dev keeps scoring as it has so far.",
+        "properties": {
+          "pass_probability": {
+            "title": "Pass Probability",
+            "type": "number"
+          },
+          "remaining_pairs": {
+            "title": "Remaining Pairs",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pass_probability",
+          "remaining_pairs"
+        ],
+        "title": "SprtEta",
+        "type": "object"
+      },
+      "SprtSettings": {
+        "description": "An SPRT's hypotheses H0: Elo = elo0 and H1: Elo = elo1, its error rates, and the\nWald bounds on the LLR they give: below `lower` it fails, above `upper` it passes.",
+        "properties": {
+          "alpha": {
+            "title": "Alpha",
+            "type": "number"
+          },
+          "beta": {
+            "title": "Beta",
+            "type": "number"
+          },
+          "elo0": {
+            "title": "Elo0",
+            "type": "number"
+          },
+          "elo1": {
+            "title": "Elo1",
+            "type": "number"
+          },
+          "lower": {
+            "title": "Lower",
+            "type": "number"
+          },
+          "model": {
+            "$ref": "#/components/schemas/EloModel"
+          },
+          "upper": {
+            "title": "Upper",
+            "type": "number"
+          }
+        },
+        "required": [
+          "elo0",
+          "elo1",
+          "model",
+          "alpha",
+          "beta",
+          "lower",
+          "upper"
+        ],
+        "title": "SprtSettings",
+        "type": "object"
+      },
+      "SprtStats": {
+        "description": "An SPRT's log-likelihood ratio and its median-unbiased Elo.",
+        "properties": {
+          "elo": {
+            "title": "Elo",
+            "type": "number"
+          },
+          "elo_high": {
+            "title": "Elo High",
+            "type": "number"
+          },
+          "elo_low": {
+            "title": "Elo Low",
+            "type": "number"
+          },
+          "eta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SprtEta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "llr": {
+            "title": "Llr",
+            "type": "number"
+          },
+          "los": {
+            "title": "Los",
+            "type": "number"
+          }
+        },
+        "required": [
+          "llr",
+          "elo",
+          "elo_low",
+          "elo_high",
+          "los",
+          "eta"
+        ],
+        "title": "SprtStats",
+        "type": "object"
+      },
       "Test": {
         "properties": {
           "author": {
@@ -369,6 +537,16 @@
           "results": {
             "$ref": "#/components/schemas/TestResults"
           },
+          "sprt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SprtSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/TestState"
           },
@@ -388,6 +566,16 @@
           },
           "type": {
             "$ref": "#/components/schemas/TestType"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -400,6 +588,8 @@
           "base",
           "tc",
           "games",
+          "sprt",
+          "verdict",
           "results",
           "stats",
           "created_at",
@@ -409,7 +599,7 @@
         "type": "object"
       },
       "TestCreate": {
-        "description": "A Fixed-games test between two Revisions of one Engine.",
+        "description": "A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays\nat most `games`.",
         "properties": {
           "base_ref": {
             "maxLength": 255,
@@ -436,11 +626,25 @@
             "title": "Games",
             "type": "integer"
           },
+          "sprt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SprtCreate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tc": {
             "maxLength": 64,
             "pattern": "^(?:(\\d+)/)?(\\d+(?:\\.\\d+)?)(?:\\+(\\d+(?:\\.\\d+)?))?$",
             "title": "Tc",
             "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TestType",
+            "default": "fixed_games"
           }
         },
         "required": [
@@ -563,20 +767,32 @@
           "pairs": {
             "title": "Pairs",
             "type": "integer"
+          },
+          "sprt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SprtStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "pairs",
           "elo",
           "los",
-          "nelo"
+          "nelo",
+          "sprt"
         ],
         "title": "TestStats",
         "type": "object"
       },
       "TestType": {
         "enum": [
-          "fixed_games"
+          "fixed_games",
+          "sprt"
         ],
         "title": "TestType",
         "type": "string"
@@ -747,6 +963,15 @@
         ],
         "title": "ValidationProblemDetail",
         "type": "object"
+      },
+      "Verdict": {
+        "description": "How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed).",
+        "enum": [
+          "passed",
+          "failed"
+        ],
+        "title": "Verdict",
+        "type": "string"
       },
       "WorkerToken": {
         "properties": {
@@ -1179,7 +1404,7 @@
         ]
       },
       "post": {
-        "description": "Create a Fixed-games test, pinning both Revisions to commits.",
+        "description": "Create a Fixed-games or SPRT test, pinning both Revisions to commits.",
         "operationId": "create_test",
         "requestBody": {
           "content": {

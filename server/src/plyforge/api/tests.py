@@ -1,4 +1,4 @@
-"""Tests: creating a Fixed-games test and following its results."""
+"""Tests: creating Fixed-games and SPRT tests and following their results."""
 
 import secrets
 from collections.abc import AsyncIterable
@@ -17,6 +17,9 @@ from plyforge.api.schemas import (
     PagingQuery,
     ResultsPoint,
     Revision,
+    SprtEta,
+    SprtSettings,
+    SprtStats,
     Test,
     TestCreate,
     TestHistory,
@@ -32,25 +35,59 @@ from plyforge.services import Services
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
 
-def stats_of(pentanomial: list[int]) -> TestStats | None:
+def sprt_settings_of(sprt: stats.Sprt) -> SprtSettings:
+    lower, upper = sprt.bounds
+    return SprtSettings(
+        elo0=sprt.elo0,
+        elo1=sprt.elo1,
+        model=sprt.model,
+        alpha=sprt.alpha,
+        beta=sprt.beta,
+        lower=lower,
+        upper=upper,
+    )
+
+
+def sprt_stats_of(pentanomial: list[int], sprt: stats.Sprt, finished: bool) -> SprtStats:
+    result = stats.sprt_elo(pentanomial, sprt)
+    eta = None
+    if not finished:
+        estimate = stats.eta(pentanomial, sprt)
+        eta = SprtEta(
+            pass_probability=estimate.pass_probability, remaining_pairs=estimate.remaining_pairs
+        )
+    return SprtStats(
+        llr=result.llr,
+        elo=result.elo,
+        elo_low=result.ci[0],
+        elo_high=result.ci[1],
+        los=result.los,
+        eta=eta,
+    )
+
+
+def stats_of(test: models.Test) -> TestStats | None:
+    pentanomial = test.pentanomial
     pairs = sum(pentanomial)
     if pairs == 0:
         return None
     elo = stats.elo(pentanomial)
     nelo = stats.nelo(pentanomial)
+    sprt = test.sprt
+    finished = test.state == models.TestState.FINISHED
     return TestStats(
         pairs=pairs,
         elo=Estimate(value=elo.value, error=elo.error),
         los=elo.los,
         nelo=Estimate(value=nelo.value, error=nelo.error),
+        sprt=None if sprt is None else sprt_stats_of(pentanomial, sprt, finished),
     )
 
 
 def view_of(test: models.Test, author: str) -> Test:
     pentanomial = test.pentanomial
-    wins = sum(batch.wins for batch in test.batches)
-    losses = sum(batch.losses for batch in test.batches)
-    draws = sum(batch.draws for batch in test.batches)
+    wins, losses, draws = test.game_results
+    sprt = test.sprt
     return Test(
         id=test.id,
         type=test.type,
@@ -61,6 +98,8 @@ def view_of(test: models.Test, author: str) -> Test:
         base=Revision(ref=test.base_ref, sha=test.base_sha),
         tc=test.tc,
         games=test.pairs * 2,
+        sprt=None if sprt is None else sprt_settings_of(sprt),
+        verdict=test.verdict,
         results=TestResults(
             games=wins + losses + draws,
             wins=wins,
@@ -68,18 +107,19 @@ def view_of(test: models.Test, author: str) -> Test:
             draws=draws,
             pentanomial=pentanomial,
         ),
-        stats=stats_of(pentanomial),
+        stats=stats_of(test),
         created_at=test.created_at,
         finished_at=test.finished_at,
     )
 
 
-def point_of(point: models.ResultsPoint) -> ResultsPoint:
+def point_of(point: models.ResultsPoint, sprt: stats.Sprt | None) -> ResultsPoint:
     elo = stats.elo(point.pentanomial)
     return ResultsPoint(
         at=point.at,
         pairs=sum(point.pentanomial),
         elo=Estimate(value=elo.value, error=elo.error),
+        llr=None if sprt is None else stats.llr(point.pentanomial, sprt),
     )
 
 
@@ -107,7 +147,10 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
     )
     services.events.publish(
         test_id,
-        TestUpdated(test=view_of(test, author), point=None if latest is None else point_of(latest)),
+        TestUpdated(
+            test=view_of(test, author),
+            point=None if latest is None else point_of(latest, test.sprt),
+        ),
     )
     await db.commit()
 
@@ -136,11 +179,12 @@ def _default_profile(engine: models.Engine) -> models.BuildProfile:
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
-    """Create a Fixed-games test, pinning both Revisions to commits."""
+    """Create a Fixed-games or SPRT test, pinning both Revisions to commits."""
     engine = await find_engine(db, body.engine)
     profile = _default_profile(engine)
+    sprt = body.sprt
     test = models.Test(
-        type=models.TestType.FIXED_GAMES,
+        type=body.type,
         state=models.TestState.PENDING,
         author_id=user.id,
         created_at=services.clock.now(),
@@ -155,6 +199,11 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         tc=body.tc,
         pairs=body.games // 2,
         opening_seed=secrets.randbelow(2**31),
+        elo0=None if sprt is None else sprt.elo0,
+        elo1=None if sprt is None else sprt.elo1,
+        elo_model=None if sprt is None else sprt.model,
+        alpha=None if sprt is None else sprt.alpha,
+        beta=None if sprt is None else sprt.beta,
         batches=[],
     )
     db.add(test)
@@ -200,14 +249,16 @@ async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
 @router.get("/{test_id}/history")
 async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
     """The results each time finished pairs were added, for the test page's charts."""
-    if await db.get(models.Test, test_id) is None:
+    test = await db.get(models.Test, test_id)
+    if test is None:
         raise test_not_found(test_id)
     points = await db.scalars(
         select(models.ResultsPoint)
         .where(models.ResultsPoint.test_id == test_id)
         .order_by(models.ResultsPoint.id)
     )
-    return TestHistory(points=[point_of(p) for p in points])
+    sprt = test.sprt
+    return TestHistory(points=[point_of(p, sprt) for p in points])
 
 
 @router.get("/{test_id}/events", response_class=EventSourceResponse)

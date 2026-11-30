@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
 
-from plyforge import models
+from plyforge import models, stats
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import pair_seconds
@@ -260,6 +260,33 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
+def sprt_verdict(pentanomial: list[int], sprt: stats.Sprt) -> models.Verdict | None:
+    """Passed once the LLR reaches the upper Wald bound, failed once it reaches the lower."""
+    llr = stats.llr(pentanomial, sprt)
+    lower, upper = sprt.bounds
+    if llr >= upper:
+        return models.Verdict.PASSED
+    if llr <= lower:
+        return models.Verdict.FAILED
+    return None
+
+
+def _finish(test: models.Test, now: datetime) -> None:
+    """Finish the test; an SPRT's LLR, if it crossed a bound, gives its verdict, and the
+    totals it was reached on stay its results from now on."""
+    pentanomial = test.reported_pentanomial
+    sprt = test.sprt
+    verdict = None if sprt is None else sprt_verdict(pentanomial, sprt)
+    if verdict is None and sum(pentanomial) < test.pairs:
+        return
+    if verdict is not None:
+        test.verdict = verdict
+        test.verdict_pentanomial = pentanomial
+        test.verdict_wins, test.verdict_losses, test.verdict_draws = test.game_results
+    test.state = models.TestState.FINISHED
+    test.finished_at = now
+
+
 async def record_report(
     db: AsyncSession,
     services: Services,
@@ -270,7 +297,9 @@ async def record_report(
     """Replace the Batch's totals with the cumulative report and finish the test when done.
 
     A report that finishes no pair the Batch didn't already have finished (a replay,
-    or an older report arriving late) leaves the totals alone.
+    or an older report arriving late) leaves the totals alone. A finished test still
+    stores its Batches' reports, but they no longer change its results, and the worker
+    is told to stop.
     """
     batch = await db.get(models.Batch, batch_id, with_for_update=True)
     if batch is None or batch.worker_id != worker.id:
@@ -289,7 +318,7 @@ async def record_report(
             "The Batch's lease ran out; its unfinished pairs went back to the test.",
         )
     finished = _finished_pairs(batch, report)
-    pairs_before = sum(test.pentanomial)
+    pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
     if known == finished and not _same_totals(batch, report):
         raise _invalid("The report counts the same finished pairs differently.")
@@ -301,12 +330,9 @@ async def record_report(
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
-    finished_pairs = sum(test.pentanomial)
-    if finished_pairs > pairs_before:
+    if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
         db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=test.pentanomial))
-    if finished_pairs >= test.pairs and test.state != models.TestState.FINISHED:
-        test.state = models.TestState.FINISHED
-        test.finished_at = now
+        _finish(test, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())

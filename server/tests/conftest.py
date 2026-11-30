@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
+from fake_fastchess import Staging, fake_fastchess
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import StubEngineRepo
@@ -36,6 +37,8 @@ from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_worker.config import WorkerConfig
+from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
@@ -290,3 +293,34 @@ async def instance(start_instance: StartInstance) -> AsyncGenerator[Instance]:
 def stub_engine(tmp_path: Path) -> StubEngineRepo:
     """An engine's git repo, served over `file://` as its git host."""
     return StubEngineRepo.create(tmp_path / "hosts" / "stub-engine.git")
+
+
+StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
+
+
+@pytest.fixture
+def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
+    """Start a real worker loop against the instance, with the fake fastchess."""
+
+    @asynccontextmanager
+    async def start(
+        token: str,
+        threads: int,
+        transport: httpx.AsyncBaseTransport | None = None,
+        staging: Staging | None = None,
+    ) -> AsyncGenerator[Worker]:
+        config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
+        async with httpx.AsyncClient(
+            transport=transport or instance.transport, base_url=instance.url
+        ) as http:
+            worker = Worker(
+                config,
+                http=http,
+                home=tmp_path / "worker",
+                threads=threads,
+                fastchess=fake_fastchess(tmp_path, staging=staging),
+            )
+            await worker.hello()
+            yield worker
+
+    return start

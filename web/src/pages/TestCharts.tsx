@@ -12,6 +12,8 @@ const GRID = "rgba(161, 161, 170, 0.2)";
 const ACCENT = "#0ea5e9";
 const ACCENT_SOFT = "rgba(14, 165, 233, 0.6)";
 const BAND = "rgba(14, 165, 233, 0.15)";
+const PASS = "#22c55e";
+const FAIL = "#ef4444";
 const FONT = "12px ui-sans-serif, system-ui, sans-serif";
 
 // Tick steps for counts: 1, 2, 5, 10, 20, 50 and so on, never a fraction of a pair.
@@ -204,4 +206,44 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
       )}
     </div>
   );
+}
+
+/** The LLR against pairs played, between the Wald bounds at which the SPRT stops. */
+export function LlrChart({
+  points,
+  lower,
+  upper,
+}: {
+  points: ResultsPoint[];
+  lower: number;
+  upper: number;
+}) {
+  const options = useMemo<ChartOptions>(
+    () => ({
+      height: 260,
+      legend: { show: false },
+      cursor: { drag: { x: false, y: false } },
+      scales: { x: { time: false } },
+      axes: [
+        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+        { ...axis, size: 50 },
+      ],
+      series: [
+        {},
+        { label: "LLR", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
+        { label: "Fail", stroke: FAIL, dash: [6, 4], points: { show: false } },
+        { label: "Pass", stroke: PASS, dash: [6, 4], points: { show: false } },
+      ],
+    }),
+    [],
+  );
+  const data = useMemo<uPlot.AlignedData>(() => {
+    const charted = points.filter((p) => p.llr != null);
+    // The bounds are drawn from the first pair to the last, or across 0-1 before any.
+    const pairs = charted.length > 0 ? [0, ...charted.map((p) => p.pairs)] : [0, 1];
+    const llr = charted.length > 0 ? [0, ...charted.map((p) => p.llr ?? 0)] : [null, null];
+    return [pairs, llr, pairs.map(() => lower), pairs.map(() => upper)];
+  }, [points, lower, upper]);
+  const ref = useUPlot(options, data);
+  return <div ref={ref} data-testid="llr-chart" data-points={points.length} />;
 }

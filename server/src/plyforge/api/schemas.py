@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from plyforge.models import Role, TestState, TestType, UserStatus
+from plyforge.models import Role, TestState, TestType, UserStatus, Verdict
+from plyforge.stats import EloModel
 from plyforge.time_control import TIME_CONTROL, checked_time_control
 from plyforge_protocol import BuildDir
 
@@ -121,6 +122,41 @@ class Estimate(Model):
     error: float
 
 
+class SprtSettings(Model):
+    """An SPRT's hypotheses H0: Elo = elo0 and H1: Elo = elo1, its error rates, and the
+    Wald bounds on the LLR they give: below `lower` it fails, above `upper` it passes."""
+
+    elo0: float
+    elo1: float
+    model: EloModel
+    # The chance of passing at elo0.
+    alpha: float
+    # The chance of failing at elo1.
+    beta: float
+    lower: float
+    upper: float
+
+
+class SprtEta(Model):
+    """Where a running SPRT is heading, if Dev keeps scoring as it has so far."""
+
+    pass_probability: float
+    remaining_pairs: float
+
+
+class SprtStats(Model):
+    """An SPRT's log-likelihood ratio and its median-unbiased Elo."""
+
+    llr: float
+    # Median-unbiased logistic Elo, whatever the bounds' model, with its 95% interval.
+    elo: float
+    elo_low: float
+    elo_high: float
+    los: float
+    # None once the test has finished.
+    eta: SprtEta | None
+
+
 class TestStats(Model):
     """What the results say about Dev against Base. Every pair counts, as Fishtest does."""
 
@@ -131,6 +167,8 @@ class TestStats(Model):
     los: float
     # Normalised Elo, whose error allows for the uncertainty in the spread.
     nelo: Estimate
+    # SPRT tests only.
+    sprt: SprtStats | None
 
 
 class Test(Model):
@@ -142,7 +180,13 @@ class Test(Model):
     dev: Revision
     base: Revision
     tc: str
+    # Every game a Fixed-games test plays; the most an SPRT test may play.
     games: int
+    # SPRT tests only.
+    sprt: SprtSettings | None
+    # Set when an SPRT's LLR crosses a bound. Its results and stats then stay as they
+    # were at that moment.
+    verdict: Verdict | None
     results: TestResults
     # None until the first pair finishes.
     stats: TestStats | None
@@ -160,6 +204,8 @@ class ResultsPoint(Model):
     at: datetime
     pairs: int
     elo: Estimate
+    # SPRT tests only.
+    llr: float | None
 
 
 class TestHistory(Model):
@@ -177,14 +223,46 @@ class TestUpdated(Model):
     point: ResultsPoint | None
 
 
-class TestCreate(Model):
-    """A Fixed-games test between two Revisions of one Engine."""
+# Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
+# such extreme hypotheses in every model.
+ELO_BOUND_LIMIT = 200
+EloBound = Annotated[float, Field(ge=-ELO_BOUND_LIMIT, le=ELO_BOUND_LIMIT)]
+ErrorRate = Annotated[float, Field(gt=0, lt=0.5)]
 
+
+class SprtCreate(Model):
+    """An SPRT's hypotheses, in normalised Elo unless `model` says logistic."""
+
+    elo0: EloBound
+    elo1: EloBound
+    model: EloModel = EloModel.NORMALIZED
+    alpha: ErrorRate = 0.05
+    beta: ErrorRate = 0.05
+
+    @model_validator(mode="after")
+    def _ordered(self) -> SprtCreate:
+        if self.elo1 <= self.elo0:
+            raise ValueError("elo1 must be greater than elo0")
+        return self
+
+
+class TestCreate(Model):
+    """A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays
+    at most `games`."""
+
+    type: TestType = TestType.FIXED_GAMES
     engine: str
     dev_ref: Ref
     base_ref: Ref
     tc: TimeControl
     games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
+    sprt: SprtCreate | None = None
+
+    @model_validator(mode="after")
+    def _sprt_matches_type(self) -> TestCreate:
+        if (self.type == TestType.SPRT) != (self.sprt is not None):
+            raise ValueError("sprt is required for an SPRT test and only for one")
+        return self
 
 
 class WorkerToken(Model):

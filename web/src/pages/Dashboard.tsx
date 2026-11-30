@@ -62,7 +62,7 @@ export function Dashboard() {
                   #{test.id}
                 </Link>
               </TableCell>
-              <TableCell>{stateLabel(test.state)}</TableCell>
+              <TableCell>{stateLabel(test)}</TableCell>
               <TableCell className="hidden sm:table-cell">{test.engine}</TableCell>
               <TableCell className="font-mono text-xs">
                 {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}

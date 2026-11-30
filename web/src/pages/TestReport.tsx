@@ -6,21 +6,28 @@ import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { shortSha } from "./Field";
-import { EloChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
-import { copySummary, statsLines } from "./testSummary";
+import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
+import { copySummary, eloUnit, statsLines, VERDICT_LABELS } from "./testSummary";
 
 const route = getRouteApi("/_app/tests/$testId");
 
-export function stateLabel(state: Test["state"]): string {
-  return { pending: "Pending", running: "Running", finished: "Finished" }[state];
+/** The test's state, or an SPRT's verdict once it has one. */
+export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
+  if (test.verdict) return VERDICT_LABELS[test.verdict];
+  return { pending: "Pending", running: "Running", finished: "Finished" }[test.state];
 }
 
-const TYPE_LABELS: Record<Test["type"], string> = { fixed_games: "Fixed-games" };
+const TYPE_LABELS: Record<Test["type"], string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
 
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",
   running: "bg-sky-500/15 text-sky-600",
   finished: "bg-violet-500/15 text-violet-500",
+};
+
+const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
+  passed: "bg-green-500/15 text-green-600",
+  failed: "bg-red-500/15 text-red-600",
 };
 
 /** One test's report. It follows the test's event stream, so it updates in place. */
@@ -40,7 +47,7 @@ export function TestReport() {
         <h1 className="text-xl font-semibold">
           {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
         </h1>
-        <StateBadge state={test.state} />
+        <StateBadge test={test} />
       </header>
 
       <div className="grid gap-4 md:grid-cols-[1fr_300px]">
@@ -58,6 +65,16 @@ export function TestReport() {
         </Panel>
       </div>
 
+      {test.sprt && (
+        <Panel title="LLR" note="By pairs played, between the bounds where the test stops">
+          <LlrChart
+            points={history?.points ?? []}
+            lower={test.sprt.lower}
+            upper={test.sprt.upper}
+          />
+        </Panel>
+      )}
+
       <Panel title="Elo" note="With its 95% interval, by pairs played">
         <EloChart points={history?.points ?? []} />
       </Panel>
@@ -69,17 +86,19 @@ export function TestReport() {
   );
 }
 
-function StateBadge({ state }: { state: Test["state"] }) {
+function StateBadge({ test }: { test: Test }) {
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
-        STATE_STYLES[state],
+        test.verdict ? VERDICT_STYLES[test.verdict] : STATE_STYLES[test.state],
       )}
       data-testid="test-state"
     >
-      {state === "running" && <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />}
-      {stateLabel(state)}
+      {test.state === "running" && (
+        <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+      )}
+      {stateLabel(test)}
     </span>
   );
 }
@@ -106,7 +125,8 @@ function Configuration({ test }: { test: Test }) {
     ["Dev", `${test.dev.ref} (${shortSha(test.dev.sha)})`, "dev-revision"],
     ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision"],
     ["Time control", test.tc],
-    ["Games", test.games.toLocaleString()],
+    [test.sprt ? "Maximum games" : "Games", test.games.toLocaleString()],
+    ...(test.sprt ? sprtRows(test.sprt) : []),
     ["Author", test.author],
     ["Created", dateTime(test.created_at)],
     ["Finished", test.finished_at ? dateTime(test.finished_at) : "–"],
@@ -123,6 +143,13 @@ function Configuration({ test }: { test: Test }) {
       ))}
     </dl>
   );
+}
+
+function sprtRows(sprt: NonNullable<Test["sprt"]>): [string, ReactNode][] {
+  return [
+    ["SPRT bounds", `[${sprt.elo0}, ${sprt.elo1}] ${eloUnit(sprt.model)}`],
+    ["α, β", `${sprt.alpha}, ${sprt.beta}`],
+  ];
 }
 
 const COPY_FEEDBACK_MS = 2000;

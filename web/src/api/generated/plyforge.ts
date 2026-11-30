@@ -30,6 +30,14 @@ export interface BuildProfile {
   name: string;
 }
 
+export type EloModel = typeof EloModel[keyof typeof EloModel];
+
+
+export const EloModel = {
+  logistic: 'logistic',
+  normalized: 'normalized',
+} as const;
+
 export interface Engine {
   build_profiles: BuildProfile[];
   default_base_ref: string;
@@ -106,6 +114,7 @@ export interface ProblemDetail {
 export interface ResultsPoint {
   at: string;
   elo: Estimate;
+  llr: number | null;
   pairs: number;
 }
 
@@ -147,6 +156,67 @@ export interface SignInRequest {
 }
 
 /**
+ * An SPRT's hypotheses, in normalised Elo unless `model` says logistic.
+ */
+export interface SprtCreate {
+  /**
+     * @exclusiveMinimum 0
+     * @exclusiveMaximum 0.5
+     */
+  alpha?: number;
+  /**
+     * @exclusiveMinimum 0
+     * @exclusiveMaximum 0.5
+     */
+  beta?: number;
+  /**
+     * @minimum -200
+     * @maximum 200
+     */
+  elo0: number;
+  /**
+     * @minimum -200
+     * @maximum 200
+     */
+  elo1: number;
+  model?: EloModel;
+}
+
+/**
+ * Where a running SPRT is heading, if Dev keeps scoring as it has so far.
+ */
+export interface SprtEta {
+  pass_probability: number;
+  remaining_pairs: number;
+}
+
+/**
+ * An SPRT's hypotheses H0: Elo = elo0 and H1: Elo = elo1, its error rates, and the
+ * Wald bounds on the LLR they give: below `lower` it fails, above `upper` it passes.
+ */
+export interface SprtSettings {
+  alpha: number;
+  beta: number;
+  elo0: number;
+  elo1: number;
+  lower: number;
+  model: EloModel;
+  upper: number;
+}
+
+/**
+ * An SPRT's log-likelihood ratio and its median-unbiased Elo.
+ */
+export interface SprtStats {
+  elo: number;
+  elo_high: number;
+  elo_low: number;
+  eta: SprtEta | null;
+  llr: number;
+  los: number;
+}
+
+/**
  * Totals over every reported pair, from Dev's point of view.
  */
 export interface TestResults {
@@ -174,6 +244,7 @@ export interface TestStats {
   los: number;
   nelo: Estimate;
   pairs: number;
+  sprt: SprtStats | null;
 }
 
 export type TestType = typeof TestType[keyof typeof TestType];
@@ -181,6 +252,18 @@ export type TestType = typeof TestType[keyof typeof TestType];
 
 export const TestType = {
   fixed_games: 'fixed_games',
+  sprt: 'sprt',
+} as const;
+
+/**
+ * How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed).
+ */
+export type Verdict = typeof Verdict[keyof typeof Verdict];
+
+
+export const Verdict = {
+  passed: 'passed',
+  failed: 'failed',
 } as const;
 
 export interface Test {
@@ -193,14 +276,17 @@ export interface Test {
   games: number;
   id: number;
   results: TestResults;
+  sprt: SprtSettings | null;
   state: TestState;
   stats: TestStats | null;
   tc: string;
   type: TestType;
+  verdict: Verdict | null;
 }
 
 /**
- * A Fixed-games test between two Revisions of one Engine.
+ * A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays
+ * at most `games`.
  */
 export interface TestCreate {
   /**
@@ -221,11 +307,13 @@ export interface TestCreate {
      * @maximum 1000000
      */
   games: number;
+  sprt?: SprtCreate | null;
   /**
      * @maxLength 64
      * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
      */
   tc: string;
+  type?: TestType;
 }
 
 /**
@@ -1024,7 +1112,7 @@ export const getCreateTestUrl = () => {
 }
 
 /**
- * Create a Fixed-games test, pinning both Revisions to commits.
+ * Create a Fixed-games or SPRT test, pinning both Revisions to commits.
  * @summary Create Test
  */
 export const createTest = async (testCreate: TestCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
@@ -1077,7 +1165,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateTestMutationVariables = {data: TestCreate}
 
     /**
- * Create a Fixed-games test, pinning both Revisions to commits.
+ * Create a Fixed-games or SPRT test, pinning both Revisions to commits.
  * @summary Create Test
  */
 export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail,
