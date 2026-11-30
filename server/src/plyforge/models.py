@@ -271,8 +271,8 @@ class ResultsPoint(Base):
     """A test's totals after a report that finished new pairs, for its history charts.
 
     Its statistics are worked out once, from `pentanomial`, when the point is added, so
-    reading a long history costs no maths. If a formula changes, a migration works them
-    out again from the counts.
+    reading a long history costs no maths (ADR 0003). If a formula changes, a migration
+    works them out again from the counts.
     """
 
     __tablename__ = "results_points"
