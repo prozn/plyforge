@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING
 
 import anyio
 
+from plyforge_protocol import log_tail
+
 if TYPE_CHECKING:
     from plyforge_protocol import BuildSpec
 
 logger = logging.getLogger(__name__)
 
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
-# The end of a failed command's output kept for the error, as the instance will show it.
-LOG_TAIL_BYTES = 64 * 1024
 
 
 class BuildError(Exception):
@@ -29,13 +29,20 @@ class BuildError(Exception):
         self.log = log
 
 
-async def _run(command: list[str], cwd: Path | None = None) -> None:
-    result = await anyio.run_process(
-        command, cwd=cwd, env={**os.environ, **_GIT_ENV}, check=False, stderr=subprocess.STDOUT
-    )
+async def _run(command: list[str], cwd: Path | None = None) -> bytes:
+    """Run `command` and return its output. Raises BuildError if it can't be started,
+    such as when `cwd` doesn't exist, or exits with an error."""
+    try:
+        result = await anyio.run_process(
+            command, cwd=cwd, env={**os.environ, **_GIT_ENV}, check=False, stderr=subprocess.STDOUT
+        )
+    except OSError as error:
+        raise BuildError(f"{command[0]} {command[1]} could not start: {error}", "") from error
     if result.returncode != 0:
-        log = result.stdout[-LOG_TAIL_BYTES:].decode(errors="replace")
-        raise BuildError(f"{command[0]} {command[1]} exited with {result.returncode}", log)
+        raise BuildError(
+            f"{command[0]} {command[1]} exited with {result.returncode}", log_tail(result.stdout)
+        )
+    return result.stdout
 
 
 def _digest(text: str) -> str:
@@ -72,9 +79,9 @@ async def build_engine(spec: BuildSpec, home: Path) -> Path:
         await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
         await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
         logger.info("Building %s at %s", spec.engine, spec.sha[:12])
-        await _run(["make", "-j", f"EXE={exe}"], cwd=scratch / spec.build_dir)
+        output = await _run(["make", "-j", f"EXE={exe}"], cwd=scratch / spec.build_dir)
         if not (scratch / spec.build_dir / exe).is_file():
-            raise BuildError(f"make did not produce {exe} in {spec.build_dir}", "")
+            raise BuildError(f"make did not produce {exe} in {spec.build_dir}", log_tail(output))
         await anyio.Path(scratch).replace(target)
     finally:
         await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
 import {
@@ -25,6 +25,7 @@ import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
+import { gameEndingRows } from "./gameEndings";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { copySummary, eloUnit, statsLines, VERDICT_LABELS } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
@@ -73,6 +74,15 @@ export function TestReport() {
           {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
         </h1>
         <StateBadge test={test} />
+        {test.build_failing && (
+          <span
+            className="inline-flex items-center rounded-md bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600"
+            data-testid="build-failing"
+            title="A worker failed to build this test's engines, and none has built them"
+          >
+            Build failing
+          </span>
+        )}
       </header>
 
       <div className="grid gap-4 md:grid-cols-[1fr_300px]">
@@ -109,6 +119,10 @@ export function TestReport() {
 
       <Panel title="Workers" note="Blocked workers first">
         <WorkersTable testId={test.id} />
+      </Panel>
+
+      <Panel title="Game endings" note="Every ending counts as a normal result">
+        <GameEndingsList test={test} />
       </Panel>
 
       <Panel title="Configuration">
@@ -240,6 +254,15 @@ function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
       <TableCell>
         <div className="flex items-center gap-2">
           <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
+          {worker.block?.reason === "build_failed" && (
+            <Link
+              className="text-sm whitespace-nowrap underline underline-offset-2"
+              to="/tests/$testId/workers/$workerId/build-log"
+              params={{ testId, workerId: worker.id }}
+            >
+              Build log
+            </Link>
+          )}
           {worker.block && (
             <Button
               variant="outline"
@@ -256,6 +279,19 @@ function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
         {worker.last_report_at ? dateTime(worker.last_report_at) : "–"}
       </TableCell>
     </TableRow>
+  );
+}
+
+function GameEndingsList({ test }: { test: Test }) {
+  return (
+    <dl className="grid gap-x-6 text-sm sm:grid-cols-2" data-testid="game-endings">
+      {gameEndingRows(test.endings).map(({ label, count }) => (
+        <div key={label} className="flex gap-3 border-b py-1.5 last:border-b-0">
+          <dt className="text-muted-foreground w-28 shrink-0">{label}</dt>
+          <dd className="font-mono tabular-nums">{count}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

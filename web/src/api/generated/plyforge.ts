@@ -31,6 +31,8 @@ export const BlockReason = {
   bench_mismatch: 'bench_mismatch',
   bench_failed: 'bench_failed',
   too_slow: 'too_slow',
+  build_failed: 'build_failed',
+  time_losses: 'time_losses',
 } as const;
 
 export type Side = typeof Side[keyof typeof Side];
@@ -47,11 +49,24 @@ export const Side = {
 export interface Block {
   detail: string | null;
   expected: number | null;
+  games: number | null;
   nps_factor: number | null;
   reason: BlockReason;
   reported: number[] | null;
   side: Side | null;
   since: string;
+  time_forfeits: number | null;
+}
+
+/**
+ * Why a worker failed to build one side of a test, with the end of its output.
+ */
+export interface BuildLog {
+  error: string;
+  log: string;
+  side: Side;
+  since: string;
+  worker: string;
 }
 
 export interface BuildProfile {
@@ -124,6 +139,21 @@ export interface EnginePage {
 export interface Estimate {
   error: number;
   value: number;
+}
+
+/**
+ * How the games in the test's results ended, by fastchess's termination. Every one
+ * is a normal result: a crash (`disconnect`) or a stall loses the game, as a time
+ * forfeit or an illegal move does.
+ */
+export interface GameEndings {
+  adjudication: number;
+  disconnect: number;
+  illegal_move: number;
+  interrupted: number;
+  normal: number;
+  stall: number;
+  time_forfeit: number;
 }
 
 /**
@@ -353,8 +383,10 @@ export const Verdict = {
 export interface Test {
   author: string;
   base: Revision;
+  build_failing: boolean;
   created_at: string;
   dev: Revision;
+  endings: GameEndings;
   engine: string;
   eta_seconds: number | null;
   finished_at: string | null;
@@ -2019,6 +2051,128 @@ export function useGetTestWorkers<TData = Awaited<ReturnType<typeof getTestWorke
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetTestWorkersQueryOptions(testId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetBuildLogUrl = (testId: number,
+    workerId: string,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/workers/${workerId}/build-log`
+}
+
+/**
+ * The end of the build log of a worker Blocked from the test by a failed build.
+ * @summary Get Build Log
+ */
+export const getBuildLog = async (testId: number,
+    workerId: string, options?: Parameters<typeof apiFetch>[1]): Promise<BuildLog> => {
+
+  return apiFetch<BuildLog>(getGetBuildLogUrl(testId,workerId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBuildLogQueryKey = (testId: number,
+    workerId: string,) => {
+    return [
+    `/api/v1/tests/${testId}/workers/${workerId}/build-log`
+    ] as const;
+    }
+
+
+export const getGetBuildLogQueryOptions = <TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number,
+    workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBuildLogQueryKey(testId,workerId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBuildLog>>> = ({ signal }) => getBuildLog(testId,workerId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined && workerId !== null && workerId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBuildLogQueryResult = NonNullable<Awaited<ReturnType<typeof getBuildLog>>>
+export type GetBuildLogQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The end of the build log of a worker Blocked from the test by a failed build.
+ * @summary Get Build Log
+ */
+export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    workerId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBuildLog>>,
+          TError,
+          Awaited<ReturnType<typeof getBuildLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The end of the build log of a worker Blocked from the test by a failed build.
+ * @summary Get Build Log
+ */
+export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBuildLog>>,
+          TError,
+          Awaited<ReturnType<typeof getBuildLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The end of the build log of a worker Blocked from the test by a failed build.
+ * @summary Get Build Log
+ */
+export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The end of the build log of a worker Blocked from the test by a failed build.
+ * @summary Get Build Log
+ */
+export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildLog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBuildLogQueryOptions(testId,workerId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

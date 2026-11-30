@@ -327,6 +327,8 @@ async def test_the_workers_table_lists_blocked_workers_first_with_the_reason(
         "reported": [111, 111],
         "nps_factor": None,
         "detail": None,
+        "time_forfeits": None,
+        "games": None,
         "since": instance.clock.now().isoformat().replace("+00:00", "Z"),
     }
     assert workers[0]["last_report_at"] is None
@@ -494,7 +496,7 @@ async def test_a_real_worker_whose_bench_crashes_is_blocked_and_the_test_goes_on
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
 ) -> None:
     await instance.create_first_admin()
-    stub_engine.commit(bench=PATCH_BENCH, message="Broken", branch="patch", bench_crashes=True)
+    stub_engine.commit(bench=PATCH_BENCH, message="Broken", branch="patch", breaks="bench")
     await instance.register_engine(stub_engine.url)
     test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=12)
     token = (await instance.new_worker_token())["token"]

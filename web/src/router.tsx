@@ -9,6 +9,7 @@ import {
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated/plyforge";
 import { AppShell } from "@/pages/AppShell";
+import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { Engines } from "@/pages/Engines";
 import { NewTest } from "@/pages/NewTest";
@@ -67,6 +68,16 @@ const testRoute = createRoute({
   component: TestReport,
 });
 
+const buildLogRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/tests/$testId/workers/$workerId/build-log",
+  params: {
+    parse: ({ testId, workerId }) => ({ testId: Number(testId), workerId }),
+    stringify: ({ testId, workerId }) => ({ testId: String(testId), workerId }),
+  },
+  component: BuildLog,
+});
+
 const workerTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/worker-tokens",
@@ -99,7 +110,14 @@ const setupRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  appRoute.addChildren([dashboardRoute, enginesRoute, newTestRoute, testRoute, workerTokensRoute]),
+  appRoute.addChildren([
+    dashboardRoute,
+    enginesRoute,
+    newTestRoute,
+    testRoute,
+    buildLogRoute,
+    workerTokensRoute,
+  ]),
   signInRoute,
   setupRoute,
 ]);

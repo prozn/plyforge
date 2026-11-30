@@ -34,6 +34,8 @@ describe("workerStatusLabel", () => {
         reported: [111, 111],
         nps_factor: null,
         detail: null,
+        time_forfeits: null,
+        games: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
@@ -50,6 +52,8 @@ describe("workerStatusLabel", () => {
         reported: [5, 6],
         nps_factor: null,
         detail: null,
+        time_forfeits: null,
+        games: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
@@ -64,6 +68,8 @@ describe("workerStatusLabel", () => {
       reported: null,
       nps_factor: null,
       detail: "stub-1234 bench exited with 1",
+      time_forfeits: null,
+      games: null,
       since: "2026-01-01T12:00:00Z",
     };
     expect(workerStatusLabel(worker({ status: "blocked", block }))).toBe(
@@ -81,9 +87,45 @@ describe("workerStatusLabel", () => {
         reported: null,
         nps_factor: 4,
         detail: null,
+        time_forfeits: null,
+        games: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
     expect(workerStatusLabel(slow)).toBe("Too slow: NPS factor 4.00");
+  });
+});
+
+describe("workerStatusLabel for failed builds and time losses", () => {
+  const block: Block = {
+    reason: "build_failed",
+    side: "base",
+    expected: null,
+    reported: null,
+    nps_factor: null,
+    detail: "make -j exited with 2",
+    time_forfeits: null,
+    games: null,
+    since: "2026-01-01T12:00:00Z",
+  };
+
+  it("says which side's build failed and how", () => {
+    expect(workerStatusLabel(worker({ status: "blocked", block }))).toBe(
+      "Blocked: Base build failed: make -j exited with 2",
+    );
+  });
+
+  it("gives a worker's time forfeits as a share of its games", () => {
+    const losses: Block = {
+      ...block,
+      reason: "time_losses",
+      side: null,
+      detail: null,
+      time_forfeits: 3,
+      games: 42,
+    };
+    expect(workerStatusLabel(worker({ status: "blocked", block: losses }))).toBe(
+      "Blocked: 3 time forfeits in 42 games (7.1%)",
+    );
   });
 });

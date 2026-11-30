@@ -9,6 +9,10 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
    `StopBatch` because it is now Blocked from the test or the test has finished.
+   If building an engine fails instead, `POST /worker/batch/{id}/failure` with a
+   `BuildFailure` holding the end of the build log; the reply is a `StopBatch`. The
+   worker is Blocked from the test, and never retries the build on its own. This call
+   works even after the Batch's lease ran out, since a build may outlast it.
 4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
    A report may finish pairs only once the Batch is benched; until then, reports that
    finish none keep its lease alive while the engines build.
@@ -35,7 +39,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -61,6 +65,8 @@ class Message(BaseModel):
 
 
 Count = Annotated[int, Field(ge=0)]
+# One side of a test: Dev, carrying the change, or Base, which it is measured against.
+Side = Literal["dev", "base"]
 # The largest bench a node count may be: the instance stores benches as 32-bit integers.
 MAX_BENCH = 2**31 - 1
 # A bench's node count.
@@ -211,9 +217,50 @@ class BenchFailure(Message):
     """One engine's bench crashed, timed out or printed no node count and speed. The
     worker is Blocked from the test, like one whose bench doesn't match."""
 
-    failed: Literal["dev", "base"]
+    failed: Side
     # What went wrong, such as `stub-1a2b3c bench exited with 1`.
     error: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+# The most of a build log a worker sends: its last 64 KB.
+LOG_TAIL_BYTES = 64 * 1024
+
+
+def log_tail(output: bytes) -> str:
+    """The end of a command's output, as text of at most LOG_TAIL_BYTES in UTF-8.
+
+    Bytes that aren't UTF-8, and NULs, which the instance can't store, become
+    replacement characters. A character the cut splits is dropped."""
+    text = output[-LOG_TAIL_BYTES:].decode(errors="replace").replace("\x00", "\ufffd")
+    return text.encode()[-LOG_TAIL_BYTES:].decode(errors="ignore")
+
+
+def _fits_the_log_tail(text: str) -> str:
+    if len(text.encode()) > LOG_TAIL_BYTES:
+        raise ValueError(f"must be at most {LOG_TAIL_BYTES} bytes in UTF-8")
+    return text
+
+
+def _no_nul(text: str) -> str:
+    if "\x00" in text:
+        raise ValueError("must not contain a NUL character")
+    return text
+
+
+class BuildFailure(Message):
+    """Building one engine failed: cloning, checking out or compiling it. The worker is
+    Blocked from the test, and doesn't try the build again on its own."""
+
+    failed: Side
+    # What went wrong, such as `make -j exited with 2`.
+    error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
+    # The end of the build's output, as `log_tail` cuts it.
+    log: Annotated[
+        str,
+        Field(max_length=LOG_TAIL_BYTES),
+        AfterValidator(_fits_the_log_tail),
+        AfterValidator(_no_nul),
+    ]
 
 
 class PlayBatch(Message):
@@ -227,8 +274,8 @@ class PlayBatch(Message):
 
 
 class StopBatch(Message):
-    """Don't play the Batch: the worker is Blocked from the test, and the Batch's pairs
-    went back to it. Ask for another Batch next."""
+    """Don't play the Batch: the worker is Blocked from the test, or the test has
+    finished, and the Batch's pairs went back to it. Ask for another Batch next."""
 
     action: Literal["stop"] = "stop"
     # None when the bench failed and so measured no speed.
@@ -275,6 +322,7 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "LOG_TAIL_BYTES",
     "MAX_BENCH",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
@@ -287,6 +335,7 @@ __all__ = [
     "BenchReport",
     "BenchResult",
     "BuildDir",
+    "BuildFailure",
     "BuildSpec",
     "Capabilities",
     "Hello",
@@ -295,9 +344,11 @@ __all__ = [
     "ProblemType",
     "Report",
     "ReportReply",
+    "Side",
     "StopBatch",
     "Termination",
     "Welcome",
     "format_pair_ranges",
+    "log_tail",
     "parse_pair_ranges",
 ]

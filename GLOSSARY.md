@@ -35,7 +35,7 @@ A worker that an approver or its owner has stopped from receiving any work on th
 _Avoid_: Blocked worker, banned worker
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many time losses) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many Time forfeits) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
@@ -99,6 +99,10 @@ _Avoid_: Result, outcome (which mean the games)
 **SPSA**:
 A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
 _Avoid_: SSPA, tune (as a noun for the run)
+
+**Time forfeit**:
+A game an engine lost by running out of time on its clock. It counts as a normal result, but a worker whose time forfeits pass 5% of at least 50 games on a test is Blocked from it for time losses.
+_Avoid_: Time loss (for one game), flag
 
 **Batch**:
 A run of game pairs from one test, leased to one worker until a deadline; pairs it doesn't finish go back to the test.
