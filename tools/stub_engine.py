@@ -69,12 +69,28 @@ class StubEngineRepo:
         repo.commit(bench=bench, message="Stub engine", branch=branch)
         return repo
 
-    def commit(self, *, bench: int, message: str, branch: str = "main") -> str:
-        """Commit a change of bench to `branch` (created from HEAD if new); returns its SHA."""
+    def commit(
+        self,
+        *,
+        bench: int,
+        message: str,
+        branch: str = "main",
+        bench_line: bool = True,
+        bench_crashes: bool = False,
+    ) -> str:
+        """Commit a change of bench to `branch` (created from HEAD if new); returns its SHA.
+
+        The message ends in a `Bench: N` line unless `bench_line` is False. With
+        `bench_crashes`, the engine's `bench` prints nothing and exits with status 1."""
         _git("checkout", "--quiet", "-B", branch, cwd=self._work)
-        (self._work / BUILD_DIR / "bench.h").write_text(f"#define BENCH {bench}\n")
+        header = f"#define BENCH {bench}\n"
+        if bench_crashes:
+            header += "#define BENCH_CRASHES 1\n"
+        (self._work / BUILD_DIR / "bench.h").write_text(header)
         _git("add", "--all", cwd=self._work)
-        _git("commit", "--quiet", "-m", f"{message}\n\nBench: {bench}", cwd=self._work)
+        if bench_line:
+            message += f"\n\nBench: {bench}"
+        _git("commit", "--quiet", "-m", message, cwd=self._work)
         _git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=self._work)
         return self.sha(branch)
 

@@ -1,6 +1,8 @@
 """Tests: creating Fixed-games and SPRT tests and following their results."""
 
+import math
 import secrets
+import uuid
 from collections.abc import AsyncIterable, Iterable
 from datetime import datetime
 from http import HTTPStatus
@@ -13,8 +15,9 @@ from sqlalchemy.orm import joinedload
 
 from plyforge import models, pace, stats
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
-from plyforge.api.engines import find_engine
+from plyforge.api.engines import commit_bench, find_engine, pinned_sha
 from plyforge.api.schemas import (
+    Block,
     Estimate,
     Interval,
     ResultsPoint,
@@ -31,11 +34,14 @@ from plyforge.api.schemas import (
     TestResults,
     TestStats,
     TestUpdated,
+    TestWorker,
+    TestWorkers,
+    TestWorkerStatus,
     VerdictFilter,
 )
-from plyforge.mirrors import MirrorError
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
+from plyforge_protocol import MAX_BENCH, Capabilities
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -166,9 +172,11 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         state=test.state,
         engine=test.dev_engine.slug,
         author=author,
-        dev=Revision(ref=test.dev_ref, sha=test.dev_sha),
-        base=Revision(ref=test.base_ref, sha=test.base_sha),
+        dev=Revision(ref=test.dev_ref, sha=test.dev_sha, bench=test.dev_bench),
+        base=Revision(ref=test.base_ref, sha=test.base_sha, bench=test.base_bench),
         tc=test.tc,
+        reference_nps=test.reference_nps,
+        scale_method=test.scale_method,
         games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         verdict=test.verdict,
@@ -232,22 +240,26 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
     await db.commit()
 
 
-async def _resolve(services: ServicesDep, engine: models.Engine, ref: str) -> str:
-    try:
-        sha = await services.mirrors.resolve(engine.id, ref)
-    except MirrorError as error:
-        raise Problem(
-            HTTPStatus.BAD_GATEWAY,
-            "repo-unreachable",
-            f"The repository of {engine.name} could not be fetched: {error}",
-        ) from error
-    if sha is None:
+async def _checked_bench(
+    services: Services, engine: models.Engine, side: models.Side, sha: str
+) -> int:
+    """The bench of the commit's `Bench:` line, which a side must have when its Build
+    profile checks benches and none was typed."""
+    bench = await commit_bench(services, engine, sha)
+    if bench is None:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
-            "revision-not-found",
-            f"{engine.name} has no branch, tag or commit called {ref}.",
+            "bench-missing",
+            f"The {side.value.title()} commit {sha[:12]} has no Bench: line. Type its bench.",
         )
-    return sha
+    if bench > MAX_BENCH:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "bench-out-of-range",
+            f"The {side.value.title()} commit {sha[:12]} says Bench: {bench}, more than "
+            f"{MAX_BENCH}. Type its bench.",
+        )
+    return bench
 
 
 def _default_profile(engine: models.Engine) -> models.BuildProfile:
@@ -260,6 +272,14 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
     engine = await find_engine(db, body.engine)
     profile = _default_profile(engine)
     sprt = body.sprt
+    dev_sha = await pinned_sha(services, engine, body.dev_ref)
+    base_sha = await pinned_sha(services, engine, body.base_ref)
+    # A typed bench wins. Unchecked, an untyped one is left to the first worker's report.
+    dev_bench, base_bench = body.dev_bench, body.base_bench
+    if dev_bench is None and profile.check_bench:
+        dev_bench = await _checked_bench(services, engine, models.Side.DEV, dev_sha)
+    if base_bench is None and profile.check_bench:
+        base_bench = await _checked_bench(services, engine, models.Side.BASE, base_sha)
     test = models.Test(
         type=body.type,
         state=models.TestState.PENDING,
@@ -268,14 +288,18 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         dev_engine=engine,
         dev_profile=profile,
         dev_ref=body.dev_ref,
-        dev_sha=await _resolve(services, engine, body.dev_ref),
+        dev_sha=dev_sha,
+        dev_bench=dev_bench,
         base_engine=engine,
         base_profile=profile,
         base_ref=body.base_ref,
-        base_sha=await _resolve(services, engine, body.base_ref),
+        base_sha=base_sha,
+        base_bench=base_bench,
         tc=body.tc,
         pairs=None if body.games is None else body.games // 2,
         opening_seed=secrets.randbelow(2**31),
+        reference_nps=profile.resolved_reference_nps(engine),
+        scale_method=body.scale_method,
         elo0=None if sprt is None else sprt.elo0,
         elo1=None if sprt is None else sprt.elo1,
         elo_model=None if sprt is None else sprt.model,
@@ -381,3 +405,101 @@ async def stream_test_events(test_id: int, events: TestEvents) -> AsyncIterable[
     events carry no IDs and are not replayed."""
     async for event in events:
         yield event
+
+
+def _block_of(block: models.TestBlock) -> Block:
+    return Block(
+        reason=block.reason,
+        side=block.side,
+        expected=block.expected,
+        reported=block.reported,
+        nps_factor=block.nps_factor,
+        detail=block.detail,
+        since=block.created_at,
+    )
+
+
+async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) -> TestWorkers:
+    """The workers that have had a Batch of the test or are Blocked from it."""
+    blocks = {block.worker_id: block for block in test.blocks}
+    ids = {batch.worker_id for batch in test.batches} | blocks.keys()
+    rows = await db.execute(
+        select(models.Worker, models.User.username)
+        .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
+        .join(models.User, models.User.id == models.WorkerToken.user_id)
+        .where(models.Worker.id.in_(ids))
+    )
+    playing = {batch.worker_id for batch in pace.playing(test.batches, now)}
+    workers: list[TestWorker] = []
+    for worker, owner in rows:
+        batches = [batch for batch in test.batches if batch.worker_id == worker.id]
+        benched = [batch for batch in batches if batch.nps_factor is not None]
+        reports = [batch.reported_at for batch in batches if batch.reported_at is not None]
+        block = blocks.get(worker.id)
+        status = TestWorkerStatus.IDLE
+        if block is not None:
+            status = TestWorkerStatus.BLOCKED
+        elif worker.id in playing:
+            status = TestWorkerStatus.PLAYING
+        capabilities = Capabilities.model_validate(worker.capabilities)
+        workers.append(
+            TestWorker(
+                id=worker.id,
+                name=worker.name,
+                owner=owner,
+                cpu=capabilities.cpu,
+                threads=capabilities.threads,
+                nps_factor=max(benched, key=lambda b: b.id).nps_factor if benched else None,
+                pairs=sum(pace.finished_pairs(batch) for batch in batches),
+                status=status,
+                block=None if block is None else _block_of(block),
+                last_report_at=max(reports, default=None),
+            )
+        )
+    workers.sort(
+        key=lambda w: (
+            w.block is None,
+            -w.last_report_at.timestamp() if w.last_report_at else math.inf,
+            w.name,
+        )
+    )
+    return TestWorkers(workers=workers)
+
+
+async def _find_test(db: AsyncSession, test_id: int) -> models.Test:
+    test = await db.get(models.Test, test_id, populate_existing=True)
+    if test is None:
+        raise test_not_found(test_id)
+    return test
+
+
+# Not paged, like the history: one table of the workers a test has had, which the
+# test page shows whole. A test has at most as many rows as the instance has workers.
+@router.get("/{test_id}/workers")
+async def get_test_workers(
+    test_id: int, _: CurrentUser, db: Db, services: ServicesDep
+) -> TestWorkers:
+    """The test's workers table."""
+    test = await _find_test(db, test_id)
+    return await test_workers_of(db, test, services.clock.now())
+
+
+@router.post("/{test_id}/workers/{worker_id}/retry")
+async def retry_worker(
+    test_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db, services: ServicesDep
+) -> TestWorkers:
+    """Clear a worker's Block on the test, so it may be given the test's Batches again.
+    Returns the test's workers table."""
+    test = await _find_test(db, test_id)
+    block = await db.get(models.TestBlock, (test_id, worker_id))
+    if block is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND,
+            "block-not-found",
+            f"No worker {worker_id} is Blocked from test {test_id}.",
+        )
+    await db.delete(block)
+    await db.commit()
+    await publish_test(db, services, test_id)
+    test = await _find_test(db, test_id)
+    return await test_workers_of(db, test, services.clock.now())

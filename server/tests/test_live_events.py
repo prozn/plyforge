@@ -41,6 +41,7 @@ async def test_a_test_stream_sends_the_test_as_a_worker_reports(
         batch = await worker.request_batch()
         assert batch is not None
         leased = await stream.next_event()
+        await stream.next_event()  # the bench
         await worker.report(batch["id"], **drawn_pairs("0-9", 10))
         reported = await stream.next_event()
 
@@ -66,6 +67,7 @@ async def test_each_report_that_finishes_pairs_adds_a_point_to_the_history(
         batch = await worker.request_batch()
         assert batch is not None
         assert (await stream.next_event())["point"] is None
+        await stream.next_event()  # the bench
         await worker.report(batch["id"], **drawn_pairs("0-9", 10))
         instance.clock.advance(timedelta(minutes=1))
         await worker.report(batch["id"], **drawn_pairs("0-9", 10))  # a replay

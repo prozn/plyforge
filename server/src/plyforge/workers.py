@@ -7,23 +7,29 @@ from http import HTTPStatus
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from plyforge import models, stats
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
-from plyforge.time_control import planned_pair_seconds
+from plyforge.time_control import planned_pair_seconds, scaled_time_control
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
     Batch,
     BatchOffer,
+    BenchFailure,
+    BenchReply,
+    BenchReport,
+    BenchResult,
     BuildSpec,
     Capabilities,
     Hello,
+    PlayBatch,
     ProblemType,
     Report,
     ReportReply,
+    StopBatch,
     Welcome,
     format_pair_ranges,
     parse_pair_ranges,
@@ -63,9 +69,18 @@ async def say_hello(
     token: models.WorkerToken,
     worker_id: uuid.UUID,
     hello: Hello,
-) -> Welcome:
-    """Record the worker, creating it the first time its UUID is seen."""
+) -> tuple[Welcome, list[int]]:
+    """Record the worker, creating it the first time its UUID is seen.
+
+    A hello is a restart, so it clears the worker's Blocks. Returns the welcome and the
+    tests it was Blocked from."""
     now = services.clock.now()
+    unblocked = await db.scalars(
+        delete(models.TestBlock)
+        .where(models.TestBlock.worker_id == worker_id)
+        .returning(models.TestBlock.test_id)
+    )
+    test_ids = list(unblocked.all())
     worker = await db.get(models.Worker, worker_id)
     if worker is None:
         worker = models.Worker(id=worker_id, created_at=now)
@@ -76,11 +91,12 @@ async def say_hello(
     worker.capabilities = hello.capabilities.model_dump(mode="json")
     worker.last_seen_at = now
     await db.commit()
-    return Welcome(
+    welcome = Welcome(
         server_version=SERVER_VERSION,
         protocol_version=PROTOCOL_VERSION,
         retry_after=IDLE_RETRY_SECONDS,
     )
+    return welcome, test_ids
 
 
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:
@@ -160,13 +176,17 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 
 
 async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
-    """Lease the worker the lowest free pairs of the oldest test that has some."""
+    """Lease the worker the lowest free pairs of the oldest test that has some, leaving
+    out the tests it is Blocked from."""
     now = services.clock.now()
     worker.last_seen_at = now
     settings = await db.get_one(models.InstanceSettings, 1)
     concurrency = Capabilities.model_validate(worker.capabilities).threads
+    blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
     test_ids = await db.scalars(
-        select(models.Test.id).where(models.Test.state.in_(_OPEN_STATES)).order_by(models.Test.id)
+        select(models.Test.id)
+        .where(models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked))
+        .order_by(models.Test.id)
     )
     for test_id in test_ids.all():
         # The state is checked again under the lock: a report may have finished the
@@ -321,20 +341,10 @@ def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime
     test.finished_at = now
 
 
-async def record_report(
-    db: AsyncSession,
-    services: Services,
-    worker: models.Worker,
-    batch_id: int,
-    report: Report,
-) -> ReportReply:
-    """Replace the Batch's totals with the cumulative report and finish the test when done.
-
-    A report that finishes no pair the Batch didn't already have finished (a replay,
-    or an older report arriving late) leaves the totals alone. A finished test still
-    stores its Batches' reports, but they no longer change its results, and the worker
-    is told to stop.
-    """
+async def _leased_batch(
+    db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
+) -> tuple[models.Batch, models.Test, datetime]:
+    """The worker's Batch and its test, both locked, while its lease is live, and now."""
     batch = await db.get(models.Batch, batch_id, with_for_update=True)
     if batch is None or batch.worker_id != worker.id:
         raise Problem(
@@ -351,7 +361,130 @@ async def record_report(
             ProblemType.LEASE_EXPIRED,
             "The Batch's lease ran out; its unfinished pairs went back to the test.",
         )
+    return batch, test, now
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def nps_factor(test: models.Test, report: BenchReport) -> float:
+    """The test's Reference NPS over the worker's mean bench speed, by its scale method."""
+    dev = test.reference_nps / _mean(report.dev.nps)
+    base = test.reference_nps / _mean(report.base.nps)
+    match test.scale_method:
+        case models.ScaleMethod.DEV:
+            return dev
+        case models.ScaleMethod.BASE:
+            return base
+        case models.ScaleMethod.MEAN:
+            return (dev + base) / 2
+
+
+def _bench_mismatch(
+    expected: int | None, side: models.Side, result: BenchResult
+) -> models.TestBlock | None:
+    """A Block if the slots disagree, or any differs from the side's expected bench."""
+    if len(set(result.nodes)) == 1 and expected in {None, result.nodes[0]}:
+        return None
+    return models.TestBlock(
+        reason=models.BlockReason.BENCH_MISMATCH,
+        side=side,
+        expected=expected,
+        reported=list(result.nodes),
+    )
+
+
+async def _block(
+    db: AsyncSession, batch: models.Batch, block: models.TestBlock, now: datetime
+) -> None:
+    """Block the Batch's worker from its test and end its lease, so its pairs go back."""
+    block.test_id, block.worker_id, block.created_at = batch.test_id, batch.worker_id, now
+    await db.merge(block)
+    batch.lease_expires_at = now
+    await db.commit()
+
+
+async def record_bench(
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    report: BenchReport | BenchFailure,
+) -> BenchReply:
+    """Scale the Batch's time control to the worker's speed, or Block the worker.
+
+    A failed bench, one that doesn't match a side's expected bench, or a speed too slow
+    for the instance's NPS factor limit Blocks the worker from this test only. The
+    Batch's lease then ends at once, so its pairs go back to the test for other workers.
+    """
+    batch, test, now = await _leased_batch(db, services, worker, batch_id)
+    if test.state == models.TestState.FINISHED:
+        # Finished while the worker benched: nothing to play, and nothing to Block.
+        batch.lease_expires_at = now
+        await db.commit()
+        return StopBatch()
+    if isinstance(report, BenchFailure):
+        failed = models.TestBlock(
+            reason=models.BlockReason.BENCH_FAILED,
+            side=models.Side(report.failed),
+            detail=report.error,
+        )
+        await _block(db, batch, failed, now)
+        return StopBatch()
+    if not len(report.dev.nodes) == len(report.base.nodes) == batch.concurrency:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            ProblemType.BENCH_INVALID,
+            f"Bench each engine on all {batch.concurrency} game slots at once.",
+        )
+    settings = await db.get_one(models.InstanceSettings, 1)
+    factor = nps_factor(test, report)
+    batch.nps_factor = factor
+    block = _bench_mismatch(test.dev_bench, models.Side.DEV, report.dev) or _bench_mismatch(
+        test.base_bench, models.Side.BASE, report.base
+    )
+    if block is None:
+        # A side with no expected bench yet takes this worker's, now it is known to be
+        # consistent: the first reported bench becomes the expected one.
+        test.dev_bench = report.dev.nodes[0]
+        test.base_bench = report.base.nodes[0]
+    if block is None and factor > settings.max_nps_factor:
+        block = models.TestBlock(reason=models.BlockReason.TOO_SLOW, nps_factor=factor)
+    if block is not None:
+        await _block(db, batch, block, now)
+        return StopBatch(nps_factor=factor)
+    batch.lease_expires_at = now + LEASE
+    await db.commit()
+    return PlayBatch(
+        tc=scaled_time_control(test.tc, factor),
+        nps_factor=factor,
+        lease_seconds=LEASE.total_seconds(),
+    )
+
+
+async def record_report(
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    report: Report,
+) -> ReportReply:
+    """Replace the Batch's totals with the cumulative report and finish the test when done.
+
+    A report that finishes no pair the Batch didn't already have finished (a replay,
+    or an older report arriving late) leaves the totals alone. A finished test still
+    stores its Batches' reports, but they no longer change its results, and the worker
+    is told to stop.
+    """
+    batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
+    if finished and batch.nps_factor is None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            ProblemType.BENCH_REQUIRED,
+            "Bench the Batch before reporting finished pairs.",
+        )
     pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
     if known == finished and not _same_totals(batch, report):

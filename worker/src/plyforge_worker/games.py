@@ -116,8 +116,9 @@ class PairTally:
         )
 
 
-def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path) -> list[str]:
-    """fastchess's arguments for a Batch. Without a Book, games start from the initial position."""
+def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path, tc: str) -> list[str]:
+    """fastchess's arguments for a Batch, played at `tc`: the test's time control scaled
+    to this worker's speed. Without a Book, games start from the initial position."""
     return [
         str(fastchess),
         "-events", "file=-",
@@ -126,8 +127,8 @@ def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path) -> l
         "-games", "2",
         "-repeat",
         "-recover",
-        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={batch.tc}",
-        "-engine", f"cmd={base}", f"name={BASE}", f"tc={batch.tc}",
+        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}",
+        "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}",
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 

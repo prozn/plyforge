@@ -23,7 +23,16 @@ async def test_a_member_registers_an_engine_with_a_default_build_profile(
         "name": "Stub Engine",
         "repo_url": stub_engine.url,
         "default_base_ref": "main",
-        "build_profiles": [{"name": "default", "build_dir": "src", "is_default": True}],
+        "reference_nps": 1_000_000,
+        "build_profiles": [
+            {
+                "name": "default",
+                "build_dir": "src",
+                "is_default": True,
+                "reference_nps": None,
+                "check_bench": True,
+            }
+        ],
     }
     listed = await instance.client.get("/api/v1/engines")
     assert listed.json()["items"] == [engine]
@@ -41,8 +50,8 @@ async def test_revisions_resolve_to_pinned_commits(
 
     for dev_ref in ("patch", dev_sha, dev_sha[:7]):
         test = await instance.create_test("stub", dev_ref=dev_ref, base_ref="v1")
-        assert test["dev"] == {"ref": dev_ref, "sha": dev_sha}
-        assert test["base"] == {"ref": "v1", "sha": base_sha}
+        assert test["dev"] == {"ref": dev_ref, "sha": dev_sha, "bench": 7654321}
+        assert test["base"] == {"ref": "v1", "sha": base_sha, "bench": 1234567}
 
 
 async def test_revisions_resolve_against_the_latest_commits(

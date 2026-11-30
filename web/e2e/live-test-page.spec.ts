@@ -2,7 +2,9 @@ import { type APIRequestContext, expect, type Page, request, test } from "@playw
 import { signIn } from "./admin";
 import { CSRF, createTest } from "./fixtures";
 
-type Batch = { id: number; test_id: number; pair_start: number };
+type Batch = { id: number; test_id: number; pair_start: number; concurrency: number };
+// The stub engine's bench on `main`, which both sides of the test play.
+const STUB_BENCH = 1234567;
 // The Elo line's colour in TestCharts.tsx.
 const ELO_COLOUR: [number, number, number] = [14, 165, 233];
 
@@ -13,7 +15,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
     extraHTTPHeaders: {
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      "X-Plyforge-Protocol-Version": "2",
+      "X-Plyforge-Protocol-Version": "3",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -25,6 +27,17 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
   });
   expect(hello.ok()).toBe(true);
   return worker;
+}
+
+/** Benches the Batch as a worker does before playing it, at the stub's bench and 1M nps. */
+async function bench(worker: APIRequestContext, batch: Batch) {
+  const slots = (value: number) => Array.from({ length: batch.concurrency }, () => value);
+  const result = { nodes: slots(STUB_BENCH), nps: slots(1_000_000) };
+  const reply = await worker.post(`/worker/batch/${batch.id}/bench`, {
+    data: { dev: result, base: result },
+  });
+  expect(reply.ok()).toBe(true);
+  expect((await reply.json()).action).toBe("play");
 }
 
 /** A cumulative report of the Batch's first `pairs` pairs: Dev wins one game of each. */
@@ -83,6 +96,7 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   const worker = await fakeWorker(baseURL, (await token.json()).token);
 
   const batch = await batchOf(worker, testId);
+  await bench(worker, batch);
   await page.goto(`/tests/${testId}`);
   await expect(page.getByTestId("test-state")).toHaveText("Running");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "0");
@@ -96,6 +110,8 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   await expect(page.getByTestId("test-stats")).toContainText("Pairs: 2");
   await expect(page.getByTestId("test-stats")).toContainText("Ptnml(0-2): [0, 0, 0, 2, 0]");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "1");
+  // The workers table, which events don't carry, is refetched as the test changes.
+  await expect(page.getByTestId("test-workers")).toContainText("e2e-fake");
   // One point makes no line; it must still be drawn.
   await expect.poll(() => eloPixels(page)).toBeGreaterThan(0);
   const onePoint = await eloPixels(page);

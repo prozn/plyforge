@@ -22,6 +22,8 @@ _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ASKPASS
 _TIMEOUT_SECONDS = 300
 _SCP_LIKE = re.compile(r"^[\w.-]+@[\w.-]+:[^/].*$")
 _REMOTE_SCHEMES = ("https://", "http://", "ssh://", "git://")
+# A commit message's `Bench: 1234567` line, as OpenBench reads it.
+_BENCH_LINE = re.compile(r"^\s*bench\s*:\s*(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 class MirrorError(Exception):
@@ -68,6 +70,15 @@ class Mirrors:
         except MirrorError:
             return None
         return sha.strip()
+
+    async def commit_bench(self, engine_id: int, sha: str) -> int | None:
+        """The bench in the last `Bench:` line of the commit's message, if it has one.
+
+        `sha` must be a commit `resolve` pinned, so the mirror already holds it."""
+        path = str(self._path(engine_id))
+        message = await self._git("--git-dir", path, "log", "-1", "--format=%B", sha, "--")
+        found = _BENCH_LINE.findall(message)
+        return int(found[-1]) if found else None
 
     async def _git(self, *args: str) -> str:
         protocol = "always" if self._allow_file else "never"

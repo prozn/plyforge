@@ -2,9 +2,16 @@
 
 The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 
-1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`.
+1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
+   counts as a restart: it clears every Block the worker had.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
-3. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
+3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
+   slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
+   is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
+   `StopBatch` because it is now Blocked from the test or the test has finished.
+4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
+   A report may finish pairs only once the Batch is benched; until then, reports that
+   finish none keep its lease alive while the engines build.
    Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
    the pairs not yet reported finished go back to the test and further reports get
    `lease-expired`. Retry a report that got no answer: replaying it counts once.
@@ -20,7 +27,7 @@ import re
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -28,7 +35,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -44,6 +51,8 @@ class ProblemType(enum.StrEnum):
     BATCH_NOT_FOUND = "batch-not-found"
     LEASE_EXPIRED = "lease-expired"
     REPORT_INVALID = "report-invalid"
+    BENCH_REQUIRED = "bench-required"
+    BENCH_INVALID = "bench-invalid"
     WORKER_ID_MISSING = "worker-id-missing"
 
 
@@ -52,6 +61,10 @@ class Message(BaseModel):
 
 
 Count = Annotated[int, Field(ge=0)]
+# The largest bench a node count may be: the instance stores benches as 32-bit integers.
+MAX_BENCH = 2**31 - 1
+# A bench's node count.
+Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 
 
 def _inside_the_repo(path: str) -> str:
@@ -114,6 +127,8 @@ class Capabilities(Message):
     os: str
     arch: str
     threads: Annotated[int, Field(ge=1)]
+    # The CPU's model name, as the operating system gives it, if it can tell.
+    cpu: Annotated[str, Field(max_length=200)] | None = None
 
 
 class Hello(Message):
@@ -171,6 +186,59 @@ class BatchOffer(Message):
     retry_after: float | None = None
 
 
+class BenchResult(Message):
+    """One engine's `<binary> bench`, run on every game slot at once: each slot's node
+    count and nodes per second, in slot order."""
+
+    nodes: Annotated[list[Bench], Field(min_length=1, max_length=1024)]
+    nps: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=1, max_length=1024)]
+
+    @model_validator(mode="after")
+    def _one_result_per_slot(self) -> BenchResult:
+        if len(self.nodes) != len(self.nps):
+            raise ValueError("nodes and nps must hold one value for each slot")
+        return self
+
+
+class BenchReport(Message):
+    """Both engines' benches, run after a short warm-up at the start of a Batch."""
+
+    dev: BenchResult
+    base: BenchResult
+
+
+class BenchFailure(Message):
+    """One engine's bench crashed, timed out or printed no node count and speed. The
+    worker is Blocked from the test, like one whose bench doesn't match."""
+
+    failed: Literal["dev", "base"]
+    # What went wrong, such as `stub-1a2b3c bench exited with 1`.
+    error: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class PlayBatch(Message):
+    """Play the Batch at `tc`: the test's time control scaled by `nps_factor`."""
+
+    action: Literal["play"] = "play"
+    tc: str
+    # The test's Reference NPS over the worker's measured speed.
+    nps_factor: float
+    lease_seconds: float
+
+
+class StopBatch(Message):
+    """Don't play the Batch: the worker is Blocked from the test, and the Batch's pairs
+    went back to it. Ask for another Batch next."""
+
+    action: Literal["stop"] = "stop"
+    # None when the bench failed and so measured no speed.
+    nps_factor: float | None = None
+
+
+# The reply to a bench.
+BenchReply = Annotated[PlayBatch | StopBatch, Field(discriminator="action")]
+
+
 class Termination(enum.StrEnum):
     """How a game ended: fastchess's `termination` enum."""
 
@@ -207,20 +275,27 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "MAX_BENCH",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",
     "Batch",
     "BatchOffer",
+    "BenchFailure",
+    "BenchReply",
+    "BenchReport",
+    "BenchResult",
     "BuildDir",
     "BuildSpec",
     "Capabilities",
     "Hello",
     "PairRanges",
+    "PlayBatch",
     "ProblemType",
     "Report",
     "ReportReply",
+    "StopBatch",
     "Termination",
     "Welcome",
     "format_pair_ranges",

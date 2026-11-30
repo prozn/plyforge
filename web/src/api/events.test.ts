@@ -5,13 +5,14 @@ import {
   followInstance,
   followTest,
   isTestUpdated,
+  REFRESH_MS,
   subscribe,
-  TOTALS_REFRESH_MS,
 } from "./events";
 import {
   getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
+  getGetTestWorkersQueryKey,
   getListTestsQueryKey,
   type InstanceTotals,
   type ResultsPoint,
@@ -19,6 +20,7 @@ import {
   type TestHistory,
   type TestPage,
   type TestUpdated,
+  type TestWorkers,
 } from "./generated/plyforge";
 
 /** Stands in for the browser's EventSource; the test plays the server. */
@@ -64,9 +66,11 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     state: "running",
     engine: "stub",
     author: "ada",
-    dev: { ref: "patch", sha: "a".repeat(40) },
-    base: { ref: "main", sha: "b".repeat(40) },
+    dev: { ref: "patch", sha: "a".repeat(40), bench: 7654321 },
+    base: { ref: "main", sha: "b".repeat(40), bench: 1234567 },
     tc: "10+0.1",
+    reference_nps: 1_000_000,
+    scale_method: "base",
     games: 200,
     sprt: null,
     verdict: null,
@@ -274,6 +278,48 @@ describe("followTest", () => {
     expect(await server.settle(2)).toEqual(after);
   });
 
+  it("refetches the workers table as the test changes, at most once every few seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const queryClient = new QueryClient();
+      const table = (pairs: number): TestWorkers => ({
+        workers: [
+          {
+            id: "0b5e4c3a-0000-4000-8000-000000000001",
+            name: "box-1",
+            owner: "ada",
+            cpu: null,
+            threads: 4,
+            nps_factor: 1.25,
+            pairs,
+            status: "playing",
+            block: null,
+            last_report_at: "2026-01-01T12:00:00Z",
+          },
+        ],
+      });
+      const server = await answeringServer(queryClient, getGetTestWorkersQueryKey(7), [
+        table(0),
+        table(3),
+        table(6),
+      ]);
+      followTest(queryClient, 7, connect);
+
+      source().send(updated(makeTest()));
+      await vi.waitFor(() => expect(server.data()).toEqual(table(3)));
+
+      source().send(updated(makeTest()));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.fetches()).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(REFRESH_MS);
+      await vi.waitFor(() => expect(server.data()).toEqual(table(6)));
+      server.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a history it never fetched to the refetch", () => {
     const queryClient = new QueryClient();
     followTest(queryClient, 7, connect);
@@ -391,7 +437,7 @@ describe("followInstance", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(server.fetches()).toBe(2);
 
-      await vi.advanceTimersByTimeAsync(TOTALS_REFRESH_MS);
+      await vi.advanceTimersByTimeAsync(REFRESH_MS);
       await vi.waitFor(() => expect(server.data()).toEqual(totals(2)));
       expect(server.fetches()).toBe(3);
       server.stop();

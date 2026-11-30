@@ -2,11 +2,16 @@
 
 from typing import TYPE_CHECKING
 
+from pydantic import TypeAdapter
+
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     PROTOCOL_VERSION_HEADER,
     WORKER_ID_HEADER,
     BatchOffer,
+    BenchFailure,
+    BenchReply,
+    BenchReport,
     Hello,
     Report,
     ReportReply,
@@ -17,6 +22,9 @@ if TYPE_CHECKING:
     import httpx
 
     from plyforge_worker.config import WorkerConfig
+
+
+_BENCH_REPLY: TypeAdapter[BenchReply] = TypeAdapter(BenchReply)
 
 
 class InstanceProblem(Exception):  # named after the RFC 9457 problem it carries
@@ -47,6 +55,12 @@ class InstanceClient:
 
     async def request_batch(self) -> BatchOffer:
         return BatchOffer.model_validate(await self._post("/worker/batch", None))
+
+    async def bench(self, batch_id: int, report: BenchReport | BenchFailure) -> BenchReply:
+        body = report.model_dump(mode="json")
+        return _BENCH_REPLY.validate_python(
+            await self._post(f"/worker/batch/{batch_id}/bench", body)
+        )
 
     async def report(self, batch_id: int, report: Report) -> ReportReply:
         body = report.model_dump(mode="json")

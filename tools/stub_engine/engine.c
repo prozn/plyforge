@@ -2,7 +2,8 @@
  * the first move it is offered from a short fixed list. It is not a chess
  * engine; fastchess is faked in tests, so no real game is ever played with it.
  *
- * BENCH comes from bench.h, which the test fixture writes for each commit.
+ * BENCH comes from bench.h, which the test fixture writes for each commit. With
+ * BENCH_CRASHES defined there too, `bench` fails with nothing printed.
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,8 +20,12 @@ int main(int argc, char **argv) {
     char line[4096];
 
     if (argc > 1 && strcmp(argv[1], "bench") == 0) {
+#ifdef BENCH_CRASHES
+        return 1;
+#else
         bench();
         return 0;
+#endif
     }
     setvbuf(stdout, NULL, _IONBF, 0);
     while (fgets(line, sizeof line, stdin)) {

@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -18,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
+import { defaultProfile, referenceNps } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 
 /** The Engines list, with the form that registers a new one. */
@@ -41,6 +43,8 @@ export function Engines() {
         repo_url: String(form.get("repo_url")),
         default_base_ref: String(form.get("default_base_ref")),
         build_dir: String(form.get("build_dir")),
+        reference_nps: Number(form.get("reference_nps")),
+        check_bench: form.get("check_bench") === "on",
       },
       { onSuccess: () => formElement.reset() },
     );
@@ -62,6 +66,7 @@ export function Engines() {
                   <TableHead>Repository</TableHead>
                   <TableHead>Base</TableHead>
                   <TableHead>Build directory</TableHead>
+                  <TableHead className="text-right">Reference NPS</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -71,7 +76,10 @@ export function Engines() {
                     <TableCell className="font-mono text-xs break-all">{engine.repo_url}</TableCell>
                     <TableCell className="font-mono text-xs">{engine.default_base_ref}</TableCell>
                     <TableCell className="font-mono text-xs">
-                      {engine.build_profiles.find((p) => p.is_default)?.build_dir}
+                      {defaultProfile(engine)?.build_dir}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                      {referenceNps(engine).toLocaleString()}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -106,6 +114,37 @@ export function Engines() {
               <Field label="Build directory" hint="Where make runs, relative to the repository.">
                 {(id) => <Input id={id} name="build_dir" required defaultValue="." />}
               </Field>
+              <Field
+                label="Reference NPS"
+                hint="The bench speed time controls are scaled to, per game slot."
+              >
+                {(id) => (
+                  <Input
+                    id={id}
+                    name="reference_nps"
+                    type="number"
+                    required
+                    min={1}
+                    defaultValue={1_000_000}
+                  />
+                )}
+              </Field>
+              <div className="flex items-start gap-2">
+                <input
+                  id="check-bench"
+                  name="check_bench"
+                  type="checkbox"
+                  defaultChecked
+                  className="mt-0.5 size-4"
+                />
+                <div className="grid gap-1">
+                  <Label htmlFor="check-bench">Check bench against the commit</Label>
+                  <p className="text-muted-foreground text-xs">
+                    Tests then need each side's bench, typed or from its commit's Bench: line. Off,
+                    the first bench a worker reports is the one expected.
+                  </p>
+                </div>
+              </div>
               <FormError error={mutation.error} />
               <Button type="submit" disabled={mutation.isPending}>
                 {mutation.isPending ? "Cloning…" : "Register Engine"}

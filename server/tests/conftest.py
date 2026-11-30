@@ -24,7 +24,7 @@ from asgi_lifespan import LifespanManager
 from fake_fastchess import Staging, fake_fastchess
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
-from stub_engine import StubEngineRepo
+from stub_engine import DEFAULT_BENCH, StubEngineRepo
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,15 +42,17 @@ from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
+# The bench of the stub engine's `patch` branch, which `register_stub_engine` commits.
+PATCH_BENCH = 7654321
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
-def hello(threads: int = 4) -> dict[str, object]:
+def hello(threads: int = 4, name: str = "box-1", cpu: str | None = None) -> dict[str, object]:
     """A worker's `hello` body."""
     return {
-        "name": "box-1",
+        "name": name,
         "version": "0.1.0",
-        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads},
+        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads, "cpu": cpu},
     }
 
 
@@ -154,7 +156,7 @@ class Instance:
     async def register_stub_engine(self, stub_engine: StubEngineRepo) -> None:
         """Sign in the first admin and register the stub engine with a `patch` branch."""
         await self.create_first_admin()
-        stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
+        stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
         await self.register_engine(stub_engine.url)
 
     async def create_stub_test(
@@ -206,11 +208,31 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
 @dataclass
 class RawWorker:
     client: httpx.AsyncClient
+    hello: dict[str, object]
 
-    async def request_batch(self) -> dict | None:
+    async def restart(self) -> None:
+        """Say hello again, as the worker does when it starts."""
+        response = await self.client.post("/worker/hello", json=self.hello)
+        assert response.status_code == HTTPStatus.OK, response.text
+
+    async def request_batch(self, *, bench: bool = True) -> dict | None:
+        """Ask for a Batch and, unless `bench` is False, bench it as a worker does before
+        playing: at the stub engine's benches (`patch` against `main`) and 1M nps."""
         response = await self.client.post("/worker/batch")
         assert response.status_code == HTTPStatus.OK, response.text
-        return response.json()["batch"]
+        batch = response.json()["batch"]
+        if batch is not None and bench:
+            slots = batch["concurrency"]
+            reply = await self.client.post(
+                f"/worker/batch/{batch['id']}/bench",
+                json={
+                    "dev": {"nodes": [PATCH_BENCH] * slots, "nps": [1e6] * slots},
+                    "base": {"nodes": [DEFAULT_BENCH] * slots, "nps": [1e6] * slots},
+                },
+            )
+            assert reply.status_code == HTTPStatus.OK, reply.text
+            assert reply.json()["action"] == "play", reply.text
+        return batch
 
     async def report(self, batch_id: int, **report: object) -> httpx.Response:
         return await self.client.post(f"/worker/batch/{batch_id}/report", json=report)
@@ -227,12 +249,19 @@ async def setup_test(
 
 @asynccontextmanager
 async def raw_worker(
-    instance: Instance, token: str, threads: int, worker_id: uuid.UUID | None = None
+    instance: Instance,
+    token: str,
+    threads: int,
+    worker_id: uuid.UUID | None = None,
+    *,
+    hello_body: dict[str, object] | None = None,
 ) -> AsyncGenerator[RawWorker]:
+    """A worker that said hello with `hello_body`, by default `hello(threads)`."""
+    body = hello_body or hello(threads)
     async with worker_client(instance, token, worker_id) as client:
-        response = await client.post("/worker/hello", json=hello(threads))
+        response = await client.post("/worker/hello", json=body)
         assert response.status_code == HTTPStatus.OK, response.text
-        yield RawWorker(client)
+        yield RawWorker(client, body)
 
 
 def drawn_pairs(pairs: str, count: int) -> dict[str, object]:

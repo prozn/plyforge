@@ -1,13 +1,33 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
-import { type Test, useGetTest, useGetTestHistory } from "@/api/generated/plyforge";
+import {
+  getGetTestWorkersQueryKey,
+  retryWorker,
+  type Test,
+  type TestWorker,
+  type TestWorkers,
+  useGetTest,
+  useGetTestHistory,
+  useGetTestWorkers,
+} from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { copySummary, eloUnit, statsLines, VERDICT_LABELS } from "./testSummary";
+import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
 
@@ -87,6 +107,10 @@ export function TestReport() {
         <EloChart points={history?.points ?? []} />
       </Panel>
 
+      <Panel title="Workers" note="Blocked workers first">
+        <WorkersTable testId={test.id} />
+      </Panel>
+
       <Panel title="Configuration">
         <Configuration test={test} />
       </Panel>
@@ -132,7 +156,11 @@ function Configuration({ test }: { test: Test }) {
     ["Engine", test.engine],
     ["Dev", `${test.dev.ref} (${shortSha(test.dev.sha)})`, "dev-revision"],
     ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision"],
+    ["Dev bench", benchLabel(test.dev.bench)],
+    ["Base bench", benchLabel(test.base.bench)],
     ["Time control", test.tc],
+    ["Reference NPS", test.reference_nps.toLocaleString()],
+    ["Scaled by", SCALE_METHOD_LABELS[test.scale_method]],
     [test.sprt ? "Maximum games" : "Games", test.games?.toLocaleString() ?? "None"],
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ["Author", test.author],
@@ -150,6 +178,84 @@ function Configuration({ test }: { test: Test }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function benchLabel(bench: number | null): string {
+  return bench === null ? "From the first worker" : bench.toLocaleString();
+}
+
+/** The workers that played the test or are Blocked from it, with Retry for a Block. */
+function WorkersTable({ testId }: { testId: number }) {
+  // Refetched by the test's event stream as the test changes, and each minute as well,
+  // since a lease running out sends no event but ends a worker's "Playing" (ADR 0004).
+  const workers = useGetTestWorkers(testId, { query: { refetchInterval: 60_000 } }).data?.workers;
+  if (!workers) return null;
+  if (workers.length === 0) {
+    return <p className="text-muted-foreground text-sm">No worker has played this test yet.</p>;
+  }
+  return (
+    <Table data-testid="test-workers">
+      <TableHeader>
+        <TableRow>
+          <TableHead>Worker</TableHead>
+          <TableHead>Owner</TableHead>
+          <TableHead>CPU</TableHead>
+          <TableHead className="text-right">Threads</TableHead>
+          <TableHead className="text-right">NPS factor</TableHead>
+          <TableHead className="text-right">Pairs</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Last report</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {workers.map((worker) => (
+          <WorkerRow key={worker.id} testId={testId} worker={worker} />
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => retryWorker(testId, worker.id),
+    onSuccess: (table) => {
+      queryClient.setQueryData<TestWorkers>(getGetTestWorkersQueryKey(testId), table);
+    },
+  });
+  return (
+    <TableRow className={cn(worker.block && "bg-red-500/5")}>
+      <TableCell className="font-medium">{worker.name}</TableCell>
+      <TableCell>{worker.owner}</TableCell>
+      <TableCell className="text-muted-foreground max-w-48 truncate text-xs">
+        {worker.cpu ?? "–"}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">{worker.threads}</TableCell>
+      <TableCell className="text-right tabular-nums">
+        {worker.nps_factor === null ? "–" : worker.nps_factor.toFixed(2)}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">{worker.pairs.toLocaleString()}</TableCell>
+      <TableCell>
+        <div className="flex items-center gap-2">
+          <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
+          {worker.block && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+        {worker.last_report_at ? dateTime(worker.last_report_at) : "–"}
+      </TableCell>
+    </TableRow>
   );
 }
 

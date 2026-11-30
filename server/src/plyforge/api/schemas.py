@@ -1,16 +1,26 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
 import enum
+import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from plyforge.models import Role, TestState, TestType, UserStatus, Verdict
+from plyforge.models import (
+    BlockReason,
+    Role,
+    ScaleMethod,
+    Side,
+    TestState,
+    TestType,
+    UserStatus,
+    Verdict,
+)
 from plyforge.stats import EloModel
 from plyforge.time_control import TIME_CONTROL, checked_time_control
-from plyforge_protocol import BuildDir
+from plyforge_protocol import MAX_BENCH, BuildDir
 
 Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -96,10 +106,21 @@ TimeControl = Annotated[
 ]
 
 
+# Nodes per second, as a bench reports them.
+Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
+# A bench's node count, which a commit's `Bench:` line gives.
+Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
+
+
 class BuildProfile(Model):
     name: str
     build_dir: str
     is_default: bool
+    # None uses the Engine's.
+    reference_nps: int | None
+    # Whether a test needs each side's bench up front, typed or from the commit's
+    # `Bench:` line; off, the first bench a worker reports becomes the expected one.
+    check_bench: bool
 
 
 class Engine(Model):
@@ -107,6 +128,8 @@ class Engine(Model):
     name: str
     repo_url: str
     default_base_ref: str
+    # The speed time controls are scaled to, unless a Build profile sets its own.
+    reference_nps: int
     build_profiles: list[BuildProfile]
 
 
@@ -120,6 +143,9 @@ class EngineCreate(Model):
     default_base_ref: Ref = "main"
     # Where the default Build profile runs `make`, relative to the repository root.
     build_dir: BuildDir = "."
+    reference_nps: Nps = 1_000_000
+    # Whether the default Build profile checks each side's bench against its commit.
+    check_bench: bool = True
 
 
 class Revision(Model):
@@ -127,6 +153,25 @@ class Revision(Model):
 
     ref: str
     sha: str
+    # The bench its workers must report; None until the first worker reports one, when
+    # the Build profile doesn't check benches against the commit.
+    bench: int | None
+
+
+class ResolvedRevision(Model):
+    """A ref pinned to the commit it names now, with the bench of the commit's last
+    `Bench:` line, if it has one."""
+
+    ref: str
+    sha: str
+    bench: int | None
+
+
+class RevisionQuery(BaseModel):
+    ref: Ref
+
+
+RevisionQueryParams = Annotated[RevisionQuery, Query()]
 
 
 class TestResults(Model):
@@ -204,7 +249,10 @@ class Test(Model):
     author: str
     dev: Revision
     base: Revision
+    # The time control at Reference NPS; each worker plays it scaled by its NPS factor.
     tc: str
+    reference_nps: int
+    scale_method: ScaleMethod
     # Every game a Fixed-games test plays; the most an SPRT test may play, or None
     # when it plays until its verdict.
     games: int | None
@@ -231,6 +279,54 @@ class Test(Model):
 
 class TestPage(Page[Test]):
     pass
+
+
+class TestWorkerStatus(enum.StrEnum):
+    """Playing a Batch of the test now, idle on it, or Blocked from it."""
+
+    PLAYING = "playing"
+    IDLE = "idle"
+    BLOCKED = "blocked"
+
+
+class Block(Model):
+    """Why a worker is shut out of a test, until it restarts or someone retries it."""
+
+    reason: BlockReason
+    # A bench mismatch: the side, the bench expected (None when the side had none yet
+    # and the slots disagreed) and each slot's reported bench.
+    side: Side | None
+    expected: int | None
+    reported: list[int] | None
+    # A failed bench: the side, and what went wrong in `detail`.
+    detail: str | None
+    # Too slow: the worker's NPS factor, over the instance's limit.
+    nps_factor: float | None
+    since: datetime
+
+
+class TestWorker(Model):
+    """A worker that has played the test, or is Blocked from it."""
+
+    id: uuid.UUID
+    name: str
+    # The member whose worker token it connects with.
+    owner: str
+    cpu: str | None
+    threads: int
+    # From its latest bench on the test; None before its first.
+    nps_factor: float | None
+    # Pairs it finished for the test.
+    pairs: int
+    status: TestWorkerStatus
+    block: Block | None
+    last_report_at: datetime | None
+
+
+class TestWorkers(Model):
+    """A test's workers table: Blocked workers first, then by latest report, newest first."""
+
+    workers: list[TestWorker]
 
 
 class InstanceTotals(Model):
@@ -319,6 +415,10 @@ class TestCreate(Model):
     tc: TimeControl
     games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)] | None = None
     sprt: SprtCreate | None = None
+    # Each side's expected bench, in place of its commit's `Bench:` line.
+    dev_bench: Bench | None = None
+    base_bench: Bench | None = None
+    scale_method: ScaleMethod = ScaleMethod.BASE
 
     @model_validator(mode="after")
     def _settings_match_type(self) -> TestCreate:

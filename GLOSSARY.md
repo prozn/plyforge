@@ -35,7 +35,7 @@ A worker that an approver or its owner has stopped from receiving any work on th
 _Avoid_: Blocked worker, banned worker
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a bench mismatch or too many time losses) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many time losses) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
@@ -73,6 +73,10 @@ _Avoid_: Build config, variant, preset
 **Revision**:
 The exact commit one side of a test plays, given as a branch, tag or commit hash and pinned to one commit when the test is created.
 _Avoid_: Branch, version
+
+**Bench**:
+The node count an engine's `bench` command searches, which identifies a build of one Revision; a test expects one for each side, typed or read from the commit's `Bench:` line.
+_Avoid_: Signature, bench signature
 
 ### Testing
 
@@ -139,3 +143,11 @@ _Avoid_: Custom setting, change
 **Reference NPS**:
 The search speed that time controls are scaled to, so a test plays at the same effective strength on fast and slow workers.
 _Avoid_: Scale NPS, base NPS
+
+**NPS factor**:
+A test's Reference NPS over a worker's bench speed at full load, measured at the start of each Batch; the worker plays the test's time control multiplied by it, and one over the instance's limit makes the worker too slow for that test.
+_Avoid_: Scale factor, speed ratio
+
+**Scale method**:
+Whose bench speed gives a test's NPS factor: Base's (the default), Dev's, or the mean of the two factors.
+_Avoid_: Scaling mode, scale side
