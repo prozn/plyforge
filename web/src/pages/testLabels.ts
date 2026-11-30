@@ -1,4 +1,5 @@
 import type { Test } from "@/api/generated/plyforge";
+import { count } from "@/lib/format";
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -14,8 +15,6 @@ export function formatDuration(seconds: number | null): string {
   }
   return `${Math.floor(seconds / DAY)}d ${Math.floor((seconds % DAY) / HOUR)}h`;
 }
-
-const count = (n: number) => n.toLocaleString("en-US");
 
 /** The games played, and "of" the test's total when it has one, for two lines. */
 export function gamesLabel(test: {

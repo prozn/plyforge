@@ -5,7 +5,7 @@ import platform
 import sys
 from http import HTTPStatus
 from importlib.metadata import version
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import anyio
 import httpx
@@ -28,7 +28,7 @@ from plyforge_worker.instance import InstanceClient, InstanceProblem
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from plyforge_protocol import Batch, BuildSpec, ReportReply
+    from plyforge_protocol import Batch, BuildSpec, ReportReply, Side
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -192,9 +192,7 @@ class Worker:
         base = await self._build(batch, "base", batch.base)
         return None if base is None else (dev, base)
 
-    async def _build(
-        self, batch: Batch, side: Literal["dev", "base"], spec: BuildSpec
-    ) -> Path | None:
+    async def _build(self, batch: Batch, side: Side, spec: BuildSpec) -> Path | None:
         """Build one side's engine. When the build fails, tell the instance, which Blocks
         this worker from the test, and return None: the build is never retried here."""
         try:

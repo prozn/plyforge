@@ -43,7 +43,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
-from plyforge.workers import clear_time_losses
+from plyforge.workers import clear_time_forfeits
 from plyforge_protocol import MAX_BENCH, Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
@@ -513,7 +513,7 @@ async def retry_worker(
             f"No worker {worker_id} is Blocked from test {test_id}.",
         )
     await db.delete(block)
-    await clear_time_losses(db, worker_id, test_id)
+    await clear_time_forfeits(db, worker_id, test_id)
     await db.commit()
     await publish_test(db, services, test_id)
     test = await _find_test(db, test_id)

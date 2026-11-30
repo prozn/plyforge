@@ -6,13 +6,15 @@ count as normal results, but a worker whose time forfeits pass 5% of its games o
 test, once it has played at least 50 there, is Blocked from it.
 """
 
+from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from fake_fastchess import SIX_PAIRS_CRASHES, SIX_PAIRS_TIME_LOSSES
+from fake_fastchess import SIX_PAIRS_CRASHES, SIX_PAIRS_TIME_FORFEITS
 from stub_engine import BUILD_ERROR
 
 from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
+from plyforge_protocol import Termination
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -86,6 +88,34 @@ async def test_a_real_worker_whose_build_fails_is_blocked_and_never_retries(
     assert row["block"]["detail"].startswith("make")
     log = await instance.client.get(f"/api/v1/tests/{test['id']}/workers/{row['id']}/build-log")
     assert BUILD_ERROR in log.text
+
+
+async def test_a_build_failure_reported_after_the_lease_ran_out_still_blocks(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as slow,
+        raw_worker(instance, token, threads=THREADS) as other,
+    ):
+        batch = await slow.request_batch(bench=False)
+        assert batch is not None
+        instance.clock.advance(timedelta(minutes=10))  # the build outlasted the lease
+        reissued = await other.request_batch(bench=False)
+        response = await slow.client.post(
+            f"/worker/batch/{batch['id']}/failure",
+            json={"failed": "dev", "error": "make -j exited with 2", "log": BUILD_LOG},
+        )
+        again = await slow.request_batch(bench=False)
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert again is None  # never handed the same build again
+    # The pairs had already gone to another worker, whose lease the report leaves alone.
+    assert reissued is not None
+    assert reissued["pair_start"] == batch["pair_start"]
+    rows = {row["status"] for row in await workers_of(instance, test_id)}
+    assert rows == {"blocked", "playing"}
 
 
 async def report_build_failure(worker: RawWorker) -> None:
@@ -259,7 +289,7 @@ async def test_a_real_worker_losing_on_time_is_blocked_and_its_games_count(
 ) -> None:
     test_id, token = await setup_test(instance, stub_engine, games=2000)
 
-    async with start_worker(token, threads=THREADS, stream=SIX_PAIRS_TIME_LOSSES) as worker:
+    async with start_worker(token, threads=THREADS, stream=SIX_PAIRS_TIME_FORFEITS) as worker:
         assert await worker.work_once() is None  # played a Batch
         retry_after = await worker.work_once()
 
@@ -275,3 +305,21 @@ async def test_a_real_worker_losing_on_time_is_blocked_and_its_games_count(
         test["endings"]["time_forfeit"],
         games,
     )
+
+
+async def test_every_fastchess_ending_shows_on_the_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+    one_of_each = {ending.value: 1 for ending in Termination}
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        first = batch["pair_start"]
+        pairs = drawn_pairs(f"{first}-{first + 3}", 4)
+        response = await worker.report(batch["id"], **{**pairs, "endings": one_of_each})
+        assert response.status_code == HTTPStatus.OK, response.text
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["endings"] == one_of_each

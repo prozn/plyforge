@@ -1,6 +1,5 @@
 import type { TestWorker } from "@/api/generated/plyforge";
-
-const count = (n: number) => n.toLocaleString("en-US");
+import { count, share } from "@/lib/format";
 
 const SIDES = { dev: "Dev", base: "Base" };
 
@@ -14,8 +13,7 @@ export function workerStatusLabel(worker: TestWorker): string {
   if (block.reason === "time_losses") {
     const forfeits = block.time_forfeits ?? 0;
     const games = block.games ?? 0;
-    const share = games === 0 ? 0 : (100 * forfeits) / games;
-    return `Blocked: ${count(forfeits)} time losses in ${count(games)} games (${share.toFixed(1)}%)`;
+    return `Blocked: ${count(forfeits)} time forfeits in ${count(games)} games (${share(forfeits, games) ?? "–"})`;
   }
   const side = block.side ? SIDES[block.side] : "";
   if (block.reason === "bench_failed")

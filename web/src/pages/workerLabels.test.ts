@@ -115,7 +115,7 @@ describe("workerStatusLabel for failed builds and time losses", () => {
     );
   });
 
-  it("gives a worker's time losses as a share of its games", () => {
+  it("gives a worker's time forfeits as a share of its games", () => {
     const losses: Block = {
       ...block,
       reason: "time_losses",
@@ -125,7 +125,7 @@ describe("workerStatusLabel for failed builds and time losses", () => {
       games: 42,
     };
     expect(workerStatusLabel(worker({ status: "blocked", block: losses }))).toBe(
-      "Blocked: 3 time losses in 42 games (7.1%)",
+      "Blocked: 3 time forfeits in 42 games (7.1%)",
     );
   });
 });

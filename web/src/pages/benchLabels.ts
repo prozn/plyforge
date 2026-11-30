@@ -1,4 +1,4 @@
-const count = (n: number) => n.toLocaleString("en-US");
+import { count } from "@/lib/format";
 
 /**
  * The note under a side's Bench field: where the expected bench comes from, given what

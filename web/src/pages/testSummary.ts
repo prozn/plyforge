@@ -1,14 +1,11 @@
 import type { Test } from "@/api/generated/plyforge";
+import { count, percent } from "@/lib/format";
 import { formatDuration } from "./testLabels";
 
 // Tests don't set Threads or Hash yet, so engines play with their own defaults.
 // Per-side UCI options replace these when they land.
 const THREADS = "default";
 const HASH = "default";
-
-function percent(fraction: number): string {
-  return `${(fraction * 100).toFixed(1)}%`;
-}
 
 type SprtSettings = NonNullable<Test["sprt"]>;
 type SprtStats = NonNullable<NonNullable<Test["stats"]>["sprt"]>;
@@ -66,7 +63,7 @@ function etaLines(test: Test): string[] {
   const time = formatDuration(test.eta_seconds);
   const eta = test.stats?.sprt?.eta;
   if (eta) {
-    const pairs = Math.round(eta.remaining_pairs).toLocaleString("en-US");
+    const pairs = count(Math.round(eta.remaining_pairs));
     return [`ETA: ${time} (${pairs} pairs)  Pass chance: ${percent(eta.pass_probability)}`];
   }
   return test.state === "finished" ? [] : [`ETA: ${time}`];

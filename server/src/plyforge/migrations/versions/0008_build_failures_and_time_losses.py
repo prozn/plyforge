@@ -32,7 +32,7 @@ def upgrade() -> None:
     op.add_column(
         "batches",
         sa.Column(
-            "time_losses_cleared", sa.Boolean(), server_default=sa.text("false"), nullable=False
+            "time_forfeits_cleared", sa.Boolean(), server_default=sa.text("false"), nullable=False
         ),
     )
 

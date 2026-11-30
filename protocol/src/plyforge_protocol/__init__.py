@@ -11,7 +11,8 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    `StopBatch` because it is now Blocked from the test or the test has finished.
    If building an engine fails instead, `POST /worker/batch/{id}/failure` with a
    `BuildFailure` holding the end of the build log; the reply is a `StopBatch`. The
-   worker is Blocked from the test, and never retries the build on its own.
+   worker is Blocked from the test, and never retries the build on its own. This call
+   works even after the Batch's lease ran out, since a build may outlast it.
 4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
    A report may finish pairs only once the Batch is benched; until then, reports that
    finish none keep its lease alive while the engines build.
@@ -64,6 +65,8 @@ class Message(BaseModel):
 
 
 Count = Annotated[int, Field(ge=0)]
+# One side of a test: Dev, carrying the change, or Base, which it is measured against.
+Side = Literal["dev", "base"]
 # The largest bench a node count may be: the instance stores benches as 32-bit integers.
 MAX_BENCH = 2**31 - 1
 # A bench's node count.
@@ -214,7 +217,7 @@ class BenchFailure(Message):
     """One engine's bench crashed, timed out or printed no node count and speed. The
     worker is Blocked from the test, like one whose bench doesn't match."""
 
-    failed: Literal["dev", "base"]
+    failed: Side
     # What went wrong, such as `stub-1a2b3c bench exited with 1`.
     error: Annotated[str, Field(min_length=1, max_length=500)]
 
@@ -242,7 +245,7 @@ class BuildFailure(Message):
     """Building one engine failed: cloning, checking out or compiling it. The worker is
     Blocked from the test, and doesn't try the build again on its own."""
 
-    failed: Literal["dev", "base"]
+    failed: Side
     # What went wrong, such as `make -j exited with 2`.
     error: Annotated[str, Field(min_length=1, max_length=500)]
     # The end of the build's output, as `log_tail` cuts it.
@@ -330,6 +333,7 @@ __all__ = [
     "ProblemType",
     "Report",
     "ReportReply",
+    "Side",
     "StopBatch",
     "Termination",
     "Welcome",

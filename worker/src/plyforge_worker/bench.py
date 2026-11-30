@@ -9,11 +9,14 @@ import logging
 import re
 import subprocess
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING
 
 import anyio
 
 from plyforge_protocol import MAX_BENCH, BenchFailure, BenchReport, BenchResult
+
+if TYPE_CHECKING:
+    from plyforge_protocol import Side
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +110,7 @@ async def bench_every_slot(binary: Path, slots: int) -> BenchResult:
 async def bench_engines(dev: Path, base: Path, slots: int) -> BenchReport | BenchFailure:
     """Both engines' benches on every slot, after a warm-up run of Base's, or which of
     them failed and how. The failure's output goes to the log."""
-    side: Literal["dev", "base"] = "base"
+    side: Side = "base"
     try:
         await bench_every_slot(base, slots)
         base_result = await bench_every_slot(base, slots)

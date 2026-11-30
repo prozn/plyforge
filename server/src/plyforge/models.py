@@ -408,7 +408,7 @@ class Batch(Base):
     nps_factor: Mapped[float | None] = mapped_column(Float)
     # Its time forfeits no longer count toward a time-loss Block: the worker restarted
     # or was retried on the test since.
-    time_losses_cleared: Mapped[bool] = mapped_column(server_default=text("false"))
+    time_forfeits_cleared: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class BlockReason(enum.StrEnum):

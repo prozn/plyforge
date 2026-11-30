@@ -8,7 +8,7 @@ starts with the run it came from in its name:
 - `six-pairs-dev-ahead.txt`: fastchess 1.8.3, `-rounds 6 -games 2 -repeat
   -concurrency 2`, engines `dev` and `base`, no book. fastchess's own summary:
   W 3, L 0, D 9, `Ptnml(0-2): [0, 0, 4, 1, 1]`.
-- `six-pairs-time-losses.txt`: as above with `-recover` at 2+0.02, against a `base`
+- `six-pairs-time-forfeits.txt`: as above with `-recover` at 2+0.02, against a `base`
   that sometimes sleeps past its clock. fastchess's own summary: W 5, L 1, D 6,
   `Ptnml(0-2): [0, 0, 3, 2, 1]`; base had 5 timeouts (`time_forfeit`).
 - `six-pairs-crashes.txt`: as above, against a `base` that sometimes exits mid-game or
@@ -46,7 +46,7 @@ from pathlib import Path
 
 STREAMS = Path(__file__).with_name("fastchess_streams")
 SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
-SIX_PAIRS_TIME_LOSSES = STREAMS / "six-pairs-time-losses.txt"
+SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
 SIX_PAIRS_CRASHES = STREAMS / "six-pairs-crashes.txt"
 
 

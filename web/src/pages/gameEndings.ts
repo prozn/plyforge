@@ -1,6 +1,5 @@
 import type { GameEndings } from "@/api/generated/plyforge";
-
-const count = (n: number) => n.toLocaleString("en-US");
+import { count, share } from "@/lib/format";
 
 export interface GameEndingRow {
   label: string;
@@ -14,10 +13,13 @@ export interface GameEndingRow {
 export function gameEndingRows(endings: GameEndings): GameEndingRow[] {
   const games = Object.values(endings).reduce((sum, n) => sum + n, 0);
   const forfeits = endings.time_forfeit;
-  const share = games === 0 ? "" : ` (${((100 * forfeits) / games).toFixed(1)}%)`;
+  const forfeitShare = share(forfeits, games);
   const rows = [
     { label: "Normal", count: count(endings.normal + endings.adjudication) },
-    { label: "Time forfeits", count: `${count(forfeits)}${share}` },
+    {
+      label: "Time forfeits",
+      count: forfeitShare === null ? count(forfeits) : `${count(forfeits)} (${forfeitShare})`,
+    },
     { label: "Crashes", count: count(endings.disconnect) },
     { label: "Illegal moves", count: count(endings.illegal_move) },
     { label: "Stalls", count: count(endings.stall) },
