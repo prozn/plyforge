@@ -9,7 +9,7 @@ import tarfile
 from typing import TYPE_CHECKING
 
 import anyio
-import httpx
+import httpx2
 import pytest
 
 from plyforge_worker.fastchess import (
@@ -52,16 +52,16 @@ class ReleaseHost:
         self.archive = archive
         self.downloads = 0
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.downloads += 1
         if request.url != RELEASE.url:
-            return httpx.Response(404)
-        return httpx.Response(200, content=self.archive)
+            return httpx2.Response(404)
+        return httpx2.Response(200, content=self.archive)
 
 
 def fetch(cache: Path, host: ReleaseHost, release: Release = RELEASE) -> Path:
     async def go() -> Path:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(host)) as http:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(host)) as http:
             return await ensure_fastchess(cache, http, release)
 
     return anyio.run(go)

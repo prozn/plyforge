@@ -1,6 +1,6 @@
 """The scenario-test harness.
 
-The real instance runs over the httpx ASGI transport against a real Postgres from
+The real instance runs over the httpx2 ASGI transport against a real Postgres from
 testcontainers. Alembic migrates the database once per session, and each test
 runs inside a transaction that is rolled back afterwards. Time is controlled
 through a fake clock.
@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
@@ -92,11 +92,11 @@ class FakeClock:
 class Instance:
     """A running instance as a browser would see it."""
 
-    client: httpx.AsyncClient
+    client: httpx2.AsyncClient
     clock: FakeClock
     caplog: pytest.LogCaptureFixture
     # The app's transport, for clients other than the browser, such as workers.
-    transport: httpx.ASGITransport
+    transport: httpx2.ASGITransport
     url: str
     app: FastAPI
 
@@ -115,7 +115,7 @@ class Instance:
         return links[-1]
 
     def setup_token(self) -> str:
-        return httpx.URL(self.setup_link()).params["token"]
+        return httpx2.URL(self.setup_link()).params["token"]
 
     async def create_first_admin(self, username: str = "ada") -> str:
         """Create the first admin through the setup link; returns their password."""
@@ -179,9 +179,9 @@ def worker_client(
     token: str,
     worker_id: uuid.UUID | None = None,
     protocol_version: int = PROTOCOL_VERSION,
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     """A bare worker-protocol client, for driving the protocol call by call."""
-    return httpx.AsyncClient(
+    return httpx2.AsyncClient(
         transport=instance.transport,
         base_url=instance.url,
         headers={
@@ -207,7 +207,7 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
 
 @dataclass
 class RawWorker:
-    client: httpx.AsyncClient
+    client: httpx2.AsyncClient
     hello: dict[str, object]
 
     async def restart(self) -> None:
@@ -234,7 +234,7 @@ class RawWorker:
             assert reply.json()["action"] == "play", reply.text
         return batch
 
-    async def report(self, batch_id: int, **report: object) -> httpx.Response:
+    async def report(self, batch_id: int, **report: object) -> httpx2.Response:
         return await self.client.post(f"/worker/batch/{batch_id}/report", json=report)
 
 
@@ -304,10 +304,10 @@ def start_instance(
             }
         )
         app = create_app(settings, database=Database(connection), clock=clock, migrate=False)
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx2.ASGITransport(app=app)
         async with (
             LifespanManager(app),
-            httpx.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
+            httpx2.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
         ):
             yield Instance(
                 client=client, clock=clock, caplog=caplog, transport=transport, url=url, app=app
@@ -340,12 +340,12 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
     async def start(
         token: str,
         threads: int,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
         stream: Path = SIX_PAIRS_DEV_AHEAD,
     ) -> AsyncGenerator[Worker]:
         config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
-        async with httpx.AsyncClient(
+        async with httpx2.AsyncClient(
             transport=transport or instance.transport, base_url=instance.url
         ) as http:
             worker = Worker(

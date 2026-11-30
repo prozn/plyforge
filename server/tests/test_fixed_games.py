@@ -16,7 +16,7 @@ from plyforge_worker import worker as worker_loop
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
-    import httpx
+    import httpx2
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -101,7 +101,7 @@ async def test_the_worker_retries_a_report_until_the_instance_answers(
     test_id = await instance.create_stub_test(stub_engine, games=games)
     token = (await instance.new_worker_token())["token"]
 
-    def lose_the_first(n: int, request: httpx.Request) -> None:
+    def lose_the_first(n: int, request: httpx2.Request) -> None:
         if n <= lost:
             lose(request)
 
@@ -122,7 +122,7 @@ async def test_a_worker_whose_lease_ran_out_drops_the_batch_and_its_pairs_are_re
     test_id = await instance.create_stub_test(stub_engine, games=games)
     token = (await instance.new_worker_token())["token"]
 
-    def stall_the_first(n: int, _: httpx.Request) -> None:
+    def stall_the_first(n: int, _: httpx2.Request) -> None:
         if n == 1:  # the first report reaches the instance after the lease ran out
             instance.clock.advance(timedelta(minutes=6))
 

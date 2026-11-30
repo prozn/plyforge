@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import anyio
 
 if TYPE_CHECKING:
-    import httpx
+    import httpx2
 
 FASTCHESS_VERSION = "v1.8.3-alpha"
 _DOWNLOADS = f"https://github.com/Disservin/fastchess/releases/download/{FASTCHESS_VERSION}"
@@ -98,7 +98,7 @@ def _extract(archive: bytes, member: str) -> bytes:
         return extracted.read()
 
 
-async def ensure_fastchess(cache: Path, http: httpx.AsyncClient, release: Release) -> Path:
+async def ensure_fastchess(cache: Path, http: httpx2.AsyncClient, release: Release) -> Path:
     """The cached fastchess binary of `release`, downloading and checking it the first time."""
     binary = cache / "fastchess" / release.version / Path(release.member).name
     if binary.is_file():

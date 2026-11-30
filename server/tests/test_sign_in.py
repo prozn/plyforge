@@ -5,7 +5,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import httpx
+    import httpx2
 
     from conftest import Instance, StartInstance
 
@@ -18,7 +18,7 @@ async def _signed_out_admin(instance: Instance) -> str:
     return password
 
 
-def _cookie_attributes(response: httpx.Response) -> set[str]:
+def _cookie_attributes(response: httpx2.Response) -> set[str]:
     return {part.strip().lower() for part in response.headers["set-cookie"].split(";")[1:]}
 
 
