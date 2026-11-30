@@ -204,6 +204,12 @@ class Test(Base):
     verdict_wins: Mapped[int | None]
     verdict_losses: Mapped[int | None]
     verdict_draws: Mapped[int | None]
+    # The newest history point, whose statistics are those of the results. Set with
+    # each point; None before the first pair finishes. The FK closes a cycle with
+    # results_points, so it is added once both tables exist.
+    latest_point_id: Mapped[int | None] = mapped_column(
+        ForeignKey("results_points.id", ondelete="SET NULL", use_alter=True)
+    )
 
     dev_engine: Mapped[Engine] = relationship(foreign_keys=[dev_engine_id], lazy="selectin")
     dev_profile: Mapped[BuildProfile] = relationship(foreign_keys=[dev_profile_id], lazy="selectin")
@@ -212,6 +218,9 @@ class Test(Base):
         foreign_keys=[base_profile_id], lazy="selectin"
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
+    latest_point: Mapped[ResultsPoint | None] = relationship(
+        foreign_keys=[latest_point_id], lazy="selectin", post_update=True
+    )
 
     @property
     def sprt(self) -> stats.Sprt | None:
@@ -276,11 +285,13 @@ class ResultsPoint(Base):
     # Logistic Elo under a normal approximation, and its 95% half-width.
     elo: Mapped[float] = mapped_column(Float)
     elo_error: Mapped[float] = mapped_column(Float)
-    # SPRT only: the LLR, and the median-unbiased logistic Elo with its 95% interval.
+    # SPRT only: the LLR, and the median-unbiased logistic Elo with its 95% interval
+    # and likelihood of superiority.
     llr: Mapped[float | None] = mapped_column(Float)
     sprt_elo: Mapped[float | None] = mapped_column(Float)
     sprt_elo_low: Mapped[float | None] = mapped_column(Float)
     sprt_elo_high: Mapped[float | None] = mapped_column(Float)
+    sprt_los: Mapped[float | None] = mapped_column(Float)
 
 
 class WorkerToken(Base):

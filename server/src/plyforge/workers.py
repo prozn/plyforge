@@ -286,6 +286,7 @@ def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
         point.llr = result.llr
         point.sprt_elo = result.elo
         point.sprt_elo_low, point.sprt_elo_high = result.ci
+        point.sprt_los = result.los
     return point
 
 
@@ -351,7 +352,7 @@ async def record_report(
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
     if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
-        db.add(results_point(test, now))
+        test.latest_point = results_point(test, now)
         _finish_if_done(test, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()

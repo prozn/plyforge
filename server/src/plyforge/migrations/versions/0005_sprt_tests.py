@@ -54,13 +54,14 @@ def upgrade() -> None:
     op.add_column("tests", sa.Column("verdict_draws", sa.Integer(), nullable=True))
 
     _add_point_statistics()
+    _add_latest_point()
 
 
 def _add_point_statistics() -> None:
     """Give every history point its statistics. Points so far are all Fixed-games ones,
     so they need only the plain Elo. It is worked out with today's `plyforge.stats`,
     which is what the API computed for them on every read until now."""
-    for column in ("llr", "sprt_elo", "sprt_elo_low", "sprt_elo_high"):
+    for column in ("llr", "sprt_elo", "sprt_elo_low", "sprt_elo_high", "sprt_los"):
         op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
     op.add_column("results_points", sa.Column("elo", sa.Float(), nullable=True))
     op.add_column("results_points", sa.Column("elo_error", sa.Float(), nullable=True))
@@ -74,6 +75,23 @@ def _add_point_statistics() -> None:
         )
     op.alter_column("results_points", "elo", nullable=False)
     op.alter_column("results_points", "elo_error", nullable=False)
+
+
+def _add_latest_point() -> None:
+    """Point every test at its newest history point."""
+    op.add_column("tests", sa.Column("latest_point_id", sa.Integer(), nullable=True))
+    op.create_foreign_key(
+        op.f("fk_tests_latest_point_id_results_points"),
+        "tests",
+        "results_points",
+        ["latest_point_id"],
+        ["id"],
+        ondelete="SET NULL",
+    )
+    op.execute(
+        "UPDATE tests SET latest_point_id ="
+        " (SELECT max(id) FROM results_points WHERE results_points.test_id = tests.id)"
+    )
 
 
 def downgrade() -> None:

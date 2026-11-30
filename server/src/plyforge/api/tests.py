@@ -49,9 +49,21 @@ def sprt_settings_of(sprt: stats.Sprt) -> SprtSettings:
     )
 
 
-def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats:
+def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats | None:
+    """An SPRT's statistics. The LLR and median-unbiased Elo were worked out when the
+    latest history point was added, from the same counts as the results: points are
+    added whenever the counts grow, and never after the verdict froze them."""
+    point = test.latest_point
+    if (
+        point is None
+        or point.llr is None
+        or point.sprt_elo is None
+        or point.sprt_elo_low is None
+        or point.sprt_elo_high is None
+        or point.sprt_los is None
+    ):
+        return None
     pentanomial = test.pentanomial
-    result = stats.sprt_elo(pentanomial, sprt)
     eta = None
     if test.state != models.TestState.FINISHED:
         estimate = stats.eta(pentanomial, sprt)
@@ -60,11 +72,11 @@ def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats:
             remaining = min(remaining, test.pairs - sum(test.reported_pentanomial))
         eta = SprtEta(pass_probability=estimate.pass_probability, remaining_pairs=remaining)
     return SprtStats(
-        llr=result.llr,
-        elo=result.elo,
-        elo_low=result.ci[0],
-        elo_high=result.ci[1],
-        los=result.los,
+        llr=point.llr,
+        elo=point.sprt_elo,
+        elo_low=point.sprt_elo_low,
+        elo_high=point.sprt_elo_high,
+        los=point.sprt_los,
         eta=eta,
     )
 
@@ -148,12 +160,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         .execution_options(populate_existing=True)
     )
     test, author = rows.one()
-    latest = await db.scalar(
-        select(models.ResultsPoint)
-        .where(models.ResultsPoint.test_id == test_id)
-        .order_by(models.ResultsPoint.id.desc())
-        .limit(1)
-    )
+    latest = test.latest_point
     services.events.publish(
         test_id,
         TestUpdated(
