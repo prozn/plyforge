@@ -55,6 +55,10 @@ alembic-check:
 migration message:
     uv run python tools/alembic_scratch.py revision --autogenerate -m "{{ message }}"
 
+# The worker's tests, including those that run this machine's real tools.
+test-worker *args:
+    uv run pytest worker/tests -m "native or not native" {{ args }}
+
 test-web:
     pnpm -C web exec vitest run
 
@@ -81,7 +85,7 @@ e2e: image
         pnpm -C web exec playwright test
 
 # Everything, as the release gate will run it. Needs Docker.
-ci: lint test alembic-check test-web e2e
+ci: lint test test-worker alembic-check test-web e2e
 
 # A local instance for manual testing. Its state lives in `.dev/` and the
 # `plyforge-dev-db` container; `just dev-reset` removes both.

@@ -1,8 +1,14 @@
 """What the worker tells the instance about the machine it runs on."""
 
+import os
 import platform
+import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+
+from plyforge_protocol import Capabilities, CpuFlag, operating_system
+from plyforge_worker.toolchain import Toolchain, probe_toolchain
 
 
 def _linux_cpu(cpuinfo: Path) -> str | None:
@@ -21,3 +27,114 @@ def cpu_name() -> str | None:
     """The CPU's model name as the operating system gives it, if it can tell."""
     name = _linux_cpu(Path("/proc/cpuinfo")) if sys.platform == "linux" else None
     return (name or platform.processor())[:200] or None
+
+
+def ram_mb() -> int | None:
+    """The machine's memory in MB, if it can tell."""
+    if sys.platform == "win32":
+        return _windows_ram_mb()
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except ValueError, OSError, AttributeError:
+        return None
+    return (pages * page_size) // 2**20 if pages > 0 and page_size > 0 else None
+
+
+def _windows_ram_mb() -> int | None:
+    import ctypes  # noqa: PLC0415  # Windows only
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = (  # ctypes reads the class attribute
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        )
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(MemoryStatus)
+    windll = getattr(ctypes, "windll", None)
+    if windll is None or not windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.ullTotalPhys // 2**20
+
+
+# A Syzygy WDL table's name: its pieces, such as `KQvKR`, white's then black's.
+_SYZYGY_TABLE = re.compile(r"^[KQRBNP]+v[KQRBNP]+$")
+MIN_SYZYGY_PIECES = 3
+MAX_SYZYGY_PIECES = 7
+
+
+def syzygy_pieces(paths: str) -> int | None:
+    """The most pieces of any WDL table (`*.rtbw`) in the directories `paths` lists,
+    separated as in PATH; None when there are none."""
+    most = 0
+    for directory in filter(None, paths.split(os.pathsep)):
+        try:
+            names = [entry.stem for entry in Path(directory).iterdir() if entry.suffix == ".rtbw"]
+        except OSError:
+            continue
+        most = max([most, *(len(n) - 1 for n in names if _SYZYGY_TABLE.match(n))])
+    if most < MIN_SYZYGY_PIECES:
+        return None
+    return min(most, MAX_SYZYGY_PIECES)
+
+
+@dataclass(frozen=True)
+class ProbeOptions:
+    """The operator's say over what the worker reports."""
+
+    threads: int
+    # Pin a C compiler pair's paths.
+    cc: str | None = None
+    cxx: str | None = None
+    # Tools to leave out, such as `clang`.
+    hidden: frozenset[str] = frozenset()
+    # Syzygy table directories, separated as in PATH.
+    syzygy: str | None = None
+
+
+@dataclass(frozen=True)
+class Machine:
+    """What the probes found: the Capabilities sent to the instance, and the local
+    details behind them that the worker builds and plays with."""
+
+    capabilities: Capabilities
+    toolchain: Toolchain
+    syzygy_path: str | None = None
+
+
+def machine_of(
+    options: ProbeOptions, toolchain: Toolchain, platform_name: str = sys.platform
+) -> Machine:
+    os_name = operating_system(platform_name)
+    if os_name is None:
+        raise RuntimeError(f"Workers don't run on {platform_name}.")
+    pieces = None if options.syzygy is None else syzygy_pieces(options.syzygy)
+    return Machine(
+        capabilities=Capabilities(
+            os=os_name,
+            arch=platform.machine(),
+            threads=options.threads,
+            cpu=cpu_name(),
+            cpus=os.cpu_count(),
+            ram_mb=ram_mb(),
+            tools=toolchain.versions(),
+            cpu_flags=sorted(toolchain.cpu_flags, key=list(CpuFlag).index),
+            syzygy=pieces,
+        ),
+        toolchain=toolchain,
+        syzygy_path=options.syzygy if pieces is not None else None,
+    )
+
+
+async def probe_machine(options: ProbeOptions) -> Machine:
+    """Probe the toolchain and the machine."""
+    toolchain = await probe_toolchain(cc=options.cc, cxx=options.cxx, hidden=options.hidden)
+    return machine_of(options, toolchain)

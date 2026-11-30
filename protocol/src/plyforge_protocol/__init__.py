@@ -33,13 +33,26 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from plyforge_protocol.toolchain import (
+    COMPANIONS,
+    CPU_FLAG_MACROS,
+    PROBES,
+    Companion,
+    Compiler,
+    CpuFlag,
+    OperatingSystem,
+    ToolProbe,
+    at_least,
+    operating_system,
+)
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -127,18 +140,63 @@ def _valid_pair_ranges(text: str) -> str:
 PairRanges = Annotated[str, Field(max_length=1_000_000), AfterValidator(_valid_pair_ranges)]
 
 
-class Capabilities(Message):
-    """What the worker can do. Later protocol versions add the toolchain and CPU flags."""
+# A dotted version number, such as `15` or `13.2.0`.
+Version = Annotated[str, Field(max_length=32, pattern=r"^\d+(\.\d+)*$")]
+ToolName = Annotated[str, Field(min_length=1, max_length=32)]
+# Syzygy tables cover at most seven pieces; three is the smallest set.
+SyzygyPieces = Annotated[int, Field(ge=3, le=7)]
 
-    os: str
+
+class Capabilities(Message):
+    """What the worker can do, used to decide which tests it may be given."""
+
+    os: OperatingSystem
     arch: str
+    # The CPU threads it plays games on.
     threads: Annotated[int, Field(ge=1)]
     # The CPU's model name, as the operating system gives it, if it can tell.
     cpu: Annotated[str, Field(max_length=200)] | None = None
+    # The machine's logical CPUs and memory, if it can tell.
+    cpus: Annotated[int, Field(ge=1)] | None = None
+    ram_mb: Annotated[int, Field(ge=1)] | None = None
+    # The tools the probe table found, with their versions: `git`, `make`, and
+    # compilers by their `Compiler` name.
+    tools: Annotated[dict[ToolName, Version], Field(max_length=32)] = Field(default_factory=dict)
+    # From its compilers' `-march=native` macros.
+    cpu_flags: list[CpuFlag] = Field(default_factory=list)
+    # The most pieces its Syzygy tables cover; None without tables.
+    syzygy: SyzygyPieces | None = None
+
+
+class AcceptedCompiler(Message):
+    """A compiler a Build profile builds with, if it is at least `min_version`."""
+
+    compiler: Compiler
+    min_version: Version | None = None
+
+
+class UsedCompiler(Message):
+    """The compiler a worker built an engine with."""
+
+    compiler: Compiler
+    version: Version
+
+
+def choose_compiler(
+    accepted: Iterable[AcceptedCompiler], tools: Mapping[str, str]
+) -> UsedCompiler | None:
+    """The first accepted compiler among `tools`, new enough; None if there is none."""
+    for wanted in accepted:
+        version = tools.get(wanted.compiler)
+        if version is not None and (
+            wanted.min_version is None or at_least(version, wanted.min_version)
+        ):
+            return UsedCompiler(compiler=wanted.compiler, version=version)
+    return None
 
 
 class Hello(Message):
-    """Sent at startup and whenever the Capabilities change."""
+    """Sent at startup and whenever the Capabilities change. A hello is a restart."""
 
     name: Annotated[str, Field(min_length=1, max_length=100)]
     version: str
@@ -161,6 +219,9 @@ class BuildSpec(Message):
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
+    # The compilers its Build profile accepts, in order of preference: the worker builds
+    # with the first it has, passing gcc and clang to make as `CC=` and `CXX=`.
+    compilers: Annotated[list[AcceptedCompiler], Field(min_length=1)]
 
 
 class Batch(Message):
@@ -176,8 +237,14 @@ class Batch(Message):
     pair_start: Count
     pair_count: Annotated[int, Field(ge=1)]
     opening_seed: Count
-    # Games played at once, from the worker's threads and the test's threads per game.
+    # Games played at once: the worker's threads over the most threads a side's engine
+    # uses per game.
     concurrency: Annotated[int, Field(ge=1)]
+    # Each side's engine's `Threads` UCI option.
+    dev_threads: Annotated[int, Field(ge=1)]
+    base_threads: Annotated[int, Field(ge=1)]
+    # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
+    syzygy: SyzygyPieces | None = None
     # A fastchess time control, such as `10+0.1`.
     tc: str
     dev: BuildSpec
@@ -211,6 +278,9 @@ class BenchReport(Message):
 
     dev: BenchResult
     base: BenchResult
+    # The compilers each side was built with.
+    dev_compiler: UsedCompiler | None = None
+    base_compiler: UsedCompiler | None = None
 
 
 class BenchFailure(Message):
@@ -252,6 +322,8 @@ class BuildFailure(Message):
     Blocked from the test, and doesn't try the build again on its own."""
 
     failed: Side
+    # The compiler it tried to build with; None when it had none the profile accepts.
+    compiler: UsedCompiler | None = None
     # What went wrong, such as `make -j exited with 2`.
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
     # The end of the build's output, as `log_tail` cuts it.
@@ -322,12 +394,16 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "COMPANIONS",
+    "CPU_FLAG_MACROS",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
+    "PROBES",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",
+    "AcceptedCompiler",
     "Batch",
     "BatchOffer",
     "BenchFailure",
@@ -338,7 +414,11 @@ __all__ = [
     "BuildFailure",
     "BuildSpec",
     "Capabilities",
+    "Companion",
+    "Compiler",
+    "CpuFlag",
     "Hello",
+    "OperatingSystem",
     "PairRanges",
     "PlayBatch",
     "ProblemType",
@@ -346,9 +426,16 @@ __all__ = [
     "ReportReply",
     "Side",
     "StopBatch",
+    "SyzygyPieces",
     "Termination",
+    "ToolProbe",
+    "UsedCompiler",
+    "Version",
     "Welcome",
+    "at_least",
+    "choose_compiler",
     "format_pair_ranges",
     "log_tail",
+    "operating_system",
     "parse_pair_ranges",
 ]

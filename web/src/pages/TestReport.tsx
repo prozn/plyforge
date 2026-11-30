@@ -215,6 +215,7 @@ function WorkersTable({ testId }: { testId: number }) {
           <TableHead>Worker</TableHead>
           <TableHead>Owner</TableHead>
           <TableHead>CPU</TableHead>
+          <TableHead>Compiler</TableHead>
           <TableHead className="text-right">Threads</TableHead>
           <TableHead className="text-right">NPS factor</TableHead>
           <TableHead className="text-right">Pairs</TableHead>
@@ -245,6 +246,9 @@ function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
       <TableCell>{worker.owner}</TableCell>
       <TableCell className="text-muted-foreground max-w-48 truncate text-xs">
         {worker.cpu ?? "–"}
+      </TableCell>
+      <TableCell className="text-muted-foreground font-mono text-xs whitespace-nowrap">
+        {worker.compiler ?? "–"}
       </TableCell>
       <TableCell className="text-right tabular-nums">{worker.threads}</TableCell>
       <TableCell className="text-right tabular-nums">

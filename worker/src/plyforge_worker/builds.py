@@ -14,6 +14,8 @@ import anyio
 from plyforge_protocol import log_tail
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from plyforge_protocol import BuildSpec
 
 logger = logging.getLogger(__name__)
@@ -65,10 +67,15 @@ async def _mirror(spec: BuildSpec, repos: Path) -> Path:
     return mirror
 
 
-async def build_engine(spec: BuildSpec, home: Path) -> Path:
-    """Build `spec` and return the binary. A binary built before is reused."""
+async def build_engine(
+    spec: BuildSpec, home: Path, compiler: str, make_vars: Mapping[str, str]
+) -> Path:
+    """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
+    `make_vars` go to make, such as `CC` and `CXX`. A binary built before by the same
+    compiler is reused."""
     exe = f"{spec.engine}-{spec.sha[:12]}"
-    target = home / "builds" / f"{exe}-{_digest(spec.build_dir)}"
+    key = "\0".join([spec.build_dir, compiler, *(f"{k}={v}" for k, v in make_vars.items())])
+    target = home / "builds" / f"{exe}-{_digest(key)}"
     binary = target / spec.build_dir / exe
     if binary.is_file():
         return binary
@@ -78,8 +85,9 @@ async def build_engine(spec: BuildSpec, home: Path) -> Path:
     try:
         await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
         await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
-        logger.info("Building %s at %s", spec.engine, spec.sha[:12])
-        output = await _run(["make", "-j", f"EXE={exe}"], cwd=scratch / spec.build_dir)
+        logger.info("Building %s at %s with %s", spec.engine, spec.sha[:12], compiler)
+        variables = [f"{name}={value}" for name, value in make_vars.items()]
+        output = await _run(["make", "-j", f"EXE={exe}", *variables], cwd=scratch / spec.build_dir)
         if not (scratch / spec.build_dir / exe).is_file():
             raise BuildError(f"make did not produce {exe} in {spec.build_dir}", log_tail(output))
         await anyio.Path(scratch).replace(target)

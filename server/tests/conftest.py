@@ -11,7 +11,7 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,9 @@ from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_worker.capabilities import Machine, ProbeOptions, machine_of
 from plyforge_worker.config import WorkerConfig
+from plyforge_worker.toolchain import FoundTool, Toolchain
 from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
 
@@ -47,12 +49,27 @@ PATCH_BENCH = 7654321
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
-def hello(threads: int = 4, name: str = "box-1", cpu: str | None = None) -> dict[str, object]:
-    """A worker's `hello` body."""
+# What a typical Linux worker's toolchain probe finds.
+TOOLS = {"git": "2.53.0", "make": "4.4.1", "gcc": "15.2.0"}
+
+
+def hello(
+    threads: int = 4, name: str = "box-1", cpu: str | None = None, **capabilities: object
+) -> dict[str, object]:
+    """A worker's `hello` body: a Linux machine with gcc, unless `capabilities` say
+    otherwise."""
     return {
         "name": name,
         "version": "0.1.0",
-        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads, "cpu": cpu},
+        "capabilities": {
+            "os": "linux",
+            "arch": "x86_64",
+            "threads": threads,
+            "cpu": cpu,
+            "tools": TOOLS,
+            "cpu_flags": ["sse2", "sse41", "sse42", "popcnt", "avx", "avx2", "bmi2"],
+            **capabilities,
+        },
     }
 
 
@@ -330,6 +347,19 @@ def stub_engine(tmp_path: Path) -> StubEngineRepo:
 
 StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
 
+# The host's C compiler, which builds the stub engine, standing in as gcc.
+HOST_GCC = Toolchain(
+    {
+        "git": FoundTool("git", "2.53.0"),
+        "make": FoundTool("make", "4.4.1"),
+        "gcc": FoundTool("gcc", "15.2.0", make_vars={"CC": "cc", "CXX": "c++"}),
+    }
+)
+
+
+async def _probed(machine: Machine) -> Machine:
+    return machine
+
 
 @pytest.fixture
 def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
@@ -337,14 +367,19 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
     `stream`."""
 
     @asynccontextmanager
-    async def start(
+    async def start(  # noqa: PLR0913  # one keyword option per faked boundary
         token: str,
         threads: int,
+        *,
         transport: httpx2.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
         stream: Path = SIX_PAIRS_DEV_AHEAD,
+        probe: Callable[[], Awaitable[Machine]] | None = None,
     ) -> AsyncGenerator[Worker]:
+        """`probe`, if given, stands in for probing the machine in place of `threads` and
+        the HOST_GCC toolchain."""
         config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
+        machine = machine_of(ProbeOptions(threads=threads), HOST_GCC)
         async with httpx2.AsyncClient(
             transport=transport or instance.transport, base_url=instance.url
         ) as http:
@@ -352,7 +387,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
                 config,
                 http=http,
                 home=tmp_path / "worker",
-                threads=threads,
+                probe=probe or (lambda: _probed(machine)),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()

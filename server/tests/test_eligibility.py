@@ -1,0 +1,211 @@
+"""Which workers may play a test.
+
+A worker is offered a test only if both sides' Build profiles accept a compiler it has,
+it has their CPU flags and operating system, it has the threads one game needs and the
+Syzygy tables the test needs. The test form counts the active workers that qualify and
+says, for each one that doesn't, which requirement it fails.
+"""
+
+from datetime import timedelta
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from stub_engine import DEFAULT_BENCH
+
+from conftest import PATCH_BENCH, TOOLS, hello, raw_worker
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from stub_engine import StubEngineRepo
+
+    from conftest import Instance
+
+GCC_ONLY = TOOLS
+WITH_CLANG = {**TOOLS, "clang": "18.1.3"}
+
+
+async def engine_and_test(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    engine: Mapping[str, object] | None = None,
+    **test: object,
+) -> str:
+    """Register the stub engine with `engine` settings and create a test of `patch`
+    against `main` with `test` settings; returns a worker token."""
+    await instance.create_first_admin()
+    stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
+    response = await instance.client.post(
+        "/api/v1/engines",
+        json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": "src", **(engine or {})},
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            "engine": "stub",
+            "dev_ref": "patch",
+            "base_ref": "main",
+            "tc": "10+0.1",
+            "games": 200,
+            **test,
+        },
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    return (await instance.new_worker_token())["token"]
+
+
+async def test_a_worker_without_an_accepted_compiler_gets_no_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    clang_15 = {"compilers": [{"compiler": "clang", "min_version": "15"}]}
+    token = await engine_and_test(instance, stub_engine, clang_15)
+
+    async with (
+        raw_worker(instance, token, 2, hello_body=hello(2, tools=GCC_ONLY)) as gcc,
+        raw_worker(
+            instance, token, 2, hello_body=hello(2, tools={**TOOLS, "clang": "14.0.6"})
+        ) as old_clang,
+        raw_worker(instance, token, 2, hello_body=hello(2, tools=WITH_CLANG)) as clang,
+    ):
+        assert await gcc.request_batch(bench=False) is None
+        assert await old_clang.request_batch(bench=False) is None
+        batch = await clang.request_batch(bench=False)
+
+    assert batch is not None
+    assert batch["dev"]["compilers"] == [{"compiler": "clang", "min_version": "15"}]
+
+
+async def test_profiles_accept_gcc_and_clang_by_default(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+
+    async with raw_worker(instance, token, 2) as worker:
+        batch = await worker.request_batch(bench=False)
+
+    assert batch is not None
+    assert batch["base"]["compilers"] == [
+        {"compiler": "gcc", "min_version": None},
+        {"compiler": "clang", "min_version": None},
+    ]
+
+
+async def test_a_worker_needs_make_and_git_to_build(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    no_make = {"git": "2.53.0", "gcc": "15.2.0"}
+
+    async with raw_worker(instance, token, 2, hello_body=hello(2, tools=no_make)) as worker:
+        assert await worker.request_batch(bench=False) is None
+
+
+async def test_a_worker_needs_the_profiles_cpu_flags_and_os(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    profile = {"cpu_flags": ["avx2", "bmi2"], "oses": ["linux", "windows"]}
+    token = await engine_and_test(instance, stub_engine, profile)
+
+    async with (
+        raw_worker(instance, token, 2, hello_body=hello(2, cpu_flags=["avx2"])) as no_bmi2,
+        raw_worker(instance, token, 2, hello_body=hello(2, os="macos")) as mac,
+        raw_worker(instance, token, 2) as linux,
+    ):
+        assert await no_bmi2.request_batch(bench=False) is None
+        assert await mac.request_batch(bench=False) is None
+        assert await linux.request_batch(bench=False) is not None
+
+
+async def test_a_worker_needs_the_threads_of_one_game(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine, dev_threads=4, base_threads=2)
+
+    async with (
+        raw_worker(instance, token, 2) as small,
+        raw_worker(instance, token, 9, hello_body=hello(9)) as big,
+    ):
+        assert await small.request_batch(bench=False) is None
+        batch = await big.request_batch(bench=False)
+
+    assert batch is not None
+    # Nine threads hold two four-thread games; the ninth stays idle.
+    assert (batch["concurrency"], batch["dev_threads"], batch["base_threads"]) == (2, 4, 2)
+
+
+async def test_a_worker_needs_the_syzygy_tables_the_test_needs(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine, syzygy=6)
+
+    async with (
+        raw_worker(instance, token, 2) as no_tables,
+        raw_worker(instance, token, 2, hello_body=hello(2, syzygy=5)) as five,
+        raw_worker(instance, token, 2, hello_body=hello(2, syzygy=7)) as seven,
+    ):
+        assert await no_tables.request_batch(bench=False) is None
+        assert await five.request_batch(bench=False) is None
+        batch = await seven.request_batch(bench=False)
+
+    assert batch is not None
+    assert batch["syzygy"] == 6  # noqa: PLR2004  # the test's requirement
+
+
+async def test_the_form_counts_active_workers_that_qualify_and_says_why_others_dont(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    profile = {"compilers": [{"compiler": "clang", "min_version": "15"}], "cpu_flags": ["avx2"]}
+    token = await engine_and_test(instance, stub_engine, profile)
+    async with raw_worker(instance, token, 2, hello_body=hello(2, name="gone", tools=WITH_CLANG)):
+        pass
+    instance.clock.advance(timedelta(minutes=10))  # gone is no longer active
+
+    async with (
+        raw_worker(instance, token, 2, hello_body=hello(2, name="ok", tools=WITH_CLANG)),
+        raw_worker(
+            instance, token, 2, hello_body=hello(2, name="gcc", cpu_flags=["sse2"], tools=TOOLS)
+        ),
+        raw_worker(instance, token, 2, hello_body=hello(2, name="tiny", tools=WITH_CLANG)),
+    ):
+        response = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub", "dev_threads": 2}
+        )
+        none = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub", "syzygy": 7}
+        )
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    found = response.json()
+    assert (found["active"], found["qualifying"]) == (3, 2)
+    unmet = {w["name"]: [u["requirement"] for u in w["unmet"]] for w in found["workers"]}
+    assert unmet == {"ok": [], "tiny": [], "gcc": ["compiler", "cpu_flags"]}
+    gcc = next(w for w in found["workers"] if w["name"] == "gcc")
+    assert [u["detail"] for u in gcc["unmet"]] == [
+        "Has no clang 15 or newer; it has gcc 15.2.0.",
+        "Lacks the CPU flag avx2.",
+    ]
+    assert none.json()["qualifying"] == 0
+    assert all("syzygy" in [u["requirement"] for u in w["unmet"]] for w in none.json()["workers"])
+
+
+async def test_the_compiler_each_side_was_built_with_is_recorded(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    async with raw_worker(instance, token, 1, hello_body=hello(1)) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        response = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={
+                "dev": {"nodes": [PATCH_BENCH], "nps": [1e6]},
+                "base": {"nodes": [DEFAULT_BENCH], "nps": [1e6]},
+                "dev_compiler": {"compiler": "gcc", "version": "15.2.0"},
+                "base_compiler": {"compiler": "gcc", "version": "15.2.0"},
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+
+    table = (await instance.client.get(f"/api/v1/tests/{batch['test_id']}/workers")).json()
+    assert table["workers"][0]["compiler"] == "gcc 15.2.0"

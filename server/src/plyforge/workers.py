@@ -10,12 +10,14 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select, update
 
 from plyforge import models, stats
+from plyforge.eligibility import Requirements, concurrency, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import planned_pair_seconds, scaled_time_control
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
+    AcceptedCompiler,
     Batch,
     BatchOffer,
     BenchFailure,
@@ -32,6 +34,7 @@ from plyforge_protocol import (
     ReportReply,
     StopBatch,
     Termination,
+    UsedCompiler,
     Welcome,
     format_pair_ranges,
     parse_pair_ranges,
@@ -152,7 +155,12 @@ def _build_spec(
     engine: models.Engine, profile: models.BuildProfile, ref: str, sha: str
 ) -> BuildSpec:
     return BuildSpec(
-        engine=engine.slug, repo_url=engine.repo_url, ref=ref, sha=sha, build_dir=profile.build_dir
+        engine=engine.slug,
+        repo_url=engine.repo_url,
+        ref=ref,
+        sha=sha,
+        build_dir=profile.build_dir,
+        compilers=[AcceptedCompiler.model_validate(c) for c in profile.compilers],
     )
 
 
@@ -196,36 +204,43 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 
 async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
     """Lease the worker the lowest free pairs of the oldest test that has some, leaving
-    out the tests it is Blocked from."""
+    out the tests it is Blocked from and those it can't play."""
     now = services.clock.now()
     worker.last_seen_at = now
     settings = await db.get_one(models.InstanceSettings, 1)
-    concurrency = Capabilities.model_validate(worker.capabilities).threads
+    capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
-    test_ids = await db.scalars(
-        select(models.Test.id)
+    candidates = await db.scalars(
+        select(models.Test)
         .where(models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked))
         .order_by(models.Test.id)
     )
-    for test_id in test_ids.all():
-        # The state is checked again under the lock: a report may have finished the
-        # test since the IDs were read.
+    playable = [
+        (test.id, requirements)
+        for test in candidates.all()
+        if not unmet(capabilities, requirements := Requirements.of_test(test))
+    ]
+    for test_id, requirements in playable:
+        # Read again under the lock: a report may have finished the test, or another
+        # offer leased its pairs, since it was read.
         test = await db.scalar(
             select(models.Test)
             .where(models.Test.id == test_id, models.Test.state.in_(_OPEN_STATES))
             .with_for_update(skip_locked=True, of=models.Test)
+            .execution_options(populate_existing=True)
         )
         if test is None:
             continue
+        slots = concurrency(capabilities, requirements)
         per_slot = pairs_per_slot(test.tc, settings.batch_minutes)
-        pairs = first_free_pairs(test, now, concurrency * per_slot)
+        pairs = first_free_pairs(test, now, slots * per_slot)
         if pairs is not None:
             batch = models.Batch(
                 test_id=test.id,
                 worker_id=worker.id,
                 pair_start=pairs.start,
                 pair_count=len(pairs),
-                concurrency=concurrency,
+                concurrency=slots,
                 created_at=now,
                 lease_expires_at=now + LEASE,
                 pentanomial=[0] * 5,
@@ -251,6 +266,9 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         pair_count=batch.pair_count,
         opening_seed=test.opening_seed,
         concurrency=batch.concurrency,
+        dev_threads=test.dev_threads,
+        base_threads=test.base_threads,
+        syzygy=test.syzygy,
         tc=test.tc,
         dev=_build_spec(test.dev_engine, test.dev_profile, test.dev_ref, test.dev_sha),
         base=_build_spec(test.base_engine, test.base_profile, test.base_ref, test.base_sha),
@@ -393,6 +411,11 @@ async def _leased_batch(
     return batch, test, now
 
 
+def compiler_label(compiler: UsedCompiler | None) -> str | None:
+    """A compiler as the UI shows it, such as `gcc 15.2.0`."""
+    return None if compiler is None else f"{compiler.compiler.value} {compiler.version}"
+
+
 def _mean(values: list[float]) -> float:
     return sum(values) / len(values)
 
@@ -478,6 +501,8 @@ async def record_bench(
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
+    batch.dev_compiler = compiler_label(report.dev_compiler)
+    batch.base_compiler = compiler_label(report.base_compiler)
     block = _bench_mismatch(test.dev_bench, models.Side.DEV, report.dev) or _bench_mismatch(
         test.base_bench, models.Side.BASE, report.base
     )

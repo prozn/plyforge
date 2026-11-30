@@ -10,6 +10,7 @@ function worker(overrides: Partial<TestWorker>): TestWorker {
     cpu: null,
     threads: 4,
     nps_factor: 1,
+    compiler: null,
     pairs: 0,
     status: "idle",
     block: null,

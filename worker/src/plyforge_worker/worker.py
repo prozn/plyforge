@@ -1,8 +1,7 @@
 """The worker loop: say hello, then ask for a Batch, build, play and report, forever."""
 
 import logging
-import platform
-import sys
+import time
 from http import HTTPStatus
 from importlib.metadata import version
 from typing import TYPE_CHECKING
@@ -11,16 +10,17 @@ import anyio
 import httpx2
 
 from plyforge_protocol import (
+    BenchReport,
     BuildFailure,
-    Capabilities,
     Hello,
     PlayBatch,
     ProblemType,
+    UsedCompiler,
     Welcome,
+    choose_compiler,
 )
 from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, build_engine
-from plyforge_worker.capabilities import cpu_name
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
@@ -29,7 +29,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    from plyforge_protocol import Batch, ReportReply, Side
+    from plyforge_protocol import Batch, BuildSpec, ReportReply, Side
+    from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,9 @@ logger = logging.getLogger(__name__)
 WORKER_VERSION = version("plyforge-worker")
 # Seconds between progress reports while fastchess plays.
 REPORT_INTERVAL = 30.0
+# How often the worker probes its machine again between Batches, saying hello again
+# when its Capabilities changed.
+REPROBE_SECONDS = 600.0
 # Waits after a failure, before asking for work again.
 _RETRY_SECONDS = 30.0
 _MAX_BACKOFF_SECONDS = 300.0
@@ -56,6 +60,17 @@ def _retryable(problem: InstanceProblem) -> bool:
     )
 
 
+def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
+    wanted = " or ".join(
+        c.compiler.value + ("" if c.min_version is None else f" {c.min_version}+")
+        for c in spec.compilers
+    )
+    tools = machine.capabilities.tools
+    return f"No accepted compiler: the Build profile wants {wanted}; this worker has " + (
+        ", ".join(f"{k} {v}" for k, v in tools.items()) or "no tools"
+    )
+
+
 class Worker:
     def __init__(
         self,
@@ -63,36 +78,59 @@ class Worker:
         *,
         http: httpx2.AsyncClient,
         home: Path,
-        threads: int,
+        probe: Callable[[], Awaitable[Machine]],
         fastchess: Path | None = None,
     ) -> None:
-        """`fastchess` is a binary to use in place of the pinned release."""
+        """`probe` finds what the machine can do. `fastchess` is a binary to use in place
+        of the pinned release."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
         self._home = home
-        self._threads = threads
+        self._probe = probe
+        self._machine: Machine | None = None
+        self._probed_at = 0.0
+        # How often to probe the machine again between Batches.
+        self.reprobe_seconds = REPROBE_SECONDS
         self._fastchess = fastchess
         self._retry_after = _RETRY_SECONDS
 
-    async def hello(self) -> Welcome:
+    async def _probe_machine(self) -> Machine:
+        self._probed_at = time.monotonic()
+        return await self._probe()
+
+    async def hello(self, machine: Machine | None = None) -> Welcome:
+        """Say hello with the Capabilities `machine` gives, probing it if not given."""
+        machine = machine or await self._probe_machine()
         welcome = await self._instance.hello(
-            Hello(
-                name=self._config.name,
-                version=WORKER_VERSION,
-                capabilities=Capabilities(
-                    os=sys.platform,
-                    arch=platform.machine(),
-                    threads=self._threads,
-                    cpu=cpu_name(),
-                ),
-            )
+            Hello(name=self._config.name, version=WORKER_VERSION, capabilities=machine.capabilities)
         )
+        self._machine = machine
         self._retry_after = welcome.retry_after
+        logger.info(
+            "Said hello: %s", ", ".join(f"{k} {v}" for k, v in machine.capabilities.tools.items())
+        )
         return welcome
+
+    async def _current_machine(self) -> Machine:
+        """The machine as last probed, probing again when that is due and saying hello
+        again if its Capabilities changed."""
+        if self._machine is None:
+            await self.hello()
+        elif time.monotonic() - self._probed_at >= self.reprobe_seconds:
+            machine = await self._probe_machine()
+            if machine.capabilities != self._machine.capabilities:
+                logger.info("The machine's Capabilities changed; saying hello again")
+                await self.hello(machine)
+            else:
+                self._machine = machine
+        if self._machine is None:  # hello sets it
+            raise RuntimeError("no Capabilities after hello")
+        return self._machine
 
     async def work_once(self) -> float | None:
         """Play one Batch. With no work, returns how long to wait before asking again."""
+        await self._current_machine()
         offer = await self._instance.request_batch()
         if offer.batch is None:
             return offer.retry_after or self._retry_after
@@ -161,13 +199,18 @@ class Worker:
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
-        engines = await self._build_both(batch)
+        machine = await self._current_machine()
+        engines = await self._build_both(batch, machine)
         if engines is None:
             return False
-        dev, base = engines
+        (dev, dev_compiler), (base, base_compiler) = engines
         if stop.is_set():
             return True
         report = await bench_engines(dev, base, batch.concurrency)
+        if isinstance(report, BenchReport):
+            report = report.model_copy(
+                update={"dev_compiler": dev_compiler, "base_compiler": base_compiler}
+            )
         try:
             reply = await self._instance.bench(batch.id, report)
         except InstanceProblem as problem:
@@ -181,30 +224,43 @@ class Worker:
         logger.info(
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
-        command = fastchess_command(fastchess, batch, dev, base, reply.tc)
+        command = fastchess_command(fastchess, batch, (dev, base), reply.tc, machine.syzygy_path)
         await play(command, batch, tally, stop)
         return True
 
-    async def _build_both(self, batch: Batch) -> tuple[Path, Path] | None:
-        """Dev's and Base's engines, or None if either failed to build."""
-        dev = await self._build(batch, "dev")
+    async def _build_both(
+        self, batch: Batch, machine: Machine
+    ) -> tuple[tuple[Path, UsedCompiler], tuple[Path, UsedCompiler]] | None:
+        """Dev's and Base's engines with their compilers, or None if either failed to
+        build."""
+        dev = await self._build(batch, "dev", machine)
         if dev is None:
             return None
-        base = await self._build(batch, "base")
+        base = await self._build(batch, "base", machine)
         return None if base is None else (dev, base)
 
-    async def _build(self, batch: Batch, side: Side) -> Path | None:
-        """Build one side's engine. When the build fails, tell the instance, which Blocks
-        this worker from the test, and return None: the build is never retried here.
+    async def _build(
+        self, batch: Batch, side: Side, machine: Machine
+    ) -> tuple[Path, UsedCompiler] | None:
+        """Build one side's engine with the first compiler its Build profile accepts that
+        this worker has. When the build fails, tell the instance, which Blocks this worker
+        from the test, and return None: the build is never retried here.
 
         The failure is sent until the instance takes it, before the worker asks for any
         other work: otherwise it could be handed the same build again."""
         spec = batch.dev if side == "dev" else batch.base
+        compiler = choose_compiler(spec.compilers, machine.capabilities.tools)
         try:
-            return await build_engine(spec, self._home)
+            if compiler is None:
+                raise BuildError(_no_compiler(spec, machine), "")
+            tool = machine.toolchain.tools[compiler.compiler]
+            label = f"{compiler.compiler.value} {compiler.version}"
+            return await build_engine(spec, self._home, label, tool.make_vars), compiler
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
-            failure = BuildFailure(failed=side, error=str(error)[:500], log=error.log)
+            failure = BuildFailure(
+                failed=side, compiler=compiler, error=str(error)[:500], log=error.log
+            )
         if await self._deliver(
             batch, "build failure", lambda: self._instance.failure(batch.id, failure)
         ):

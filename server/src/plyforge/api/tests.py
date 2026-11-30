@@ -187,6 +187,9 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         tc=test.tc,
         reference_nps=test.reference_nps,
         scale_method=test.scale_method,
+        dev_threads=test.dev_threads,
+        base_threads=test.base_threads,
+        syzygy=test.syzygy,
         games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         verdict=test.verdict,
@@ -307,6 +310,9 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         base_ref=body.base_ref,
         base_sha=base_sha,
         base_bench=base_bench,
+        dev_threads=body.dev_threads,
+        base_threads=body.base_threads,
+        syzygy=body.syzygy,
         tc=body.tc,
         pairs=None if body.games is None else body.games // 2,
         opening_seed=secrets.randbelow(2**31),
@@ -448,6 +454,7 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
     for worker, owner in rows:
         batches = [batch for batch in test.batches if batch.worker_id == worker.id]
         benched = [batch for batch in batches if batch.nps_factor is not None]
+        latest = max(benched, key=lambda b: b.id, default=None)
         reports = [batch.reported_at for batch in batches if batch.reported_at is not None]
         block = blocks.get(worker.id)
         status = TestWorkerStatus.IDLE
@@ -463,7 +470,8 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 owner=owner,
                 cpu=capabilities.cpu,
                 threads=capabilities.threads,
-                nps_factor=max(benched, key=lambda b: b.id).nps_factor if benched else None,
+                nps_factor=latest.nps_factor if latest else None,
+                compiler=latest.dev_compiler if latest else None,
                 pairs=sum(pace.finished_pairs(batch) for batch in batches),
                 status=status,
                 block=None if block is None else _block_of(block),

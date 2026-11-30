@@ -30,6 +30,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just lint` | `ruff format --check`, `ruff check`, ty, Biome, `tsc` and the API drift check. No database or Docker. GitHub runs this on every pull request. |
 | `just fix` | The formatters and safe lint fixes |
 | `just test` | The server's scenario tests (Docker for Postgres) |
+| `just test-worker` | The worker's tests, including the `native` ones that probe this machine's real toolchain (plain `pytest` leaves those out) |
 | `just test-web` | Vitest |
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
@@ -52,7 +53,9 @@ state in `.dev/` and a Postgres container called `plyforge-dev-db` on port 55432
 3. **Start a worker:** `uv run just worker --token plfw_…` in a second terminal. The
    worker saves its config in `.dev/worker`, so later runs need only
    `uv run just worker`. It needs git, `make` and a C/C++ compiler to build engines,
-   and network access on its first run to download fastchess.
+   and network access on its first run to download fastchess. At startup it probes
+   its toolchain and logs what it found; `--cc`/`--cxx` pin a compiler's paths,
+   `--hide clang` leaves one out and `--syzygy DIR` points it at Syzygy tables.
 4. **Register an engine and start a test:** on the Engines page, add a repository
    whose build directory produces an engine with `make EXE=<name>`, as OpenBench
    expects. The dev instance also accepts `file://` URLs for repositories on your
@@ -140,6 +143,11 @@ compilers, git hosts, the clock and outgoing HTTP.
   written by `just stats-golden`), never from re-deriving the formulas in the test.
   Where Fishtest has no Python for a value, the script may transcribe the formula from
   a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
+- **Toolchain probe** (`worker/tests/test_toolchain_probe.py`): the probe table runs
+  against recorded tool outputs in `worker/tests/data/toolchain/` through a fake
+  command runner. Record a new output from the real tool (`echo | gcc -march=native
+  -dM -E -x c -`) rather than writing one, and say where it came from in the test's
+  docstring. Tests marked `native` run the real tools; `just test-worker` includes them.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

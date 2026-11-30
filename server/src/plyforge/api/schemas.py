@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from plyforge.eligibility import Requirement
 from plyforge.models import (
     BlockReason,
     Role,
@@ -20,7 +21,15 @@ from plyforge.models import (
 )
 from plyforge.stats import EloModel
 from plyforge.time_control import TIME_CONTROL, checked_time_control
-from plyforge_protocol import MAX_BENCH, BuildDir
+from plyforge_protocol import (
+    MAX_BENCH,
+    AcceptedCompiler,
+    BuildDir,
+    Compiler,
+    CpuFlag,
+    OperatingSystem,
+    SyzygyPieces,
+)
 
 Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -121,6 +130,13 @@ class BuildProfile(Model):
     # Whether a test needs each side's bench up front, typed or from the commit's
     # `Bench:` line; off, the first bench a worker reports becomes the expected one.
     check_bench: bool
+    # The compilers it builds with, in order of preference; a worker uses the first it
+    # has.
+    compilers: list[AcceptedCompiler]
+    # CPU flags a worker must have.
+    cpu_flags: list[CpuFlag]
+    # The operating systems a worker may run; empty allows any.
+    oses: list[OperatingSystem]
 
 
 class Engine(Model):
@@ -146,6 +162,22 @@ class EngineCreate(Model):
     reference_nps: Nps = 1_000_000
     # Whether the default Build profile checks each side's bench against its commit.
     check_bench: bool = True
+    # The default Build profile's compilers in order of preference, its required CPU
+    # flags and the operating systems it allows (empty allows any).
+    compilers: Annotated[list[AcceptedCompiler], Field(min_length=1, max_length=8)] = Field(
+        default_factory=lambda: [
+            AcceptedCompiler(compiler=Compiler.GCC),
+            AcceptedCompiler(compiler=Compiler.CLANG),
+        ]
+    )
+    cpu_flags: list[CpuFlag] = []
+    oses: list[OperatingSystem] = []
+
+    @model_validator(mode="after")
+    def _each_compiler_once(self) -> EngineCreate:
+        if len({c.compiler for c in self.compilers}) != len(self.compilers):
+            raise ValueError("Name each compiler once.")
+        return self
 
 
 class Revision(Model):
@@ -269,6 +301,11 @@ class Test(Model):
     tc: str
     reference_nps: int
     scale_method: ScaleMethod
+    # Each side's engine's threads, and so the threads one game takes.
+    dev_threads: int
+    base_threads: int
+    # The pieces of Syzygy tables a worker needs; None for none.
+    syzygy: int | None
     # Every game a Fixed-games test plays; the most an SPRT test may play, or None
     # when it plays until its verdict.
     games: int | None
@@ -353,6 +390,8 @@ class TestWorker(Model):
     threads: int
     # From its latest bench on the test; None before its first.
     nps_factor: float | None
+    # The compiler its latest bench's Dev engine was built with, such as `gcc 15.2.0`.
+    compiler: str | None
     # Pairs it finished for the test.
     pairs: int
     status: TestWorkerStatus
@@ -441,6 +480,10 @@ class SprtCreate(Model):
         return self
 
 
+# The threads one engine searches with in each game.
+Threads = Annotated[int, Field(ge=1, le=1024)]
+
+
 class TestCreate(Model):
     """A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
     SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given."""
@@ -456,6 +499,11 @@ class TestCreate(Model):
     dev_bench: Bench | None = None
     base_bench: Bench | None = None
     scale_method: ScaleMethod = ScaleMethod.BASE
+    dev_threads: Threads = 1
+    base_threads: Threads = 1
+    # Syzygy tables of this many pieces a worker needs to play the test, which fastchess
+    # adjudicates with.
+    syzygy: SyzygyPieces | None = None
 
     @model_validator(mode="after")
     def _settings_match_type(self) -> TestCreate:
@@ -485,3 +533,42 @@ class NewWorkerToken(WorkerToken):
 
 class WorkerTokenCreate(Model):
     label: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class EligibilityFilters(BaseModel):
+    """A test's requirements, as the test form would create it: the Engine's default
+    Build profile on both sides."""
+
+    engine: str
+    dev_threads: Threads = 1
+    base_threads: Threads = 1
+    syzygy: SyzygyPieces | None = None
+
+
+EligibilityQuery = Annotated[EligibilityFilters, Query()]
+
+
+class UnmetRequirement(Model):
+    requirement: Requirement
+    # How the worker fails it, such as `Lacks the CPU flag avx2.`
+    detail: str
+
+
+class WorkerEligibility(Model):
+    id: uuid.UUID
+    name: str
+    # The member whose worker token it connects with.
+    owner: str
+    os: OperatingSystem
+    threads: int
+    # Empty when it qualifies.
+    unmet: list[UnmetRequirement]
+
+
+class Eligibility(Model):
+    """How many active workers, heard from within a lease period, could play a test.
+    Workers that qualify come first, then by name."""
+
+    active: int
+    qualifying: int
+    workers: list[WorkerEligibility]

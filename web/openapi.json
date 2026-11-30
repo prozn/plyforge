@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "AcceptedCompiler": {
+        "additionalProperties": false,
+        "description": "A compiler a Build profile builds with, if it is at least `min_version`.",
+        "properties": {
+          "compiler": {
+            "$ref": "#/components/schemas/Compiler"
+          },
+          "min_version": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^\\d+(\\.\\d+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Version"
+          }
+        },
+        "required": [
+          "compiler"
+        ],
+        "title": "AcceptedCompiler",
+        "type": "object"
+      },
       "Block": {
         "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
         "properties": {
@@ -161,6 +188,20 @@
             "title": "Check Bench",
             "type": "boolean"
           },
+          "compilers": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedCompiler"
+            },
+            "title": "Compilers",
+            "type": "array"
+          },
+          "cpu_flags": {
+            "items": {
+              "$ref": "#/components/schemas/CpuFlag"
+            },
+            "title": "Cpu Flags",
+            "type": "array"
+          },
           "is_default": {
             "title": "Is Default",
             "type": "boolean"
@@ -168,6 +209,13 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "oses": {
+            "items": {
+              "$ref": "#/components/schemas/OperatingSystem"
+            },
+            "title": "Oses",
+            "type": "array"
           },
           "reference_nps": {
             "anyOf": [
@@ -186,9 +234,75 @@
           "build_dir",
           "is_default",
           "reference_nps",
-          "check_bench"
+          "check_bench",
+          "compilers",
+          "cpu_flags",
+          "oses"
         ],
         "title": "BuildProfile",
+        "type": "object"
+      },
+      "Compiler": {
+        "description": "A toolchain a Build profile may accept. gcc and clang are passed to `make` as\n`CC=` and `CXX=`; rust builds through the engine's makefile calling cargo.",
+        "enum": [
+          "gcc",
+          "clang",
+          "rust"
+        ],
+        "title": "Compiler",
+        "type": "string"
+      },
+      "CpuFlag": {
+        "description": "The fixed list of CPU features a worker reports and a Build profile may require.",
+        "enum": [
+          "sse2",
+          "ssse3",
+          "sse41",
+          "sse42",
+          "popcnt",
+          "avx",
+          "avx2",
+          "bmi",
+          "bmi2",
+          "fma",
+          "avx512f",
+          "avx512bw",
+          "avx512dq",
+          "avx512vl",
+          "avx512vnni",
+          "avxvnni",
+          "neon",
+          "dotprod",
+          "sve"
+        ],
+        "title": "CpuFlag",
+        "type": "string"
+      },
+      "Eligibility": {
+        "description": "How many active workers, heard from within a lease period, could play a test.\nWorkers that qualify come first, then by name.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "qualifying": {
+            "title": "Qualifying",
+            "type": "integer"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerEligibility"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "active",
+          "qualifying",
+          "workers"
+        ],
+        "title": "Eligibility",
         "type": "object"
       },
       "EloModel": {
@@ -255,6 +369,23 @@
             "title": "Check Bench",
             "type": "boolean"
           },
+          "compilers": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedCompiler"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Compilers",
+            "type": "array"
+          },
+          "cpu_flags": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CpuFlag"
+            },
+            "title": "Cpu Flags",
+            "type": "array"
+          },
           "default_base_ref": {
             "default": "main",
             "maxLength": 255,
@@ -269,6 +400,14 @@
             "pattern": "[A-Za-z0-9]",
             "title": "Name",
             "type": "string"
+          },
+          "oses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OperatingSystem"
+            },
+            "title": "Oses",
+            "type": "array"
           },
           "reference_nps": {
             "default": 1000000,
@@ -486,6 +625,15 @@
         "title": "NewWorkerToken",
         "type": "object"
       },
+      "OperatingSystem": {
+        "enum": [
+          "linux",
+          "macos",
+          "windows"
+        ],
+        "title": "OperatingSystem",
+        "type": "string"
+      },
       "ProblemDetail": {
         "description": "An error, as RFC 9457 problem details. `type` names the kind of problem.",
         "properties": {
@@ -520,6 +668,19 @@
         ],
         "title": "ProblemDetail",
         "type": "object"
+      },
+      "Requirement": {
+        "description": "A kind of requirement a worker can fail.",
+        "enum": [
+          "tools",
+          "compiler",
+          "cpu_flags",
+          "os",
+          "threads",
+          "syzygy"
+        ],
+        "title": "Requirement",
+        "type": "string"
       },
       "ResolvedRevision": {
         "description": "A ref pinned to the commit it names now, with the bench of the commit's last\n`Bench:` line, if it has one.",
@@ -860,6 +1021,10 @@
           "base": {
             "$ref": "#/components/schemas/Revision"
           },
+          "base_threads": {
+            "title": "Base Threads",
+            "type": "integer"
+          },
           "build_failing": {
             "title": "Build Failing",
             "type": "boolean"
@@ -871,6 +1036,10 @@
           },
           "dev": {
             "$ref": "#/components/schemas/Revision"
+          },
+          "dev_threads": {
+            "title": "Dev Threads",
+            "type": "integer"
           },
           "endings": {
             "$ref": "#/components/schemas/GameEndings"
@@ -964,6 +1133,17 @@
               }
             ]
           },
+          "syzygy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Syzygy"
+          },
           "tc": {
             "title": "Tc",
             "type": "string"
@@ -997,6 +1177,9 @@
           "tc",
           "reference_nps",
           "scale_method",
+          "dev_threads",
+          "base_threads",
+          "syzygy",
           "games",
           "sprt",
           "verdict",
@@ -1036,6 +1219,13 @@
             "title": "Base Ref",
             "type": "string"
           },
+          "base_threads": {
+            "default": 1,
+            "maximum": 1024.0,
+            "minimum": 1.0,
+            "title": "Base Threads",
+            "type": "integer"
+          },
           "dev_bench": {
             "anyOf": [
               {
@@ -1055,6 +1245,13 @@
             "pattern": "^[^\\s-]\\S*$",
             "title": "Dev Ref",
             "type": "string"
+          },
+          "dev_threads": {
+            "default": 1,
+            "maximum": 1024.0,
+            "minimum": 1.0,
+            "title": "Dev Threads",
+            "type": "integer"
           },
           "engine": {
             "title": "Engine",
@@ -1087,6 +1284,19 @@
                 "type": "null"
               }
             ]
+          },
+          "syzygy": {
+            "anyOf": [
+              {
+                "maximum": 7.0,
+                "minimum": 3.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Syzygy"
           },
           "tc": {
             "maxLength": 64,
@@ -1292,6 +1502,17 @@
               }
             ]
           },
+          "compiler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiler"
+          },
           "cpu": {
             "anyOf": [
               {
@@ -1358,6 +1579,7 @@
           "cpu",
           "threads",
           "nps_factor",
+          "compiler",
           "pairs",
           "status",
           "block",
@@ -1391,6 +1613,23 @@
           "workers"
         ],
         "title": "TestWorkers",
+        "type": "object"
+      },
+      "UnmetRequirement": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "requirement": {
+            "$ref": "#/components/schemas/Requirement"
+          }
+        },
+        "required": [
+          "requirement",
+          "detail"
+        ],
+        "title": "UnmetRequirement",
         "type": "object"
       },
       "User": {
@@ -1547,6 +1786,47 @@
         ],
         "title": "VerdictFilter",
         "type": "string"
+      },
+      "WorkerEligibility": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "os": {
+            "$ref": "#/components/schemas/OperatingSystem"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          },
+          "unmet": {
+            "items": {
+              "$ref": "#/components/schemas/UnmetRequirement"
+            },
+            "title": "Unmet",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "os",
+          "threads",
+          "unmet"
+        ],
+        "title": "WorkerEligibility",
+        "type": "object"
       },
       "WorkerToken": {
         "properties": {
@@ -2734,6 +3014,101 @@
           }
         },
         "summary": "Create Worker Token",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/eligibility": {
+      "get": {
+        "description": "Which active workers could play a test of the Engine with these settings, and the\nrequirements each of the others fails.",
+        "operationId": "get_eligibility",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "title": "Engine",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dev_threads",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1024,
+              "minimum": 1,
+              "title": "Dev Threads",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_threads",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1024,
+              "minimum": 1,
+              "title": "Base Threads",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "syzygy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 7,
+                  "minimum": 3,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Syzygy"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Eligibility"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Eligibility",
         "tags": [
           "workers"
         ]
