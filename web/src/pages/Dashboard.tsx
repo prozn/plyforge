@@ -155,7 +155,7 @@ const HEADINGS = [
   ["Dev vs Base", ""],
   ["Type · TC", "w-28"],
   ["Progress", "w-28"],
-  ["Trend", "w-20"],
+  ["Trend", "w-28"],
   ["Elo (95%)", "w-36 text-right"],
   ["Games", "w-24 text-right"],
   ["ETA", "w-16 text-right"],
@@ -170,8 +170,8 @@ const HEADINGS = [
 function TestTable({ tests }: { tests: Test[] }) {
   return (
     <div className="overflow-x-auto" data-testid="tests-table">
-      {/* The fixed columns take 64rem, leaving Dev vs Base at least 12rem. */}
-      <table className="w-full min-w-[76rem] table-fixed text-sm">
+      {/* The fixed columns take 66rem, leaving Dev vs Base at least 12rem. */}
+      <table className="w-full min-w-[78rem] table-fixed text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
             {HEADINGS.map(([heading, width]) => (
@@ -286,7 +286,7 @@ function LlrBar({ llr, lower, upper }: { llr: number; lower: number; upper: numb
   );
 }
 
-const TREND_WIDTH = 80;
+const TREND_WIDTH = 104;
 const TREND_HEIGHT = 22;
 
 /** An SPRT's LLR over its history, drawn between its bounds. */
