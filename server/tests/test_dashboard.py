@@ -236,3 +236,31 @@ async def test_the_totals_count_the_workers_playing_and_their_pace(
         "games_per_minute": pytest.approx(3.75),
         "tests_running": 1,
     }
+
+
+async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    # 1000 pairs; one slot gets 14 pairs a Batch at about 64 seconds a pair.
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+    async with raw_worker(instance, token, threads=1) as worker:
+        first = await worker.request_batch()
+        assert first is not None
+        # All 14 in 280 seconds, much faster than nominal.
+        instance.clock.advance(timedelta(seconds=280))
+        reply = await worker.report(first["id"], **drawn_pairs("0-13", 14))
+        assert reply.status_code == HTTPStatus.OK, reply.text
+        second = await worker.request_batch()
+        assert second is not None
+        fresh = await get_test(instance, test_id)
+        totals = (await instance.client.get("/api/v1/instance/totals")).json()
+        instance.clock.advance(timedelta(seconds=100))
+        await worker.report(second["id"], **drawn_pairs("14-18", 5))
+        reported = await get_test(instance, test_id)
+
+    # 986 pairs at (14 + 1) pairs over (280 + 64) seconds, not the nominal pace a
+    # fresh Batch would have.
+    assert fresh["eta_seconds"] == pytest.approx(22612.27, abs=0.01)
+    assert totals["games_per_minute"] == pytest.approx(5.2326, abs=0.0001)
+    # 981 pairs at both Batches' (19 + 1) pairs over (380 + 64) seconds.
+    assert reported["eta_seconds"] == pytest.approx(21778.2, abs=0.01)

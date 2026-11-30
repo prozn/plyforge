@@ -25,19 +25,27 @@ def playing(batches: Iterable[models.Batch], now: datetime) -> list[models.Batch
     ]
 
 
-def pair_rate(batch: models.Batch, tc: str) -> float:
-    """The pairs a second the Batch plays: its measured pace, starting from one round of
-    pairs on every slot at the nominal pace of `pair_seconds`."""
-    elapsed = 0.0
-    if batch.reported_at is not None:
-        elapsed = (batch.reported_at - batch.created_at).total_seconds()
-    nominal = max(pair_seconds(tc), 1.0)
-    return (finished_pairs(batch) + batch.concurrency) / (elapsed + nominal)
+def _elapsed(batch: models.Batch) -> float:
+    """Seconds from handing the Batch out to its latest report."""
+    if batch.reported_at is None:
+        return 0.0
+    return (batch.reported_at - batch.created_at).total_seconds()
+
+
+def pair_rate(batch: models.Batch, test: models.Test) -> float:
+    """The pairs a second the Batch plays: its worker's measured pace over every Batch
+    of the test, starting from one round of pairs on every slot at the nominal pace of
+    `pair_seconds`. So a worker's next Batch keeps the pace its last one showed."""
+    played = [b for b in test.batches if b.worker_id == batch.worker_id]
+    finished = sum(finished_pairs(b) for b in played)
+    elapsed = sum(_elapsed(b) for b in played)
+    nominal = max(pair_seconds(test.tc), 1.0)
+    return (finished + batch.concurrency) / (elapsed + nominal)
 
 
 def pool_rate(test: models.Test, now: datetime) -> float:
     """The pairs a second the workers playing the test add up to."""
-    return sum(pair_rate(batch, test.tc) for batch in playing(test.batches, now))
+    return sum(pair_rate(batch, test) for batch in playing(test.batches, now))
 
 
 def eta_seconds(test: models.Test, remaining_pairs: float, now: datetime) -> float | None:

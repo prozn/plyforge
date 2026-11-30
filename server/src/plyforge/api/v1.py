@@ -54,19 +54,19 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
         .select_from(models.Test)
         .where(models.Test.state == models.TestState.RUNNING)
     )
-    rows = await db.execute(
-        select(models.Batch, models.Test.tc)
-        .join(models.Test, models.Test.id == models.Batch.test_id)
-        .where(models.Batch.lease_expires_at > now, models.Test.state != models.TestState.FINISHED)
+    # Tests with a live lease, with every Batch, since a worker's pace spans its Batches.
+    leased = select(models.Batch.test_id).where(models.Batch.lease_expires_at > now)
+    tests = await db.scalars(
+        select(models.Test).where(
+            models.Test.id.in_(leased), models.Test.state != models.TestState.FINISHED
+        )
     )
-    leased = rows.all()
-    tcs = {batch.id: tc for batch, tc in leased}
-    playing = pace.playing((batch for batch, _ in leased), now)
-    pairs_per_second = sum(pace.pair_rate(batch, tcs[batch.id]) for batch in playing)
+    playing = [(batch, test) for test in tests.all() for batch in pace.playing(test.batches, now)]
+    pairs_per_second = sum(pace.pair_rate(batch, test) for batch, test in playing)
     return InstanceTotals(
         workers_connected=connected or 0,
-        workers_playing=len({batch.worker_id for batch in playing}),
-        threads_busy=sum(batch.concurrency for batch in playing),
+        workers_playing=len({batch.worker_id for batch, _ in playing}),
+        threads_busy=sum(batch.concurrency for batch, _ in playing),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
         tests_running=running or 0,
     )
