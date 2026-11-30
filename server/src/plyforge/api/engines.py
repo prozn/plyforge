@@ -8,9 +8,17 @@ from sqlalchemy import exists, func, select
 
 from plyforge import models
 from plyforge.api.deps import CurrentUser, Db, ServicesDep
-from plyforge.api.schemas import Engine, EngineCreate, EnginePage, PagingQuery
+from plyforge.api.schemas import (
+    Engine,
+    EngineCreate,
+    EnginePage,
+    PagingQuery,
+    ResolvedRevision,
+    RevisionQueryParams,
+)
 from plyforge.mirrors import MirrorError, repo_url_allowed
 from plyforge.problems import RESPONSES, Problem
+from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/engines", tags=["engines"], responses=RESPONSES)
 
@@ -24,6 +32,35 @@ async def find_engine(db: Db, slug: str) -> models.Engine:
     if engine is None:
         raise Problem(HTTPStatus.NOT_FOUND, "engine-not-found", f"No Engine is called {slug}.")
     return engine
+
+
+async def pinned_sha(services: Services, engine: models.Engine, ref: str) -> str:
+    try:
+        sha = await services.mirrors.resolve(engine.id, ref)
+    except MirrorError as error:
+        raise Problem(
+            HTTPStatus.BAD_GATEWAY,
+            "repo-unreachable",
+            f"The repository of {engine.name} could not be fetched: {error}",
+        ) from error
+    if sha is None:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "revision-not-found",
+            f"{engine.name} has no branch, tag or commit called {ref}.",
+        )
+    return sha
+
+
+async def commit_bench(services: Services, engine: models.Engine, sha: str) -> int | None:
+    try:
+        return await services.mirrors.commit_bench(engine.id, sha)
+    except MirrorError as error:
+        raise Problem(
+            HTTPStatus.BAD_GATEWAY,
+            "repo-unreachable",
+            f"The repository of {engine.name} could not be read: {error}",
+        ) from error
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
@@ -45,10 +82,16 @@ async def create_engine(
         name=body.name,
         repo_url=body.repo_url,
         default_base_ref=body.default_base_ref,
+        reference_nps=body.reference_nps,
         created_by_id=user.id,
         created_at=services.clock.now(),
         build_profiles=[
-            models.BuildProfile(name="default", is_default=True, build_dir=body.build_dir)
+            models.BuildProfile(
+                name="default",
+                is_default=True,
+                build_dir=body.build_dir,
+                check_bench=body.check_bench,
+            )
         ],
     )
     db.add(engine)
@@ -85,3 +128,14 @@ async def list_engines(_: CurrentUser, db: Db, paging: PagingQuery) -> EnginePag
 @router.get("/{slug}")
 async def get_engine(slug: str, _: CurrentUser, db: Db) -> Engine:
     return Engine.model_validate(await find_engine(db, slug))
+
+
+@router.get("/{slug}/revision")
+async def resolve_revision(
+    slug: str, query: RevisionQueryParams, _: CurrentUser, db: Db, services: ServicesDep
+) -> ResolvedRevision:
+    """Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+    as a test created now would."""
+    engine = await find_engine(db, slug)
+    sha = await pinned_sha(services, engine, query.ref)
+    return ResolvedRevision(ref=query.ref, sha=sha, bench=await commit_bench(services, engine, sha))

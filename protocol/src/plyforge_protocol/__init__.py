@@ -2,9 +2,13 @@
 
 The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 
-1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`.
+1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
+   counts as a restart: it clears every Block the worker had.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
-3. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
+3. `POST /worker/batch/{id}/bench` with a `BenchReport`, once both engines are built; the
+   reply is a `BenchReply`, holding the time control to play, scaled to the worker's
+   speed, or telling it to stop because it is Blocked from the test.
+4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
    Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
    the pairs not yet reported finished go back to the test and further reports get
    `lease-expired`. Retry a report that got no answer: replaying it counts once.
@@ -20,7 +24,7 @@ import re
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -28,7 +32,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -114,6 +118,8 @@ class Capabilities(Message):
     os: str
     arch: str
     threads: Annotated[int, Field(ge=1)]
+    # The CPU's model name, as the operating system gives it, if it can tell.
+    cpu: Annotated[str, Field(max_length=200)] | None = None
 
 
 class Hello(Message):
@@ -171,6 +177,39 @@ class BatchOffer(Message):
     retry_after: float | None = None
 
 
+class BenchResult(Message):
+    """One engine's `<binary> bench`, run on every game slot at once: each slot's node
+    count and nodes per second, in slot order."""
+
+    nodes: Annotated[list[Count], Field(min_length=1, max_length=1024)]
+    nps: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=1, max_length=1024)]
+
+    @model_validator(mode="after")
+    def _one_result_per_slot(self) -> BenchResult:
+        if len(self.nodes) != len(self.nps):
+            raise ValueError("nodes and nps must hold one value for each slot")
+        return self
+
+
+class BenchReport(Message):
+    """Both engines' benches, run after a short warm-up at the start of a Batch."""
+
+    dev: BenchResult
+    base: BenchResult
+
+
+class BenchReply(Message):
+    """Play the Batch at `tc`, or stop: the worker is Blocked from the test, and the
+    Batch's pairs went back to it. Either way the worker asks for another Batch next."""
+
+    action: Literal["play", "stop"]
+    # The test's time control scaled by `nps_factor`; None when told to stop.
+    tc: str | None = None
+    # The test's Reference NPS over the worker's measured speed.
+    nps_factor: float
+    lease_seconds: float
+
+
 class Termination(enum.StrEnum):
     """How a game ended: fastchess's `termination` enum."""
 
@@ -213,6 +252,9 @@ __all__ = [
     "WORKER_TOKEN_PREFIX",
     "Batch",
     "BatchOffer",
+    "BenchReply",
+    "BenchReport",
+    "BenchResult",
     "BuildDir",
     "BuildSpec",
     "Capabilities",

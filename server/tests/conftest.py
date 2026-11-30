@@ -45,12 +45,12 @@ CSRF = {"X-Plyforge-CSRF": "1"}
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
-def hello(threads: int = 4) -> dict[str, object]:
+def hello(threads: int = 4, name: str = "box-1", cpu: str | None = None) -> dict[str, object]:
     """A worker's `hello` body."""
     return {
-        "name": "box-1",
+        "name": name,
         "version": "0.1.0",
-        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads},
+        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads, "cpu": cpu},
     }
 
 
@@ -206,6 +206,12 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
 @dataclass
 class RawWorker:
     client: httpx.AsyncClient
+    hello: dict[str, object]
+
+    async def restart(self) -> None:
+        """Say hello again, as the worker does when it starts."""
+        response = await self.client.post("/worker/hello", json=self.hello)
+        assert response.status_code == HTTPStatus.OK, response.text
 
     async def request_batch(self) -> dict | None:
         response = await self.client.post("/worker/batch")
@@ -227,12 +233,19 @@ async def setup_test(
 
 @asynccontextmanager
 async def raw_worker(
-    instance: Instance, token: str, threads: int, worker_id: uuid.UUID | None = None
+    instance: Instance,
+    token: str,
+    threads: int,
+    worker_id: uuid.UUID | None = None,
+    *,
+    hello_body: dict[str, object] | None = None,
 ) -> AsyncGenerator[RawWorker]:
+    """A worker that said hello with `hello_body`, by default `hello(threads)`."""
+    body = hello_body or hello(threads)
     async with worker_client(instance, token, worker_id) as client:
-        response = await client.post("/worker/hello", json=hello(threads))
+        response = await client.post("/worker/hello", json=body)
         assert response.status_code == HTTPStatus.OK, response.text
-        yield RawWorker(client)
+        yield RawWorker(client, body)
 
 
 def drawn_pairs(pairs: str, count: int) -> dict[str, object]:

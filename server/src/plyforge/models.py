@@ -75,6 +75,9 @@ class InstanceSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
     # How long a Batch should take to play.
     batch_minutes: Mapped[int] = mapped_column(default=15, server_default=text("15"))
+    # A worker whose NPS factor (Reference NPS over its bench speed) is above this is
+    # too slow to play a test at its time control, and is refused that test.
+    max_nps_factor: Mapped[float] = mapped_column(Float, default=3.0, server_default=text("3.0"))
 
 
 class User(Base):
@@ -111,6 +114,8 @@ class Engine(Base):
     name: Mapped[str] = mapped_column(String(64))
     repo_url: Mapped[str] = mapped_column(String(2048))
     default_base_ref: Mapped[str] = mapped_column(String(255))
+    # The speed time controls are scaled to, unless a Build profile sets its own.
+    reference_nps: Mapped[int] = mapped_column(server_default=text("1000000"))
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
 
@@ -139,11 +144,28 @@ class BuildProfile(Base):
     is_default: Mapped[bool]
     # Where `make` runs, relative to the repository root.
     build_dir: Mapped[str] = mapped_column(String(255))
+    # The speed time controls are scaled to; None uses the Engine's.
+    reference_nps: Mapped[int | None]
+    # Whether a test needs each side's bench up front, typed or read from the commit's
+    # `Bench:` line. Off, the first bench a worker reports becomes the expected one.
+    check_bench: Mapped[bool] = mapped_column(server_default=text("true"))
+
+    def resolved_reference_nps(self, engine: Engine) -> int:
+        return engine.reference_nps if self.reference_nps is None else self.reference_nps
 
 
 class TestType(enum.StrEnum):
     FIXED_GAMES = "fixed_games"
     SPRT = "sprt"
+
+
+class ScaleMethod(enum.StrEnum):
+    """Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
+    two factors."""
+
+    BASE = "base"
+    DEV = "dev"
+    MEAN = "mean"
 
 
 class TestState(enum.StrEnum):
@@ -184,13 +206,23 @@ class Test(Base):
     base_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
     base_ref: Mapped[str] = mapped_column(String(255))
     base_sha: Mapped[str] = mapped_column(String(40))
+    # The node count each side's `bench` must give. None until the first worker reports
+    # one, for a side whose Build profile doesn't check the bench against the commit.
+    dev_bench: Mapped[int | None]
+    base_bench: Mapped[int | None]
 
+    # The time control at Reference NPS, which each worker's NPS factor scales.
     tc: Mapped[str] = mapped_column(String(64))
     # Every pair a Fixed-games test plays; the most an SPRT test may play, if it has
     # a maximum.
     pairs: Mapped[int | None]
     # Shuffles the Book: pair n plays position n of the shuffled order, wrapping.
     opening_seed: Mapped[int]
+    # Snapshotted from the Dev Build profile, or its Engine, when the test is created.
+    reference_nps: Mapped[int] = mapped_column(server_default=text("1000000"))
+    scale_method: Mapped[ScaleMethod] = mapped_column(
+        _enum(ScaleMethod, "scale_method"), server_default=ScaleMethod.BASE.value
+    )
 
     # SPRT only: H0 Elo = elo0, H1 Elo = elo1 in `elo_model`, and the error rates.
     elo0: Mapped[float | None] = mapped_column(Float)
@@ -218,6 +250,7 @@ class Test(Base):
         foreign_keys=[base_profile_id], lazy="selectin"
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
+    blocks: Mapped[list[TestBlock]] = relationship(lazy="selectin")
     latest_point: Mapped[ResultsPoint | None] = relationship(
         foreign_keys=[latest_point_id], lazy="selectin", post_update=True
     )
@@ -348,3 +381,40 @@ class Batch(Base):
     losses: Mapped[int] = mapped_column(default=0)
     draws: Mapped[int] = mapped_column(default=0)
     endings: Mapped[dict[str, int]] = mapped_column(JSONB)
+    # Reference NPS over the worker's bench speed at the start of the Batch, which
+    # scales its time control; None until the worker reports its bench.
+    nps_factor: Mapped[float | None] = mapped_column(Float)
+
+
+class BlockReason(enum.StrEnum):
+    BENCH_MISMATCH = "bench_mismatch"
+    TOO_SLOW = "too_slow"
+
+
+class Side(enum.StrEnum):
+    DEV = "dev"
+    BASE = "base"
+
+
+class TestBlock(Base):
+    """A worker shut out of one test until it restarts or someone retries it.
+
+    A bench mismatch records the side, the bench expected and the bench reported; a
+    worker too slow for the test records its NPS factor.
+    """
+
+    __tablename__ = "test_blocks"
+
+    test_id: Mapped[int] = mapped_column(
+        ForeignKey("tests.id", ondelete="CASCADE"), primary_key=True
+    )
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workers.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    reason: Mapped[BlockReason] = mapped_column(_enum(BlockReason, "block_reason"))
+    side: Mapped[Side | None] = mapped_column(_enum(Side, "side"))
+    expected: Mapped[int | None]
+    # The node count each slot reported, which may differ from slot to slot.
+    reported: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    nps_factor: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime]

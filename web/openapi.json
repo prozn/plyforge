@@ -1,11 +1,92 @@
 {
   "components": {
     "schemas": {
+      "Block": {
+        "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "nps_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nps Factor"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BlockReason"
+          },
+          "reported": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Side"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "side",
+          "expected",
+          "reported",
+          "nps_factor",
+          "since"
+        ],
+        "title": "Block",
+        "type": "object"
+      },
+      "BlockReason": {
+        "enum": [
+          "bench_mismatch",
+          "too_slow"
+        ],
+        "title": "BlockReason",
+        "type": "string"
+      },
       "BuildProfile": {
         "properties": {
           "build_dir": {
             "title": "Build Dir",
             "type": "string"
+          },
+          "check_bench": {
+            "title": "Check Bench",
+            "type": "boolean"
           },
           "is_default": {
             "title": "Is Default",
@@ -14,12 +95,25 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "reference_nps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Nps"
           }
         },
         "required": [
           "name",
           "build_dir",
-          "is_default"
+          "is_default",
+          "reference_nps",
+          "check_bench"
         ],
         "title": "BuildProfile",
         "type": "object"
@@ -49,6 +143,10 @@
             "title": "Name",
             "type": "string"
           },
+          "reference_nps": {
+            "title": "Reference Nps",
+            "type": "integer"
+          },
           "repo_url": {
             "title": "Repo Url",
             "type": "string"
@@ -63,6 +161,7 @@
           "name",
           "repo_url",
           "default_base_ref",
+          "reference_nps",
           "build_profiles"
         ],
         "title": "Engine",
@@ -78,6 +177,11 @@
             "title": "Build Dir",
             "type": "string"
           },
+          "check_bench": {
+            "default": true,
+            "title": "Check Bench",
+            "type": "boolean"
+          },
           "default_base_ref": {
             "default": "main",
             "maxLength": 255,
@@ -92,6 +196,13 @@
             "pattern": "[A-Za-z0-9]",
             "title": "Name",
             "type": "string"
+          },
+          "reference_nps": {
+            "default": 1000000,
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Reference Nps",
+            "type": "integer"
           },
           "repo_url": {
             "maxLength": 2048,
@@ -293,6 +404,37 @@
         "title": "ProblemDetail",
         "type": "object"
       },
+      "ResolvedRevision": {
+        "description": "A ref pinned to the commit it names now, with the bench of the commit's last\n`Bench:` line, if it has one.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "sha",
+          "bench"
+        ],
+        "title": "ResolvedRevision",
+        "type": "object"
+      },
       "ResultsPoint": {
         "description": "The results after a report that finished new pairs: one point of a test's history.",
         "properties": {
@@ -343,6 +485,17 @@
       "Revision": {
         "description": "One side's Revision: the ref as typed and the commit it was pinned to.",
         "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -354,7 +507,8 @@
         },
         "required": [
           "ref",
-          "sha"
+          "sha",
+          "bench"
         ],
         "title": "Revision",
         "type": "object"
@@ -366,6 +520,16 @@
           "admin"
         ],
         "title": "Role",
+        "type": "string"
+      },
+      "ScaleMethod": {
+        "description": "Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the\ntwo factors.",
+        "enum": [
+          "base",
+          "dev",
+          "mean"
+        ],
+        "title": "ScaleMethod",
         "type": "string"
       },
       "SetupRequest": {
@@ -395,6 +559,14 @@
         ],
         "title": "SetupRequest",
         "type": "object"
+      },
+      "Side": {
+        "enum": [
+          "dev",
+          "base"
+        ],
+        "title": "Side",
+        "type": "string"
       },
       "SignInRequest": {
         "properties": {
@@ -635,8 +807,15 @@
             ],
             "title": "Llr Trend"
           },
+          "reference_nps": {
+            "title": "Reference Nps",
+            "type": "integer"
+          },
           "results": {
             "$ref": "#/components/schemas/TestResults"
+          },
+          "scale_method": {
+            "$ref": "#/components/schemas/ScaleMethod"
           },
           "sprt": {
             "anyOf": [
@@ -692,6 +871,8 @@
           "dev",
           "base",
           "tc",
+          "reference_nps",
+          "scale_method",
           "games",
           "sprt",
           "verdict",
@@ -709,12 +890,38 @@
       "TestCreate": {
         "description": "A test between two Revisions of one Engine. A Fixed-games test plays `games`. An\nSPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.",
         "properties": {
+          "base_bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Bench"
+          },
           "base_ref": {
             "maxLength": 255,
             "minLength": 1,
             "pattern": "^[^\\s-]\\S*$",
             "title": "Base Ref",
             "type": "string"
+          },
+          "dev_bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Bench"
           },
           "dev_ref": {
             "maxLength": 255,
@@ -740,6 +947,10 @@
               }
             ],
             "title": "Games"
+          },
+          "scale_method": {
+            "$ref": "#/components/schemas/ScaleMethod",
+            "default": "base"
           },
           "sprt": {
             "anyOf": [
@@ -940,6 +1151,120 @@
           "point"
         ],
         "title": "TestUpdated",
+        "type": "object"
+      },
+      "TestWorker": {
+        "description": "A worker that has played the test, or is Blocked from it.",
+        "properties": {
+          "block": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Block"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_report_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Report At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nps_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nps Factor"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TestWorkerStatus"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "cpu",
+          "threads",
+          "nps_factor",
+          "pairs",
+          "status",
+          "block",
+          "last_report_at"
+        ],
+        "title": "TestWorker",
+        "type": "object"
+      },
+      "TestWorkerStatus": {
+        "description": "Playing a Batch of the test now, idle on it, or Blocked from it.",
+        "enum": [
+          "playing",
+          "idle",
+          "blocked"
+        ],
+        "title": "TestWorkerStatus",
+        "type": "string"
+      },
+      "TestWorkers": {
+        "description": "A test's workers table: Blocked workers first, then by latest report, newest first.",
+        "properties": {
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/TestWorker"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workers"
+        ],
+        "title": "TestWorkers",
         "type": "object"
       },
       "User": {
@@ -1351,6 +1676,71 @@
           }
         },
         "summary": "Get Engine",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/revision": {
+      "get": {
+        "description": "Pin a branch, tag or commit to the commit it names now, with that commit's bench,\nas a test created now would.",
+        "operationId": "resolve_revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[^\\s-]\\S*$",
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedRevision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Resolve Revision",
         "tags": [
           "engines"
         ]
@@ -1856,6 +2246,122 @@
           }
         },
         "summary": "Get Test History",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/workers": {
+      "get": {
+        "description": "The test's workers table.",
+        "operationId": "get_test_workers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestWorkers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Test Workers",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/workers/{worker_id}/retry": {
+      "post": {
+        "description": "Clear a worker's Block on the test, so it may be given the test's Batches again.\nReturns the test's workers table.",
+        "operationId": "retry_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestWorkers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Retry Worker",
         "tags": [
           "tests"
         ]

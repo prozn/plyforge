@@ -4,16 +4,20 @@ import { type FormEvent, useState } from "react";
 import {
   createTest,
   EloModel,
+  type Engine,
+  ScaleMethod,
   type SprtCreate,
   type TestCreate,
   TestType,
   useListEngines,
+  useResolveRevision,
 } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { FormError } from "./AuthCard";
+import { benchNote } from "./benchLabels";
 import { Field, PageHeader } from "./Field";
 
 // Fishtest's short time control bounds, in normalised Elo.
@@ -33,10 +37,27 @@ const FIELD_LABELS = {
   model: "Bounds in",
   alpha: "α",
   beta: "β",
+  dev_bench: "Dev bench",
+  base_bench: "Base bench",
+  scale_method: "Scale by",
 };
 
 function testTypeOf(value: string): TestType | undefined {
   return Object.values(TestType).find((type) => type === value);
+}
+
+function scaleMethodOf(value: string): ScaleMethod {
+  return Object.values(ScaleMethod).find((method) => method === value) ?? ScaleMethod.base;
+}
+
+/** A typed bench, or null when the field is blank or hidden. */
+function benchOf(value: FormDataEntryValue | null): number | null {
+  return value ? Number(value) : null;
+}
+
+/** Whether the Engine's default Build profile checks benches against the commit. */
+function checksBench(engine: Engine | undefined): boolean {
+  return engine?.build_profiles.find((p) => p.is_default)?.check_bench ?? true;
 }
 
 function sprtOf(form: FormData): SprtCreate {
@@ -56,6 +77,10 @@ export function NewTest() {
   const navigate = useNavigate();
   const [chosen, setChosen] = useState<string | null>(null);
   const [type, setType] = useState<TestType>("fixed_games");
+  // The Revisions as last typed, for looking up their commits' benches; the Base
+  // defaults to the Engine's default Base ref.
+  const [devRef, setDevRef] = useState("");
+  const [typedBaseRef, setTypedBaseRef] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: (body: TestCreate) => createTest(body),
     onSuccess: async (test) => {
@@ -64,6 +89,8 @@ export function NewTest() {
   });
   const items = engines.data?.items ?? [];
   const engine = items.find((e) => e.slug === chosen) ?? items[0];
+  const baseRef = typedBaseRef ?? engine?.default_base_ref ?? "";
+  const checkBench = checksBench(engine);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,6 +104,9 @@ export function NewTest() {
       // Blank only for an SPRT test with no maximum.
       games: form.get("games") ? Number(form.get("games")) : null,
       sprt: type === "sprt" ? sprtOf(form) : null,
+      dev_bench: benchOf(form.get("dev_bench")),
+      base_bench: benchOf(form.get("base_bench")),
+      scale_method: scaleMethodOf(String(form.get("scale_method"))),
     });
   }
 
@@ -120,7 +150,10 @@ export function NewTest() {
                   id={id}
                   name="engine"
                   value={engine?.slug ?? ""}
-                  onChange={(event) => setChosen(event.target.value)}
+                  onChange={(event) => {
+                    setChosen(event.target.value);
+                    setTypedBaseRef(null);
+                  }}
                 >
                   {items.map((e) => (
                     <option key={e.slug} value={e.slug}>
@@ -132,7 +165,15 @@ export function NewTest() {
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Dev Revision" hint="A branch, tag or commit.">
-                {(id) => <Input id={id} name="dev_ref" required className="font-mono" />}
+                {(id) => (
+                  <Input
+                    id={id}
+                    name="dev_ref"
+                    required
+                    className="font-mono"
+                    onBlur={(event) => setDevRef(event.target.value.trim())}
+                  />
+                )}
               </Field>
               <Field label="Base Revision">
                 {(id) => (
@@ -143,6 +184,7 @@ export function NewTest() {
                     required
                     defaultValue={engine?.default_base_ref}
                     className="font-mono"
+                    onBlur={(event) => setTypedBaseRef(event.target.value.trim())}
                   />
                 )}
               </Field>
@@ -173,6 +215,36 @@ export function NewTest() {
                 )}
               </Field>
             </div>
+            {checkBench && engine && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <BenchField
+                  key={engine.slug}
+                  label="Dev bench"
+                  name="dev_bench"
+                  engine={engine.slug}
+                  gitRef={devRef}
+                />
+                <BenchField
+                  key={engine.slug}
+                  label="Base bench"
+                  name="base_bench"
+                  engine={engine.slug}
+                  gitRef={baseRef}
+                />
+              </div>
+            )}
+            <Field
+              label="Scale by"
+              hint="Whose bench speed scales the time control to the Reference NPS."
+            >
+              {(id) => (
+                <NativeSelect id={id} name="scale_method" defaultValue="base">
+                  <option value="base">Base</option>
+                  <option value="dev">Dev</option>
+                  <option value="mean">Mean of both</option>
+                </NativeSelect>
+              )}
+            </Field>
             {type === "sprt" && <SprtFields />}
             <FormError
               error={mutation.error}
@@ -185,6 +257,49 @@ export function NewTest() {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+/**
+ * A side's optional bench. It wins over the commit's `Bench:` line, which is looked up
+ * once the Revision is typed, with a warning when the two differ.
+ */
+function BenchField({
+  label,
+  name,
+  engine,
+  gitRef,
+}: {
+  label: string;
+  name: string;
+  engine: string;
+  gitRef: string;
+}) {
+  const [typed, setTyped] = useState("");
+  const revision = useResolveRevision(
+    engine,
+    { ref: gitRef },
+    { query: { enabled: gitRef !== "", retry: false } },
+  );
+  const note = gitRef === "" ? null : benchNote(typed, revision.data?.bench);
+  return (
+    <Field
+      label={label}
+      hint={note?.warning ? undefined : (note?.text ?? "Optional. Defaults to the commit's.")}
+      warning={note?.warning ? note.text : undefined}
+    >
+      {(id) => (
+        <Input
+          id={id}
+          name={name}
+          type="number"
+          min={0}
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+          className="font-mono"
+        />
+      )}
+    </Field>
   );
 }
 

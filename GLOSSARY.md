@@ -139,3 +139,7 @@ _Avoid_: Custom setting, change
 **Reference NPS**:
 The search speed that time controls are scaled to, so a test plays at the same effective strength on fast and slow workers.
 _Avoid_: Scale NPS, base NPS
+
+**NPS factor**:
+A test's Reference NPS over a worker's bench speed at full load, measured at the start of each Batch; the worker plays the test's time control multiplied by it, and one over the instance's limit makes the worker too slow for that test.
+_Avoid_: Scale factor, speed ratio

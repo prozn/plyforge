@@ -13,7 +13,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
     extraHTTPHeaders: {
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      "X-Plyforge-Protocol-Version": "2",
+      "X-Plyforge-Protocol-Version": "3",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -96,6 +96,8 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   await expect(page.getByTestId("test-stats")).toContainText("Pairs: 2");
   await expect(page.getByTestId("test-stats")).toContainText("Ptnml(0-2): [0, 0, 0, 2, 0]");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "1");
+  // The workers table, which events don't carry, is refetched as the test changes.
+  await expect(page.getByTestId("test-workers")).toContainText("e2e-fake");
   // One point makes no line; it must still be drawn.
   await expect.poll(() => eloPixels(page)).toBeGreaterThan(0);
   const onePoint = await eloPixels(page);

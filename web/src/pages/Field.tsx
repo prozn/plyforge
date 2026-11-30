@@ -1,14 +1,19 @@
 import { type ReactNode, useId } from "react";
 import { Label } from "@/components/ui/label";
 
-/** A labelled form control. `children` gets the id the label points at. */
+/**
+ * A labelled form control. `children` gets the id the label points at. A `warning`
+ * shows in place of the hint.
+ */
 export function Field({
   label,
   hint,
+  warning,
   children,
 }: {
   label: string;
   hint?: string;
+  warning?: string;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
@@ -16,7 +21,13 @@ export function Field({
     <div className="grid gap-2">
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
-      {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {warning ? (
+        <p className="text-xs text-amber-600" role="status">
+          {warning}
+        </p>
+      ) : (
+        hint && <p className="text-muted-foreground text-xs">{hint}</p>
+      )}
     </div>
   );
 }

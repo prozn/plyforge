@@ -11,6 +11,7 @@ import anyio
 import httpx
 
 from plyforge_protocol import Capabilities, Hello, ProblemType, Welcome
+from plyforge_worker.bench import BenchError, bench_engines, cpu_name
 from plyforge_worker.builds import BuildError, build_engine
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
@@ -71,7 +72,10 @@ class Worker:
                 name=self._config.name,
                 version=WORKER_VERSION,
                 capabilities=Capabilities(
-                    os=sys.platform, arch=platform.machine(), threads=self._threads
+                    os=sys.platform,
+                    arch=platform.machine(),
+                    threads=self._threads,
+                    cpu=cpu_name(),
                 ),
             )
         )
@@ -126,7 +130,8 @@ class Worker:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(report_regularly)
             try:
-                await self._build_and_play(batch, tally, stop)
+                if not await self._build_and_play(batch, tally, stop):
+                    dropped = True
             except Exception as error:  # raised below, outside the task group
                 failure = error
             played.set()
@@ -140,14 +145,39 @@ class Worker:
         if failure is not None:
             raise failure
 
-    async def _build_and_play(self, batch: Batch, tally: PairTally, stop: anyio.Event) -> None:
+    async def _build_and_play(self, batch: Batch, tally: PairTally, stop: anyio.Event) -> bool:
+        """Build both engines, bench them and play the Batch at the time control the
+        instance scales to the bench. Returns False when the Batch is no longer this
+        worker's: it is Blocked from the test, or the lease ran out."""
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
         dev = await build_engine(batch.dev, self._home)
         base = await build_engine(batch.base, self._home)
-        if not stop.is_set():
-            await play(fastchess_command(fastchess, batch, dev, base), batch, tally, stop)
+        if stop.is_set():
+            return True
+        report = await bench_engines(dev, base, batch.concurrency)
+        try:
+            reply = await self._instance.bench(batch.id, report)
+        except InstanceProblem as problem:
+            if problem.type not in BATCH_GONE:
+                raise
+            logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
+            return False
+        if reply.action != "play" or reply.tc is None:
+            logger.warning(
+                "Batch %d: Blocked from test %d (NPS factor %.2f)",
+                batch.id,
+                batch.test_id,
+                reply.nps_factor,
+            )
+            return False
+        logger.info(
+            "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
+        )
+        command = fastchess_command(fastchess, batch, dev, base, reply.tc)
+        await play(command, batch, tally, stop)
+        return True
 
     async def _report(self, batch: Batch, tally: PairTally) -> ReportReply | None:
         """Send the cumulative report, retrying for as long as the instance can't take it.
@@ -193,7 +223,7 @@ class Worker:
             except httpx.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
-            except (BuildError, GamesError) as error:
+            except (BuildError, BenchError, GamesError) as error:
                 logger.error("%s\n%s", error, error.log)  # the log is the detail
                 wait = self._retry_after
             if wait:

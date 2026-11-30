@@ -10,6 +10,7 @@ import {
   getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
+  getGetTestWorkersQueryKey,
   getListTestsQueryKey,
   getStreamEventsUrl,
   getStreamTestEventsUrl,
@@ -108,21 +109,27 @@ function withPoint(history: TestHistory, point: ResultsPoint): TestHistory {
   return { points: [...history.points, point] };
 }
 
-/** Keeps the cached test and its history current while the stream is open. */
+/**
+ * Keeps the cached test and its history current while the stream is open, and its
+ * workers table, which events don't carry, refetched as the test changes.
+ */
 export function followTest(
   queryClient: QueryClient,
   testId: number,
   connect?: Connect,
 ): () => void {
-  return subscribe(
+  const workers = throttledRefetch(queryClient, getGetTestWorkersQueryKey(testId));
+  const unsubscribe = subscribe(
     getStreamTestEventsUrl(testId),
     {
       isEvent: isTestUpdated,
       onOpen: () => {
         refetch(queryClient, getGetTestQueryKey(testId));
         refetch(queryClient, getGetTestHistoryQueryKey(testId));
+        refetch(queryClient, getGetTestWorkersQueryKey(testId));
       },
       onEvent: ({ test, point }) => {
+        workers.request();
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
         if (point) {
           patch<TestHistory>(
@@ -135,17 +142,20 @@ export function followTest(
     },
     connect,
   );
+  return () => {
+    workers.stop();
+    unsubscribe();
+  };
 }
 
-/** The least time between two refetches of the instance totals the stream sets off. */
-export const TOTALS_REFRESH_MS = 5000;
+/** The least time between two refetches of a query that the stream sets off. */
+export const REFRESH_MS = 5000;
 
 /**
- * Refetches the instance totals now, or once {@link TOTALS_REFRESH_MS} has passed since
- * the last time, so a busy stream refetches them a few times a minute, not on every event.
+ * Refetches the query now, or once {@link REFRESH_MS} has passed since the last time,
+ * so a busy stream refetches it a few times a minute, not on every event.
  */
-function totalsRefresher(queryClient: QueryClient) {
-  const queryKey = getGetInstanceTotalsQueryKey();
+function throttledRefetch(queryClient: QueryClient, queryKey: readonly unknown[]) {
   let last = Number.NEGATIVE_INFINITY;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = () => {
@@ -156,7 +166,7 @@ function totalsRefresher(queryClient: QueryClient) {
   return {
     request() {
       if (timer !== undefined) return;
-      const wait = last + TOTALS_REFRESH_MS - Date.now();
+      const wait = last + REFRESH_MS - Date.now();
       if (wait <= 0) run();
       else timer = setTimeout(run, wait);
     },
@@ -173,7 +183,7 @@ function totalsRefresher(queryClient: QueryClient) {
 export function followInstance(queryClient: QueryClient, connect?: Connect): () => void {
   // A prefix of every page's key, so one call covers every cached page.
   const lists = getListTestsQueryKey();
-  const totals = totalsRefresher(queryClient);
+  const totals = throttledRefetch(queryClient, getGetInstanceTotalsQueryKey());
   const unsubscribe = subscribe(
     getStreamEventsUrl(),
     {

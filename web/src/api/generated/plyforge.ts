@@ -24,10 +24,40 @@ import type {
 } from '@tanstack/react-query';
 
 import { apiFetch } from '../fetcher';
+export type BlockReason = typeof BlockReason[keyof typeof BlockReason];
+
+
+export const BlockReason = {
+  bench_mismatch: 'bench_mismatch',
+  too_slow: 'too_slow',
+} as const;
+
+export type Side = typeof Side[keyof typeof Side];
+
+
+export const Side = {
+  dev: 'dev',
+  base: 'base',
+} as const;
+
+/**
+ * Why a worker is shut out of a test, until it restarts or someone retries it.
+ */
+export interface Block {
+  expected: number | null;
+  nps_factor: number | null;
+  reason: BlockReason;
+  reported: number[] | null;
+  side: Side | null;
+  since: string;
+}
+
 export interface BuildProfile {
   build_dir: string;
+  check_bench: boolean;
   is_default: boolean;
   name: string;
+  reference_nps: number | null;
 }
 
 export type EloModel = typeof EloModel[keyof typeof EloModel];
@@ -42,6 +72,7 @@ export interface Engine {
   build_profiles: BuildProfile[];
   default_base_ref: string;
   name: string;
+  reference_nps: number;
   repo_url: string;
   slug: string;
 }
@@ -53,6 +84,7 @@ export interface EngineCreate {
      * @pattern ^[\w./-]+$
      */
   build_dir?: string;
+  check_bench?: boolean;
   /**
      * @minLength 1
      * @maxLength 255
@@ -65,6 +97,11 @@ export interface EngineCreate {
      * @pattern [A-Za-z0-9]
      */
   name: string;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  reference_nps?: number;
   /**
      * @minLength 1
      * @maxLength 2048
@@ -129,6 +166,16 @@ export interface ProblemDetail {
 }
 
 /**
+ * A ref pinned to the commit it names now, with the bench of the commit's last
+ * `Bench:` line, if it has one.
+ */
+export interface ResolvedRevision {
+  bench: number | null;
+  ref: string;
+  sha: string;
+}
+
+/**
  * The results after a report that finished new pairs: one point of a test's history.
  */
 export interface ResultsPoint {
@@ -143,6 +190,7 @@ export interface ResultsPoint {
  * One side's Revision: the ref as typed and the commit it was pinned to.
  */
 export interface Revision {
+  bench: number | null;
   ref: string;
   sha: string;
 }
@@ -154,6 +202,19 @@ export const Role = {
   member: 'member',
   approver: 'approver',
   admin: 'admin',
+} as const;
+
+/**
+ * Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
+ * two factors.
+ */
+export type ScaleMethod = typeof ScaleMethod[keyof typeof ScaleMethod];
+
+
+export const ScaleMethod = {
+  base: 'base',
+  dev: 'dev',
+  mean: 'mean',
 } as const;
 
 export interface SetupRequest {
@@ -298,7 +359,9 @@ export interface Test {
   games: number | null;
   id: number;
   llr_trend: number[] | null;
+  reference_nps: number;
   results: TestResults;
+  scale_method: ScaleMethod;
   sprt: SprtSettings | null;
   state: TestState;
   stats: TestStats | null;
@@ -313,12 +376,14 @@ export interface Test {
  * SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
  */
 export interface TestCreate {
+  base_bench?: number | null;
   /**
      * @minLength 1
      * @maxLength 255
      * @pattern ^[^\s-]\S*$
      */
   base_ref: string;
+  dev_bench?: number | null;
   /**
      * @minLength 1
      * @maxLength 255
@@ -327,6 +392,7 @@ export interface TestCreate {
   dev_ref: string;
   engine: string;
   games?: number | null;
+  scale_method?: ScaleMethod;
   sprt?: SprtCreate | null;
   /**
      * @maxLength 64
@@ -358,6 +424,41 @@ export interface TestUpdated {
   point: ResultsPoint | null;
   test: Test;
   type: 'test.updated';
+}
+
+/**
+ * Playing a Batch of the test now, idle on it, or Blocked from it.
+ */
+export type TestWorkerStatus = typeof TestWorkerStatus[keyof typeof TestWorkerStatus];
+
+
+export const TestWorkerStatus = {
+  playing: 'playing',
+  idle: 'idle',
+  blocked: 'blocked',
+} as const;
+
+/**
+ * A worker that has played the test, or is Blocked from it.
+ */
+export interface TestWorker {
+  block: Block | null;
+  cpu: string | null;
+  id: string;
+  last_report_at: string | null;
+  name: string;
+  nps_factor: number | null;
+  owner: string;
+  pairs: number;
+  status: TestWorkerStatus;
+  threads: number;
+}
+
+/**
+ * A test's workers table: Blocked workers first, then by latest report, newest first.
+ */
+export interface TestWorkers {
+  workers: TestWorker[];
 }
 
 export type UserStatus = typeof UserStatus[keyof typeof UserStatus];
@@ -438,6 +539,15 @@ export type ListEnginesParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+};
+
+export type ResolveRevisionParams = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
 };
 
 export type ListTestsParams = {
@@ -786,6 +896,140 @@ export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TErr
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetEngineQueryOptions(slug,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getResolveRevisionUrl = (slug: string,
+    params: ResolveRevisionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/engines/${slug}/revision?${stringifiedParams}` : `/api/v1/engines/${slug}/revision`
+}
+
+/**
+ * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+ * as a test created now would.
+ * @summary Resolve Revision
+ */
+export const resolveRevision = async (slug: string,
+    params: ResolveRevisionParams, options?: Parameters<typeof apiFetch>[1]): Promise<ResolvedRevision> => {
+
+  return apiFetch<ResolvedRevision>(getResolveRevisionUrl(slug,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getResolveRevisionQueryKey = (slug: string,
+    params?: ResolveRevisionParams,) => {
+    return [
+    `/api/v1/engines/${slug}/revision`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getResolveRevisionQueryOptions = <TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(slug: string,
+    params: ResolveRevisionParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getResolveRevisionQueryKey(slug,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof resolveRevision>>> = ({ signal }) => resolveRevision(slug,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: slug !== null && slug !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ResolveRevisionQueryResult = NonNullable<Awaited<ReturnType<typeof resolveRevision>>>
+export type ResolveRevisionQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+ * as a test created now would.
+ * @summary Resolve Revision
+ */
+export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string,
+    params: ResolveRevisionParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof resolveRevision>>,
+          TError,
+          Awaited<ReturnType<typeof resolveRevision>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+ * as a test created now would.
+ * @summary Resolve Revision
+ */
+export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string,
+    params: ResolveRevisionParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof resolveRevision>>,
+          TError,
+          Awaited<ReturnType<typeof resolveRevision>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+ * as a test created now would.
+ * @summary Resolve Revision
+ */
+export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string,
+    params: ResolveRevisionParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
+ * as a test created now would.
+ * @summary Resolve Revision
+ */
+export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
+ slug: string,
+    params: ResolveRevisionParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resolveRevision>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getResolveRevisionQueryOptions(slug,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -1670,6 +1914,200 @@ export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHisto
 
 
 
+
+export const getGetTestWorkersUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/workers`
+}
+
+/**
+ * The test's workers table.
+ * @summary Get Test Workers
+ */
+export const getTestWorkers = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<TestWorkers> => {
+
+  return apiFetch<TestWorkers>(getGetTestWorkersUrl(testId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTestWorkersQueryKey = (testId: number,) => {
+    return [
+    `/api/v1/tests/${testId}/workers`
+    ] as const;
+    }
+
+
+export const getGetTestWorkersQueryOptions = <TData = Awaited<ReturnType<typeof getTestWorkers>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTestWorkersQueryKey(testId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTestWorkers>>> = ({ signal }) => getTestWorkers(testId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTestWorkersQueryResult = NonNullable<Awaited<ReturnType<typeof getTestWorkers>>>
+export type GetTestWorkersQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The test's workers table.
+ * @summary Get Test Workers
+ */
+export function useGetTestWorkers<TData = Awaited<ReturnType<typeof getTestWorkers>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTestWorkers>>,
+          TError,
+          Awaited<ReturnType<typeof getTestWorkers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's workers table.
+ * @summary Get Test Workers
+ */
+export function useGetTestWorkers<TData = Awaited<ReturnType<typeof getTestWorkers>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTestWorkers>>,
+          TError,
+          Awaited<ReturnType<typeof getTestWorkers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's workers table.
+ * @summary Get Test Workers
+ */
+export function useGetTestWorkers<TData = Awaited<ReturnType<typeof getTestWorkers>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's workers table.
+ * @summary Get Test Workers
+ */
+export function useGetTestWorkers<TData = Awaited<ReturnType<typeof getTestWorkers>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestWorkers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTestWorkersQueryOptions(testId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRetryWorkerUrl = (testId: number,
+    workerId: string,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/workers/${workerId}/retry`
+}
+
+/**
+ * Clear a worker's Block on the test, so it may be given the test's Batches again.
+ * Returns the test's workers table.
+ * @summary Retry Worker
+ */
+export const retryWorker = async (testId: number,
+    workerId: string, options?: Parameters<typeof apiFetch>[1]): Promise<TestWorkers> => {
+
+  return apiFetch<TestWorkers>(getRetryWorkerUrl(testId,workerId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetryWorkerMutationKey = () => ['retryWorker'] as const;
+
+export const getRetryWorkerMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryWorker>>, TError,RetryWorkerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof retryWorker>>, TError,RetryWorkerMutationVariables, TContext> => {
+
+const mutationKey = getRetryWorkerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryWorker>>, RetryWorkerMutationVariables> = (props) => {
+          const {testId,workerId} = props ?? {};
+
+          return  retryWorker(testId,workerId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryWorkerMutationResult = NonNullable<Awaited<ReturnType<typeof retryWorker>>>
+
+    export type RetryWorkerMutationError = ValidationProblemDetail | ProblemDetail
+    export type RetryWorkerMutationVariables = {testId: number;workerId: string}
+
+    /**
+ * Clear a worker's Block on the test, so it may be given the test's Batches again.
+ * Returns the test's workers table.
+ * @summary Retry Worker
+ */
+export const useRetryWorker = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryWorker>>, TError,RetryWorkerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retryWorker>>,
+        TError,
+        RetryWorkerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetryWorkerMutationOptions(options), queryClient);
+    }
 
 export const getListUsersUrl = (params?: ListUsersParams,) => {
   const normalizedParams = new URLSearchParams();

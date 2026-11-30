@@ -37,3 +37,24 @@ def checked_time_control(tc: str) -> str:
     if pair_seconds(tc) <= 0:
         raise ValueError("the time control must give some time or an increment")
     return tc
+
+
+def _seconds(value: float) -> str:
+    """Seconds to the millisecond, without trailing zeros: `20`, `0.2`, `7.125`."""
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def scaled_time_control(tc: str, factor: float) -> str:
+    """`tc` with its base time and increment multiplied by `factor`, as a worker plays it
+    so its engines search as many nodes as at Reference NPS. The moves before the clock
+    resets stay as they are."""
+    match = TIME_CONTROL.match(tc)
+    if match is None:
+        raise ValueError(f"not a time control: {tc}")
+    moves_text, base_text, inc_text = match.groups()
+    scaled = _seconds(float(base_text) * factor)
+    if moves_text is not None:
+        scaled = f"{moves_text}/{scaled}"
+    if inc_text is not None:
+        scaled += f"+{_seconds(float(inc_text) * factor)}"
+    return scaled
