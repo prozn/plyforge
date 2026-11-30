@@ -269,9 +269,10 @@ async def test_the_compiler_each_side_was_built_with_is_recorded(
     assert table["workers"][0]["compiler"] == "gcc 15.2.0"
 
 
-async def test_a_failed_build_records_the_compiler_it_tried(
+async def test_a_failed_build_records_both_sides_compilers(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Dev built before Base failed: both compilers are recorded with the Batch."""
     token = await engine_and_test(instance, stub_engine)
     async with raw_worker(instance, token, 1, hello_body=hello(1)) as worker:
         batch = await worker.request_batch(bench=False)
@@ -280,9 +281,32 @@ async def test_a_failed_build_records_the_compiler_it_tried(
             f"/worker/batch/{batch['id']}/failure",
             json={
                 "failed": "base",
-                "compiler": {"compiler": "gcc", "version": "15.2.0"},
+                "dev_compiler": {"compiler": "gcc", "version": "15.2.0"},
+                "base_compiler": {"compiler": "clang", "version": "18.1.3"},
                 "error": "make -j exited with 2",
                 "log": "engine.c:1: error",
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+
+    table = (await instance.client.get(f"/api/v1/tests/{batch['test_id']}/workers")).json()
+    assert table["workers"][0]["compiler"] == "Dev gcc 15.2.0, Base clang 18.1.3"
+
+
+async def test_a_failed_bench_records_the_compilers_it_built_with(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    async with raw_worker(instance, token, 1, hello_body=hello(1)) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        response = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={
+                "failed": "dev",
+                "error": "stub-1234 bench exited with 1",
+                "dev_compiler": {"compiler": "gcc", "version": "15.2.0"},
+                "base_compiler": {"compiler": "gcc", "version": "15.2.0"},
             },
         )
         assert response.status_code == HTTPStatus.OK, response.text

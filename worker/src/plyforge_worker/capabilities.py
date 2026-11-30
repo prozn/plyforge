@@ -13,7 +13,7 @@ from plyforge_protocol import (
     Capabilities,
     operating_system,
 )
-from plyforge_worker.toolchain import Toolchain, probe_toolchain
+from plyforge_worker.toolchain import Runner, Toolchain, probe_toolchain, run_tool
 
 
 def _linux_cpu(cpuinfo: Path) -> str | None:
@@ -72,18 +72,33 @@ def _windows_ram_mb() -> int | None:
 
 # A Syzygy WDL table's name: its pieces, such as `KQvKR`, white's then black's.
 _SYZYGY_TABLE = re.compile(r"^[KQRBNP]+v[KQRBNP]+$")
+# The first bytes of every Syzygy WDL table, as Stockfish's and fastchess's probers check.
+_WDL_MAGIC = bytes([0x71, 0xE8, 0x23, 0x5D])
+
+
+def _is_wdl_table(path: Path) -> bool:
+    try:
+        with path.open("rb") as file:
+            return file.read(len(_WDL_MAGIC)) == _WDL_MAGIC
+    except OSError:
+        return False
 
 
 def syzygy_pieces(paths: str) -> int | None:
-    """The most pieces of any WDL table (`*.rtbw`) in the directories `paths` lists,
-    separated as in PATH; None when there are none."""
+    """The most pieces of any WDL table (`*.rtbw`, starting with the WDL magic bytes) in
+    the directories `paths` lists, separated as in PATH; None when there are none."""
     most = 0
     for directory in filter(None, paths.split(os.pathsep)):
         try:
-            names = [entry.stem for entry in Path(directory).iterdir() if entry.suffix == ".rtbw"]
+            entries = list(Path(directory).iterdir())
         except OSError:
             continue
-        most = max([most, *(len(n) - 1 for n in names if _SYZYGY_TABLE.match(n))])
+        tables = [
+            entry.stem
+            for entry in entries
+            if entry.suffix == ".rtbw" and _SYZYGY_TABLE.match(entry.stem) and _is_wdl_table(entry)
+        ]
+        most = max([most, *(len(name) - 1 for name in tables)])
     if most < MIN_SYZYGY_PIECES:
         return None
     return min(most, MAX_SYZYGY_PIECES)
@@ -137,7 +152,7 @@ def machine_of(
     )
 
 
-async def probe_machine(options: ProbeOptions) -> Machine:
-    """Probe the toolchain and the machine."""
-    toolchain = await probe_toolchain(cc=options.cc, cxx=options.cxx, hidden=options.hidden)
+async def probe_machine(options: ProbeOptions, run: Runner = run_tool) -> Machine:
+    """Probe the toolchain, running its commands with `run`, and the machine."""
+    toolchain = await probe_toolchain(run, cc=options.cc, cxx=options.cxx, hidden=options.hidden)
     return machine_of(options, toolchain)

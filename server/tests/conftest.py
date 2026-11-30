@@ -11,7 +11,7 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,6 +22,7 @@ import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
+from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import DEFAULT_BENCH, StubEngineRepo
@@ -37,9 +38,8 @@ from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
-from plyforge_worker.capabilities import Machine, ProbeOptions, machine_of
+from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import WorkerConfig
-from plyforge_worker.toolchain import FoundTool, Toolchain
 from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
 
@@ -349,18 +349,12 @@ def stub_engine(tmp_path: Path) -> StubEngineRepo:
 
 StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
 
-# The host's C compiler, which builds the stub engine, standing in as gcc.
-HOST_GCC = Toolchain(
-    {
-        "git": FoundTool("git", "2.53.0"),
-        "make": FoundTool("make", "4.4.1"),
-        "gcc": FoundTool("gcc", "15.2.0", make_vars={"CC": "cc", "CXX": "c++"}),
-    }
-)
 
-
-async def _probed(machine: Machine) -> Machine:
-    return machine
+def host_cc_as_gcc() -> FakeTools:
+    """Tools whose probe finds git, make and the host's `cc` and `c++`, which build the
+    stub engine, answering as the recorded GCC 15.2. Start a worker with `--cc cc --cxx
+    c++` to probe them."""
+    return FakeTools({**BASICS, **c_compiler("cc", "c++", GCC_DUMP)})
 
 
 @pytest.fixture
@@ -376,12 +370,16 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
         transport: httpx2.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
         stream: Path = SIX_PAIRS_DEV_AHEAD,
-        probe: Callable[[], Awaitable[Machine]] | None = None,
+        tools: FakeTools | None = None,
     ) -> AsyncGenerator[Worker]:
-        """`probe`, if given, stands in for probing the machine in place of `threads` and
-        the HOST_GCC toolchain."""
+        """The worker probes `tools`, which answer the probe's commands from recorded
+        output, as it would the real ones. By default they find the host's `cc` and `c++`
+        as gcc 15.2, pinned with `--cc` and `--cxx`."""
         config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
-        machine = machine_of(ProbeOptions(threads=threads), HOST_GCC)
+        options = ProbeOptions(threads=threads)
+        if tools is None:
+            tools = host_cc_as_gcc()
+            options = ProbeOptions(threads=threads, cc="cc", cxx="c++")
         async with httpx2.AsyncClient(
             transport=transport or instance.transport, base_url=instance.url
         ) as http:
@@ -389,7 +387,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
                 config,
                 http=http,
                 home=tmp_path / "worker",
-                probe=probe or (lambda: _probed(machine)),
+                probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()

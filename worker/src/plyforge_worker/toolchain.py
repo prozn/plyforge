@@ -1,9 +1,11 @@
 """Finding the compilers and tools on this machine, by running the protocol's probe table."""
 
 import logging
+import os
 import subprocess
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import anyio
 
@@ -19,11 +21,17 @@ _PROBE_TIMEOUT_SECONDS = 30.0
 
 
 async def run_tool(command: Sequence[str]) -> str | None:
-    """`command`'s output, with empty stdin; None if it isn't found, fails or hangs."""
+    """`command`'s output, with empty stdin; None if it isn't found, fails or hangs.
+
+    Never the worker's own stdin: a compiler reading its source from `-` would wait on
+    a terminal. (anyio takes `input=b""` as no input at all.)"""
     with anyio.move_on_after(_PROBE_TIMEOUT_SECONDS):
         try:
             result = await anyio.run_process(
-                list(command), input=b"", check=False, stderr=subprocess.STDOUT
+                list(command),
+                stdin=subprocess.DEVNULL,
+                check=False,
+                stderr=subprocess.STDOUT,
             )
         except OSError:
             return None
@@ -39,7 +47,6 @@ class ToolchainError(Exception):
 
 @dataclass(frozen=True)
 class FoundTool:
-    name: str
     version: str
     # The make variables naming its executables, such as `CC` and `CXX`.
     make_vars: dict[str, str] = field(default_factory=dict)
@@ -66,15 +73,42 @@ class Toolchain:
 
 
 async def _identify(probe: ToolProbe, run: Runner) -> Identified | None:
-    """The tool every one of the probe's executables reports, and the first's version."""
+    """The tool every one of the probe's executables reports, and the first's version.
+    A compiler pair passed to make must agree on the version too: g++ 9 beside gcc 15
+    isn't gcc 15."""
     found: Identified | None = None
     for executable in probe.executables.values():
         output = await run([executable, *probe.version_args])
         parsed = None if output is None else probe.parse(output)
         if parsed is None or (found is not None and parsed.tool != found.tool):
             return None
+        if found is not None and probe.make_vars and parsed != found:
+            logger.info("%s is left out: its executables give different versions", found.tool)
+            return None
         found = found or parsed
     return found
+
+
+async def _cpu_flags(probe: ToolProbe, run: Runner) -> frozenset[CpuFlag]:
+    """The CPU flags every executable of a compiler pair sees; for other tools, those
+    the first executable sees."""
+    if probe.cpu_flag_args is None or probe.cpu_flag_parse is None:
+        return frozenset()
+    executables = list(probe.executables.values())
+    seen: frozenset[CpuFlag] | None = None
+    for executable in executables if probe.make_vars else executables[:1]:
+        output = await run([executable, *probe.cpu_flag_args])
+        flags = frozenset() if output is None else probe.cpu_flag_parse(output)
+        seen = flags if seen is None else seen & flags
+    return seen or frozenset()
+
+
+def _absolute(path: str) -> str:
+    """A path with a directory part made absolute, since make runs elsewhere; a bare
+    name, found on PATH, as it is."""
+    if os.sep in path or "/" in path:
+        return str(Path(path).absolute())
+    return path
 
 
 async def _has_companions(name: str, version: str, run: Runner) -> bool:
@@ -105,27 +139,24 @@ async def probe_toolchain(
     probes = list(PROBES)
     pinned = None
     if cc is not None and cxx is not None:
-        pinned = c_compiler_probe("pinned", cc, cxx)
+        cc, cxx = _absolute(cc), _absolute(cxx)
+        pinned = c_compiler_probe(cc, cxx)
         probes.insert(0, pinned)
     tools: dict[str, FoundTool] = {}
     for probe in probes:
         identified = await _identify(probe, run)
         if identified is None and probe is pinned:
-            raise ToolchainError(f"--cc {cc} and --cxx {cxx} aren't one gcc or clang pair.")
+            raise ToolchainError(
+                f"--cc {cc} and --cxx {cxx} aren't one gcc or clang pair of the same version."
+            )
         if identified is None:
             continue
         name, version = identified
         if name in tools or name in hidden or not await _has_companions(name, version, run):
             continue
-        flags: frozenset[CpuFlag] = frozenset()
-        if probe.cpu_flag_args is not None and probe.cpu_flag_parse is not None:
-            first = next(iter(probe.executables.values()))
-            output = await run([first, *probe.cpu_flag_args])
-            flags = frozenset() if output is None else probe.cpu_flag_parse(output)
         tools[name] = FoundTool(
-            name=name,
             version=version,
             make_vars=dict(probe.executables) if probe.make_vars else {},
-            cpu_flags=flags,
+            cpu_flags=await _cpu_flags(probe, run),
         )
     return Toolchain(tools)

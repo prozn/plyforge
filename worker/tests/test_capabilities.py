@@ -1,6 +1,7 @@
 """What the worker reports beyond its toolchain, and how a Batch's settings reach
 fastchess."""
 
+import os
 from pathlib import Path
 
 from plyforge_protocol import Batch
@@ -38,17 +39,37 @@ def batch(**settings: object) -> Batch:
     )
 
 
-def test_syzygy_pieces_come_from_the_largest_wdl_table(tmp_path: Path) -> None:
-    three, five = tmp_path / "345", tmp_path / "6"
-    three.mkdir()
-    five.mkdir()
-    for name in ["KQvK.rtbw", "KRPvKP.rtbw", "KRPvKP.rtbz", "README.txt"]:
-        (three / name).touch()
-    (five / "KQRvKQR.rtbz").touch()  # DTZ only: no WDL, so it doesn't count
+# The first bytes of every Syzygy WDL table, and of a DTZ table.
+WDL_MAGIC = bytes([0x71, 0xE8, 0x23, 0x5D])
+DTZ_MAGIC = bytes([0xD7, 0x66, 0x0C, 0xA5])
+THREE_PIECES = 3
+FIVE_PIECES = 5
 
-    assert syzygy_pieces(f"{three}:{five}") == 5  # noqa: PLR2004
-    assert syzygy_pieces(str(five)) is None
+
+def table(directory: Path, name: str, content: bytes = WDL_MAGIC + bytes(60)) -> None:
+    directory.mkdir(exist_ok=True)
+    (directory / name).write_bytes(content)
+
+
+def test_syzygy_pieces_come_from_the_largest_wdl_table(tmp_path: Path) -> None:
+    three, six = tmp_path / "345", tmp_path / "6"
+    table(three, "KQvK.rtbw")
+    table(three, "KRPvKP.rtbw")
+    table(three, "KRPvKP.rtbz", DTZ_MAGIC + bytes(60))
+    table(three, "README.txt", b"tables")
+    table(six, "KQRvKQR.rtbz", DTZ_MAGIC + bytes(60))  # DTZ only: no WDL, so no count
+
+    assert syzygy_pieces(os.pathsep.join([str(three), str(six)])) == FIVE_PIECES
+    assert syzygy_pieces(str(six)) is None
     assert syzygy_pieces(str(tmp_path / "missing")) is None
+
+
+def test_a_file_named_like_a_table_is_not_one(tmp_path: Path) -> None:
+    table(tmp_path, "KQvK.rtbw")
+    table(tmp_path, "KQRvKQR.rtbw", b"")
+    (tmp_path / "KQRvKRB.rtbw").mkdir()
+
+    assert syzygy_pieces(str(tmp_path)) == THREE_PIECES  # KQvK, the only real table
 
 
 def test_engines_get_their_sides_threads_beyond_one() -> None:

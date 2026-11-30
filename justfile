@@ -43,9 +43,9 @@ fix:
     uv run ruff check --fix
     pnpm -C web exec biome check --write .
 
-# Server scenario tests (needs Docker for Postgres).
+# Server scenario tests (needs Docker for Postgres). `test-worker` runs the worker's.
 test *args:
-    uv run pytest {{ args }}
+    uv run pytest server/tests {{ args }}
 
 # Fail when the ORM models and the migrations disagree (needs Docker).
 alembic-check:
@@ -124,6 +124,11 @@ dev-reset:
     docker rm --force --volumes {{ dev_db }} >/dev/null 2>&1 || true
     docker volume rm {{ dev_db }} >/dev/null 2>&1 || true
     rm -rf .dev
+
+# Record this machine's compiler outputs for the toolchain probe tests; name C compilers
+# to record those instead of gcc, clang and rustc.
+record-toolchain *compilers:
+    uv run python tools/record_toolchain.py {{ compilers }}
 
 # Rewrite the golden values in server/tests/data by running Fishtest's own stats code.
 stats-golden:

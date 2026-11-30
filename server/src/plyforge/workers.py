@@ -10,14 +10,13 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select, update
 
 from plyforge import models, stats
-from plyforge.eligibility import Requirements, concurrency, unmet
+from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import planned_pair_seconds, scaled_time_control
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
-    AcceptedCompiler,
     Batch,
     BatchOffer,
     BenchFailure,
@@ -27,7 +26,7 @@ from plyforge_protocol import (
     BuildFailure,
     BuildSpec,
     Capabilities,
-    CpuFlag,
+    Compiled,
     Hello,
     PlayBatch,
     ProblemType,
@@ -35,9 +34,9 @@ from plyforge_protocol import (
     ReportReply,
     StopBatch,
     Termination,
-    UsedCompiler,
     Welcome,
     format_pair_ranges,
+    in_list_order,
     parse_pair_ranges,
 )
 
@@ -155,14 +154,15 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
 def _build_spec(
     engine: models.Engine, profile: models.BuildProfile, ref: str, sha: str
 ) -> BuildSpec:
+    needs = ProfileNeeds.of(profile)
     return BuildSpec(
         engine=engine.slug,
         repo_url=engine.repo_url,
         ref=ref,
         sha=sha,
         build_dir=profile.build_dir,
-        compilers=[AcceptedCompiler.model_validate(c) for c in profile.compilers],
-        cpu_flags=[CpuFlag(flag) for flag in profile.cpu_flags],
+        compilers=list(needs.compilers),
+        cpu_flags=in_list_order(needs.cpu_flags),
     )
 
 
@@ -413,9 +413,12 @@ async def _leased_batch(
     return batch, test, now
 
 
-def compiler_label(compiler: UsedCompiler | None) -> str | None:
-    """A compiler as the UI shows it, such as `gcc 15.2.0`."""
-    return None if compiler is None else str(compiler)
+def _record_compilers(batch: models.Batch, compiled: Compiled) -> None:
+    """Keep the compilers the worker built, or tried to build, each side with."""
+    if compiled.dev_compiler is not None:
+        batch.dev_compiler = str(compiled.dev_compiler)
+    if compiled.base_compiler is not None:
+        batch.base_compiler = str(compiled.base_compiler)
 
 
 def _mean(values: list[float]) -> float:
@@ -486,6 +489,7 @@ async def record_bench(
         # Finished while the worker built or benched: nothing to play, nothing to Block.
         await _end_lease(db, batch, now)
         return StopBatch()
+    _record_compilers(batch, report)
     if isinstance(report, BenchFailure):
         failed = models.TestBlock(
             reason=models.BlockReason.BENCH_FAILED,
@@ -503,8 +507,6 @@ async def record_bench(
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
-    batch.dev_compiler = compiler_label(report.dev_compiler)
-    batch.base_compiler = compiler_label(report.base_compiler)
     block = _bench_mismatch(test.dev_bench, models.Side.DEV, report.dev) or _bench_mismatch(
         test.base_bench, models.Side.BASE, report.base
     )
@@ -544,10 +546,7 @@ async def record_failure(
         # Finished while the worker built or benched: nothing to play, nothing to Block.
         await _end_lease(db, batch, now)
         return StopBatch()
-    if failure.failed == "dev":
-        batch.dev_compiler = compiler_label(failure.compiler)
-    else:
-        batch.base_compiler = compiler_label(failure.compiler)
+    _record_compilers(batch, failure)
     block = models.TestBlock(
         reason=models.BlockReason.BUILD_FAILED,
         side=models.Side(failure.failed),

@@ -203,12 +203,11 @@ class Companion:
 class ToolProbe:
     """How to find one tool and read its version.
 
-    Every executable must be found and parse as the same tool. `parse` names the tool
-    it found, which may differ from `tool`: Apple's `g++` is clang. The first probe to
-    find a tool wins.
+    Every executable must be found and parse as the same tool; `parse` names it, from
+    the tool's own output, so Apple's `g++` reports as clang. The first probe to find a
+    tool wins.
     """
 
-    tool: str
     # The executables by role. For C compilers the roles are the make variables they
     # are passed as.
     executables: Mapping[str, str]
@@ -226,10 +225,9 @@ _C_VERSION_ARGS = ("-dM", "-E", "-x", "c", "-")
 _C_NATIVE_ARGS = ("-march=native", *_C_VERSION_ARGS)
 
 
-def c_compiler_probe(tool: str, cc: str, cxx: str) -> ToolProbe:
+def c_compiler_probe(cc: str, cxx: str) -> ToolProbe:
     """A probe of a C and C++ compiler pair, identified by its macros."""
     return ToolProbe(
-        tool=tool,
         executables={"CC": cc, "CXX": cxx},
         version_args=_C_VERSION_ARGS,
         parse=c_compiler,
@@ -241,22 +239,19 @@ def c_compiler_probe(tool: str, cc: str, cxx: str) -> ToolProbe:
 
 PROBES: tuple[ToolProbe, ...] = (
     ToolProbe(
-        tool="git",
         executables={"git": "git"},
         version_args=("--version",),
         parse=version_after(rf"git version {_VERSION}", "git"),
     ),
     ToolProbe(
-        tool="make",
         executables={"make": "make"},
         version_args=("--version",),
         parse=version_after(rf"GNU Make {_VERSION}", "make"),
     ),
     # clang before gcc, so on macOS the real clang wins over Apple's `g++` shim.
-    c_compiler_probe(Compiler.CLANG, "clang", "clang++"),
-    c_compiler_probe(Compiler.GCC, "gcc", "g++"),
+    c_compiler_probe("clang", "clang++"),
+    c_compiler_probe("gcc", "g++"),
     ToolProbe(
-        tool=Compiler.RUST,
         executables={"rustc": "rustc", "cargo": "cargo"},
         version_args=("--version",),
         parse=version_after(rf"^(?:rustc|cargo) {_VERSION}", Compiler.RUST),

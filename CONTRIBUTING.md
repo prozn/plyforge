@@ -34,6 +34,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just test-web` | Vitest |
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
+| `just record-toolchain` | Record this machine's compiler outputs into `tools/toolchain_outputs/` for the probe tests |
 | `just stats-golden` | Rewrite `server/tests/data/fishtest_golden.json` by running Fishtest's pinned stats code (downloads it; needs network) |
 | `just serve`, `just worker` and friends | A local instance and worker for manual testing; see [below](#running-a-local-instance-and-worker) |
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
@@ -144,10 +145,11 @@ compilers, git hosts, the clock and outgoing HTTP.
   Where Fishtest has no Python for a value, the script may transcribe the formula from
   a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
 - **Toolchain probe** (`worker/tests/test_toolchain_probe.py`): the probe table runs
-  against recorded tool outputs in `worker/tests/data/toolchain/` through a fake
-  command runner. Record a new output from the real tool (`echo | gcc -march=native
-  -dM -E -x c -`) rather than writing one, and say where it came from in the test's
-  docstring. Tests marked `native` run the real tools; `just test-worker` includes them.
+  against recorded tool outputs in `tools/toolchain_outputs/` through the fake command
+  runner in `tools/fake_toolchain.py`, which the worker's scenario tests use too.
+  Record a new output with `just record-toolchain` rather than writing one, and add
+  where it came from to `fake_toolchain.py`'s list. Tests marked `native` run the real
+  tools; `just test-worker` includes them.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 

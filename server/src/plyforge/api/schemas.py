@@ -391,7 +391,7 @@ class TestWorker(Model):
     # From its latest bench on the test; None before its first.
     nps_factor: float | None
     # The compiler it last built the test with, such as `gcc 15.2.0`, even if the build
-    # failed; Dev's, when it built both sides.
+    # failed; each side's, such as `Dev gcc 15.2.0, Base clang 18.1.3`, when they differ.
     compiler: str | None
     # Pairs it finished for the test.
     pairs: int

@@ -439,6 +439,15 @@ def _block_of(block: models.TestBlock) -> Block:
     )
 
 
+def _compilers_label(batch: models.Batch) -> str | None:
+    """The compilers a Batch's engines were built with: one, such as `gcc 15.2.0`, when
+    both sides agree or only one is known; otherwise each side's."""
+    dev, base = batch.dev_compiler, batch.base_compiler
+    if dev is None or base is None or dev == base:
+        return dev or base
+    return f"Dev {dev}, Base {base}"
+
+
 async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) -> TestWorkers:
     """The workers that have had a Batch of the test or are Blocked from it."""
     blocks = {block.worker_id: block for block in test.blocks}
@@ -473,9 +482,7 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 cpu=capabilities.cpu,
                 threads=capabilities.threads,
                 nps_factor=latest.nps_factor if latest else None,
-                compiler=None
-                if compiled is None
-                else compiled.dev_compiler or compiled.base_compiler,
+                compiler=None if compiled is None else _compilers_label(compiled),
                 pairs=sum(pace.finished_pairs(batch) for batch in batches),
                 status=status,
                 block=None if block is None else _block_of(block),

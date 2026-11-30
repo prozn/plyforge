@@ -1,64 +1,34 @@
 """The toolchain probe, run against recorded tool outputs.
 
-`data/toolchain/` holds real outputs: `gcc-15-…` from GCC 15.2 on x86-64 Linux and
-`clang-22-…` from the clang 22.1 inside zig 0.15 (`python -m ziglang cc`), and
-`rustc-1.99-…` from `rustc --print cfg -C target-cpu=native` on the same machine. Apple's
-`g++` shim is a trimmed dump of the macros that matter, written by hand, since no Mac
-was at hand to record one.
+`tools/fake_toolchain.py` says where each recorded output came from.
 """
 
 import platform
 import shutil
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
+from fake_toolchain import (
+    APPLE_GXX_DUMP,
+    BASICS,
+    CLANG_DUMP,
+    GCC_DUMP,
+    RUST,
+    RUST_NATIVE_CFG,
+    RUSTC_CFG,
+    FakeTools,
+    c_compiler,
+    llvm_profdata,
+    without_macro,
+)
 
 from plyforge_protocol import CpuFlag
 from plyforge_worker.toolchain import ToolchainError, probe_toolchain
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-DATA = Path(__file__).parent / "data" / "toolchain"
-GCC_DUMP = (DATA / "gcc-15-linux-x86_64-native.txt").read_text()
-CLANG_DUMP = (DATA / "clang-22-linux-x86_64-native.txt").read_text()
-APPLE_GXX_DUMP = (DATA / "apple-clang-15-gxx-shim-arm64-native.txt").read_text()
-RUSTC_CFG = (DATA / "rustc-1.99-linux-x86_64-native-cfg.txt").read_text()
-RUST = {
-    ("rustc", "--version"): "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n",
-    ("cargo", "--version"): "cargo 1.99.1 (5f94df478 2026-08-27)\n",
-}
-RUST_NATIVE_CFG = ("rustc", "--print", "cfg", "-C", "target-cpu=native")
-
 pytestmark = pytest.mark.anyio
-
-DUMP = ("-dM", "-E", "-x", "c", "-")
-NATIVE_DUMP = ("-march=native", *DUMP)
-
-BASICS = {
-    ("git", "--version"): "git version 2.53.0\n",
-    ("make", "--version"): "GNU Make 4.4.1\nBuilt for x86_64-pc-linux-gnu\n",
-}
-
-
-def c_compiler(cc: str, cxx: str, dump: str) -> dict[tuple[str, ...], str]:
-    return {
-        (cc, *DUMP): dump,
-        (cc, *NATIVE_DUMP): dump,
-        (cxx, *DUMP): dump,
-        (cxx, *NATIVE_DUMP): dump,
-    }
-
-
-class FakeTools:
-    """Answers each command from recorded output; any other command is not found."""
-
-    def __init__(self, outputs: dict[tuple[str, ...], str]) -> None:
-        self.outputs = outputs
-
-    async def __call__(self, command: Sequence[str]) -> str | None:
-        return self.outputs.get(tuple(command))
 
 
 async def test_gcc_git_make_and_rust_report_their_versions() -> None:
@@ -66,8 +36,7 @@ async def test_gcc_git_make_and_rust_report_their_versions() -> None:
         {
             **BASICS,
             **c_compiler("gcc", "g++", GCC_DUMP),
-            ("rustc", "--version"): "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n",
-            ("cargo", "--version"): "cargo 1.99.1 (5f94df478 2026-08-27)\n",
+            **RUST,
         }
     )
 
@@ -106,13 +75,13 @@ async def test_rusts_cpu_flags_come_from_rustcs_native_target_features() -> None
 async def test_each_compiler_reports_the_cpu_flags_it_sees() -> None:
     """An older compiler may not know a flag the CPU has: its `-march=native` leaves it
     out, so a build with it can't use the flag."""
-    no_avx2 = GCC_DUMP.replace("#define __AVX2__ 1\n", "")
+    no_avx2 = without_macro(GCC_DUMP, "__AVX2__")
     tools = FakeTools(
         {
             **BASICS,
             **c_compiler("gcc", "g++", no_avx2),
             **c_compiler("clang", "clang++", CLANG_DUMP),
-            ("llvm-profdata", "--version"): "LLVM version 22.1.8\n",
+            **llvm_profdata("22.1.8"),
         }
     )
 
@@ -182,6 +151,69 @@ async def test_pinned_paths_that_are_no_compiler_pair_are_an_error() -> None:
 
     with pytest.raises(ToolchainError):
         await probe_toolchain(tools, cc="/opt/nothing/cc", cxx="/opt/nothing/c++")
+
+
+# Where `toolchain/bin/…`, relative to the working directory, points.
+PINNED_DIR = Path("toolchain/bin").absolute()
+
+
+async def test_relative_pinned_paths_become_absolute() -> None:
+    """make runs in the engine's build directory, where a relative path means nothing."""
+    cc, cxx = str(PINNED_DIR / "gcc"), str(PINNED_DIR / "g++")
+    tools = FakeTools({**BASICS, **c_compiler(cc, cxx, GCC_DUMP)})
+
+    toolchain = await probe_toolchain(tools, cc="toolchain/bin/gcc", cxx="toolchain/bin/g++")
+
+    assert toolchain.tools["gcc"].make_vars == {"CC": cc, "CXX": cxx}
+
+
+async def test_a_pair_whose_cxx_is_another_version_is_left_out() -> None:
+    older = GCC_DUMP.replace("#define __GNUC__ 15", "#define __GNUC__ 9")
+    tools = FakeTools({**BASICS, **c_compiler("gcc", "g++", GCC_DUMP, cxx_dump=older)})
+
+    assert "gcc" not in (await probe_toolchain(tools)).tools
+    with pytest.raises(ToolchainError):
+        await probe_toolchain(tools, cc="gcc", cxx="g++")
+
+
+async def test_a_pairs_cpu_flags_are_those_both_compilers_see() -> None:
+    no_avx2 = without_macro(GCC_DUMP, "__AVX2__")
+    tools = FakeTools({**BASICS, **c_compiler("gcc", "g++", GCC_DUMP, cxx_dump=no_avx2)})
+
+    flags = (await probe_toolchain(tools)).tools["gcc"].cpu_flags
+
+    assert CpuFlag.AVX2 not in flags
+    assert CpuFlag.BMI2 in flags
+
+
+def test_a_compiler_reading_stdin_is_not_left_waiting_on_the_workers() -> None:
+    """`gcc -dM -E -` reads its source from stdin. A worker started in a terminal keeps
+    stdin open, and a compiler waiting on it would time out and drop out of the probe."""
+    script = textwrap.dedent(
+        """
+        import sys, anyio
+        from plyforge_worker.toolchain import run_tool
+        reader = [sys.executable, "-c", "import sys; print(len(sys.stdin.read()))"]
+        print(anyio.run(run_tool, reader))
+        """
+    )
+    worker = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,  # held open, as a terminal would be
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        worker.wait(timeout=20)  # not communicate(), which would close stdin
+        assert worker.stdout is not None
+        output = worker.stdout.read()
+    finally:
+        worker.kill()
+        for pipe in (worker.stdin, worker.stdout):
+            if pipe is not None:
+                pipe.close()
+
+    assert output.strip() == "0"
 
 
 async def test_a_hidden_compiler_is_not_reported() -> None:

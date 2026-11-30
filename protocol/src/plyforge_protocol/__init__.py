@@ -295,17 +295,22 @@ class BenchResult(Message):
         return self
 
 
-class BenchReport(Message):
-    """Both engines' benches, run after a short warm-up at the start of a Batch."""
+class Compiled(Message):
+    """The compilers the worker built, or tried to build, each side with; None for a
+    side it hadn't got to, or had no accepted compiler for."""
 
-    dev: BenchResult
-    base: BenchResult
-    # The compilers each side was built with.
     dev_compiler: UsedCompiler | None = None
     base_compiler: UsedCompiler | None = None
 
 
-class BenchFailure(Message):
+class BenchReport(Compiled):
+    """Both engines' benches, run after a short warm-up at the start of a Batch."""
+
+    dev: BenchResult
+    base: BenchResult
+
+
+class BenchFailure(Compiled):
     """One engine's bench crashed, timed out or printed no node count and speed. The
     worker is Blocked from the test, like one whose bench doesn't match."""
 
@@ -339,13 +344,11 @@ def _no_nul(text: str) -> str:
     return text
 
 
-class BuildFailure(Message):
+class BuildFailure(Compiled):
     """Building one engine failed: cloning, checking out or compiling it. The worker is
     Blocked from the test, and doesn't try the build again on its own."""
 
     failed: Side
-    # The compiler it tried to build with; None when it had none the profile accepts.
-    compiler: UsedCompiler | None = None
     # What went wrong, such as `make -j exited with 2`.
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
     # The end of the build's output, as `log_tail` cuts it.
@@ -439,6 +442,7 @@ __all__ = [
     "BuildSpec",
     "Capabilities",
     "Companion",
+    "Compiled",
     "Compiler",
     "CpuFlag",
     "Hello",

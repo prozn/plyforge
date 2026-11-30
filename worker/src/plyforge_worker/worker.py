@@ -10,7 +10,6 @@ import anyio
 import httpx2
 
 from plyforge_protocol import (
-    BenchReport,
     BuildFailure,
     Hello,
     PlayBatch,
@@ -58,6 +57,11 @@ def _retryable(problem: InstanceProblem) -> bool:
         problem.status == HTTPStatus.TOO_MANY_REQUESTS
         or problem.status >= HTTPStatus.INTERNAL_SERVER_ERROR
     )
+
+
+def _compiled(compilers: Mapping[Side, UsedCompiler]) -> dict[str, UsedCompiler | None]:
+    """The `Compiled` fields of a message about a Batch's builds."""
+    return {"dev_compiler": compilers.get("dev"), "base_compiler": compilers.get("base")}
 
 
 def _listed(tools: Mapping[str, str]) -> str:
@@ -205,17 +209,16 @@ class Worker:
         machine = self._machine
         if machine is None:
             raise RuntimeError("a Batch before hello")
-        engines = await self._build_both(batch, machine)
+        compilers: dict[Side, UsedCompiler] = {}
+        engines = await self._build_both(batch, machine, compilers)
         if engines is None:
             return False
-        (dev, dev_compiler), (base, base_compiler) = engines
+        dev, base = engines
         if stop.is_set():
             return True
-        report = await bench_engines(dev, base, batch.concurrency)
-        if isinstance(report, BenchReport):
-            report = report.model_copy(
-                update={"dev_compiler": dev_compiler, "base_compiler": base_compiler}
-            )
+        report = (await bench_engines(dev, base, batch.concurrency)).model_copy(
+            update=_compiled(compilers)
+        )
         try:
             reply = await self._instance.bench(batch.id, report)
         except InstanceProblem as problem:
@@ -234,19 +237,23 @@ class Worker:
         return True
 
     async def _build_both(
-        self, batch: Batch, machine: Machine
-    ) -> tuple[tuple[Path, UsedCompiler], tuple[Path, UsedCompiler]] | None:
-        """Dev's and Base's engines with their compilers, or None if either failed to
-        build."""
-        dev = await self._build(batch, "dev", machine)
+        self, batch: Batch, machine: Machine, compilers: dict[Side, UsedCompiler]
+    ) -> tuple[Path, Path] | None:
+        """Dev's and Base's engines, or None if either failed to build. `compilers` gets
+        the compiler each side was built, or tried to be built, with."""
+        dev = await self._build(batch, "dev", machine, compilers)
         if dev is None:
             return None
-        base = await self._build(batch, "base", machine)
+        base = await self._build(batch, "base", machine, compilers)
         return None if base is None else (dev, base)
 
     async def _build(
-        self, batch: Batch, side: Side, machine: Machine
-    ) -> tuple[Path, UsedCompiler] | None:
+        self,
+        batch: Batch,
+        side: Side,
+        machine: Machine,
+        compilers: dict[Side, UsedCompiler],
+    ) -> Path | None:
         """Build one side's engine with the first compiler its Build profile accepts that
         this worker has. When the build fails, tell the instance, which Blocks this worker
         from the test, and return None: the build is never retried here.
@@ -258,12 +265,13 @@ class Worker:
         try:
             if compiler is None:
                 raise BuildError(_no_compiler(spec, machine), "")
+            compilers[side] = compiler
             tool = machine.toolchain.tools[compiler.compiler]
-            return await build_engine(spec, self._home, str(compiler), tool.make_vars), compiler
+            return await build_engine(spec, self._home, str(compiler), tool.make_vars)
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
             failure = BuildFailure(
-                failed=side, compiler=compiler, error=str(error)[:500], log=error.log
+                failed=side, error=str(error)[:500], log=error.log, **_compiled(compilers)
             )
         if await self._deliver(
             batch, "build failure", lambda: self._instance.failure(batch.id, failure)
