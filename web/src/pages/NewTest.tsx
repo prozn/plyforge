@@ -3,10 +3,10 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createTest,
-  type EloModel,
+  EloModel,
   type SprtCreate,
   type TestCreate,
-  type TestType,
+  TestType,
   useListEngines,
 } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
@@ -22,12 +22,8 @@ const DEFAULT_ELO1 = 2;
 const DEFAULT_ERROR_RATE = 0.05;
 const DEFAULT_GAMES: Record<TestType, number> = { fixed_games: 1000, sprt: 100_000 };
 
-function isTestType(value: string): value is TestType {
-  return value === "fixed_games" || value === "sprt";
-}
-
-function isEloModel(value: string): value is EloModel {
-  return value === "normalized" || value === "logistic";
+function testTypeOf(value: string): TestType | undefined {
+  return Object.values(TestType).find((type) => type === value);
 }
 
 function sprtOf(form: FormData): SprtCreate {
@@ -35,7 +31,7 @@ function sprtOf(form: FormData): SprtCreate {
   return {
     elo0: Number(form.get("elo0")),
     elo1: Number(form.get("elo1")),
-    model: isEloModel(model) ? model : "normalized",
+    model: Object.values(EloModel).find((m) => m === model) ?? EloModel.normalized,
     alpha: Number(form.get("alpha")),
     beta: Number(form.get("beta")),
   };
@@ -97,9 +93,7 @@ export function NewTest() {
                   id={id}
                   name="type"
                   value={type}
-                  onChange={(event) => {
-                    if (isTestType(event.target.value)) setType(event.target.value);
-                  }}
+                  onChange={(event) => setType(testTypeOf(event.target.value) ?? type)}
                 >
                   <option value="fixed_games">Fixed-games</option>
                   <option value="sprt">SPRT</option>

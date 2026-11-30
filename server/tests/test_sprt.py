@@ -16,6 +16,21 @@ if TYPE_CHECKING:
 MAX_BATCHES = 10
 
 
+def sprt_test(
+    sprt: dict[str, object] | None, games: int = 1000, type_: str = "sprt"
+) -> dict[str, object]:
+    """The body creating an SPRT test of the stub engine's `patch` against `main`."""
+    return {
+        "type": type_,
+        "engine": "stub",
+        "dev_ref": "patch",
+        "base_ref": "main",
+        "tc": "10+0.1",
+        "games": games,
+        "sprt": sprt,
+    }
+
+
 async def create_sprt_test(
     instance: Instance,
     stub_engine: StubEngineRepo,
@@ -26,18 +41,7 @@ async def create_sprt_test(
     await instance.create_first_admin()
     stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
     await instance.register_engine(stub_engine.url)
-    response = await instance.client.post(
-        "/api/v1/tests",
-        json={
-            "type": "sprt",
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": games,
-            "sprt": sprt,
-        },
-    )
+    response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, games))
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]
 
@@ -59,15 +63,7 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
 
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "type": "sprt",
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 20_000,
-            "sprt": {"elo0": 0, "elo1": 2, "alpha": 0.05, "beta": 0.1},
-        },
+        json=sprt_test({"elo0": 0, "elo1": 2, "alpha": 0.05, "beta": 0.1}, games=20_000),
     )
 
     assert response.status_code == HTTPStatus.CREATED, response.text
@@ -106,18 +102,7 @@ async def test_an_sprt_test_needs_sound_hypotheses(
 ) -> None:
     await instance.create_stub_test(stub_engine, games=12)
 
-    response = await instance.client.post(
-        "/api/v1/tests",
-        json={
-            "type": type_,
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 20_000,
-            "sprt": sprt,
-        },
-    )
+    response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, type_=type_))
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert response.json()["type"] == "validation-error"

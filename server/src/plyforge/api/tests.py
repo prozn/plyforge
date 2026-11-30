@@ -48,13 +48,17 @@ def sprt_settings_of(sprt: stats.Sprt) -> SprtSettings:
     )
 
 
-def sprt_stats_of(pentanomial: list[int], sprt: stats.Sprt, finished: bool) -> SprtStats:
+def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats:
+    pentanomial = test.pentanomial
     result = stats.sprt_elo(pentanomial, sprt)
     eta = None
-    if not finished:
+    if test.state != models.TestState.FINISHED:
         estimate = stats.eta(pentanomial, sprt)
+        # The test stops at its maximum, verdict or not.
+        pairs_left = test.pairs - sum(test.reported_pentanomial)
         eta = SprtEta(
-            pass_probability=estimate.pass_probability, remaining_pairs=estimate.remaining_pairs
+            pass_probability=estimate.pass_probability,
+            remaining_pairs=min(estimate.remaining_pairs, pairs_left),
         )
     return SprtStats(
         llr=result.llr,
@@ -74,13 +78,12 @@ def stats_of(test: models.Test) -> TestStats | None:
     elo = stats.elo(pentanomial)
     nelo = stats.nelo(pentanomial)
     sprt = test.sprt
-    finished = test.state == models.TestState.FINISHED
     return TestStats(
         pairs=pairs,
         elo=Estimate(value=elo.value, error=elo.error),
         los=elo.los,
         nelo=Estimate(value=nelo.value, error=nelo.error),
-        sprt=None if sprt is None else sprt_stats_of(pentanomial, sprt, finished),
+        sprt=None if sprt is None else sprt_stats_of(test, sprt),
     )
 
 

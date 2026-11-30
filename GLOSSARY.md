@@ -88,6 +88,10 @@ _Avoid_: Fixed test, match
 A test that plays games until a sequential probability ratio test accepts or rejects an Elo hypothesis.
 _Avoid_: SSPA
 
+**Verdict**:
+How an SPRT ended: passed when its log-likelihood ratio crossed the upper bound, failed when it crossed the lower; its results stay as they were at that moment.
+_Avoid_: Result, outcome (which mean the games)
+
 **SPSA**:
 A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
 _Avoid_: SSPA, tune (as a noun for the run)

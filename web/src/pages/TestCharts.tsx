@@ -238,10 +238,10 @@ export function LlrChart({
     [],
   );
   const data = useMemo<uPlot.AlignedData>(() => {
-    const charted = points.filter((p) => p.llr != null);
-    // The bounds are drawn from the first pair to the last, or across 0-1 before any.
+    const charted = points.flatMap((p) => (p.llr == null ? [] : [{ pairs: p.pairs, llr: p.llr }]));
+    // The LLR starts at 0. The bounds span the pairs played, or 0-1 before any.
     const pairs = charted.length > 0 ? [0, ...charted.map((p) => p.pairs)] : [0, 1];
-    const llr = charted.length > 0 ? [0, ...charted.map((p) => p.llr ?? 0)] : [null, null];
+    const llr = charted.length > 0 ? [0, ...charted.map((p) => p.llr)] : [null, null];
     return [pairs, llr, pairs.map(() => lower), pairs.map(() => upper)];
   }, [points, lower, upper]);
   const ref = useUPlot(options, data);

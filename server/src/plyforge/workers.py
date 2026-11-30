@@ -271,9 +271,11 @@ def sprt_verdict(pentanomial: list[int], sprt: stats.Sprt) -> models.Verdict | N
     return None
 
 
-def _finish(test: models.Test, now: datetime) -> None:
-    """Finish the test; an SPRT's LLR, if it crossed a bound, gives its verdict, and the
-    totals it was reached on stay its results from now on."""
+def _finish_if_done(test: models.Test, now: datetime) -> None:
+    """Finish the test once its LLR crosses a bound or it reaches its last pair.
+
+    A crossing gives an SPRT its verdict, and the totals it was reached on stay its
+    results from then on."""
     pentanomial = test.reported_pentanomial
     sprt = test.sprt
     verdict = None if sprt is None else sprt_verdict(pentanomial, sprt)
@@ -332,7 +334,7 @@ async def record_report(
     batch.lease_expires_at = now + LEASE
     if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
         db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=test.pentanomial))
-        _finish(test, now)
+        _finish_if_done(test, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())
