@@ -135,8 +135,9 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`.
 
     With an `affinity` CPU list, single-threaded games pin each game slot to one of its
-    CPUs, both engines sharing it; fastchess pins nothing when an engine has more
-    threads."""
+    CPUs, both engines sharing it. fastchess pins nothing when an engine has more
+    threads, and can't when there are more slots than CPUs, so then the list is left
+    out."""
     dev_options = [f"option.Threads={batch.dev_threads}"] if batch.dev_threads > 1 else []
     base_options = [f"option.Threads={batch.base_threads}"] if batch.base_threads > 1 else []
     dev, base = engines
@@ -144,7 +145,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     if batch.syzygy is not None and syzygy is not None:
         tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
     pinned = []
-    if affinity and batch.dev_threads == batch.base_threads == 1:
+    single_threaded = batch.dev_threads == batch.base_threads == 1
+    if affinity and single_threaded and batch.concurrency <= len(affinity):
         pinned = ["-use-affinity", format_cpu_list(affinity)]
     return [
         str(fastchess),

@@ -54,9 +54,9 @@ async def test_without_cpus_a_process_keeps_the_workers_mask() -> None:
     assert output.strip() == str(allowed())
 
 
-async def test_each_bench_copy_runs_on_its_slots_cpu(tmp_path: Path) -> None:
-    """A fake engine whose bench reports the CPU it was allowed as its node count."""
-    engine = tmp_path / "engine"
+def cpu_reporting_engine(directory: Path) -> Path:
+    """A fake engine whose bench reports the one CPU it may run on as its node count."""
+    engine = directory / "engine"
     engine.write_text(
         textwrap.dedent(f"""\
             #!{sys.executable}
@@ -67,8 +67,22 @@ async def test_each_bench_copy_runs_on_its_slots_cpu(tmp_path: Path) -> None:
         """)
     )
     engine.chmod(0o755)
+    return engine
+
+
+async def test_each_bench_copy_runs_on_its_slots_cpu(tmp_path: Path) -> None:
+    engine = cpu_reporting_engine(tmp_path)
     cpus = tuple(reversed(allowed()[:2]))
 
     result = await bench_every_slot(engine, len(cpus), cpus)
 
     assert result.nodes == list(cpus)
+
+
+async def test_more_bench_slots_than_cpus_share_them_in_turn(tmp_path: Path) -> None:
+    engine = cpu_reporting_engine(tmp_path)
+    cpus = tuple(allowed()[:2])
+
+    result = await bench_every_slot(engine, len(cpus) + 1, cpus)
+
+    assert result.nodes == [*cpus, cpus[0]]

@@ -124,3 +124,13 @@ async def test_capabilities_report_the_cpu_list_in_use() -> None:
 def test_a_cpu_list_names_one_cpu_per_thread() -> None:
     with pytest.raises(ValidationError, match="one distinct CPU for each thread"):
         Capabilities(os=OperatingSystem.LINUX, arch="x86_64", threads=3, cpu_list=[0, 2])
+
+
+def test_more_slots_than_listed_cpus_plays_without_use_affinity() -> None:
+    """fastchess refuses a list shorter than its concurrency, so it is left out; the hard
+    mask still keeps the games on the worker's CPUs."""
+    command = fastchess_command(
+        Path("fc"), batch(concurrency=3), (Path("d"), Path("b")), "1+0", affinity=(0, 2)
+    )
+
+    assert "-use-affinity" not in command

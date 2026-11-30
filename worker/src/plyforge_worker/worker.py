@@ -219,6 +219,13 @@ class Worker:
         if stop.is_set():
             return True
         cpus = machine.capabilities.cpu_list
+        if cpus is not None and batch.concurrency > len(cpus):
+            logger.warning(
+                "Batch %d: %d game slots on %d CPUs; slots will share CPUs",
+                batch.id,
+                batch.concurrency,
+                len(cpus),
+            )
         report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
             update=_compiled(compilers)
         )

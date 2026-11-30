@@ -90,11 +90,13 @@ async def bench_every_slot(
     binary: Path, slots: int, cpus: Sequence[int] | None = None
 ) -> BenchResult:
     """`binary bench` on `slots` processes at once, each slot's result in order. With a
-    CPU list, slot i's copy runs on `cpus[i]`, the CPU fastchess gives that slot."""
+    CPU list, slot i's copy runs on `cpus[i]`, the CPU fastchess gives that slot; slots
+    beyond the list share its CPUs in turn, as their games would."""
     results: list[tuple[int, int]] = [(0, 0)] * slots
 
     async def run(slot: int) -> None:
-        results[slot] = await _bench_once(binary, None if cpus is None else cpus[slot])
+        cpu = None if not cpus else cpus[slot % len(cpus)]
+        results[slot] = await _bench_once(binary, cpu)
 
     try:
         async with anyio.create_task_group() as tasks:
