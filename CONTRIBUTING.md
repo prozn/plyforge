@@ -34,9 +34,39 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
 | `just stats-golden` | Rewrite `server/tests/data/fishtest_golden.json` by running Fishtest's pinned stats code (downloads it; needs network) |
+| `just serve`, `just worker` and friends | A local instance and worker for manual testing; see [below](#running-a-local-instance-and-worker) |
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
 
 Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs on GitHub.
+
+## Running a local instance and worker
+
+To try a change by hand, run an instance and a worker on your machine. They keep their
+state in `.dev/` and a Postgres container called `plyforge-dev-db` on port 55432.
+
+1. **Start the instance:** `uv run just serve`. It starts the dev Postgres, builds the
+   SPA and serves everything on <http://localhost:8000>. On the first start the log
+   prints a one-time `/setup?token=…` link. Open it and create the admin account.
+2. **Create a worker token:** on the Worker tokens page, create a token and copy it.
+   The instance shows it only once.
+3. **Start a worker:** `uv run just worker --token plfw_…` in a second terminal. The
+   worker saves its config in `.dev/worker`, so later runs need only
+   `uv run just worker`. It needs git, `make` and a C/C++ compiler to build engines,
+   and network access on its first run to download fastchess.
+4. **Register an engine and start a test:** on the Engines page, add a repository
+   whose build directory produces an engine with `make EXE=<name>`, as OpenBench
+   expects. The dev instance also accepts `file://` URLs for repositories on your
+   disk. Then start a test on the New test page and watch the worker pick it up.
+
+To work on the SPA with hot reload, run `uv run just serve-api` and
+`uv run just web-dev` instead of `just serve`, and open <http://localhost:5173>. The
+worker still connects to port 8000, because Vite proxies only the browser's routes.
+
+`uv run just dev-reset` deletes the dev database, the repository mirrors and the worker
+config, so the next `just serve` prints a new setup link.
+
+The stub engine that the tests use (`tools/stub_engine.py`) builds and answers UCI but
+can't play legal moves, so real fastchess games need a real engine.
 
 ## Coding standards
 
