@@ -407,6 +407,7 @@ def _block_of(block: models.TestBlock) -> Block:
         expected=block.expected,
         reported=block.reported,
         nps_factor=block.nps_factor,
+        detail=block.detail,
         since=block.created_at,
     )
 

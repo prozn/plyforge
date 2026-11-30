@@ -29,6 +29,7 @@ export type BlockReason = typeof BlockReason[keyof typeof BlockReason];
 
 export const BlockReason = {
   bench_mismatch: 'bench_mismatch',
+  bench_failed: 'bench_failed',
   too_slow: 'too_slow',
 } as const;
 
@@ -44,6 +45,7 @@ export const Side = {
  * Why a worker is shut out of a test, until it restarts or someone retries it.
  */
 export interface Block {
+  detail: string | null;
   expected: number | null;
   nps_factor: number | null;
   reason: BlockReason;

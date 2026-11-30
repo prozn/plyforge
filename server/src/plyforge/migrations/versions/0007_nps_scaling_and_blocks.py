@@ -22,7 +22,9 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 SCALE_METHOD = postgresql.ENUM("base", "dev", "mean", name="scale_method", create_type=False)
-BLOCK_REASON = postgresql.ENUM("bench_mismatch", "too_slow", name="block_reason", create_type=False)
+BLOCK_REASON = postgresql.ENUM(
+    "bench_mismatch", "bench_failed", "too_slow", name="block_reason", create_type=False
+)
 SIDE = postgresql.ENUM("dev", "base", name="side", create_type=False)
 
 
@@ -65,6 +67,7 @@ def upgrade() -> None:
         sa.Column("expected", sa.Integer(), nullable=True),
         sa.Column("reported", postgresql.ARRAY(sa.Integer()), nullable=True),
         sa.Column("nps_factor", sa.Float(), nullable=True),
+        sa.Column("detail", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ["test_id"], ["tests.id"], name=op.f("fk_test_blocks_test_id_tests"), ondelete="CASCADE"

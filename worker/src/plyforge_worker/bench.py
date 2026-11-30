@@ -5,15 +5,19 @@ the test's time control. Both come from the same run, after a warm-up run that b
 the CPU to the clock speed it holds under load.
 """
 
+import logging
 import platform
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Literal
 
 import anyio
 
-from plyforge_protocol import BenchReport, BenchResult
+from plyforge_protocol import BenchFailure, BenchReport, BenchResult
+
+logger = logging.getLogger(__name__)
 
 # Benches at full load take longer than alone; OpenBench allows 60 s.
 BENCH_TIMEOUT_SECONDS = 120.0
@@ -79,17 +83,27 @@ async def bench_every_slot(binary: Path, slots: int) -> BenchResult:
     async def run(slot: int) -> None:
         results[slot] = await _bench_once(binary)
 
-    async with anyio.create_task_group() as tasks:
-        for slot in range(slots):
-            tasks.start_soon(run, slot)
+    try:
+        async with anyio.create_task_group() as tasks:
+            for slot in range(slots):
+                tasks.start_soon(run, slot)
+    except* BenchError as failed:
+        raise failed.exceptions[0] from None  # the first slot to fail says why
     return BenchResult(nodes=[n for n, _ in results], nps=[float(s) for _, s in results])
 
 
-async def bench_engines(dev: Path, base: Path, slots: int) -> BenchReport:
-    """Both engines' benches on every slot, after a warm-up run of Base's."""
-    await bench_every_slot(base, slots)
-    base_result = await bench_every_slot(base, slots)
-    dev_result = await bench_every_slot(dev, slots)
+async def bench_engines(dev: Path, base: Path, slots: int) -> BenchReport | BenchFailure:
+    """Both engines' benches on every slot, after a warm-up run of Base's, or which of
+    them failed and how. The failure's output goes to the log."""
+    side: Literal["dev", "base"] = "base"
+    try:
+        await bench_every_slot(base, slots)
+        base_result = await bench_every_slot(base, slots)
+        side = "dev"
+        dev_result = await bench_every_slot(dev, slots)
+    except BenchError as error:
+        logger.error("%s bench failed: %s\n%s", side, error, error.log)  # the log is the detail
+        return BenchFailure(failed=side, error=str(error)[:500])
     return BenchReport(dev=dev_result, base=base_result)
 
 

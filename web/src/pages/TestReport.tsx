@@ -23,10 +23,11 @@ import {
 } from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
-import { workerStatusLabel } from "./benchLabels";
+import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { copySummary, eloUnit, statsLines, VERDICT_LABELS } from "./testSummary";
+import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
 
@@ -179,12 +180,6 @@ function Configuration({ test }: { test: Test }) {
     </dl>
   );
 }
-
-const SCALE_METHOD_LABELS: Record<Test["scale_method"], string> = {
-  base: "Base's bench speed",
-  dev: "Dev's bench speed",
-  mean: "Mean of both",
-};
 
 function benchLabel(bench: number | null): string {
   return bench === null ? "From the first worker" : bench.toLocaleString();

@@ -321,6 +321,7 @@ async def test_the_workers_table_lists_blocked_workers_first_with_the_reason(
         "expected": PATCH_BENCH,
         "reported": [111, 111],
         "nps_factor": None,
+        "detail": None,
         "since": instance.clock.now().isoformat().replace("+00:00", "Z"),
     }
     assert workers[0]["last_report_at"] is None
@@ -456,3 +457,50 @@ async def test_a_blocked_worker_never_sets_the_expected_bench(
     assert (after["dev"]["bench"], after["base"]["bench"]) == (None, None)
     [row] = await workers_of(instance, test["id"])
     assert row["block"]["side"] == "base"
+
+
+async def test_a_failed_bench_blocks_the_worker_with_the_error(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await stub_test(instance, stub_engine)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        response = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={"failed": "dev", "error": "stub-1234 bench exited with 1"},
+        )
+        again = await worker.request_batch()
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert response.json() == {"action": "stop", "nps_factor": None}
+    assert again is None
+    [row] = await workers_of(instance, test_id)
+    assert row["nps_factor"] is None
+    assert {k: row["block"][k] for k in ("reason", "side", "detail")} == {
+        "reason": "bench_failed",
+        "side": "dev",
+        "detail": "stub-1234 bench exited with 1",
+    }
+
+
+async def test_a_real_worker_whose_bench_crashes_is_blocked_and_the_test_goes_on(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=PATCH_BENCH, message="Broken", branch="patch", bench_crashes=True)
+    await instance.register_engine(stub_engine.url)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=THREADS) as worker:
+        assert await worker.work_once() is None  # given a Batch, then told to stop
+        retry_after = await worker.work_once()
+
+    assert retry_after is not None  # Blocked from the only test
+    after = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
+    assert after["state"] == "running"
+    [row] = await workers_of(instance, test["id"])
+    assert (row["block"]["reason"], row["block"]["side"]) == ("bench_failed", "dev")
+    assert "exited with 1" in row["block"]["detail"]

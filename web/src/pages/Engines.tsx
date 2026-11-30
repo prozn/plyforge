@@ -2,7 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FormEvent } from "react";
 import {
   createEngine,
-  type Engine,
   type EngineCreate,
   getListEnginesQueryKey,
   useListEngines,
@@ -20,11 +19,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
+import { defaultProfile, referenceNps } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
-
-function defaultProfile(engine: Engine) {
-  return engine.build_profiles.find((p) => p.is_default);
-}
 
 /** The Engines list, with the form that registers a new one. */
 export function Engines() {
@@ -83,9 +79,7 @@ export function Engines() {
                       {defaultProfile(engine)?.build_dir}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {(
-                        defaultProfile(engine)?.reference_nps ?? engine.reference_nps
-                      ).toLocaleString()}
+                      {referenceNps(engine).toLocaleString()}
                     </TableCell>
                   </TableRow>
                 ))}

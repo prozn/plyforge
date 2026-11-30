@@ -4,6 +4,17 @@
       "Block": {
         "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
         "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "expected": {
             "anyOf": [
               {
@@ -64,6 +75,7 @@
           "side",
           "expected",
           "reported",
+          "detail",
           "nps_factor",
           "since"
         ],
@@ -73,6 +85,7 @@
       "BlockReason": {
         "enum": [
           "bench_mismatch",
+          "bench_failed",
           "too_slow"
         ],
         "title": "BlockReason",

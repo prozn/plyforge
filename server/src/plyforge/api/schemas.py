@@ -298,6 +298,8 @@ class Block(Model):
     side: Side | None
     expected: int | None
     reported: list[int] | None
+    # A failed bench: the side, and what went wrong in `detail`.
+    detail: str | None
     # Too slow: the worker's NPS factor, over the instance's limit.
     nps_factor: float | None
     since: datetime

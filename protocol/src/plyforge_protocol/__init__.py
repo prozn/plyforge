@@ -5,9 +5,10 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
    counts as a restart: it clears every Block the worker had.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
-3. `POST /worker/batch/{id}/bench` with a `BenchReport`, once both engines are built; the
-   reply is a `BenchReply`, holding the time control to play, scaled to the worker's
-   speed, or telling it to stop because it is Blocked from the test.
+3. `POST /worker/batch/{id}/bench` with a `BenchReport`, once both engines are built, or
+   a `BenchFailure` when a bench failed; the reply is a `BenchReply`: `PlayBatch` with
+   the time control scaled to the worker's speed, or `StopBatch` because it is now
+   Blocked from the test.
 4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
    Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
    the pairs not yet reported finished go back to the test and further reports get
@@ -198,16 +199,36 @@ class BenchReport(Message):
     base: BenchResult
 
 
-class BenchReply(Message):
-    """Play the Batch at `tc`, or stop: the worker is Blocked from the test, and the
-    Batch's pairs went back to it. Either way the worker asks for another Batch next."""
+class BenchFailure(Message):
+    """One engine's bench crashed, timed out or printed no node count and speed. The
+    worker is Blocked from the test, like one whose bench doesn't match."""
 
-    action: Literal["play", "stop"]
-    # The test's time control scaled by `nps_factor`; None when told to stop.
-    tc: str | None = None
+    failed: Literal["dev", "base"]
+    # What went wrong, such as `stub-1a2b3c bench exited with 1`.
+    error: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class PlayBatch(Message):
+    """Play the Batch at `tc`: the test's time control scaled by `nps_factor`."""
+
+    action: Literal["play"] = "play"
+    tc: str
     # The test's Reference NPS over the worker's measured speed.
     nps_factor: float
     lease_seconds: float
+
+
+class StopBatch(Message):
+    """Don't play the Batch: the worker is Blocked from the test, and the Batch's pairs
+    went back to it. Ask for another Batch next."""
+
+    action: Literal["stop"] = "stop"
+    # None when the bench failed and so measured no speed.
+    nps_factor: float | None = None
+
+
+# The reply to a bench.
+BenchReply = Annotated[PlayBatch | StopBatch, Field(discriminator="action")]
 
 
 class Termination(enum.StrEnum):
@@ -252,6 +273,7 @@ __all__ = [
     "WORKER_TOKEN_PREFIX",
     "Batch",
     "BatchOffer",
+    "BenchFailure",
     "BenchReply",
     "BenchReport",
     "BenchResult",
@@ -260,9 +282,11 @@ __all__ = [
     "Capabilities",
     "Hello",
     "PairRanges",
+    "PlayBatch",
     "ProblemType",
     "Report",
     "ReportReply",
+    "StopBatch",
     "Termination",
     "Welcome",
     "format_pair_ranges",

@@ -18,15 +18,18 @@ from plyforge_protocol import (
     WORKER_TOKEN_PREFIX,
     Batch,
     BatchOffer,
+    BenchFailure,
     BenchReply,
     BenchReport,
     BenchResult,
     BuildSpec,
     Capabilities,
     Hello,
+    PlayBatch,
     ProblemType,
     Report,
     ReportReply,
+    StopBatch,
     Welcome,
     format_pair_ranges,
     parse_pair_ranges,
@@ -392,20 +395,38 @@ def _bench_mismatch(
     )
 
 
+async def _block(
+    db: AsyncSession, batch: models.Batch, block: models.TestBlock, now: datetime
+) -> None:
+    """Block the Batch's worker from its test and end its lease, so its pairs go back."""
+    block.test_id, block.worker_id, block.created_at = batch.test_id, batch.worker_id, now
+    await db.merge(block)
+    batch.lease_expires_at = now
+    await db.commit()
+
+
 async def record_bench(
     db: AsyncSession,
     services: Services,
     worker: models.Worker,
     batch_id: int,
-    report: BenchReport,
+    report: BenchReport | BenchFailure,
 ) -> BenchReply:
     """Scale the Batch's time control to the worker's speed, or Block the worker.
 
-    A bench that doesn't match a side's expected bench, or a speed too slow for the
-    instance's NPS factor limit, Blocks the worker from this test only. The Batch's
-    lease then ends at once, so its pairs go back to the test for other workers.
+    A failed bench, one that doesn't match a side's expected bench, or a speed too slow
+    for the instance's NPS factor limit Blocks the worker from this test only. The
+    Batch's lease then ends at once, so its pairs go back to the test for other workers.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
+    if isinstance(report, BenchFailure):
+        failed = models.TestBlock(
+            reason=models.BlockReason.BENCH_FAILED,
+            side=models.Side(report.failed),
+            detail=report.error,
+        )
+        await _block(db, batch, failed, now)
+        return StopBatch()
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
@@ -420,15 +441,11 @@ async def record_bench(
     if block is None and factor > settings.max_nps_factor:
         block = models.TestBlock(reason=models.BlockReason.TOO_SLOW, nps_factor=factor)
     if block is not None:
-        block.test_id, block.worker_id, block.created_at = test.id, worker.id, now
-        await db.merge(block)
-        batch.lease_expires_at = now
-        await db.commit()
-        return BenchReply(action="stop", nps_factor=factor, lease_seconds=0)
+        await _block(db, batch, block, now)
+        return StopBatch(nps_factor=factor)
     batch.lease_expires_at = now + LEASE
     await db.commit()
-    return BenchReply(
-        action="play",
+    return PlayBatch(
         tc=scaled_time_control(test.tc, factor),
         nps_factor=factor,
         lease_seconds=LEASE.total_seconds(),

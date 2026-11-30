@@ -4,7 +4,6 @@ import { type FormEvent, useState } from "react";
 import {
   createTest,
   EloModel,
-  type Engine,
   ScaleMethod,
   type SprtCreate,
   type TestCreate,
@@ -18,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { FormError } from "./AuthCard";
 import { benchNote } from "./benchLabels";
+import { checksBench, SCALE_METHOD_LABELS } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 
 // Fishtest's short time control bounds, in normalised Elo.
@@ -55,11 +55,6 @@ function benchOf(value: FormDataEntryValue | null): number | null {
   return value ? Number(value) : null;
 }
 
-/** Whether the Engine's default Build profile checks benches against the commit. */
-function checksBench(engine: Engine | undefined): boolean {
-  return engine?.build_profiles.find((p) => p.is_default)?.check_bench ?? true;
-}
-
 function sprtOf(form: FormData): SprtCreate {
   const model = String(form.get("model"));
   return {
@@ -90,7 +85,7 @@ export function NewTest() {
   const items = engines.data?.items ?? [];
   const engine = items.find((e) => e.slug === chosen) ?? items[0];
   const baseRef = typedBaseRef ?? engine?.default_base_ref ?? "";
-  const checkBench = checksBench(engine);
+  const checkBench = engine === undefined || checksBench(engine);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -239,9 +234,11 @@ export function NewTest() {
             >
               {(id) => (
                 <NativeSelect id={id} name="scale_method" defaultValue="base">
-                  <option value="base">Base</option>
-                  <option value="dev">Dev</option>
-                  <option value="mean">Mean of both</option>
+                  {Object.values(ScaleMethod).map((method) => (
+                    <option key={method} value={method}>
+                      {SCALE_METHOD_LABELS[method]}
+                    </option>
+                  ))}
                 </NativeSelect>
               )}
             </Field>

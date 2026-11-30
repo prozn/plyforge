@@ -388,6 +388,7 @@ class Batch(Base):
 
 class BlockReason(enum.StrEnum):
     BENCH_MISMATCH = "bench_mismatch"
+    BENCH_FAILED = "bench_failed"
     TOO_SLOW = "too_slow"
 
 
@@ -400,7 +401,8 @@ class TestBlock(Base):
     """A worker shut out of one test until it restarts or someone retries it.
 
     A bench mismatch records the side, the bench expected and the bench reported; a
-    worker too slow for the test records its NPS factor.
+    failed bench, the side and what went wrong; a worker too slow for the test, its
+    NPS factor.
     """
 
     __tablename__ = "test_blocks"
@@ -417,4 +419,5 @@ class TestBlock(Base):
     # The node count each slot reported, which may differ from slot to slot.
     reported: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
     nps_factor: Mapped[float | None] = mapped_column(Float)
+    detail: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime]

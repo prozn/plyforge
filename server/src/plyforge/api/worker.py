@@ -11,6 +11,7 @@ from plyforge.api.tests import publish_test
 from plyforge.workers import offer_batch, record_bench, record_report, say_hello
 from plyforge_protocol import (
     BatchOffer,
+    BenchFailure,
     BenchReply,
     BenchReport,
     Hello,
@@ -42,7 +43,11 @@ async def request_batch(worker: CurrentWorker, db: Db, services: ServicesDep) ->
 
 @router.post("/batch/{batch_id}/bench")
 async def bench(
-    batch_id: int, body: BenchReport, worker: CurrentWorker, db: Db, services: ServicesDep
+    batch_id: int,
+    body: BenchReport | BenchFailure,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
 ) -> BenchReply:
     reply = await record_bench(db, services, worker, batch_id, body)
     batch = await db.get_one(models.Batch, batch_id)
