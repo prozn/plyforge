@@ -151,15 +151,16 @@ const HEADINGS = [
   ["#", "w-12"],
   ["State", "w-28"],
   ["Engine", "w-24"],
+  // Takes the width the others leave: at least 12rem, from the table's min-width.
   ["Dev vs Base", ""],
-  ["Type · TC", "w-40"],
-  ["Progress", "w-32"],
-  ["Trend", "w-24"],
-  ["Elo (95%)", "w-40 text-right"],
-  ["Games", "w-36 text-right"],
-  ["ETA", "w-20 text-right"],
-  ["Workers", "w-20 text-right"],
-  ["Author", "w-28 pl-4"],
+  ["Type · TC", "w-28"],
+  ["Progress", "w-28"],
+  ["Trend", "w-20"],
+  ["Elo (95%)", "w-36 text-right"],
+  ["Games", "w-24 text-right"],
+  ["ETA", "w-16 text-right"],
+  ["Workers", "w-16 text-right"],
+  ["Author", "w-24 pl-4"],
 ] as const;
 
 /**
@@ -169,7 +170,8 @@ const HEADINGS = [
 function TestTable({ tests }: { tests: Test[] }) {
   return (
     <div className="overflow-x-auto" data-testid="tests-table">
-      <table className="w-full min-w-[72rem] table-fixed text-sm">
+      {/* The fixed columns take 64rem, leaving Dev vs Base at least 12rem. */}
+      <table className="w-full min-w-[76rem] table-fixed text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
             {HEADINGS.map(([heading, width]) => (
@@ -192,7 +194,8 @@ function TestTable({ tests }: { tests: Test[] }) {
 function TestRow({ test }: { test: Test }) {
   // Queued tests have played nothing to show progress for.
   const showProgress = test.state !== "pending";
-  const dev = `${test.dev.ref} (${shortSha(test.dev.sha)})`;
+  const games = gamesLabel(test);
+  const sides = `${test.dev.ref} (${shortSha(test.dev.sha)}) vs ${test.base.ref} (${shortSha(test.base.sha)})`;
   return (
     <tr className="hover:bg-muted/50 border-t">
       <td className="py-1.5">
@@ -211,19 +214,24 @@ function TestRow({ test }: { test: Test }) {
         </div>
       </td>
       <td className="truncate">{test.engine}</td>
-      <td className="truncate pr-2 font-mono text-xs" title={`${dev} vs ${test.base.ref}`}>
-        <span className="text-sky-600 dark:text-sky-400">{dev}</span>
-        <span className="text-muted-foreground"> vs </span>
-        {test.base.ref}
+      <td className="pr-3 font-mono text-xs" title={sides}>
+        <div className="truncate text-sky-600 dark:text-sky-400">{test.dev.ref}</div>
+        <div className="text-muted-foreground truncate">vs {test.base.ref}</div>
       </td>
-      <td className="text-muted-foreground truncate text-xs">
-        {TYPE_LABELS[test.type]} · {test.tc}
-        {test.sprt && ` [${test.sprt.elo0}, ${test.sprt.elo1}]`}
+      <td className="text-muted-foreground text-xs">
+        <div className="truncate">
+          {TYPE_LABELS[test.type]}
+          {test.sprt && ` [${test.sprt.elo0}, ${test.sprt.elo1}]`}
+        </div>
+        <div className="truncate">{test.tc}</div>
       </td>
       <td className="pr-3">{showProgress && <Progress test={test} />}</td>
       <td>{showProgress && <Trend test={test} />}</td>
       <td className="text-right tabular-nums">{eloLabel(test)}</td>
-      <td className="text-right whitespace-nowrap tabular-nums">{gamesLabel(test)}</td>
+      <td className="text-right whitespace-nowrap tabular-nums">
+        <div>{games.played}</div>
+        {games.total && <div className="text-muted-foreground text-xs">{games.total}</div>}
+      </td>
       <td className="text-right tabular-nums">{formatDuration(test.eta_seconds)}</td>
       <td className="text-right tabular-nums">{test.state === "running" ? test.workers : ""}</td>
       <td className="text-muted-foreground truncate pl-4">{test.author}</td>

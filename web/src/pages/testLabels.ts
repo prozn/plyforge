@@ -17,13 +17,15 @@ export function formatDuration(seconds: number | null): string {
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** The games played, out of the test's total when it has one. */
+/** The games played, and "of" the test's total when it has one, for two lines. */
 export function gamesLabel(test: {
   results: Pick<Test["results"], "games">;
   games: number | null;
-}) {
-  const played = count(test.results.games);
-  return test.games === null ? played : `${played} of ${count(test.games)}`;
+}): { played: string; total: string | null } {
+  return {
+    played: count(test.results.games),
+    total: test.games === null ? null : `of ${count(test.games)}`,
+  };
 }
 
 /** A signed Elo to one decimal, with a true minus sign. */

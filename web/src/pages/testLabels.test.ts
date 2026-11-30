@@ -15,12 +15,18 @@ describe("formatDuration", () => {
 });
 
 describe("gamesLabel", () => {
-  it("counts the games out of the test's total", () => {
-    expect(gamesLabel({ results: { games: 1234 }, games: 20000 })).toBe("1,234 of 20,000");
+  it("counts the games and the test's total", () => {
+    expect(gamesLabel({ results: { games: 19500 }, games: 25000 })).toEqual({
+      played: "19,500",
+      total: "of 25,000",
+    });
   });
 
-  it("counts only the games played when an SPRT has no maximum", () => {
-    expect(gamesLabel({ results: { games: 56789 }, games: null })).toBe("56,789");
+  it("has no total when an SPRT has no maximum", () => {
+    expect(gamesLabel({ results: { games: 56789 }, games: null })).toEqual({
+      played: "56,789",
+      total: null,
+    });
   });
 });
 
