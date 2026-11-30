@@ -390,7 +390,8 @@ class TestWorker(Model):
     threads: int
     # From its latest bench on the test; None before its first.
     nps_factor: float | None
-    # The compiler its latest bench's Dev engine was built with, such as `gcc 15.2.0`.
+    # The compiler it last built the test with, such as `gcc 15.2.0`, even if the build
+    # failed; Dev's, when it built both sides.
     compiler: str | None
     # Pairs it finished for the test.
     pairs: int

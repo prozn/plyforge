@@ -61,10 +61,7 @@ def _retryable(problem: InstanceProblem) -> bool:
 
 
 def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
-    wanted = " or ".join(
-        c.compiler.value + ("" if c.min_version is None else f" {c.min_version}+")
-        for c in spec.compilers
-    )
+    wanted = " or ".join(str(c) for c in spec.compilers)
     tools = machine.capabilities.tools
     return f"No accepted compiler: the Build profile wants {wanted}; this worker has " + (
         ", ".join(f"{k} {v}" for k, v in tools.items()) or "no tools"
@@ -114,7 +111,8 @@ class Worker:
 
     async def _current_machine(self) -> Machine:
         """The machine as last probed, probing again when that is due and saying hello
-        again if its Capabilities changed."""
+        again if its Capabilities changed. Only between Batches: a hello is a restart,
+        which clears the worker's Blocks."""
         if self._machine is None:
             await self.hello()
         elif time.monotonic() - self._probed_at >= self.reprobe_seconds:
@@ -199,7 +197,10 @@ class Worker:
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
-        machine = await self._current_machine()
+        # As probed before asking for the Batch: never a hello while holding one.
+        machine = self._machine
+        if machine is None:
+            raise RuntimeError("a Batch before hello")
         engines = await self._build_both(batch, machine)
         if engines is None:
             return False
@@ -254,8 +255,7 @@ class Worker:
             if compiler is None:
                 raise BuildError(_no_compiler(spec, machine), "")
             tool = machine.toolchain.tools[compiler.compiler]
-            label = f"{compiler.compiler.value} {compiler.version}"
-            return await build_engine(spec, self._home, label, tool.make_vars), compiler
+            return await build_engine(spec, self._home, str(compiler), tool.make_vars), compiler
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
             failure = BuildFailure(

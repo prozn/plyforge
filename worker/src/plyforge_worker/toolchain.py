@@ -33,6 +33,10 @@ async def run_tool(command: Sequence[str]) -> str | None:
     return None
 
 
+class ToolchainError(Exception):
+    """The operator pinned a toolchain the probe can't use."""
+
+
 @dataclass(frozen=True)
 class FoundTool:
     name: str
@@ -95,11 +99,15 @@ async def probe_toolchain(
     """Run the probe table. `cc` and `cxx` pin a C compiler pair's paths, which then
     stand for whichever compiler they turn out to be; `hidden` names tools to leave out."""
     probes = list(PROBES)
+    pinned = None
     if cc is not None and cxx is not None:
-        probes.insert(0, c_compiler_probe("pinned", cc, cxx))
+        pinned = c_compiler_probe("pinned", cc, cxx)
+        probes.insert(0, pinned)
     tools: dict[str, FoundTool] = {}
     for probe in probes:
         identified = await _identify(probe, run)
+        if identified is None and probe is pinned:
+            raise ToolchainError(f"--cc {cc} and --cxx {cxx} aren't one gcc or clang pair.")
         if identified is None:
             continue
         name, version = identified

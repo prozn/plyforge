@@ -19,6 +19,7 @@ from plyforge_protocol import Compiler
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import ConfigError, default_home, load_or_create
 from plyforge_worker.instance import InstanceProblem
+from plyforge_worker.toolchain import ToolchainError
 from plyforge_worker.worker import WORKER_VERSION, Worker
 
 
@@ -86,5 +87,7 @@ def main(argv: list[str] | None = None) -> None:
         anyio.run(run)
     except InstanceProblem as problem:
         sys.exit(f"plyforge-worker: {problem.detail}")
+    except ToolchainError as error:
+        sys.exit(f"plyforge-worker: {error}")
     except KeyboardInterrupt:
         sys.exit(130)

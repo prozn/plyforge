@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from plyforge_protocol import CpuFlag
-from plyforge_worker.toolchain import probe_toolchain
+from plyforge_worker.toolchain import ToolchainError, probe_toolchain
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -140,6 +140,13 @@ async def test_cc_and_cxx_pin_the_compilers_paths() -> None:
         "CC": "/opt/gcc-15/bin/gcc",
         "CXX": "/opt/gcc-15/bin/g++",
     }
+
+
+async def test_pinned_paths_that_are_no_compiler_pair_are_an_error() -> None:
+    tools = FakeTools({**BASICS, **c_compiler("gcc", "g++", GCC_DUMP)})
+
+    with pytest.raises(ToolchainError):
+        await probe_toolchain(tools, cc="/opt/nothing/cc", cxx="/opt/nothing/c++")
 
 
 async def test_a_hidden_compiler_is_not_reported() -> None:

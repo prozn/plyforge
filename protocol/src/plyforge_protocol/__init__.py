@@ -174,12 +174,22 @@ class AcceptedCompiler(Message):
     compiler: Compiler
     min_version: Version | None = None
 
+    def __str__(self) -> str:
+        """Such as `clang 15 or newer`, or `gcc` with no minimum."""
+        if self.min_version is None:
+            return self.compiler.value
+        return f"{self.compiler.value} {self.min_version} or newer"
+
 
 class UsedCompiler(Message):
     """The compiler a worker built an engine with."""
 
     compiler: Compiler
     version: Version
+
+    def __str__(self) -> str:
+        """Such as `gcc 15.2.0`."""
+        return f"{self.compiler.value} {self.version}"
 
 
 def choose_compiler(

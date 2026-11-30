@@ -93,12 +93,6 @@ def _and(words: Sequence[str]) -> str:
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
 
-def _wanted(compiler: AcceptedCompiler) -> str:
-    if compiler.min_version is None:
-        return compiler.compiler.value
-    return f"{compiler.compiler.value} {compiler.min_version} or newer"
-
-
 def _compilers_of(capabilities: Capabilities) -> str:
     found = [
         f"{name} {version}" for name, version in capabilities.tools.items() if name in _COMPILERS
@@ -114,7 +108,7 @@ def unmet(capabilities: Capabilities, requirements: Requirements) -> list[Unmet]
         found.append(Unmet(Requirement.TOOLS, f"Lacks {_and(missing)}."))
     for profile in requirements.profiles:
         if choose_compiler(profile.compilers, capabilities.tools) is None:
-            wanted = " or ".join(_wanted(c) for c in profile.compilers)
+            wanted = " or ".join(str(c) for c in profile.compilers)
             found.append(
                 Unmet(
                     Requirement.COMPILER,

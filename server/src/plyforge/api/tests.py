@@ -455,6 +455,8 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
         batches = [batch for batch in test.batches if batch.worker_id == worker.id]
         benched = [batch for batch in batches if batch.nps_factor is not None]
         latest = max(benched, key=lambda b: b.id, default=None)
+        built = [b for b in batches if b.dev_compiler is not None or b.base_compiler is not None]
+        compiled = max(built, key=lambda b: b.id, default=None)
         reports = [batch.reported_at for batch in batches if batch.reported_at is not None]
         block = blocks.get(worker.id)
         status = TestWorkerStatus.IDLE
@@ -471,7 +473,9 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 cpu=capabilities.cpu,
                 threads=capabilities.threads,
                 nps_factor=latest.nps_factor if latest else None,
-                compiler=latest.dev_compiler if latest else None,
+                compiler=None
+                if compiled is None
+                else compiled.dev_compiler or compiled.base_compiler,
                 pairs=sum(pace.finished_pairs(batch) for batch in batches),
                 status=status,
                 block=None if block is None else _block_of(block),

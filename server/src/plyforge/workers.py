@@ -413,7 +413,7 @@ async def _leased_batch(
 
 def compiler_label(compiler: UsedCompiler | None) -> str | None:
     """A compiler as the UI shows it, such as `gcc 15.2.0`."""
-    return None if compiler is None else f"{compiler.compiler.value} {compiler.version}"
+    return None if compiler is None else str(compiler)
 
 
 def _mean(values: list[float]) -> float:
@@ -542,6 +542,10 @@ async def record_failure(
         # Finished while the worker built or benched: nothing to play, nothing to Block.
         await _end_lease(db, batch, now)
         return StopBatch()
+    if failure.failed == "dev":
+        batch.dev_compiler = compiler_label(failure.compiler)
+    else:
+        batch.base_compiler = compiler_label(failure.compiler)
     block = models.TestBlock(
         reason=models.BlockReason.BUILD_FAILED,
         side=models.Side(failure.failed),
