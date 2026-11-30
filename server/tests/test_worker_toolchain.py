@@ -8,6 +8,7 @@ its machine again between Batches and says hello again when its Capabilities cha
 from typing import TYPE_CHECKING
 
 from conftest import HOST_GCC, PATCH_BENCH
+from plyforge_protocol import CpuFlag
 from plyforge_worker.capabilities import Machine, ProbeOptions, machine_of
 from plyforge_worker.toolchain import FoundTool, Toolchain
 
@@ -29,7 +30,10 @@ def logging_compiler(tmp_path: Path, name: str) -> tuple[str, Path]:
 
 
 async def stub_test_with_compilers(
-    instance: Instance, stub_engine: StubEngineRepo, compilers: list[dict[str, object]]
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    compilers: list[dict[str, object]],
+    cpu_flags: list[str] | None = None,
 ) -> int:
     await instance.create_first_admin()
     stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
@@ -40,6 +44,7 @@ async def stub_test_with_compilers(
             "repo_url": stub_engine.url,
             "build_dir": "src",
             "compilers": compilers,
+            "cpu_flags": cpu_flags or [],
         },
     )
     assert response.is_success, response.text
@@ -104,3 +109,40 @@ async def test_the_worker_says_hello_again_when_its_capabilities_change(
         assert await worker.work_once() is None  # gcc appeared: it played a Batch
 
     assert await unmet() == []
+
+
+async def test_the_worker_skips_a_preferred_compiler_that_doesnt_know_a_flag(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    test_id = await stub_test_with_compilers(
+        instance, stub_engine, [{"compiler": "gcc"}, {"compiler": "clang"}], cpu_flags=["avx2"]
+    )
+    token = (await instance.new_worker_token())["token"]
+    gcc, gcc_log = logging_compiler(tmp_path, "gcc-9")
+    clang, clang_log = logging_compiler(tmp_path, "clang-18")
+    toolchain = Toolchain(
+        {
+            **HOST_GCC.tools,
+            "gcc": FoundTool(
+                "gcc", "9.5.0", make_vars={"CC": gcc, "CXX": gcc}, cpu_flags=frozenset()
+            ),
+            "clang": FoundTool(
+                "clang",
+                "18.1.3",
+                make_vars={"CC": clang, "CXX": clang},
+                cpu_flags=frozenset({CpuFlag.AVX2}),
+            ),
+        }
+    )
+    machine = machine_of(ProbeOptions(threads=2), toolchain)
+
+    async def probe() -> Machine:
+        return machine
+
+    async with start_worker(token, threads=2, probe=probe) as worker:
+        assert await worker.work_once() is None  # played a Batch
+
+    assert not gcc_log.exists()
+    assert len(clang_log.read_text().splitlines()) == 2  # Dev and Base  # noqa: PLR2004
+    table = (await instance.client.get(f"/api/v1/tests/{test_id}/workers")).json()
+    assert table["workers"][0]["compiler"] == "clang 18.1.3"

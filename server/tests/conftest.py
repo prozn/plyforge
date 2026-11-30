@@ -51,26 +51,28 @@ SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 # What a typical Linux worker's toolchain probe finds.
 TOOLS = {"git": "2.53.0", "make": "4.4.1", "gcc": "15.2.0"}
+CPU_FLAGS = ["sse2", "sse41", "sse42", "popcnt", "avx", "avx2", "bmi2"]
 
 
 def hello(
     threads: int = 4, name: str = "box-1", cpu: str | None = None, **capabilities: object
 ) -> dict[str, object]:
     """A worker's `hello` body: a Linux machine with gcc, unless `capabilities` say
-    otherwise."""
-    return {
-        "name": name,
-        "version": "0.1.0",
-        "capabilities": {
-            "os": "linux",
-            "arch": "x86_64",
-            "threads": threads,
-            "cpu": cpu,
-            "tools": TOOLS,
-            "cpu_flags": ["sse2", "sse41", "sse42", "popcnt", "avx", "avx2", "bmi2"],
-            **capabilities,
-        },
+    otherwise. Every compiler in its tools sees CPU_FLAGS, unless `cpu_flags` says."""
+    body = {
+        "os": "linux",
+        "arch": "x86_64",
+        "threads": threads,
+        "cpu": cpu,
+        "tools": TOOLS,
+        **capabilities,
     }
+    tools = body["tools"]
+    assert isinstance(tools, dict)
+    body.setdefault(
+        "cpu_flags", {name: CPU_FLAGS for name in tools if name in {"gcc", "clang", "rust"}}
+    )
+    return {"name": name, "version": "0.1.0", "capabilities": body}
 
 
 HELLO = hello()

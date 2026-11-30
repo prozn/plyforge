@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 import anyio
 
-from plyforge_protocol import COMPANIONS, PROBES, CpuFlag, ToolProbe
-from plyforge_protocol.toolchain import c_compiler_probe, cpu_flags, major
+from plyforge_protocol import COMPANIONS, PROBES, Compiler, CpuFlag, ToolProbe, in_list_order
+from plyforge_protocol.toolchain import Identified, c_compiler_probe, major
 
 logger = logging.getLogger(__name__)
 
@@ -55,19 +55,23 @@ class Toolchain:
     def versions(self) -> dict[str, str]:
         return {name: tool.version for name, tool in self.tools.items()}
 
-    @property
-    def cpu_flags(self) -> frozenset[CpuFlag]:
-        """The CPU flags any compiler found: they are the CPU's, whichever compiler saw."""
-        return frozenset().union(*(tool.cpu_flags for tool in self.tools.values()))
+    def cpu_flags(self) -> dict[Compiler, list[CpuFlag]]:
+        """The CPU flags each compiler's `native` builds may use, by compiler."""
+        compilers = {compiler.value: compiler for compiler in Compiler}
+        return {
+            compilers[name]: in_list_order(tool.cpu_flags)
+            for name, tool in self.tools.items()
+            if name in compilers and tool.cpu_flags
+        }
 
 
-async def _identify(probe: ToolProbe, run: Runner) -> tuple[str, str] | None:
+async def _identify(probe: ToolProbe, run: Runner) -> Identified | None:
     """The tool every one of the probe's executables reports, and the first's version."""
-    found: tuple[str, str] | None = None
+    found: Identified | None = None
     for executable in probe.executables.values():
         output = await run([executable, *probe.version_args])
         parsed = None if output is None else probe.parse(output)
-        if parsed is None or (found is not None and parsed[0] != found[0]):
+        if parsed is None or (found is not None and parsed.tool != found.tool):
             return None
         found = found or parsed
     return found
@@ -80,7 +84,7 @@ async def _has_companions(name: str, version: str, run: Runner) -> bool:
             output = await run(args)
             parsed = None if output is None else companion.parse(output)
             if parsed is not None and (
-                not companion.same_major or major(parsed[1]) == major(version)
+                not companion.same_major or major(parsed.version) == major(version)
             ):
                 break
         else:
@@ -114,10 +118,10 @@ async def probe_toolchain(
         if name in tools or name in hidden or not await _has_companions(name, version, run):
             continue
         flags: frozenset[CpuFlag] = frozenset()
-        if probe.cpu_flag_args is not None:
+        if probe.cpu_flag_args is not None and probe.cpu_flag_parse is not None:
             first = next(iter(probe.executables.values()))
-            dump = await run([first, *probe.cpu_flag_args])
-            flags = frozenset() if dump is None else cpu_flags(dump)
+            output = await run([first, *probe.cpu_flag_args])
+            flags = frozenset() if output is None else probe.cpu_flag_parse(output)
         tools[name] = FoundTool(
             name=name,
             version=version,

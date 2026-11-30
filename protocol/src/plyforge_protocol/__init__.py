@@ -43,11 +43,12 @@ from plyforge_protocol.toolchain import (
     OperatingSystem,
     ToolProbe,
     at_least,
+    in_list_order,
     operating_system,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
 
 __version__ = version("plyforge-protocol")
 
@@ -144,7 +145,9 @@ PairRanges = Annotated[str, Field(max_length=1_000_000), AfterValidator(_valid_p
 Version = Annotated[str, Field(max_length=32, pattern=r"^\d+(\.\d+)*$")]
 ToolName = Annotated[str, Field(min_length=1, max_length=32)]
 # Syzygy tables cover at most seven pieces; three is the smallest set.
-SyzygyPieces = Annotated[int, Field(ge=3, le=7)]
+MIN_SYZYGY_PIECES = 3
+MAX_SYZYGY_PIECES = 7
+SyzygyPieces = Annotated[int, Field(ge=MIN_SYZYGY_PIECES, le=MAX_SYZYGY_PIECES)]
 
 
 class Capabilities(Message):
@@ -162,8 +165,9 @@ class Capabilities(Message):
     # The tools the probe table found, with their versions: `git`, `make`, and
     # compilers by their `Compiler` name.
     tools: Annotated[dict[ToolName, Version], Field(max_length=32)] = Field(default_factory=dict)
-    # From its compilers' `-march=native` macros.
-    cpu_flags: list[CpuFlag] = Field(default_factory=list)
+    # The CPU flags each compiler's `native` builds may use: an older compiler may not
+    # know a flag the CPU has.
+    cpu_flags: dict[Compiler, list[CpuFlag]] = Field(default_factory=dict)
     # The most pieces its Syzygy tables cover; None without tables.
     syzygy: SyzygyPieces | None = None
 
@@ -193,13 +197,19 @@ class UsedCompiler(Message):
 
 
 def choose_compiler(
-    accepted: Iterable[AcceptedCompiler], tools: Mapping[str, str]
+    accepted: Iterable[AcceptedCompiler],
+    capabilities: Capabilities,
+    cpu_flags: Iterable[CpuFlag] = (),
 ) -> UsedCompiler | None:
-    """The first accepted compiler among `tools`, new enough; None if there is none."""
+    """The first accepted compiler the worker has, new enough and seeing every one of
+    `cpu_flags`; None if there is none."""
+    needed = set(cpu_flags)
     for wanted in accepted:
-        version = tools.get(wanted.compiler)
-        if version is not None and (
-            wanted.min_version is None or at_least(version, wanted.min_version)
+        version = capabilities.tools.get(wanted.compiler)
+        if (
+            version is not None
+            and (wanted.min_version is None or at_least(version, wanted.min_version))
+            and needed <= set(capabilities.cpu_flags.get(wanted.compiler, ()))
         ):
             return UsedCompiler(compiler=wanted.compiler, version=version)
     return None
@@ -229,9 +239,11 @@ class BuildSpec(Message):
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
-    # The compilers its Build profile accepts, in order of preference: the worker builds
-    # with the first it has, passing gcc and clang to make as `CC=` and `CXX=`.
+    # The compilers its Build profile accepts, in order of preference, and the CPU flags
+    # it requires: the worker builds with the first it has that sees those flags,
+    # passing gcc and clang to make as `CC=` and `CXX=`.
     compilers: Annotated[list[AcceptedCompiler], Field(min_length=1)]
+    cpu_flags: list[CpuFlag] = Field(default_factory=list)
 
 
 class Batch(Message):
@@ -408,6 +420,8 @@ __all__ = [
     "CPU_FLAG_MACROS",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
+    "MAX_SYZYGY_PIECES",
+    "MIN_SYZYGY_PIECES",
     "PROBES",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
@@ -445,6 +459,7 @@ __all__ = [
     "at_least",
     "choose_compiler",
     "format_pair_ranges",
+    "in_list_order",
     "log_tail",
     "operating_system",
     "parse_pair_ranges",

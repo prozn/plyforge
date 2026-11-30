@@ -10,10 +10,10 @@ Adding a toolchain, such as Go or Zig, is one more `ToolProbe` in `PROBES`.
 import enum
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
 
 class Compiler(enum.StrEnum):
@@ -89,6 +89,43 @@ CPU_FLAG_MACROS: Mapping[str, CpuFlag] = {
     "__ARM_FEATURE_SVE": CpuFlag.SVE,
 }
 
+# The target feature `rustc --print cfg -C target-cpu=native` names for each CPU flag.
+RUST_TARGET_FEATURES: Mapping[str, CpuFlag] = {
+    "sse2": CpuFlag.SSE2,
+    "ssse3": CpuFlag.SSSE3,
+    "sse4.1": CpuFlag.SSE41,
+    "sse4.2": CpuFlag.SSE42,
+    "popcnt": CpuFlag.POPCNT,
+    "avx": CpuFlag.AVX,
+    "avx2": CpuFlag.AVX2,
+    "bmi1": CpuFlag.BMI,
+    "bmi2": CpuFlag.BMI2,
+    "fma": CpuFlag.FMA,
+    "avx512f": CpuFlag.AVX512F,
+    "avx512bw": CpuFlag.AVX512BW,
+    "avx512dq": CpuFlag.AVX512DQ,
+    "avx512vl": CpuFlag.AVX512VL,
+    "avx512vnni": CpuFlag.AVX512VNNI,
+    "avxvnni": CpuFlag.AVXVNNI,
+    "neon": CpuFlag.NEON,
+    "dotprod": CpuFlag.DOTPROD,
+    "sve": CpuFlag.SVE,
+}
+
+
+def in_list_order(flags: Iterable[CpuFlag]) -> list[CpuFlag]:
+    """CPU flags in the order of the fixed list, once each."""
+    order = list(CpuFlag)
+    return sorted(set(flags), key=order.index)
+
+
+class Identified(NamedTuple):
+    """The tool a probe found, as the tool's own output names it, and its version."""
+
+    tool: str
+    version: str
+
+
 _DEFINE = re.compile(r"^#define (\w+)(?: (.*))?$", re.MULTILINE)
 
 
@@ -103,7 +140,19 @@ def cpu_flags(dump: str) -> frozenset[CpuFlag]:
     return frozenset(flag for macro, flag in CPU_FLAG_MACROS.items() if macro in defined)
 
 
-def c_compiler(dump: str) -> tuple[str, str] | None:
+_TARGET_FEATURE = re.compile(r'^target_feature="([^"]+)"$', re.MULTILINE)
+
+
+def rust_cpu_flags(cfg: str) -> frozenset[CpuFlag]:
+    """The CPU flags `rustc --print cfg -C target-cpu=native` shows."""
+    return frozenset(
+        RUST_TARGET_FEATURES[feature]
+        for feature in _TARGET_FEATURE.findall(cfg)
+        if feature in RUST_TARGET_FEATURES
+    )
+
+
+def c_compiler(dump: str) -> Identified | None:
     """Which C compiler gave a `-dM -E` dump, and its version.
 
     clang defines `__GNUC__` too, so `__clang__` decides: Apple's `g++` shim is clang."""
@@ -119,16 +168,16 @@ def c_compiler(dump: str) -> tuple[str, str] | None:
     numbers = [defined.get(part, "0") for part in parts]
     if not all(number.isdigit() for number in numbers):
         return None
-    return name, ".".join(numbers)
+    return Identified(name, ".".join(numbers))
 
 
-def version_after(pattern: str, name: str) -> Callable[[str], tuple[str, str] | None]:
+def version_after(pattern: str, name: str) -> Callable[[str], Identified | None]:
     """A parser reporting `name` at the version the regex's first group matches."""
     regex = re.compile(pattern, re.MULTILINE)
 
-    def parse(output: str) -> tuple[str, str] | None:
+    def parse(output: str) -> Identified | None:
         match = regex.search(output)
-        return None if match is None else (name, match.group(1))
+        return None if match is None else Identified(name, match.group(1))
 
     return parse
 
@@ -145,7 +194,7 @@ class Companion:
     # Commands tried in turn, until one gives a version. `{major}` is the tool's major
     # version.
     commands: tuple[tuple[str, ...], ...]
-    parse: Callable[[str], tuple[str, str] | None]
+    parse: Callable[[str], Identified | None]
     # Whether the companion's major version must be the tool's.
     same_major: bool = False
 
@@ -164,11 +213,13 @@ class ToolProbe:
     # are passed as.
     executables: Mapping[str, str]
     version_args: tuple[str, ...]
-    parse: Callable[[str], tuple[str, str] | None]
+    parse: Callable[[str], Identified | None]
     # Pass the executables to make by role, as `CC=` and `CXX=`.
     make_vars: bool = False
-    # Arguments that dump the macros `-march=native` defines, for the CPU flags.
+    # Arguments for the first executable that show what `native` builds may use, and
+    # how to read CPU flags from its output.
     cpu_flag_args: tuple[str, ...] | None = None
+    cpu_flag_parse: Callable[[str], frozenset[CpuFlag]] | None = None
 
 
 _C_VERSION_ARGS = ("-dM", "-E", "-x", "c", "-")
@@ -184,6 +235,7 @@ def c_compiler_probe(tool: str, cc: str, cxx: str) -> ToolProbe:
         parse=c_compiler,
         make_vars=True,
         cpu_flag_args=_C_NATIVE_ARGS,
+        cpu_flag_parse=cpu_flags,
     )
 
 
@@ -208,6 +260,8 @@ PROBES: tuple[ToolProbe, ...] = (
         executables={"rustc": "rustc", "cargo": "cargo"},
         version_args=("--version",),
         parse=version_after(rf"^(?:rustc|cargo) {_VERSION}", Compiler.RUST),
+        cpu_flag_args=("--print", "cfg", "-C", "target-cpu=native"),
+        cpu_flag_parse=rust_cpu_flags,
     ),
 )
 

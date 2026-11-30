@@ -1,11 +1,13 @@
 """The toolchain probe, run against recorded tool outputs.
 
 `data/toolchain/` holds real outputs: `gcc-15-…` from GCC 15.2 on x86-64 Linux and
-`clang-22-…` from the clang 22.1 inside zig 0.15 (`python -m ziglang cc`). Apple's
+`clang-22-…` from the clang 22.1 inside zig 0.15 (`python -m ziglang cc`), and
+`rustc-1.99-…` from `rustc --print cfg -C target-cpu=native` on the same machine. Apple's
 `g++` shim is a trimmed dump of the macros that matter, written by hand, since no Mac
 was at hand to record one.
 """
 
+import platform
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +24,12 @@ DATA = Path(__file__).parent / "data" / "toolchain"
 GCC_DUMP = (DATA / "gcc-15-linux-x86_64-native.txt").read_text()
 CLANG_DUMP = (DATA / "clang-22-linux-x86_64-native.txt").read_text()
 APPLE_GXX_DUMP = (DATA / "apple-clang-15-gxx-shim-arm64-native.txt").read_text()
+RUSTC_CFG = (DATA / "rustc-1.99-linux-x86_64-native-cfg.txt").read_text()
+RUST = {
+    ("rustc", "--version"): "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n",
+    ("cargo", "--version"): "cargo 1.99.1 (5f94df478 2026-08-27)\n",
+}
+RUST_NATIVE_CFG = ("rustc", "--print", "cfg", "-C", "target-cpu=native")
 
 pytestmark = pytest.mark.anyio
 
@@ -80,11 +88,38 @@ async def test_cpu_flags_come_from_the_compilers_native_macros() -> None:
 
     toolchain = await probe_toolchain(tools)
 
-    assert {CpuFlag.SSE2, CpuFlag.SSE42, CpuFlag.POPCNT, CpuFlag.AVX2, CpuFlag.BMI2} <= (
-        toolchain.cpu_flags
+    flags = toolchain.tools["gcc"].cpu_flags
+    assert {CpuFlag.SSE2, CpuFlag.SSE42, CpuFlag.POPCNT, CpuFlag.AVX2, CpuFlag.BMI2} <= flags
+    assert CpuFlag.AVX512F not in flags
+    assert CpuFlag.NEON not in flags
+
+
+async def test_rusts_cpu_flags_come_from_rustcs_native_target_features() -> None:
+    tools = FakeTools({**BASICS, **RUST, RUST_NATIVE_CFG: RUSTC_CFG})
+
+    flags = (await probe_toolchain(tools)).tools["rust"].cpu_flags
+
+    assert {CpuFlag.SSE41, CpuFlag.SSE42, CpuFlag.AVX2, CpuFlag.BMI, CpuFlag.FMA} <= flags
+    assert CpuFlag.AVX512F not in flags
+
+
+async def test_each_compiler_reports_the_cpu_flags_it_sees() -> None:
+    """An older compiler may not know a flag the CPU has: its `-march=native` leaves it
+    out, so a build with it can't use the flag."""
+    no_avx2 = GCC_DUMP.replace("#define __AVX2__ 1\n", "")
+    tools = FakeTools(
+        {
+            **BASICS,
+            **c_compiler("gcc", "g++", no_avx2),
+            **c_compiler("clang", "clang++", CLANG_DUMP),
+            ("llvm-profdata", "--version"): "LLVM version 22.1.8\n",
+        }
     )
-    assert CpuFlag.AVX512F not in toolchain.cpu_flags
-    assert CpuFlag.NEON not in toolchain.cpu_flags
+
+    toolchain = await probe_toolchain(tools)
+
+    assert CpuFlag.AVX2 not in toolchain.tools["gcc"].cpu_flags
+    assert CpuFlag.AVX2 in toolchain.tools["clang"].cpu_flags
 
 
 async def test_clang_counts_only_with_a_matching_llvm_profdata() -> None:
@@ -122,7 +157,7 @@ async def test_apples_gxx_shim_reports_as_clang() -> None:
 
     assert "gcc" not in toolchain.tools
     assert toolchain.tools["clang"].version == "15.0.0"
-    assert {CpuFlag.NEON, CpuFlag.DOTPROD} <= toolchain.cpu_flags
+    assert {CpuFlag.NEON, CpuFlag.DOTPROD} <= toolchain.tools["clang"].cpu_flags
 
 
 async def test_cc_and_cxx_pin_the_compilers_paths() -> None:
@@ -154,15 +189,13 @@ async def test_a_hidden_compiler_is_not_reported() -> None:
         {
             **BASICS,
             **c_compiler("gcc", "g++", GCC_DUMP),
-            ("rustc", "--version"): "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n",
-            ("cargo", "--version"): "cargo 1.99.1 (5f94df478 2026-08-27)\n",
+            **RUST,
         }
     )
 
     toolchain = await probe_toolchain(tools, hidden={"gcc"})
 
     assert set(toolchain.tools) == {"git", "make", "rust"}
-    assert toolchain.cpu_flags == frozenset()
 
 
 async def test_rust_needs_cargo_beside_rustc() -> None:
@@ -171,14 +204,26 @@ async def test_rust_needs_cargo_beside_rustc() -> None:
     assert "rust" not in (await probe_toolchain(tools)).tools
 
 
+# A flag every CPU of the architecture has, so every compiler's native flags show it.
+BASELINE_FLAG = {"x86_64": CpuFlag.SSE2, "AMD64": CpuFlag.SSE2, "arm64": CpuFlag.NEON}
+BASELINE_FLAG["aarch64"] = CpuFlag.NEON
+
+
 @pytest.mark.native
-async def test_the_probe_finds_this_machines_git_and_make() -> None:
-    """Runs the real tools: `just test-worker` includes it."""
+async def test_the_probe_reads_this_machines_real_tools() -> None:
+    """Runs the real tools: `just test-worker` includes it. Each tool found must give a
+    version, and each compiler found the CPU flags every CPU of this architecture has."""
     toolchain = await probe_toolchain()
 
     for tool in ("git", "make"):
         if shutil.which(tool):
             assert toolchain.versions()[tool][0].isdigit()
-    for compiler in ("gcc", "clang"):
-        if compiler in toolchain.tools:
-            assert toolchain.tools[compiler].version[0].isdigit()
+    compilers = [name for name in ("gcc", "clang", "rust") if name in toolchain.tools]
+    if shutil.which("rustc") and shutil.which("cargo"):
+        assert "rust" in compilers
+    baseline = BASELINE_FLAG.get(platform.machine())
+    for compiler in compilers:
+        found = toolchain.tools[compiler]
+        assert found.version[0].isdigit()
+        if baseline is not None:
+            assert baseline in found.cpu_flags, f"{compiler} sees no {baseline}"

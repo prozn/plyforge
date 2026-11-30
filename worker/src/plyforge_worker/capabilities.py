@@ -7,7 +7,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from plyforge_protocol import Capabilities, CpuFlag, operating_system
+from plyforge_protocol import (
+    MAX_SYZYGY_PIECES,
+    MIN_SYZYGY_PIECES,
+    Capabilities,
+    operating_system,
+)
 from plyforge_worker.toolchain import Toolchain, probe_toolchain
 
 
@@ -67,8 +72,6 @@ def _windows_ram_mb() -> int | None:
 
 # A Syzygy WDL table's name: its pieces, such as `KQvKR`, white's then black's.
 _SYZYGY_TABLE = re.compile(r"^[KQRBNP]+v[KQRBNP]+$")
-MIN_SYZYGY_PIECES = 3
-MAX_SYZYGY_PIECES = 7
 
 
 def syzygy_pieces(paths: str) -> int | None:
@@ -126,7 +129,7 @@ def machine_of(
             cpus=os.cpu_count(),
             ram_mb=ram_mb(),
             tools=toolchain.versions(),
-            cpu_flags=sorted(toolchain.cpu_flags, key=list(CpuFlag).index),
+            cpu_flags=toolchain.cpu_flags(),
             syzygy=pieces,
         ),
         toolchain=toolchain,

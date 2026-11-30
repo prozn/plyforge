@@ -57,6 +57,8 @@ def upgrade() -> None:
     op.add_column("tests", sa.Column("syzygy", sa.Integer(), nullable=True))
     op.add_column("batches", sa.Column("dev_compiler", sa.String(64), nullable=True))
     op.add_column("batches", sa.Column("base_compiler", sa.String(64), nullable=True))
+    # CPU flags are now reported per compiler; a worker's next hello reports them again.
+    op.execute("UPDATE workers SET capabilities = capabilities - 'cpu_flags'")
     # Workers sent `sys.platform`; the protocol now names operating systems itself.
     op.execute(
         """

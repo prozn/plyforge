@@ -11,7 +11,9 @@ from plyforge_protocol import (
     Compiler,
     CpuFlag,
     OperatingSystem,
+    SyzygyPieces,
     choose_compiler,
+    in_list_order,
 )
 
 if TYPE_CHECKING:
@@ -68,14 +70,14 @@ class Requirements:
 
     profiles: tuple[ProfileNeeds, ...]
     threads: int
-    syzygy: int | None
+    syzygy: SyzygyPieces | None
 
     @classmethod
     def build(
         cls,
         profiles: Iterable[models.BuildProfile],
         threads: Iterable[int],
-        syzygy: int | None,
+        syzygy: SyzygyPieces | None,
     ) -> Requirements:
         needs = tuple(dict.fromkeys(ProfileNeeds.of(profile) for profile in profiles))
         return cls(profiles=needs, threads=max(threads), syzygy=syzygy)
@@ -89,52 +91,80 @@ class Requirements:
         )
 
 
-def _and(words: Sequence[str]) -> str:
+def _join_words(words: Sequence[str]) -> str:
+    """Words as a list in a sentence, such as `git, make and gcc`."""
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
 
+def _flags_text(flags: Iterable[CpuFlag]) -> str:
+    ordered = in_list_order(flags)
+    noun = "flag" if len(ordered) == 1 else "flags"
+    return f"the CPU {noun} {_join_words([flag.value for flag in ordered])}"
+
+
 def _compilers_of(capabilities: Capabilities) -> str:
-    found = [
+    present = [
         f"{name} {version}" for name, version in capabilities.tools.items() if name in _COMPILERS
     ]
-    return _and(found) if found else "none"
+    return _join_words(present) if present else "none"
+
+
+def _usable(compiler: AcceptedCompiler, capabilities: Capabilities) -> bool:
+    """Whether the worker has the compiler, new enough, whatever flags it sees."""
+    return choose_compiler([compiler], capabilities) is not None
+
+
+def _flags_unmet(profile: ProfileNeeds, capabilities: Capabilities) -> Unmet | None:
+    """How the worker fails the profile's CPU flags, if it does: the CPU lacks them, or
+    the compiler it would build with doesn't know them."""
+    seen_anywhere = frozenset().union(*map(frozenset, capabilities.cpu_flags.values()))
+    usable = [c for c in profile.compilers if _usable(c, capabilities)]
+    if not usable:  # no compiler to judge by; the machine may still lack the flags
+        lacking = profile.cpu_flags - seen_anywhere
+        return Unmet(Requirement.CPU_FLAGS, f"Lacks {_flags_text(lacking)}.") if lacking else None
+    if choose_compiler(profile.compilers, capabilities, profile.cpu_flags) is not None:
+        return None
+    first = usable[0].compiler
+    lacking = profile.cpu_flags - set(capabilities.cpu_flags.get(first, ()))
+    if lacking <= seen_anywhere:
+        version = capabilities.tools[first]
+        return Unmet(
+            Requirement.CPU_FLAGS,
+            f"{first.value} {version} doesn't know {_flags_text(lacking)}.",
+        )
+    return Unmet(Requirement.CPU_FLAGS, f"Lacks {_flags_text(lacking - seen_anywhere)}.")
 
 
 def unmet(capabilities: Capabilities, requirements: Requirements) -> list[Unmet]:
     """Every requirement the worker fails; empty when it may play the test."""
-    found: list[Unmet] = []
+    failures: list[Unmet] = []
     missing = [tool for tool in BUILD_TOOLS if tool not in capabilities.tools]
     if missing:
-        found.append(Unmet(Requirement.TOOLS, f"Lacks {_and(missing)}."))
+        failures.append(Unmet(Requirement.TOOLS, f"Lacks {_join_words(missing)}."))
     for profile in requirements.profiles:
-        if choose_compiler(profile.compilers, capabilities.tools) is None:
+        if not any(_usable(c, capabilities) for c in profile.compilers):
             wanted = " or ".join(str(c) for c in profile.compilers)
-            found.append(
+            failures.append(
                 Unmet(
                     Requirement.COMPILER,
                     f"Has no {wanted}; it has {_compilers_of(capabilities)}.",
                 )
             )
-    needed = frozenset().union(*(p.cpu_flags for p in requirements.profiles))
-    lacking = sorted(needed - set(capabilities.cpu_flags), key=list(CpuFlag).index)
-    if lacking:
-        noun = "flag" if len(lacking) == 1 else "flags"
-        found.append(
-            Unmet(
-                Requirement.CPU_FLAGS, f"Lacks the CPU {noun} {_and([f.value for f in lacking])}."
-            )
-        )
+    for profile in requirements.profiles:
+        flags = _flags_unmet(profile, capabilities)
+        if flags is not None and flags not in failures:
+            failures.append(flags)
     for profile in requirements.profiles:
         if profile.oses and capabilities.os not in profile.oses:
-            allowed = _and(sorted(os.value for os in profile.oses))
-            found.append(
+            allowed = _join_words(sorted(os.value for os in profile.oses))
+            failures.append(
                 Unmet(
                     Requirement.OS,
                     f"Runs {capabilities.os.value}; the Build profile allows {allowed}.",
                 )
             )
     if capabilities.threads < requirements.threads:
-        found.append(
+        failures.append(
             Unmet(
                 Requirement.THREADS,
                 f"Plays on {capabilities.threads} threads; one game takes {requirements.threads}.",
@@ -146,13 +176,13 @@ def unmet(capabilities: Capabilities, requirements: Requirements) -> list[Unmet]
             if capabilities.syzygy is None
             else f"{capabilities.syzygy}-piece Syzygy tables"
         )
-        found.append(
+        failures.append(
             Unmet(
                 Requirement.SYZYGY,
                 f"Has {has}; the test needs {requirements.syzygy}-piece ones.",
             )
         )
-    return found
+    return failures
 
 
 def concurrency(capabilities: Capabilities, requirements: Requirements) -> int:

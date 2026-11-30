@@ -27,6 +27,7 @@ from plyforge_protocol import (
     BuildFailure,
     BuildSpec,
     Capabilities,
+    CpuFlag,
     Hello,
     PlayBatch,
     ProblemType,
@@ -161,6 +162,7 @@ def _build_spec(
         sha=sha,
         build_dir=profile.build_dir,
         compilers=[AcceptedCompiler.model_validate(c) for c in profile.compilers],
+        cpu_flags=[CpuFlag(flag) for flag in profile.cpu_flags],
     )
 
 

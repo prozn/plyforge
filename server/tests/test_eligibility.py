@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from stub_engine import DEFAULT_BENCH
 
-from conftest import PATCH_BENCH, TOOLS, hello, raw_worker
+from conftest import CPU_FLAGS, PATCH_BENCH, TOOLS, hello, raw_worker
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -108,7 +108,7 @@ async def test_a_worker_needs_the_profiles_cpu_flags_and_os(
     token = await engine_and_test(instance, stub_engine, profile)
 
     async with (
-        raw_worker(instance, token, 2, hello_body=hello(2, cpu_flags=["avx2"])) as no_bmi2,
+        raw_worker(instance, token, 2, hello_body=hello(2, cpu_flags={"gcc": ["avx2"]})) as no_bmi2,
         raw_worker(instance, token, 2, hello_body=hello(2, os="macos")) as mac,
         raw_worker(instance, token, 2) as linux,
     ):
@@ -152,6 +152,61 @@ async def test_a_worker_needs_the_syzygy_tables_the_test_needs(
     assert batch["syzygy"] == 6  # noqa: PLR2004  # the test's requirement
 
 
+async def test_a_worker_builds_with_an_accepted_compiler_that_sees_the_flags(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """An older compiler may not know a flag the CPU has: the worker qualifies only if
+    some accepted compiler sees every required flag, and builds with that one."""
+    profile = {
+        "compilers": [{"compiler": "gcc"}, {"compiler": "clang"}],
+        "cpu_flags": ["avx512vnni"],
+    }
+    token = await engine_and_test(instance, stub_engine, profile)
+    old_gcc_only = {"gcc": CPU_FLAGS}
+    clang_sees_it = {"gcc": CPU_FLAGS, "clang": [*CPU_FLAGS, "avx512vnni"]}
+
+    async with (
+        raw_worker(
+            instance, token, 2, hello_body=hello(2, tools=WITH_CLANG, cpu_flags=old_gcc_only)
+        ) as without,
+        raw_worker(
+            instance, token, 2, hello_body=hello(2, tools=WITH_CLANG, cpu_flags=clang_sees_it)
+        ) as with_clang,
+    ):
+        assert await without.request_batch(bench=False) is None
+        batch = await with_clang.request_batch(bench=False)
+
+    assert batch is not None
+    assert batch["dev"]["cpu_flags"] == ["avx512vnni"]
+
+
+async def test_the_form_says_whether_the_cpu_or_the_compiler_lacks_a_flag(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    profile = {"compilers": [{"compiler": "gcc"}], "cpu_flags": ["avx512vnni"]}
+    token = await engine_and_test(instance, stub_engine, profile)
+    clang_sees_it = {"gcc": CPU_FLAGS, "clang": [*CPU_FLAGS, "avx512vnni"]}
+
+    async with (
+        raw_worker(instance, token, 2, hello_body=hello(2, name="cpu", tools=WITH_CLANG)),
+        raw_worker(
+            instance,
+            token,
+            2,
+            hello_body=hello(2, name="old-gcc", tools=WITH_CLANG, cpu_flags=clang_sees_it),
+        ),
+    ):
+        response = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub"}
+        )
+
+    unmet = {w["name"]: [u["detail"] for u in w["unmet"]] for w in response.json()["workers"]}
+    assert unmet == {
+        "cpu": ["Lacks the CPU flag avx512vnni."],
+        "old-gcc": ["gcc 15.2.0 doesn't know the CPU flag avx512vnni."],
+    }
+
+
 async def test_the_form_counts_active_workers_that_qualify_and_says_why_others_dont(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -164,7 +219,10 @@ async def test_the_form_counts_active_workers_that_qualify_and_says_why_others_d
     async with (
         raw_worker(instance, token, 2, hello_body=hello(2, name="ok", tools=WITH_CLANG)),
         raw_worker(
-            instance, token, 2, hello_body=hello(2, name="gcc", cpu_flags=["sse2"], tools=TOOLS)
+            instance,
+            token,
+            2,
+            hello_body=hello(2, name="gcc", cpu_flags={"gcc": ["sse2"]}, tools=TOOLS),
         ),
         raw_worker(instance, token, 2, hello_body=hello(2, name="tiny", tools=WITH_CLANG)),
     ):

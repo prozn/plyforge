@@ -26,7 +26,7 @@ from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
     from pathlib import Path
 
     from plyforge_protocol import Batch, BuildSpec, ReportReply, Side
@@ -60,11 +60,17 @@ def _retryable(problem: InstanceProblem) -> bool:
     )
 
 
+def _listed(tools: Mapping[str, str]) -> str:
+    """Tools and their versions, such as `git 2.53.0, gcc 15.2.0`."""
+    return ", ".join(f"{name} {version}" for name, version in tools.items()) or "no tools"
+
+
 def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
     wanted = " or ".join(str(c) for c in spec.compilers)
-    tools = machine.capabilities.tools
-    return f"No accepted compiler: the Build profile wants {wanted}; this worker has " + (
-        ", ".join(f"{k} {v}" for k, v in tools.items()) or "no tools"
+    flags = f" seeing {', '.join(spec.cpu_flags)}" if spec.cpu_flags else ""
+    return (
+        f"No accepted compiler: the Build profile wants {wanted}{flags}; this worker has "
+        f"{_listed(machine.capabilities.tools)}"
     )
 
 
@@ -104,9 +110,7 @@ class Worker:
         )
         self._machine = machine
         self._retry_after = welcome.retry_after
-        logger.info(
-            "Said hello: %s", ", ".join(f"{k} {v}" for k, v in machine.capabilities.tools.items())
-        )
+        logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
     async def _current_machine(self) -> Machine:
@@ -250,7 +254,7 @@ class Worker:
         The failure is sent until the instance takes it, before the worker asks for any
         other work: otherwise it could be handed the same build again."""
         spec = batch.dev if side == "dev" else batch.base
-        compiler = choose_compiler(spec.compilers, machine.capabilities.tools)
+        compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
         try:
             if compiler is None:
                 raise BuildError(_no_compiler(spec, machine), "")
