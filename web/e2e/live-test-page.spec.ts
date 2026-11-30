@@ -1,9 +1,10 @@
-import { type APIRequestContext, expect, request, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, request, test } from "@playwright/test";
 import { signIn } from "./admin";
-
-const CSRF = { "X-Plyforge-CSRF": "1" };
+import { CSRF, createTest } from "./fixtures";
 
 type Batch = { id: number; test_id: number; pair_start: number };
+// The Elo line's colour in TestCharts.tsx.
+const ELO_COLOUR: [number, number, number] = [14, 165, 233];
 
 /** A worker that speaks the protocol by hand, so the test decides when it reports. */
 async function fakeWorker(baseURL: string, token: string): Promise<APIRequestContext> {
@@ -39,32 +40,53 @@ function report(batch: Batch, pairs: number) {
   };
 }
 
-test("the test page updates live as a worker reports", async ({ page, baseURL }) => {
-  const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
-  if (!repoUrl || !baseURL) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
-  await signIn(page);
-  const api = page.request;
-  const engines = await (await api.get("/api/v1/engines")).json();
-  if (!engines.items.some((e: { slug: string }) => e.slug === "stub")) {
-    const created = await api.post("/api/v1/engines", {
-      headers: CSRF,
-      data: { name: "Stub", repo_url: repoUrl, build_dir: "src" },
-    });
-    expect(created.ok()).toBe(true);
+/**
+ * A Batch of the given test. The oldest test with free pairs gets each Batch, and
+ * other specs leave tests behind, so take Batches until one is of this test.
+ */
+async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const batch: Batch | null = (await (await worker.post("/worker/batch")).json()).batch;
+    if (batch === null) break;
+    if (batch.test_id === testId) return batch;
   }
-  const created = await api.post("/api/v1/tests", {
+  throw new Error(`the worker was never offered a Batch of test ${testId}`);
+}
+
+/** How many solid pixels of the Elo line's colour the Elo chart's canvas holds. */
+function eloPixels(page: Page): Promise<number> {
+  return page
+    .getByTestId("elo-chart")
+    .locator("canvas")
+    .evaluate((canvas, [r, g, b]) => {
+      if (!(canvas instanceof HTMLCanvasElement)) return 0;
+      const context = canvas.getContext("2d");
+      if (!context) return 0;
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const close = (at: number, want: number) => Math.abs((data[at] ?? 0) - want) < 8;
+        if ((data[i + 3] ?? 0) > 200 && close(i, r) && close(i + 1, g) && close(i + 2, b)) count++;
+      }
+      return count;
+    }, ELO_COLOUR);
+}
+
+test("the test page updates live as a worker reports", async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error("no baseURL; run `just e2e`");
+  await signIn(page);
+  const testId = await createTest(page);
+  const token = await page.request.post("/api/v1/worker-tokens", {
     headers: CSRF,
-    data: { engine: "stub", dev_ref: "main", base_ref: "main", tc: "10+0.1", games: 100 },
+    data: { label: "e2e" },
   });
-  expect(created.ok()).toBe(true);
-  const token = await api.post("/api/v1/worker-tokens", { headers: CSRF, data: { label: "e2e" } });
   const worker = await fakeWorker(baseURL, (await token.json()).token);
 
-  // The oldest test with free pairs gets the Batch; follow whichever one that is.
-  const batch: Batch = (await (await worker.post("/worker/batch")).json()).batch;
-  await page.goto(`/tests/${batch.test_id}`);
+  const batch = await batchOf(worker, testId);
+  await page.goto(`/tests/${testId}`);
   await expect(page.getByTestId("test-state")).toHaveText("Running");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "0");
+  expect(await eloPixels(page)).toBe(0);
   // Lost on a reload, so it shows the page updated in place.
   await page.evaluate(() => document.body.setAttribute("data-loaded-once", "yes"));
 
@@ -74,12 +96,17 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   await expect(page.getByTestId("test-stats")).toContainText("Pairs: 2");
   await expect(page.getByTestId("test-stats")).toContainText("Ptnml(0-2): [0, 0, 0, 2, 0]");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "1");
+  // One point makes no line; it must still be drawn.
+  await expect.poll(() => eloPixels(page)).toBeGreaterThan(0);
+  const onePoint = await eloPixels(page);
 
   expect(
     (await worker.post(`/worker/batch/${batch.id}/report`, { data: report(batch, 5) })).ok(),
   ).toBe(true);
   await expect(page.getByTestId("test-stats")).toContainText("Pairs: 5");
   await expect(page.getByTestId("elo-chart")).toHaveAttribute("data-points", "2");
+  // Now a line from the first point to the second.
+  await expect.poll(() => eloPixels(page)).toBeGreaterThan(onePoint);
   await expect(page.locator("body")).toHaveAttribute("data-loaded-once", "yes");
   await worker.dispose();
 });

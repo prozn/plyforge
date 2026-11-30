@@ -81,6 +81,36 @@ function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {
   return { type: "test.updated", test, point: latest };
 }
 
+/**
+ * A page watching `queryKey`, whose fetches the test answers. Fetch n returns
+ * `snapshots[n]`: what the server held when that fetch began. Nothing answers until
+ * `settle`, so a test can act while the first load is still on its way.
+ */
+function slowServer<T>(queryClient: QueryClient, queryKey: readonly unknown[], snapshots: T[]) {
+  let fetches = 0;
+  const answers: (() => void)[] = [];
+  const observer = new QueryObserver<T>(queryClient, {
+    queryKey,
+    queryFn: () => {
+      const snapshot = snapshots[Math.min(fetches++, snapshots.length - 1)];
+      return new Promise<T>((resolve, reject) =>
+        answers.push(() => (snapshot === undefined ? reject() : resolve(snapshot))),
+      );
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  return {
+    /** Waits for `count` fetches, answers them all, and returns what the cache holds. */
+    async settle(count: number) {
+      await vi.waitFor(() => expect(fetches).toBe(count));
+      for (const answer of answers) answer();
+      await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+      unsubscribe();
+      return queryClient.getQueryData(queryKey);
+    },
+  };
+}
+
 describe("subscribe", () => {
   it("hands each event's parsed payload to the handler", () => {
     const events: TestUpdated[] = [];
@@ -148,8 +178,10 @@ describe("followTest", () => {
     source().open();
 
     expect(source().url).toBe("/api/v1/tests/7/events");
-    expect(queryClient.getQueryState(getGetTestQueryKey(7))?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(getGetTestHistoryQueryKey(7))?.isInvalidated).toBe(true);
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(getGetTestQueryKey(7))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(getGetTestHistoryQueryKey(7))?.isInvalidated).toBe(true);
+    });
   });
 
   it("replaces the cached test and adds the new history point", () => {
@@ -184,29 +216,27 @@ describe("followTest", () => {
     const queryClient = new QueryClient();
     const first = point(10, "2026-01-01T12:00:00Z");
     const second = point(20, "2026-01-01T12:01:00Z");
-    // The history as the server had it when each fetch began.
-    const snapshots = [{ points: [first] }, { points: [first, second] }];
-    let fetches = 0;
-    const releases: (() => void)[] = [];
-    const observer = new QueryObserver<TestHistory>(queryClient, {
-      queryKey: getGetTestHistoryQueryKey(7),
-      queryFn: () => {
-        const snapshot = snapshots[Math.min(fetches++, 1)];
-        return new Promise((resolve) => releases.push(() => resolve(snapshot ?? { points: [] })));
-      },
-    });
-    const unsubscribeObserver = observer.subscribe(() => {});
+    const server = slowServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [first] },
+      { points: [first, second] },
+    ]);
     followTest(queryClient, 7, connect);
 
     source().send(updated(makeTest(), second)); // arrives before the first fetch answers
-    await vi.waitFor(() => expect(fetches).toBe(2));
-    for (const release of releases) release();
-    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
 
-    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
-      points: [first, second],
-    });
-    unsubscribeObserver();
+    expect(await server.settle(2)).toEqual({ points: [first, second] });
+  });
+
+  it("fetches again when the stream opens during a first load", async () => {
+    const queryClient = new QueryClient();
+    const before = makeTest({ state: "pending" });
+    const after = makeTest({ state: "running" });
+    const server = slowServer<Test>(queryClient, getGetTestQueryKey(7), [before, after]);
+    followTest(queryClient, 7, connect);
+
+    source().open(); // the first load began before the stream, so it may miss a change
+
+    expect(await server.settle(2)).toEqual(after);
   });
 
   it("leaves a history it never fetched to the refetch", () => {
@@ -245,6 +275,33 @@ describe("followInstance", () => {
     source().send(updated(makeTest({ id: 9, state: "pending" })));
 
     expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(true);
+  });
+
+  it("fetches the list again rather than patch a page that is still on its way", async () => {
+    const queryClient = new QueryClient();
+    const later = makeTest({ results: { ...makeTest().results, games: 4 } });
+    const server = slowServer<TestPage>(queryClient, getListTestsQueryKey(), [
+      page(makeTest()),
+      page(later),
+    ]);
+    followInstance(queryClient, connect);
+
+    source().send(updated(later));
+
+    expect(await server.settle(2)).toEqual(page(later));
+  });
+
+  it("fetches the list again when the stream opens during a first load", async () => {
+    const queryClient = new QueryClient();
+    const server = slowServer<TestPage>(queryClient, getListTestsQueryKey(), [
+      page(),
+      page(makeTest()),
+    ]);
+    followInstance(queryClient, connect);
+
+    source().open();
+
+    expect(await server.settle(2)).toEqual(page(makeTest()));
   });
 
   it("leaves the list alone for a running test it doesn't show", () => {

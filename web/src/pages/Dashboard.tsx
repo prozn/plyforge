@@ -2,6 +2,14 @@ import { Link } from "@tanstack/react-router";
 import { useLiveTests } from "@/api/events";
 import { useListTests } from "@/api/generated/plyforge";
 import { buttonVariants } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { PageHeader, shortSha } from "./Field";
 import { stateLabel } from "./TestReport";
 
@@ -31,44 +39,42 @@ export function Dashboard() {
           New test
         </Link>
       </PageHeader>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="text-muted-foreground text-left">
-            <tr className="border-b">
-              <th className="py-2 pr-4 last:pr-0 font-medium">Test</th>
-              <th className="py-2 pr-4 last:pr-0 font-medium">State</th>
-              <th className="hidden py-2 pr-4 font-medium sm:table-cell">Engine</th>
-              <th className="py-2 pr-4 last:pr-0 font-medium">Dev vs Base</th>
-              <th className="hidden py-2 pr-4 font-medium sm:table-cell">TC</th>
-              <th className="py-2 pr-4 last:pr-0 text-right font-medium">Games</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tests.data.items.map((test) => (
-              <tr key={test.id} className="border-b">
-                <td className="py-2 pr-4 last:pr-0">
-                  <Link
-                    to="/tests/$testId"
-                    params={{ testId: test.id }}
-                    className="font-medium underline-offset-4 hover:underline"
-                  >
-                    #{test.id}
-                  </Link>
-                </td>
-                <td className="py-2 pr-4 last:pr-0">{stateLabel(test.state)}</td>
-                <td className="hidden py-2 pr-4 sm:table-cell">{test.engine}</td>
-                <td className="py-2 pr-4 last:pr-0 font-mono text-xs">
-                  {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}
-                </td>
-                <td className="hidden py-2 pr-4 font-mono text-xs sm:table-cell">{test.tc}</td>
-                <td className="py-2 pr-4 text-right whitespace-nowrap tabular-nums last:pr-0">
-                  {test.results.games} / {test.games}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Test</TableHead>
+            <TableHead>State</TableHead>
+            <TableHead className="hidden sm:table-cell">Engine</TableHead>
+            <TableHead>Dev vs Base</TableHead>
+            <TableHead className="hidden sm:table-cell">TC</TableHead>
+            <TableHead className="text-right">Games</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tests.data.items.map((test) => (
+            <TableRow key={test.id}>
+              <TableCell>
+                <Link
+                  to="/tests/$testId"
+                  params={{ testId: test.id }}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  #{test.id}
+                </Link>
+              </TableCell>
+              <TableCell>{stateLabel(test.state)}</TableCell>
+              <TableCell className="hidden sm:table-cell">{test.engine}</TableCell>
+              <TableCell className="font-mono text-xs">
+                {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}
+              </TableCell>
+              <TableCell className="hidden font-mono text-xs sm:table-cell">{test.tc}</TableCell>
+              <TableCell className="text-right whitespace-nowrap tabular-nums">
+                {test.results.games} / {test.games}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </>
   );
 }

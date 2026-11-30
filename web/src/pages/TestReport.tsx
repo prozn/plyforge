@@ -15,7 +15,7 @@ export function stateLabel(state: Test["state"]): string {
   return { pending: "Pending", running: "Running", finished: "Finished" }[state];
 }
 
-const TYPE_LABELS: Record<Test["type"], string> = { fixed_games: "Fixed games" };
+const TYPE_LABELS: Record<Test["type"], string> = { fixed_games: "Fixed-games" };
 
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",

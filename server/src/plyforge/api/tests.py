@@ -47,13 +47,10 @@ def stats_of(pentanomial: list[int]) -> TestStats | None:
 
 
 def view_of(test: models.Test, author: str) -> Test:
-    pentanomial = [0] * 5
-    wins = losses = draws = 0
-    for batch in test.batches:
-        pentanomial = [a + b for a, b in zip(pentanomial, batch.pentanomial, strict=True)]
-        wins += batch.wins
-        losses += batch.losses
-        draws += batch.draws
+    pentanomial = test.pentanomial
+    wins = sum(batch.wins for batch in test.batches)
+    losses = sum(batch.losses for batch in test.batches)
+    draws = sum(batch.draws for batch in test.batches)
     return Test(
         id=test.id,
         type=test.type,
@@ -87,8 +84,21 @@ def point_of(point: models.ResultsPoint) -> ResultsPoint:
 
 
 async def publish_test(db: AsyncSession, services: Services, test_id: int) -> None:
-    """Tell the event streams the test changed. Call it once the change is committed."""
-    test, author = (await db.execute(_tests_with_authors().where(models.Test.id == test_id))).one()
+    """Tell the event streams the test changed. Call it once the change is committed.
+
+    It reads the test afresh under the test's row lock, which reports also take, and
+    publishes before letting go. So the test and its latest point come from one moment,
+    and events go out in the order the changes were committed: an earlier request can't
+    publish older totals after a later one.
+    """
+    rows = await db.execute(
+        _tests_with_authors()
+        .where(models.Test.id == test_id)
+        .with_for_update(of=models.Test)
+        # The session may hold Batches it loaded before another request's report.
+        .execution_options(populate_existing=True)
+    )
+    test, author = rows.one()
     latest = await db.scalar(
         select(models.ResultsPoint)
         .where(models.ResultsPoint.test_id == test_id)
@@ -99,6 +109,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         test_id,
         TestUpdated(test=view_of(test, author), point=None if latest is None else point_of(latest)),
     )
+    await db.commit()
 
 
 async def _resolve(services: ServicesDep, engine: models.Engine, ref: str) -> str:

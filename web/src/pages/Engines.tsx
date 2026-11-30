@@ -9,6 +9,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 
@@ -47,34 +55,28 @@ export function Engines() {
             <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
           )}
           {engines.data && engines.data.items.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-muted-foreground text-left">
-                  <tr className="border-b">
-                    <th className="py-2 pr-4 last:pr-0 font-medium">Name</th>
-                    <th className="py-2 pr-4 last:pr-0 font-medium">Repository</th>
-                    <th className="py-2 pr-4 last:pr-0 font-medium">Base</th>
-                    <th className="py-2 pr-4 last:pr-0 font-medium">Build directory</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {engines.data.items.map((engine) => (
-                    <tr key={engine.slug} className="border-b">
-                      <td className="py-2 pr-4 last:pr-0 font-medium">{engine.name}</td>
-                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs break-all">
-                        {engine.repo_url}
-                      </td>
-                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs">
-                        {engine.default_base_ref}
-                      </td>
-                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs">
-                        {engine.build_profiles.find((p) => p.is_default)?.build_dir}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Repository</TableHead>
+                  <TableHead>Base</TableHead>
+                  <TableHead>Build directory</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {engines.data.items.map((engine) => (
+                  <TableRow key={engine.slug}>
+                    <TableCell className="font-medium">{engine.name}</TableCell>
+                    <TableCell className="font-mono text-xs break-all">{engine.repo_url}</TableCell>
+                    <TableCell className="font-mono text-xs">{engine.default_base_ref}</TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {engine.build_profiles.find((p) => p.is_default)?.build_dir}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </section>
         <Card>

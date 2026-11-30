@@ -118,6 +118,12 @@ function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
   };
 }
 
+/**
+ * Marks the points only while there is just one: a line needs two, so the first
+ * report would otherwise draw nothing.
+ */
+const lonePoint: uPlot.Series.Points.Show = (_u, _series, first, last) => first === last;
+
 /** Elo and its 95% interval against pairs played, from the test's history. */
 export function EloChart({ points }: { points: ResultsPoint[] }) {
   // The tooltip reads the latest points without drawing a new chart.
@@ -135,15 +141,15 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
       ],
       series: [
         {},
-        { label: "Elo", stroke: ACCENT, width: 2, points: { show: false } },
-        { label: "95% low", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: false } },
-        { label: "95% high", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: false } },
+        { label: "Elo", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
+        { label: "95% low", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: lonePoint } },
+        { label: "95% high", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: lonePoint } },
       ],
       bands: [{ series: [3, 2], fill: BAND }],
       plugins: [tooltip(latest)],
       hooks: {
-        // Elo 0, where Dev and Base are equal.
         draw: [
+          // Elo 0, where Dev and Base are equal.
           (u) => {
             const y = u.valToPos(0, "y", true);
             if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) return;
@@ -154,6 +160,22 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
             ctx.beginPath();
             ctx.moveTo(u.bbox.left, y);
             ctx.lineTo(u.bbox.left + u.bbox.width, y);
+            ctx.stroke();
+            ctx.restore();
+          },
+          // A lone point has no band yet: join its 95% bounds with a whisker instead.
+          (u) => {
+            const [pairs, , low, high] = u.data;
+            const [x, lo, hi] = [pairs[0], low?.[0], high?.[0]];
+            if (pairs.length !== 1 || x == null || lo == null || hi == null) return;
+            const left = u.valToPos(x, "x", true);
+            const ctx = u.ctx;
+            ctx.save();
+            ctx.strokeStyle = ACCENT_SOFT;
+            ctx.lineWidth = 1.5 * devicePixelRatio;
+            ctx.beginPath();
+            ctx.moveTo(left, u.valToPos(lo, "y", true));
+            ctx.lineTo(left, u.valToPos(hi, "y", true));
             ctx.stroke();
             ctx.restore();
           },

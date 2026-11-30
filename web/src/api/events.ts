@@ -75,6 +75,16 @@ export function subscribe<T extends { type: string }>(
 }
 
 /**
+ * Fetches the query afresh. A fetch already in flight may hold a snapshot from before
+ * now, and invalidating alone would join a first load, so it is cancelled first.
+ */
+function refetch(queryClient: QueryClient, queryKey: readonly unknown[]) {
+  void queryClient
+    .cancelQueries({ queryKey })
+    .then(() => queryClient.invalidateQueries({ queryKey }));
+}
+
+/**
  * Applies `update` to a cached query, unless a fetch is in flight: that snapshot may
  * predate the event and would overwrite it, so the fetch starts again instead.
  */
@@ -84,10 +94,7 @@ function patch<T>(
   update: (data: T | undefined) => T | undefined,
 ) {
   if (queryClient.isFetching({ queryKey }) > 0) {
-    // Invalidating alone would join a first load already in flight; cancel it first.
-    void queryClient
-      .cancelQueries({ queryKey })
-      .then(() => queryClient.invalidateQueries({ queryKey }));
+    refetch(queryClient, queryKey);
   } else {
     queryClient.setQueryData<T>(queryKey, update);
   }
@@ -111,8 +118,8 @@ export function followTest(
     {
       isEvent: isTestUpdated,
       onOpen: () => {
-        void queryClient.invalidateQueries({ queryKey: getGetTestQueryKey(testId) });
-        void queryClient.invalidateQueries({ queryKey: getGetTestHistoryQueryKey(testId) });
+        refetch(queryClient, getGetTestQueryKey(testId));
+        refetch(queryClient, getGetTestHistoryQueryKey(testId));
       },
       onEvent: ({ test, point }) => {
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
@@ -131,22 +138,29 @@ export function followTest(
 
 /** Keeps every cached page of the test list current while the stream is open. */
 export function followInstance(queryClient: QueryClient, connect?: Connect): () => void {
-  const lists = { queryKey: getListTestsQueryKey() };
+  // A prefix of every page's key, so one call covers every cached page.
+  const lists = getListTestsQueryKey();
   return subscribe(
     getStreamEventsUrl(),
     {
       isEvent: isTestUpdated,
-      onOpen: () => void queryClient.invalidateQueries(lists),
+      onOpen: () => refetch(queryClient, lists),
       onEvent: ({ test }) => {
+        if (queryClient.isFetching({ queryKey: lists }) > 0) {
+          refetch(queryClient, lists);
+          return;
+        }
         let shown = false;
-        queryClient.setQueriesData<TestPage>(lists, (page) => {
+        queryClient.setQueriesData<TestPage>({ queryKey: lists }, (page) => {
           if (!page?.items.some((item) => item.id === test.id)) return page;
           shown = true;
           return { ...page, items: page.items.map((item) => (item.id === test.id ? test : item)) };
         });
         // A new test goes on the first page, which only the server can lay out. A
         // running test the pages don't show stays off them.
-        if (!shown && test.state === "pending") void queryClient.invalidateQueries(lists);
+        if (!shown && test.state === "pending") {
+          void queryClient.invalidateQueries({ queryKey: lists });
+        }
       },
     },
     connect,

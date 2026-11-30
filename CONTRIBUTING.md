@@ -140,7 +140,7 @@ compilers, git hosts, the clock and outgoing HTTP.
   written by `just stats-golden`), never from re-deriving the formulas in the test.
   Where Fishtest has no Python for a value, the script may transcribe the formula from
   a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
-- **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
+- **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 
 New behaviour comes with tests; there is no coverage gate.

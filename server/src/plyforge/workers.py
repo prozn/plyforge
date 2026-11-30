@@ -260,14 +260,6 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
-def _test_pentanomial(test: models.Test) -> list[int]:
-    return [sum(counts) for counts in zip(*(b.pentanomial for b in test.batches), strict=True)]
-
-
-def _test_pairs(test: models.Test) -> int:
-    return sum(_test_pentanomial(test))
-
-
 async def record_report(
     db: AsyncSession,
     services: Services,
@@ -297,7 +289,7 @@ async def record_report(
             "The Batch's lease ran out; its unfinished pairs went back to the test.",
         )
     finished = _finished_pairs(batch, report)
-    pairs_before = _test_pairs(test)
+    pairs_before = sum(test.pentanomial)
     known = _pair_set(batch.finished)
     if known == finished and not _same_totals(batch, report):
         raise _invalid("The report counts the same finished pairs differently.")
@@ -309,9 +301,9 @@ async def record_report(
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
-    finished_pairs = _test_pairs(test)
+    finished_pairs = sum(test.pentanomial)
     if finished_pairs > pairs_before:
-        db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=_test_pentanomial(test)))
+        db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=test.pentanomial))
     if finished_pairs >= test.pairs and test.state != models.TestState.FINISHED:
         test.state = models.TestState.FINISHED
         test.finished_at = now

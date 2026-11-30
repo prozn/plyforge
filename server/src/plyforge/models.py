@@ -182,6 +182,14 @@ class Test(Base):
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
 
+    @property
+    def pentanomial(self) -> list[int]:
+        """The finished pairs of every Batch, by Dev's points: LL, LD, WL+DD, WD, WW."""
+        totals = [0] * 5
+        for batch in self.batches:
+            totals = [a + b for a, b in zip(totals, batch.pentanomial, strict=True)]
+        return totals
+
 
 class ResultsPoint(Base):
     """A test's totals after a report that finished new pairs, for its history charts."""

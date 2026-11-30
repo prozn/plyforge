@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { signIn } from "./admin";
+import { createTest } from "./fixtures";
 
 // An iPhone-sized screen. Signing in first also proves the sign-in page fits.
 test.use({ viewport: { width: 390, height: 844 } });
@@ -60,10 +61,8 @@ test("on a phone every page fits the screen", async ({ page }) => {
 
 test("on a phone the test page stacks the pentanomial chart below the stats", async ({ page }) => {
   await signIn(page);
-  await page
-    .getByRole("link", { name: /^#\d+$/ })
-    .first()
-    .click();
+  await page.goto(`/tests/${await createTest(page)}`);
+  await expect(page.getByTestId("elo-chart")).toBeVisible();
 
   const stats = await page.getByTestId("test-stats").boundingBox();
   const chart = await page.getByTestId("pentanomial-chart").boundingBox();

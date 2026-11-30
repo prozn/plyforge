@@ -1,0 +1,28 @@
+import { expect, type Page } from "@playwright/test";
+
+export const CSRF = { "X-Plyforge-CSRF": "1" };
+
+/**
+ * Creates a Fixed-games test of the stub engine through the API, registering the
+ * engine first if this instance doesn't have it yet, so a spec runs on its own.
+ * Returns the test's ID. The page must be signed in.
+ */
+export async function createTest(page: Page): Promise<number> {
+  const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
+  if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
+  const api = page.request;
+  const engines = await (await api.get("/api/v1/engines")).json();
+  if (!engines.items.some((e: { slug: string }) => e.slug === "stub")) {
+    const engine = await api.post("/api/v1/engines", {
+      headers: CSRF,
+      data: { name: "Stub", repo_url: repoUrl, build_dir: "src" },
+    });
+    expect(engine.ok()).toBe(true);
+  }
+  const test = await api.post("/api/v1/tests", {
+    headers: CSRF,
+    data: { engine: "stub", dev_ref: "main", base_ref: "main", tc: "10+0.1", games: 100 },
+  });
+  expect(test.ok()).toBe(true);
+  return (await test.json()).id;
+}
