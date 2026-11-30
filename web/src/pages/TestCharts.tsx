@@ -3,6 +3,7 @@ import { useMemo, useRef } from "react";
 import uPlot from "uplot";
 import type { ResultsPoint } from "@/api/generated/plyforge";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
+import { eloSeries } from "./eloSeries";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
 
@@ -12,6 +13,8 @@ const GRID = "rgba(161, 161, 170, 0.2)";
 const ACCENT = "#0ea5e9";
 const ACCENT_SOFT = "rgba(14, 165, 233, 0.6)";
 const BAND = "rgba(14, 165, 233, 0.15)";
+const PASS = "#22c55e";
+const FAIL = "#ef4444";
 const FONT = "12px ui-sans-serif, system-ui, sans-serif";
 
 // Tick steps for counts: 1, 2, 5, 10, 20, 50 and so on, never a fraction of a pair.
@@ -89,7 +92,10 @@ function signed(value: number): string {
   return `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
 }
 
-/** The hover box: pairs, the time the point was reported, and Elo at that point. */
+/**
+ * The hover box: pairs, the time the point was reported, and the Elo the chart draws
+ * there, read from the chart's own series so it always matches the line.
+ */
 function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
   const box = document.createElement("div");
   box.className =
@@ -102,12 +108,19 @@ function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
         (u) => {
           const index = u.cursor.idx;
           const point = index == null ? undefined : points.current[index];
-          if (!point || u.cursor.left == null || u.cursor.top == null) {
+          if (index == null || !point || u.cursor.left == null || u.cursor.top == null) {
+            box.hidden = true;
+            return;
+          }
+          const [, values, lows, highs] = u.data;
+          const [value, low, high] = [values?.[index], lows?.[index], highs?.[index]];
+          if (value == null || low == null || high == null) {
             box.hidden = true;
             return;
           }
           box.hidden = false;
-          box.textContent = `${point.pairs.toLocaleString()} pairs · ${new Date(point.at).toLocaleString()} · Elo ${signed(point.elo.value)} ± ${point.elo.error.toFixed(1)}`;
+          const elo = `Elo ${signed(value)} [${signed(low)}, ${signed(high)}]`;
+          box.textContent = `${point.pairs.toLocaleString()} pairs · ${new Date(point.at).toLocaleString()} · ${elo}`;
           const flip = u.cursor.left > u.over.clientWidth / 2;
           box.style.left = flip ? "" : `${u.cursor.left + 12}px`;
           box.style.right = flip ? `${u.over.clientWidth - u.cursor.left + 12}px` : "";
@@ -124,7 +137,10 @@ function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
  */
 const lonePoint: uPlot.Series.Points.Show = (_u, _series, first, last) => first === last;
 
-/** Elo and its 95% interval against pairs played, from the test's history. */
+/**
+ * Elo and its 95% interval against pairs played, from the test's history: the
+ * median-unbiased estimate for an SPRT test, the normal approximation otherwise.
+ */
 export function EloChart({ points }: { points: ResultsPoint[] }) {
   // The tooltip reads the latest points without drawing a new chart.
   const latest = useRef(points);
@@ -184,15 +200,10 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
     }),
     [],
   );
-  const data = useMemo<uPlot.AlignedData>(
-    () => [
-      points.map((p) => p.pairs),
-      points.map((p) => p.elo.value),
-      points.map((p) => p.elo.value - p.elo.error),
-      points.map((p) => p.elo.value + p.elo.error),
-    ],
-    [points],
-  );
+  const data = useMemo<uPlot.AlignedData>(() => {
+    const { pairs, value, low, high } = eloSeries(points);
+    return [pairs, value, low, high];
+  }, [points]);
   const ref = useUPlot(options, data);
   return (
     <div className="relative">
@@ -204,4 +215,44 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
       )}
     </div>
   );
+}
+
+/** The LLR against pairs played, between the Wald bounds at which the SPRT stops. */
+export function LlrChart({
+  points,
+  lower,
+  upper,
+}: {
+  points: ResultsPoint[];
+  lower: number;
+  upper: number;
+}) {
+  const options = useMemo<ChartOptions>(
+    () => ({
+      height: 260,
+      legend: { show: false },
+      cursor: { drag: { x: false, y: false } },
+      scales: { x: { time: false } },
+      axes: [
+        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+        { ...axis, size: 50 },
+      ],
+      series: [
+        {},
+        { label: "LLR", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
+        { label: "Fail", stroke: FAIL, dash: [6, 4], points: { show: false } },
+        { label: "Pass", stroke: PASS, dash: [6, 4], points: { show: false } },
+      ],
+    }),
+    [],
+  );
+  const data = useMemo<uPlot.AlignedData>(() => {
+    const charted = points.flatMap((p) => (p.llr == null ? [] : [{ pairs: p.pairs, llr: p.llr }]));
+    // The LLR starts at 0. The bounds span the pairs played, or 0-1 before any.
+    const pairs = charted.length > 0 ? [0, ...charted.map((p) => p.pairs)] : [0, 1];
+    const llr = charted.length > 0 ? [0, ...charted.map((p) => p.llr)] : [null, null];
+    return [pairs, llr, pairs.map(() => lower), pairs.map(() => upper)];
+  }, [points, lower, upper]);
+  const ref = useUPlot(options, data);
+  return <div ref={ref} data-testid="llr-chart" data-points={points.length} />;
 }

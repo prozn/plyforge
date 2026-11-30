@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
 
-from plyforge import models
+from plyforge import models, stats
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import pair_seconds
@@ -43,6 +43,10 @@ LEASE = timedelta(minutes=5)
 IDLE_RETRY_SECONDS = 30.0
 
 _random = secrets.SystemRandom()
+# Pair numbers are Postgres integers: a test with no maximum ends here.
+_LAST_PAIR = 2**31 - 1
+# The states in which a test takes new Batches.
+_OPEN_STATES = (models.TestState.PENDING, models.TestState.RUNNING)
 
 
 def new_worker_token() -> str:
@@ -144,7 +148,8 @@ def claimed_pairs(test: models.Test, now: datetime) -> list[range]:
 def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | None:
     """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end
     or the end of an expired Batch they belonged to."""
-    start, end = 0, test.pairs
+    last = _LAST_PAIR if test.pairs is None else test.pairs
+    start, end = 0, last
     for pairs in sorted(claimed_pairs(test, now), key=lambda r: r.start):
         if pairs.start > start:
             end = pairs.start
@@ -154,7 +159,7 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
     for batch in test.batches:
         if now >= batch.lease_expires_at and start in _batch_pairs(batch):
             end = min(end, batch.pair_start + batch.pair_count)
-    stop = min(end, test.pairs, start + limit)
+    stop = min(end, last, start + limit)
     return range(start, stop) if start < stop else None
 
 
@@ -165,14 +170,14 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     settings = await db.get_one(models.InstanceSettings, 1)
     concurrency = Capabilities.model_validate(worker.capabilities).threads
     test_ids = await db.scalars(
-        select(models.Test.id)
-        .where(models.Test.state.in_([models.TestState.PENDING, models.TestState.RUNNING]))
-        .order_by(models.Test.id)
+        select(models.Test.id).where(models.Test.state.in_(_OPEN_STATES)).order_by(models.Test.id)
     )
     for test_id in test_ids.all():
+        # The state is checked again under the lock: a report may have finished the
+        # test since the IDs were read.
         test = await db.scalar(
             select(models.Test)
-            .where(models.Test.id == test_id)
+            .where(models.Test.id == test_id, models.Test.state.in_(_OPEN_STATES))
             .with_for_update(skip_locked=True, of=models.Test)
         )
         if test is None:
@@ -201,7 +206,8 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
 
 async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> BatchOffer:
     db.add(batch)
-    test.state = models.TestState.RUNNING
+    if test.state == models.TestState.PENDING:
+        test.state = models.TestState.RUNNING
     await db.flush()
     offer = Batch(
         id=batch.id,
@@ -260,6 +266,65 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
+def sprt_verdict(llr: float, sprt: stats.Sprt) -> models.Verdict | None:
+    """Passed once the LLR crosses the upper Wald bound, failed once it crosses the lower.
+
+    Crossing is strict, as in OpenBench and Fishtest: an LLR on a bound decides nothing.
+    """
+    lower, upper = sprt.bounds
+    if llr > upper:
+        return models.Verdict.PASSED
+    if llr < lower:
+        return models.Verdict.FAILED
+    return None
+
+
+def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
+    """A history point of the test's results now, with its statistics worked out."""
+    pentanomial = test.pentanomial
+    elo = stats.elo(pentanomial)
+    nelo = stats.nelo(pentanomial)
+    point = models.ResultsPoint(
+        test_id=test.id,
+        at=at,
+        pentanomial=pentanomial,
+        elo=elo.value,
+        elo_error=elo.error,
+        los=elo.los,
+        nelo=nelo.value,
+        nelo_error=nelo.error,
+    )
+    if (sprt := test.sprt) is not None:
+        result = stats.sprt_elo(pentanomial, sprt)
+        point.llr = result.llr
+        point.sprt_elo = result.elo
+        point.sprt_elo_low, point.sprt_elo_high = result.ci
+        point.sprt_los = result.los
+    return point
+
+
+def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime) -> None:
+    """Finish the test once its LLR crosses a bound or it reaches its last pair.
+
+    `point` is the history point just added for the test's current totals. A crossing
+    gives an SPRT its verdict, and the totals it was reached on stay its results from
+    then on. A test with no maximum ends at the last pair number, verdict or not."""
+    pentanomial = test.reported_pentanomial
+    sprt = test.sprt
+    verdict = None
+    if sprt is not None and point.llr is not None:
+        verdict = sprt_verdict(point.llr, sprt)
+    last = _LAST_PAIR if test.pairs is None else test.pairs
+    if verdict is None and sum(pentanomial) < last:
+        return
+    if verdict is not None:
+        test.verdict = verdict
+        test.verdict_pentanomial = pentanomial
+        test.verdict_wins, test.verdict_losses, test.verdict_draws = test.game_results
+    test.state = models.TestState.FINISHED
+    test.finished_at = now
+
+
 async def record_report(
     db: AsyncSession,
     services: Services,
@@ -270,7 +335,9 @@ async def record_report(
     """Replace the Batch's totals with the cumulative report and finish the test when done.
 
     A report that finishes no pair the Batch didn't already have finished (a replay,
-    or an older report arriving late) leaves the totals alone.
+    or an older report arriving late) leaves the totals alone. A finished test still
+    stores its Batches' reports, but they no longer change its results, and the worker
+    is told to stop.
     """
     batch = await db.get(models.Batch, batch_id, with_for_update=True)
     if batch is None or batch.worker_id != worker.id:
@@ -289,7 +356,7 @@ async def record_report(
             "The Batch's lease ran out; its unfinished pairs went back to the test.",
         )
     finished = _finished_pairs(batch, report)
-    pairs_before = sum(test.pentanomial)
+    pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
     if known == finished and not _same_totals(batch, report):
         raise _invalid("The report counts the same finished pairs differently.")
@@ -301,12 +368,10 @@ async def record_report(
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
-    finished_pairs = sum(test.pentanomial)
-    if finished_pairs > pairs_before:
-        db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=test.pentanomial))
-    if finished_pairs >= test.pairs and test.state != models.TestState.FINISHED:
-        test.state = models.TestState.FINISHED
-        test.finished_at = now
+    if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
+        point = results_point(test, now)
+        test.latest_point = point
+        _finish_if_done(test, point, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())

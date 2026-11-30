@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -20,6 +21,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from plyforge import stats
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -140,6 +143,7 @@ class BuildProfile(Base):
 
 class TestType(enum.StrEnum):
     FIXED_GAMES = "fixed_games"
+    SPRT = "sprt"
 
 
 class TestState(enum.StrEnum):
@@ -148,8 +152,20 @@ class TestState(enum.StrEnum):
     FINISHED = "finished"
 
 
+class Verdict(enum.StrEnum):
+    """How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed)."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+
+
 class Test(Base):
-    """A Fixed-games test. Each side records the typed Revision and the commit it pinned."""
+    """A test. Each side records the typed Revision and the commit it pinned.
+
+    An SPRT test also holds its hypotheses and, once its LLR crosses a bound, its
+    verdict and the totals it was reached on. Pairs reported after that are kept in
+    their Batches but left out of the results.
+    """
 
     __tablename__ = "tests"
 
@@ -170,9 +186,30 @@ class Test(Base):
     base_sha: Mapped[str] = mapped_column(String(40))
 
     tc: Mapped[str] = mapped_column(String(64))
-    pairs: Mapped[int]
+    # Every pair a Fixed-games test plays; the most an SPRT test may play, if it has
+    # a maximum.
+    pairs: Mapped[int | None]
     # Shuffles the Book: pair n plays position n of the shuffled order, wrapping.
     opening_seed: Mapped[int]
+
+    # SPRT only: H0 Elo = elo0, H1 Elo = elo1 in `elo_model`, and the error rates.
+    elo0: Mapped[float | None] = mapped_column(Float)
+    elo1: Mapped[float | None] = mapped_column(Float)
+    elo_model: Mapped[stats.EloModel | None] = mapped_column(_enum(stats.EloModel, "elo_model"))
+    alpha: Mapped[float | None] = mapped_column(Float)
+    beta: Mapped[float | None] = mapped_column(Float)
+    # SPRT only, once its LLR crossed a bound: the verdict and the totals it froze.
+    verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict, "verdict"))
+    verdict_pentanomial: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    verdict_wins: Mapped[int | None]
+    verdict_losses: Mapped[int | None]
+    verdict_draws: Mapped[int | None]
+    # The newest history point, whose statistics are those of the results. Set with
+    # each point; None before the first pair finishes. The FK closes a cycle with
+    # results_points, so it is added once both tables exist.
+    latest_point_id: Mapped[int | None] = mapped_column(
+        ForeignKey("results_points.id", ondelete="SET NULL", use_alter=True)
+    )
 
     dev_engine: Mapped[Engine] = relationship(foreign_keys=[dev_engine_id], lazy="selectin")
     dev_profile: Mapped[BuildProfile] = relationship(foreign_keys=[dev_profile_id], lazy="selectin")
@@ -181,18 +218,62 @@ class Test(Base):
         foreign_keys=[base_profile_id], lazy="selectin"
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
+    latest_point: Mapped[ResultsPoint | None] = relationship(
+        foreign_keys=[latest_point_id], lazy="selectin", post_update=True
+    )
+
+    @property
+    def sprt(self) -> stats.Sprt | None:
+        """An SPRT test's hypotheses and error rates; None for other types."""
+        if (
+            self.elo0 is None
+            or self.elo1 is None
+            or self.elo_model is None
+            or self.alpha is None
+            or self.beta is None
+        ):
+            return None
+        return stats.Sprt(self.elo0, self.elo1, self.elo_model, self.alpha, self.beta)
 
     @property
     def pentanomial(self) -> list[int]:
-        """The finished pairs of every Batch, by Dev's points: LL, LD, WL+DD, WD, WW."""
+        """The finished pairs counted in the results, by Dev's points: LL, LD, WL+DD, WD,
+        WW. Every Batch's, or those an SPRT's verdict was reached on."""
+        if self.verdict_pentanomial is not None:
+            return list(self.verdict_pentanomial)
+        return self.reported_pentanomial
+
+    @property
+    def reported_pentanomial(self) -> list[int]:
+        """The finished pairs of every Batch, including any after an SPRT's verdict."""
         totals = [0] * 5
         for batch in self.batches:
             totals = [a + b for a, b in zip(totals, batch.pentanomial, strict=True)]
         return totals
 
+    @property
+    def game_results(self) -> tuple[int, int, int]:
+        """Dev's wins, losses and draws in the pairs counted in the results."""
+        if (
+            self.verdict_wins is not None
+            and self.verdict_losses is not None
+            and self.verdict_draws is not None
+        ):
+            return self.verdict_wins, self.verdict_losses, self.verdict_draws
+        return (
+            sum(batch.wins for batch in self.batches),
+            sum(batch.losses for batch in self.batches),
+            sum(batch.draws for batch in self.batches),
+        )
+
 
 class ResultsPoint(Base):
-    """A test's totals after a report that finished new pairs, for its history charts."""
+    """A test's totals after a report that finished new pairs, for its history charts.
+
+    Its statistics are worked out once, from `pentanomial`, when the point is added, so
+    reading a long history costs no maths (ADR 0003). If a formula changes, a migration
+    works them out again from the counts.
+    """
 
     __tablename__ = "results_points"
 
@@ -201,6 +282,20 @@ class ResultsPoint(Base):
     at: Mapped[datetime]
     # The test's pentanomial over every finished pair at that moment.
     pentanomial: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    # Logistic Elo under a normal approximation, its 95% half-width and the likelihood
+    # of superiority; normalised Elo and its 95% half-width.
+    elo: Mapped[float] = mapped_column(Float)
+    elo_error: Mapped[float] = mapped_column(Float)
+    los: Mapped[float] = mapped_column(Float)
+    nelo: Mapped[float] = mapped_column(Float)
+    nelo_error: Mapped[float] = mapped_column(Float)
+    # SPRT only: the LLR, and the median-unbiased logistic Elo with its 95% interval
+    # and likelihood of superiority.
+    llr: Mapped[float | None] = mapped_column(Float)
+    sprt_elo: Mapped[float | None] = mapped_column(Float)
+    sprt_elo_low: Mapped[float | None] = mapped_column(Float)
+    sprt_elo_high: Mapped[float | None] = mapped_column(Float)
+    sprt_los: Mapped[float | None] = mapped_column(Float)
 
 
 class WorkerToken(Base):

@@ -65,6 +65,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     base: { ref: "main", sha: "b".repeat(40) },
     tc: "10+0.1",
     games: 200,
+    sprt: null,
+    verdict: null,
     results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
     stats: null,
     created_at: "2026-01-01T12:00:00Z",
@@ -74,7 +76,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
 }
 
 function point(pairs: number, at: string): ResultsPoint {
-  return { at, pairs, elo: { value: 1.5, error: 20 } };
+  return { at, pairs, elo: { value: 1.5, error: 20 }, llr: null, sprt_elo: null };
 }
 
 function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {

@@ -75,6 +75,17 @@ def test_eta_follows_the_brownian_model(case: dict) -> None:
     assert eta.remaining_pairs == pytest.approx(case["remaining_pairs"], rel=1e-6)
 
 
+@pytest.mark.parametrize("case", cases("eta"))
+def test_eta_can_start_from_an_llr_already_worked_out(case: dict) -> None:
+    sprt = sprt_of(case)
+    current = stats.llr(case["pentanomial"], sprt)
+
+    eta = stats.eta(case["pentanomial"], sprt, current_llr=current)
+
+    assert eta.pass_probability == pytest.approx(case["pass_probability"], abs=1e-6)
+    assert eta.remaining_pairs == pytest.approx(case["remaining_pairs"], rel=1e-6)
+
+
 def test_a_finished_sprt_needs_no_more_pairs() -> None:
     # LLR -8.35 is already below the lower bound.
     eta = stats.eta([10789, 19328, 33806, 19402, 10543], stats.Sprt(0, 2, stats.EloModel.LOGISTIC))

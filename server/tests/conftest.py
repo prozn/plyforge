@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
+from fake_fastchess import Staging, fake_fastchess
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import StubEngineRepo
@@ -36,6 +37,8 @@ from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_worker.config import WorkerConfig
+from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
@@ -148,14 +151,18 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return response.json()
 
-    async def create_stub_test(
-        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
-    ) -> int:
-        """Sign in the first admin, register the stub engine with a `patch` branch, and
-        create a Fixed-games test of `patch` against `main`; returns the test's ID."""
+    async def register_stub_engine(self, stub_engine: StubEngineRepo) -> None:
+        """Sign in the first admin and register the stub engine with a `patch` branch."""
         await self.create_first_admin()
         stub_engine.commit(bench=7654321, message="Faster search", branch="patch")
         await self.register_engine(stub_engine.url)
+
+    async def create_stub_test(
+        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
+    ) -> int:
+        """Register the stub engine with a `patch` branch, and create a Fixed-games
+        test of `patch` against `main`; returns the test's ID."""
+        await self.register_stub_engine(stub_engine)
         test = await self.create_test("stub", dev_ref="patch", base_ref="main", games=games, tc=tc)
         return test["id"]
 
@@ -290,3 +297,34 @@ async def instance(start_instance: StartInstance) -> AsyncGenerator[Instance]:
 def stub_engine(tmp_path: Path) -> StubEngineRepo:
     """An engine's git repo, served over `file://` as its git host."""
     return StubEngineRepo.create(tmp_path / "hosts" / "stub-engine.git")
+
+
+StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
+
+
+@pytest.fixture
+def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
+    """Start a real worker loop against the instance, with the fake fastchess."""
+
+    @asynccontextmanager
+    async def start(
+        token: str,
+        threads: int,
+        transport: httpx.AsyncBaseTransport | None = None,
+        staging: Staging | None = None,
+    ) -> AsyncGenerator[Worker]:
+        config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
+        async with httpx.AsyncClient(
+            transport=transport or instance.transport, base_url=instance.url
+        ) as http:
+            worker = Worker(
+                config,
+                http=http,
+                home=tmp_path / "worker",
+                threads=threads,
+                fastchess=fake_fastchess(tmp_path, staging=staging),
+            )
+            await worker.hello()
+            yield worker
+
+    return start

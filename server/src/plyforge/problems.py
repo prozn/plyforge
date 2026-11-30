@@ -69,6 +69,17 @@ RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
+def _message(error: Mapping[str, object]) -> str:
+    """The issue's message. A validator's own words go out as written, without the
+    "Value error, " that Pydantic puts in front of them."""
+    context = error.get("ctx")
+    if error.get("type") == "value_error" and isinstance(context, dict):
+        cause = context.get("error")
+        if isinstance(cause, ValueError):
+            return str(cause)
+    return str(error["msg"])
+
+
 def install(app: FastAPI) -> None:
     async def on_problem(_: Request, exc: Exception) -> JSONResponse:
         if not isinstance(exc, Problem):
@@ -92,7 +103,7 @@ def install(app: FastAPI) -> None:
             title=status.phrase,
             status=status,
             errors=[
-                ValidationIssue(loc=list(e["loc"]), msg=e["msg"], type=e["type"])
+                ValidationIssue(loc=list(e["loc"]), msg=_message(e), type=e["type"])
                 for e in exc.errors()
             ],
         )
