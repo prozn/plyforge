@@ -10,6 +10,7 @@ dependencies = ["plyforge", "plyforge-protocol", "plyforge-worker"]
 dev = [
   "asgi-lifespan==2.1.0",
   "httpx==0.29.0",
+  "hypothesis==6.170.24",
   "pytest==9.2.0",
   "ruff==0.17.6",
   "rust-just==1.59.0",

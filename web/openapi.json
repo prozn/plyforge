@@ -130,6 +130,25 @@
         "title": "EnginePage",
         "type": "object"
       },
+      "Estimate": {
+        "description": "A value \u00b1 the half-width of its 95% confidence interval.",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "error"
+        ],
+        "title": "Estimate",
+        "type": "object"
+      },
       "NewWorkerToken": {
         "description": "A worker token just created. `token` is shown this once and never again.",
         "properties": {
@@ -329,6 +348,16 @@
           "state": {
             "$ref": "#/components/schemas/TestState"
           },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tc": {
             "title": "Tc",
             "type": "string"
@@ -348,6 +377,7 @@
           "tc",
           "games",
           "results",
+          "stats",
           "created_at",
           "finished_at"
         ],
@@ -475,6 +505,33 @@
         ],
         "title": "TestState",
         "type": "string"
+      },
+      "TestStats": {
+        "description": "What the results say about Dev against Base. Every pair counts, as Fishtest does.",
+        "properties": {
+          "elo": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "los": {
+            "title": "Los",
+            "type": "number"
+          },
+          "nelo": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pairs",
+          "elo",
+          "los",
+          "nelo"
+        ],
+        "title": "TestStats",
+        "type": "object"
       },
       "TestType": {
         "enum": [

@@ -82,3 +82,7 @@ e2e: image
 
 # Everything, as the release gate will run it. Needs Docker.
 ci: lint test alembic-check test-web e2e
+
+# Rewrite the golden values in server/tests/data by running Fishtest's own stats code.
+stats-golden:
+    uv run --isolated --no-project --python 3.14 --with scipy==1.16.3 --with markupsafe==3.0.3 python tools/fishtest_golden.py

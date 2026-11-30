@@ -1,0 +1,38 @@
+{
+  "source": "docs/research/sprt-elo-maths.md, section 7 (alpha = beta = 0.05, 95% intervals)",
+  "llr": [
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": -3, "elo1": 1, "llr": 2.131068},
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "normalized", "elo0": -3, "elo1": 1, "llr": 0.30087},
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": 0, "elo1": 2, "llr": -8.348209},
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "normalized", "elo0": 0, "elo1": 2, "llr": -6.070429},
+    {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "logistic", "elo0": 0.2, "elo1": 0.9, "llr": 2.162543},
+    {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "normalized", "elo0": 0.764, "elo1": 3.439, "llr": 2.162941},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "logistic", "elo0": 0.5, "elo1": 2.5, "llr": 0.555517},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "normalized", "elo0": 0.5, "elo1": 2.5, "llr": 2.941675},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "logistic", "elo0": 0, "elo1": 2, "llr": 4.173967},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "normalized", "elo0": 0, "elo1": 2, "llr": 3.684561},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "logistic", "elo0": 0, "elo1": 2, "llr": 1.342432},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "normalized", "elo0": 0, "elo1": 2, "llr": 0.733966},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "logistic", "elo0": 0.5, "elo1": 2.5, "llr": 1.283652},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "normalized", "elo0": 0.5, "elo1": 2.5, "llr": 0.717509},
+    {"pentanomial": [0, 30, 120, 45, 5], "model": "logistic", "elo0": 0, "elo1": 2, "llr": 0.612696},
+    {"pentanomial": [0, 30, 120, 45, 5], "model": "normalized", "elo0": 0, "elo1": 2, "llr": 0.297459},
+    {"pentanomial": [365, 16618, 36229, 16974, 390], "model": "normalized", "elo0": 0, "elo1": 2, "llr": 2.250368},
+    {"pentanomial": [127, 4883, 10712, 5150, 104], "model": "normalized", "elo0": -1.75, "elo1": 0.25, "llr": 3.010154},
+    {"pentanomial": [223, 9863, 21279, 10037, 246], "model": "logistic", "elo0": 0.5, "elo1": 2.5, "llr": -3.074126},
+    {"pentanomial": [871, 26175, 55983, 26678, 821], "model": "logistic", "elo0": 0, "elo1": 2, "llr": -4.978673}
+  ],
+  "elo": [
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "elo": -0.773577, "error": 1.27758, "los": 0.117659, "nelo": -0.951629, "nelo_error": 1.571623},
+    {"pentanomial": [39, 2226, 31451, 2412, 40], "elo": 0.902981, "error": 0.662531, "los": 0.996222, "nelo": 3.4508, "nelo_error": 2.53124},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "elo": 1.576763, "error": 1.030314, "los": 0.998648, "nelo": 3.479956, "nelo_error": 2.274069},
+    {"pentanomial": [20, 150, 600, 200, 30], "elo": 12.165215, "error": 7.960477, "los": 0.998642, "nelo": 23.292669, "nelo_error": 15.247445},
+    {"pentanomial": [0, 30, 120, 45, 5], "elo": 21.741212, "error": 16.394381, "los": 0.995445, "nelo": 45.30427, "nelo_error": 33.347567}
+  ],
+  "sprt_elo": [
+    {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "logistic", "elo0": 0.2, "elo1": 0.9, "elo": 0.865183, "ci": [0.168307, 1.540599], "los": 0.992002, "llr": 2.162543},
+    {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "normalized", "elo0": 0.764, "elo1": 3.439, "elo": 0.86516, "ci": [0.168271, 1.540583], "los": 0.991999, "llr": 2.162941},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "normalized", "elo0": 0.5, "elo1": 2.5, "elo": 1.427255, "ci": [0.338641, 2.487388], "los": 0.994561, "llr": 2.941675},
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": -3, "elo1": 1, "elo": -0.992537, "ci": [-3.488492, 1.488586], "los": 0.188035, "llr": 2.131068}
+  ]
+}

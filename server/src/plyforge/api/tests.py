@@ -6,14 +6,37 @@ from http import HTTPStatus
 from fastapi import APIRouter
 from sqlalchemy import Select, func, select
 
-from plyforge import models
+from plyforge import models, stats
 from plyforge.api.deps import CurrentUser, Db, ServicesDep
 from plyforge.api.engines import find_engine
-from plyforge.api.schemas import PagingQuery, Revision, Test, TestCreate, TestPage, TestResults
+from plyforge.api.schemas import (
+    Estimate,
+    PagingQuery,
+    Revision,
+    Test,
+    TestCreate,
+    TestPage,
+    TestResults,
+    TestStats,
+)
 from plyforge.mirrors import MirrorError
 from plyforge.problems import RESPONSES, Problem
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
+
+
+def stats_of(pentanomial: list[int]) -> TestStats | None:
+    pairs = sum(pentanomial)
+    if pairs == 0:
+        return None
+    elo = stats.elo(pentanomial)
+    nelo = stats.nelo(pentanomial)
+    return TestStats(
+        pairs=pairs,
+        elo=Estimate(value=elo.value, error=elo.error),
+        los=elo.los,
+        nelo=Estimate(value=nelo.value, error=nelo.error),
+    )
 
 
 def view_of(test: models.Test, author: str) -> Test:
@@ -41,6 +64,7 @@ def view_of(test: models.Test, author: str) -> Test:
             draws=draws,
             pentanomial=pentanomial,
         ),
+        stats=stats_of(pentanomial),
         created_at=test.created_at,
         finished_at=test.finished_at,
     )

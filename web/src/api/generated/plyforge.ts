@@ -72,6 +72,14 @@ export interface EnginePage {
 }
 
 /**
+ * A value ± the half-width of its 95% confidence interval.
+ */
+export interface Estimate {
+  error: number;
+  value: number;
+}
+
+/**
  * A worker token just created. `token` is shown this once and never again.
  */
 export interface NewWorkerToken {
@@ -149,6 +157,16 @@ export const TestState = {
   finished: 'finished',
 } as const;
 
+/**
+ * What the results say about Dev against Base. Every pair counts, as Fishtest does.
+ */
+export interface TestStats {
+  elo: Estimate;
+  los: number;
+  nelo: Estimate;
+  pairs: number;
+}
+
 export type TestType = typeof TestType[keyof typeof TestType];
 
 
@@ -167,6 +185,7 @@ export interface Test {
   id: number;
   results: TestResults;
   state: TestState;
+  stats: TestStats | null;
   tc: string;
   type: TestType;
 }

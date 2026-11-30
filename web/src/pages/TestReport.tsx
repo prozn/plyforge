@@ -1,6 +1,10 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { useState } from "react";
 import { type Test, TestState, useGetTest } from "@/api/generated/plyforge";
+import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
 import { PageHeader, shortSha } from "./Field";
+import { copySummary, statsLines } from "./testSummary";
 
 const route = getRouteApi("/_app/tests/$testId");
 // Until live updates arrive over SSE, a test that isn't finished is polled.
@@ -22,7 +26,6 @@ export function TestReport() {
   });
   const test = query.data;
   if (!test) return null;
-  const { results } = test;
 
   return (
     <>
@@ -47,13 +50,37 @@ export function TestReport() {
         <dt className="text-muted-foreground">Author</dt>
         <dd>{test.author}</dd>
       </dl>
-      <pre className="bg-muted rounded-md p-4 font-mono text-sm" data-testid="test-stats">
-        {`Games: ${results.games} of ${test.games}  W: ${results.wins}  L: ${results.losses}  D: ${results.draws}\n`}
-        {`Ptnml(0-2): [${results.pentanomial.join(", ")}]`}
+      <div className="mb-2 flex items-center">
+        <h2 className="text-sm font-medium">Results</h2>
+        <CopyButton test={test} />
+      </div>
+      <pre
+        className="bg-muted overflow-x-auto rounded-md p-4 font-mono text-sm"
+        data-testid="test-stats"
+      >
+        {statsLines(test).join("\n")}
       </pre>
       <p className="text-muted-foreground mt-2 text-xs">
         Pentanomial buckets, by Dev's points per pair: {PENTANOMIAL_LABELS.join(", ")}.
       </p>
     </>
+  );
+}
+
+const COPY_FEEDBACK_MS = 2000;
+const COPY_LABELS = { idle: "Copy", copied: "Copied", failed: "Copy failed" };
+
+/** Puts the Fishtest-style plain-text summary on the clipboard. */
+function CopyButton({ test }: { test: Test }) {
+  const [status, setStatus] = useState<keyof typeof COPY_LABELS>("idle");
+  const copy = async () => {
+    const url = new URL(`/tests/${test.id}`, window.location.origin).href;
+    setStatus((await copyText(copySummary(test, url))) ? "copied" : "failed");
+    window.setTimeout(() => setStatus("idle"), COPY_FEEDBACK_MS);
+  };
+  return (
+    <Button variant="outline" size="sm" className="ml-auto" onClick={copy}>
+      {COPY_LABELS[status]}
+    </Button>
   );
 }
