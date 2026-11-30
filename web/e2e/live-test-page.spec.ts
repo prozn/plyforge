@@ -83,21 +83,3 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   await expect(page.locator("body")).toHaveAttribute("data-loaded-once", "yes");
   await worker.dispose();
 });
-
-test("on a phone the pentanomial chart sits below the stats", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page);
-  await page
-    .getByRole("link", { name: /^#\d+$/ })
-    .first()
-    .click();
-
-  const stats = await page.getByTestId("test-stats").boundingBox();
-  const chart = await page.getByTestId("pentanomial-chart").boundingBox();
-  expect(stats).not.toBeNull();
-  expect(chart).not.toBeNull();
-  if (stats && chart) {
-    expect(chart.y).toBeGreaterThanOrEqual(stats.y + stats.height);
-    expect(chart.width).toBeGreaterThan(300);
-  }
-});

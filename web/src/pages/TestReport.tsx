@@ -47,7 +47,7 @@ export function TestReport() {
         <div className="relative min-w-0">
           <CopyButton test={test} />
           <pre
-            className="bg-muted h-full overflow-x-auto rounded-lg border p-4 pr-20 font-mono text-sm leading-6 tabular-nums"
+            className="bg-muted h-full rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
             data-testid="test-stats"
           >
             {statsLines(test).join("\n")}

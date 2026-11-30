@@ -47,28 +47,34 @@ export function Engines() {
             <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
           )}
           {engines.data && engines.data.items.length > 0 && (
-            <table className="w-full text-sm">
-              <thead className="text-muted-foreground text-left">
-                <tr className="border-b">
-                  <th className="py-2 font-medium">Name</th>
-                  <th className="py-2 font-medium">Repository</th>
-                  <th className="py-2 font-medium">Base</th>
-                  <th className="py-2 font-medium">Build directory</th>
-                </tr>
-              </thead>
-              <tbody>
-                {engines.data.items.map((engine) => (
-                  <tr key={engine.slug} className="border-b">
-                    <td className="py-2 font-medium">{engine.name}</td>
-                    <td className="py-2 font-mono text-xs break-all">{engine.repo_url}</td>
-                    <td className="py-2 font-mono text-xs">{engine.default_base_ref}</td>
-                    <td className="py-2 font-mono text-xs">
-                      {engine.build_profiles.find((p) => p.is_default)?.build_dir}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-muted-foreground text-left">
+                  <tr className="border-b">
+                    <th className="py-2 pr-4 last:pr-0 font-medium">Name</th>
+                    <th className="py-2 pr-4 last:pr-0 font-medium">Repository</th>
+                    <th className="py-2 pr-4 last:pr-0 font-medium">Base</th>
+                    <th className="py-2 pr-4 last:pr-0 font-medium">Build directory</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {engines.data.items.map((engine) => (
+                    <tr key={engine.slug} className="border-b">
+                      <td className="py-2 pr-4 last:pr-0 font-medium">{engine.name}</td>
+                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs break-all">
+                        {engine.repo_url}
+                      </td>
+                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs">
+                        {engine.default_base_ref}
+                      </td>
+                      <td className="py-2 pr-4 last:pr-0 font-mono text-xs">
+                        {engine.build_profiles.find((p) => p.is_default)?.build_dir}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
         <Card>
