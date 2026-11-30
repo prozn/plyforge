@@ -1,7 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from plyforge.events import Broker
+
 if TYPE_CHECKING:
+    from plyforge.api.schemas import TestUpdated
     from plyforge.clock import Clock
     from plyforge.db import Database
     from plyforge.mirrors import Mirrors
@@ -16,5 +19,7 @@ class Services:
     database: Database
     clock: Clock
     mirrors: Mirrors
+    # Live updates for the event streams.
+    events: Broker[TestUpdated] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.
     session_secret: bytes = b""

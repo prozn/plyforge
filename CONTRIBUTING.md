@@ -128,6 +128,7 @@ compilers, git hosts, the clock and outgoing HTTP.
   session and each test runs in a transaction that is rolled back. The `instance`
   fixture is a running instance; `start_instance` starts one, and starting it again
   in the same test is a restart. `instance.clock` controls time.
+  `instance.events(path)` reads an event stream event by event, as a browser would.
   Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
   recorded fastchess stdout from `tools/fastchess_streams/`). Record a new stream

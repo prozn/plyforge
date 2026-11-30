@@ -1,0 +1,185 @@
+// The test page's charts. Both update in place as live events patch the caches.
+import { useMemo, useRef } from "react";
+import uPlot from "uplot";
+import type { ResultsPoint } from "@/api/generated/plyforge";
+import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
+
+export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
+
+// Mid-tone colours read on both the light and the dark theme.
+const AXIS = "#a1a1aa";
+const GRID = "rgba(161, 161, 170, 0.2)";
+const ACCENT = "#0ea5e9";
+const ACCENT_SOFT = "rgba(14, 165, 233, 0.6)";
+const BAND = "rgba(14, 165, 233, 0.15)";
+const FONT = "12px ui-sans-serif, system-ui, sans-serif";
+
+// Tick steps for counts: 1, 2, 5, 10, 20, 50 and so on, never a fraction of a pair.
+const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
+  [1, 2, 5].map((step) => step * 10 ** power),
+).flat();
+
+const axis = { stroke: AXIS, grid: { stroke: GRID }, ticks: { stroke: GRID }, font: FONT };
+
+/** Draws `text` at canvas position (x, y) in the chart's own font and colour. */
+function label(u: uPlot, text: string, x: number, y: number) {
+  const ctx = u.ctx;
+  ctx.save();
+  ctx.fillStyle = AXIS;
+  ctx.font = `${12 * devicePixelRatio}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+/** Pairs by Dev's points, one bar per pentanomial bucket. */
+export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
+  const options = useMemo<ChartOptions>(() => {
+    const bars = uPlot.paths.bars;
+    return {
+      height: 200,
+      legend: { show: false },
+      cursor: { show: false },
+      scales: {
+        x: { time: false, range: [-0.5, 4.5] },
+        y: { range: (_u, _min, max) => [0, Math.max(1, max) * 1.15] },
+      },
+      axes: [
+        {
+          ...axis,
+          grid: { show: false },
+          splits: () => [0, 1, 2, 3, 4],
+          values: (_u, splits) => splits.map((s) => PENTANOMIAL_LABELS[s] ?? ""),
+        },
+        { ...axis, size: 44, incrs: WHOLE_STEPS },
+      ],
+      series: [
+        {},
+        {
+          label: "Pairs",
+          stroke: ACCENT,
+          fill: ACCENT_SOFT,
+          paths: bars?.({ size: [0.6, 64] }),
+          points: { show: false },
+        },
+      ],
+      hooks: {
+        // Each bar's count above it, since there's no cursor to read it from.
+        draw: [
+          (u) => {
+            const [xs, counts] = u.data;
+            xs.forEach((x, i) => {
+              const count = counts?.[i];
+              if (count == null) return;
+              const left = u.valToPos(x, "x", true);
+              const top = u.valToPos(count, "y", true) - 6 * devicePixelRatio;
+              label(u, String(count), left, top);
+            });
+          },
+        ],
+      },
+    };
+  }, []);
+  const data = useMemo<uPlot.AlignedData>(() => [[0, 1, 2, 3, 4], pentanomial], [pentanomial]);
+  const ref = useUPlot(options, data);
+  return <div ref={ref} data-testid="pentanomial-chart" />;
+}
+
+function signed(value: number): string {
+  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
+}
+
+/** The hover box: pairs, the time the point was reported, and Elo at that point. */
+function tooltip(points: { current: ResultsPoint[] }): uPlot.Plugin {
+  const box = document.createElement("div");
+  box.className =
+    "bg-card text-card-foreground pointer-events-none absolute z-10 rounded-md border px-2 py-1 text-xs whitespace-nowrap shadow-sm";
+  box.hidden = true;
+  return {
+    hooks: {
+      init: [(u) => u.over.append(box)],
+      setCursor: [
+        (u) => {
+          const index = u.cursor.idx;
+          const point = index == null ? undefined : points.current[index];
+          if (!point || u.cursor.left == null || u.cursor.top == null) {
+            box.hidden = true;
+            return;
+          }
+          box.hidden = false;
+          box.textContent = `${point.pairs.toLocaleString()} pairs · ${new Date(point.at).toLocaleString()} · Elo ${signed(point.elo.value)} ± ${point.elo.error.toFixed(1)}`;
+          const flip = u.cursor.left > u.over.clientWidth / 2;
+          box.style.left = flip ? "" : `${u.cursor.left + 12}px`;
+          box.style.right = flip ? `${u.over.clientWidth - u.cursor.left + 12}px` : "";
+          box.style.top = `${u.cursor.top + 12}px`;
+        },
+      ],
+    },
+  };
+}
+
+/** Elo and its 95% interval against pairs played, from the test's history. */
+export function EloChart({ points }: { points: ResultsPoint[] }) {
+  // The tooltip reads the latest points without drawing a new chart.
+  const latest = useRef(points);
+  latest.current = points;
+  const options = useMemo<ChartOptions>(
+    () => ({
+      height: 260,
+      legend: { show: false },
+      cursor: { drag: { x: false, y: false } },
+      scales: { x: { time: false } },
+      axes: [
+        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+        { ...axis, size: 50 },
+      ],
+      series: [
+        {},
+        { label: "Elo", stroke: ACCENT, width: 2, points: { show: false } },
+        { label: "95% low", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: false } },
+        { label: "95% high", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: false } },
+      ],
+      bands: [{ series: [3, 2], fill: BAND }],
+      plugins: [tooltip(latest)],
+      hooks: {
+        // Elo 0, where Dev and Base are equal.
+        draw: [
+          (u) => {
+            const y = u.valToPos(0, "y", true);
+            if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) return;
+            const ctx = u.ctx;
+            ctx.save();
+            ctx.strokeStyle = AXIS;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(u.bbox.left, y);
+            ctx.lineTo(u.bbox.left + u.bbox.width, y);
+            ctx.stroke();
+            ctx.restore();
+          },
+        ],
+      },
+    }),
+    [],
+  );
+  const data = useMemo<uPlot.AlignedData>(
+    () => [
+      points.map((p) => p.pairs),
+      points.map((p) => p.elo.value),
+      points.map((p) => p.elo.value - p.elo.error),
+      points.map((p) => p.elo.value + p.elo.error),
+    ],
+    [points],
+  );
+  const ref = useUPlot(options, data);
+  return (
+    <div className="relative">
+      <div ref={ref} data-testid="elo-chart" data-points={points.length} />
+      {points.length === 0 && (
+        <p className="text-muted-foreground absolute inset-0 grid place-items-center text-sm">
+          Elo appears once the first pairs finish.
+        </p>
+      )}
+    </div>
+  );
+}

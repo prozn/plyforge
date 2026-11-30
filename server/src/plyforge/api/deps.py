@@ -5,12 +5,14 @@ from collections.abc import AsyncIterator
 from http import HTTPStatus
 from typing import Annotated
 
+from anyio.abc import ObjectReceiveStream
 from fastapi import Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from plyforge.api.schemas import TestUpdated
 from plyforge.auth import session_user
-from plyforge.models import User, Worker, WorkerToken
+from plyforge.models import Test, User, Worker, WorkerToken
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import worker_token_hash
@@ -40,8 +42,8 @@ async def get_db(services: ServicesDep) -> AsyncIterator[AsyncSession]:
 Db = Annotated[AsyncSession, Depends(get_db)]
 
 
-async def get_current_user(
-    request: Request, response: Response, db: Db, services: ServicesDep
+async def _authenticate(
+    request: Request, response: Response, db: AsyncSession, services: Services
 ) -> User:
     # The CSRF check trusts bearer requests, so the cookie must never sign one in.
     # API tokens aren't accepted yet, so a bearer request is unauthenticated.
@@ -52,7 +54,52 @@ async def get_current_user(
     return user
 
 
+async def get_current_user(
+    request: Request, response: Response, db: Db, services: ServicesDep
+) -> User:
+    return await _authenticate(request, response, db, services)
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_stream_user(request: Request, response: Response, services: ServicesDep) -> User:
+    """The signed-in member, checked in a session of its own.
+
+    An event stream stays open for hours, and the request-scoped session would hold a
+    database connection all that time.
+    """
+    async with services.database.session() as db:
+        return await _authenticate(request, response, db, services)
+
+
+StreamUser = Annotated[User, Depends(get_stream_user)]
+
+type Events = ObjectReceiveStream[TestUpdated]
+
+
+async def subscribe_to_instance(_: StreamUser, services: ServicesDep) -> AsyncIterator[Events]:
+    """Every test's events, from before the response starts until it ends."""
+    with services.events.subscribe() as events:
+        yield events
+
+
+InstanceEvents = Annotated[Events, Depends(subscribe_to_instance)]
+
+
+async def subscribe_to_test(
+    test_id: int, _: StreamUser, services: ServicesDep
+) -> AsyncIterator[Events]:
+    """One test's events, from before the response starts, so the browser's refetch
+    once the stream opens misses nothing."""
+    async with services.database.session() as db:
+        if await db.get(Test, test_id) is None:
+            raise Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
+    with services.events.subscribe(test_id) as events:
+        yield events
+
+
+TestEvents = Annotated[Events, Depends(subscribe_to_test)]
 
 
 async def get_worker_token(request: Request, db: Db, services: ServicesDep) -> WorkerToken:

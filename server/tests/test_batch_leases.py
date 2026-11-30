@@ -5,56 +5,19 @@ reports and when it goes quiet. A worker that stops reporting has died.
 """
 
 import uuid
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import hello, worker_client
+from conftest import drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-
-    import httpx
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartInstance
 
 LEASE = timedelta(minutes=5)
 THREADS = 4
-
-
-@dataclass
-class RawWorker:
-    client: httpx.AsyncClient
-
-    async def request_batch(self) -> dict | None:
-        response = await self.client.post("/worker/batch")
-        assert response.status_code == HTTPStatus.OK, response.text
-        return response.json()["batch"]
-
-    async def report(self, batch_id: int, **report: object) -> httpx.Response:
-        return await self.client.post(f"/worker/batch/{batch_id}/report", json=report)
-
-
-async def setup_test(
-    instance: Instance, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
-) -> tuple[int, str]:
-    """Create a Fixed-games test and a worker token; returns the test ID and the token."""
-    test_id = await instance.create_stub_test(stub_engine, games, tc)
-    token = (await instance.new_worker_token())["token"]
-    return test_id, token
-
-
-@asynccontextmanager
-async def raw_worker(
-    instance: Instance, token: str, threads: int, worker_id: uuid.UUID | None = None
-) -> AsyncGenerator[RawWorker]:
-    async with worker_client(instance, token, worker_id) as client:
-        response = await client.post("/worker/hello", json=hello(threads))
-        assert response.status_code == HTTPStatus.OK, response.text
-        yield RawWorker(client)
 
 
 async def test_a_batch_fills_the_batch_length_with_whole_pairs_per_slot(
@@ -99,18 +62,6 @@ async def test_a_fixed_games_test_is_never_handed_more_pairs_than_it_needs(
     assert batch is not None
     assert (batch["pair_start"], batch["pair_count"]) == (0, 3)
     assert nothing is None
-
-
-def drawn_pairs(pairs: str, count: int) -> dict[str, object]:
-    """A report of `count` finished pairs, numbered `pairs`, each with two draws."""
-    return {
-        "finished": pairs,
-        "pentanomial": [0, 0, count, 0, 0],
-        "wins": 0,
-        "losses": 0,
-        "draws": 2 * count,
-        "endings": {"normal": 2 * count},
-    }
 
 
 async def results(instance: Instance, test_id: int) -> dict:

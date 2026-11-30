@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
+import { useLiveTests } from "@/api/events";
 import { useListTests } from "@/api/generated/plyforge";
 import { buttonVariants } from "@/components/ui/button";
 import { PageHeader, shortSha } from "./Field";
 import { stateLabel } from "./TestReport";
 
 export function Dashboard() {
+  useLiveTests();
   const tests = useListTests();
   if (!tests.data) return null;
 

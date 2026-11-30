@@ -227,6 +227,30 @@
         "title": "ProblemDetail",
         "type": "object"
       },
+      "ResultsPoint": {
+        "description": "The results after a report that finished new pairs: one point of a test's history.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "elo": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "pairs",
+          "elo"
+        ],
+        "title": "ResultsPoint",
+        "type": "object"
+      },
       "Revision": {
         "description": "One side's Revision: the ref as typed and the commit it was pinned to.",
         "properties": {
@@ -429,6 +453,23 @@
         "title": "TestCreate",
         "type": "object"
       },
+      "TestHistory": {
+        "description": "How the results grew, oldest first: a point each time finished pairs were added.",
+        "properties": {
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ResultsPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "title": "TestHistory",
+        "type": "object"
+      },
       "TestPage": {
         "properties": {
           "items": {
@@ -539,6 +580,37 @@
         ],
         "title": "TestType",
         "type": "string"
+      },
+      "TestUpdated": {
+        "description": "A test changed. `point` is its latest history point, None before any pair finishes,\nso a repeated event adds nothing to a chart that already has it.",
+        "properties": {
+          "point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResultsPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "type": {
+            "const": "test.updated",
+            "default": "test.updated",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "test",
+          "point"
+        ],
+        "title": "TestUpdated",
+        "type": "object"
       },
       "User": {
         "properties": {
@@ -935,6 +1007,70 @@
         ]
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "description": "Every test's changes as Server-Sent Events. Refetch what you show once the stream\nopens: events carry no IDs and are not replayed.",
+        "operationId": "stream_events",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/TestUpdated"
+                      },
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Stream Events",
+        "tags": [
+          "events"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "description": "The signed-in member.",
@@ -1140,6 +1276,134 @@
           }
         },
         "summary": "Get Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/events": {
+      "get": {
+        "description": "One test's changes as Server-Sent Events. Refetch the test once the stream opens:\nevents carry no IDs and are not replayed.",
+        "operationId": "stream_test_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/TestUpdated"
+                      },
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Stream Test Events",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/history": {
+      "get": {
+        "description": "The results each time finished pairs were added, for the test page's charts.",
+        "operationId": "get_test_history",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Test History",
         "tags": [
           "tests"
         ]
