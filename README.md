@@ -2,4 +2,44 @@
 
 # plyforge
 
-Created in [T3 Code](https://t3.codes).
+A self-hosted testing service for chess engines, built for small teams. You register
+an engine's git repository and start a test between two revisions. The instance splits
+the test into batches of games and hands them to the workers that team members run on
+their own machines. Each worker builds both revisions, plays the games through
+fastchess and reports the results. The test page shows the outcome as it comes in:
+the score, the pentanomial counts, Elo with its error bars and the likelihood of
+superiority.
+
+plyforge is a modern take on [OpenBench](https://github.com/AndyGrant/OpenBench): one
+container and a Postgres database on the server side, and a single Python command on
+each worker. It is early in development. The road to v1 is tracked in
+[issue #39](https://github.com/prozn/plyforge/issues/39).
+
+## Running it
+
+`compose.yml` and `.env.example` deploy an instance with Docker Compose; the comments
+in both explain the settings. To work on plyforge, or to run a local instance and
+worker for manual testing, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Credits
+
+plyforge builds on the work of these open-source projects:
+
+- **[Fishtest](https://github.com/official-stockfish/fishtest)**, Stockfish's testing
+  framework. plyforge's statistics are a port of Fishtest's `LLRcalc`, `stat_util`,
+  `sprt` and `brownian` modules: pentanomial log-likelihood ratios, SPRT bounds,
+  normalised Elo, and the median-unbiased Elo estimate with its confidence interval.
+  The tests check plyforge's results against values that Fishtest's own code produces.
+  The theory comes from Michel Van den Bergh's notes, which Fishtest's code cites.
+- **[OpenBench](https://github.com/AndyGrant/OpenBench)** by Andrew Grant is the
+  model for plyforge: a distributed testing framework for a team's own engines, with
+  contributed workers that build each revision from source. plyforge follows its
+  conventions where it can, such as building engines with `make EXE=<name>`.
+- **[fastchess](https://github.com/Disservin/fastchess)** plays the games. Each worker
+  downloads a pinned fastchess release and checks its hash.
+
+The research behind the design, with links to the exact upstream sources, is in
+[`docs/research/`](docs/research/).
+
+plyforge itself is built with FastAPI, SQLAlchemy, Alembic, Pydantic, React, TanStack
+Query and Router, Tailwind CSS, shadcn/ui and Orval.

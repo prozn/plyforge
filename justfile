@@ -83,6 +83,44 @@ e2e: image
 # Everything, as the release gate will run it. Needs Docker.
 ci: lint test alembic-check test-web e2e
 
+# A local instance for manual testing. Its state lives in `.dev/` and the
+# `plyforge-dev-db` container; `just dev-reset` removes both.
+dev_db := "plyforge-dev-db"
+dev_db_port := "55432"
+dev_env := "PLYFORGE_DATABASE_URL=postgresql://plyforge:plyforge@localhost:" + dev_db_port + "/plyforge PLYFORGE_DATA_DIR=.dev/data PLYFORGE_ALLOW_FILE_REPOS=true"
+
+# Start the dev Postgres, creating it on the first run (needs Docker).
+dev-db:
+    docker start {{ dev_db }} >/dev/null 2>&1 || docker run --detach --name {{ dev_db }} \
+        --env POSTGRES_USER=plyforge --env POSTGRES_PASSWORD=plyforge --env POSTGRES_DB=plyforge \
+        --publish 127.0.0.1:{{ dev_db_port }}:5432 --volume {{ dev_db }}:/var/lib/postgresql \
+        postgres:18 >/dev/null
+
+# Build the SPA and run the instance on http://localhost:8000.
+serve: dev-db
+    pnpm -C web run build
+    mkdir -p .dev/data
+    {{ dev_env }} PLYFORGE_URL=http://localhost:8000 PLYFORGE_WEB_DIR=web/dist uv run plyforge serve
+
+# Run the API on :8000 for `just web-dev`; links the instance prints point at Vite.
+serve-api: dev-db
+    mkdir -p .dev/data
+    {{ dev_env }} PLYFORGE_URL=http://localhost:5173 uv run plyforge serve
+
+# Vite with hot reload on http://localhost:5173, proxying to `just serve-api`.
+web-dev:
+    pnpm -C web run dev
+
+# Run a worker against the dev instance. The first run needs `--token plfw_...`.
+worker *args:
+    PLYFORGE_WORKER_HOME=.dev/worker uv run plyforge-worker --url http://localhost:8000 {{ args }}
+
+# Delete the dev instance's database, mirrors and worker config.
+dev-reset:
+    docker rm --force --volumes {{ dev_db }} >/dev/null 2>&1 || true
+    docker volume rm {{ dev_db }} >/dev/null 2>&1 || true
+    rm -rf .dev
+
 # Rewrite the golden values in server/tests/data by running Fishtest's own stats code.
 stats-golden:
     uv run --isolated --no-project --python 3.14 --with scipy==1.16.3 --with markupsafe==3.0.3 python tools/fishtest_golden.py
