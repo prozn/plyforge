@@ -365,6 +365,7 @@ async def record_report(
         batch.pentanomial = list(report.pentanomial)
         batch.wins, batch.losses, batch.draws = report.wins, report.losses, report.draws
         batch.endings = _endings(report)
+        batch.reported_at = now
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE

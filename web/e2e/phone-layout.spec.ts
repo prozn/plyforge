@@ -74,3 +74,15 @@ test("on a phone the test page stacks the pentanomial chart below the stats", as
   }
   await expectToFitTheScreen(page);
 });
+
+test("on a phone the tests table scrolls sideways inside its own box", async ({ page }) => {
+  await signIn(page);
+  const testId = await createTest(page);
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: `#${testId}` })).toBeVisible();
+
+  const table = page.getByTestId("tests-table").first();
+  const scrolls = await table.evaluate((box) => box.scrollWidth > box.clientWidth);
+  expect(scrolls).toBe(true);
+  await expectToFitTheScreen(page);
+});

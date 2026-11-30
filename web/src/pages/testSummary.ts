@@ -1,4 +1,5 @@
 import type { Test } from "@/api/generated/plyforge";
+import { formatDuration } from "./testLabels";
 
 // Tests don't set Threads or Hash yet, so engines play with their own defaults.
 // Per-side UCI options replace these when they land.
@@ -42,7 +43,7 @@ export function statsLines(test: Test): string[] {
     `Games: ${results.games}${test.games === null ? "" : ` of ${test.games}`}  Pairs: ${pairs}  W: ${results.wins}  L: ${results.losses}  D: ${results.draws}`,
     `Ptnml(0-2): [${results.pentanomial.join(", ")}]`,
   ];
-  if (!stats) return lines;
+  if (!stats) return [...lines, ...etaLines(test)];
   const sprt = stats.sprt;
   if (test.sprt && sprt) {
     // An SPRT's plain Elo is biased by its stopping rule, so it shows Fishtest's
@@ -57,11 +58,18 @@ export function statsLines(test: Test): string[] {
     );
   }
   lines.push(`nElo: ${stats.nelo.value.toFixed(2)} ± ${stats.nelo.error.toFixed(2)} (95%)`);
-  if (sprt?.eta) {
-    const pairs = Math.round(sprt.eta.remaining_pairs).toLocaleString("en-US");
-    lines.push(`ETA: ${pairs} pairs  Pass chance: ${percent(sprt.eta.pass_probability)}`);
+  return [...lines, ...etaLines(test)];
+}
+
+/** How long the test has left, and for an SPRT the pairs that is and its pass chance. */
+function etaLines(test: Test): string[] {
+  const time = formatDuration(test.eta_seconds);
+  const eta = test.stats?.sprt?.eta;
+  if (eta) {
+    const pairs = Math.round(eta.remaining_pairs).toLocaleString("en-US");
+    return [`ETA: ${time} (${pairs} pairs)  Pass chance: ${percent(eta.pass_probability)}`];
   }
-  return lines;
+  return test.eta_seconds === null ? [] : [`ETA: ${time}`];
 }
 
 /** The plain-text summary the Copy button puts on the clipboard, laid out as Fishtest's. */

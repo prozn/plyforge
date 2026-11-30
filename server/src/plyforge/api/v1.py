@@ -6,10 +6,13 @@ from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
 from sqlalchemy import func, select
 
-from plyforge import models
-from plyforge.api.deps import CurrentUser, Db, InstanceEvents
-from plyforge.api.schemas import PagingQuery, TestUpdated, User, UserPage
+from plyforge import models, pace
+from plyforge.api.deps import CurrentUser, Db, InstanceEvents, ServicesDep
+from plyforge.api.schemas import InstanceTotals, PagingQuery, TestUpdated, User, UserPage
 from plyforge.problems import RESPONSES
+from plyforge.workers import LEASE
+
+GAMES_PER_PAIR = 2
 
 router = APIRouter(prefix="/api/v1", responses=RESPONSES)
 
@@ -34,6 +37,38 @@ async def list_users(_: CurrentUser, db: Db, paging: PagingQuery) -> UserPage:
         total=total,
         limit=paging.limit,
         offset=paging.offset,
+    )
+
+
+@router.get("/instance/totals", tags=["instance"])
+async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> InstanceTotals:
+    """What the workers are doing now, for the dashboard's totals."""
+    now = services.clock.now()
+    connected = await db.scalar(
+        select(func.count())
+        .select_from(models.Worker)
+        .where(models.Worker.last_seen_at > now - LEASE)
+    )
+    running = await db.scalar(
+        select(func.count())
+        .select_from(models.Test)
+        .where(models.Test.state == models.TestState.RUNNING)
+    )
+    rows = await db.execute(
+        select(models.Batch, models.Test.tc)
+        .join(models.Test, models.Test.id == models.Batch.test_id)
+        .where(models.Batch.lease_expires_at > now, models.Test.state != models.TestState.FINISHED)
+    )
+    leased = rows.all()
+    tcs = {batch.id: tc for batch, tc in leased}
+    playing = pace.playing((batch for batch, _ in leased), now)
+    pairs_per_second = sum(pace.pair_rate(batch, tcs[batch.id]) for batch in playing)
+    return InstanceTotals(
+        workers_connected=connected or 0,
+        workers_playing=len({batch.worker_id for batch in playing}),
+        threads_busy=sum(batch.concurrency for batch in playing),
+        games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
+        tests_running=running or 0,
     )
 
 

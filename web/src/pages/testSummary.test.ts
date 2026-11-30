@@ -22,6 +22,9 @@ const finished: Test = {
     nelo: { value: 160.4491691049963, error: 131.55950915674046 },
     sprt: null,
   },
+  llr_trend: null,
+  workers: 0,
+  eta_seconds: null,
   created_at: "2026-11-29T10:00:00Z",
   finished_at: "2026-11-29T10:05:00Z",
 };
@@ -43,6 +46,8 @@ const running: Test = {
   games: 20000,
   sprt: sprtSettings,
   finished_at: null,
+  workers: 2,
+  eta_seconds: 3 * 3600 + 20 * 60,
   stats: {
     pairs: 6,
     elo: { value: 88.61601932493127, error: 118.5664468777145 },
@@ -64,6 +69,8 @@ const passed: Test = {
   state: "finished",
   verdict: "passed",
   finished_at: "2026-11-29T10:05:00Z",
+  workers: 0,
+  eta_seconds: null,
   stats: running.stats && {
     ...running.stats,
     sprt: running.stats.sprt && { ...running.stats.sprt, llr: 2.9567, eta: null },
@@ -87,8 +94,27 @@ describe("statsLines", () => {
       "LLR: 1.43 (-2.94, 2.94) [0.00, 2.00] nElo",
       "Elo: 3.46 [-1.23, 8.77] (95%, median-unbiased)  LOS: 81.2%",
       "nElo: 160.45 ± 131.56 (95%)",
-      "ETA: 1,234 pairs  Pass chance: 73.5%",
+      "ETA: 3h 20m (1,234 pairs)  Pass chance: 73.5%",
     ]);
+  });
+
+  it("has no time for an SPRT's ETA while no worker plays it", () => {
+    expect(statsLines({ ...running, workers: 0, eta_seconds: null })).toContain(
+      "ETA: – (1,234 pairs)  Pass chance: 73.5%",
+    );
+  });
+
+  it("times a Fixed-games test's ETA, even before its first pair", () => {
+    const starting: Test = {
+      ...finished,
+      state: "running",
+      results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
+      stats: null,
+      workers: 1,
+      eta_seconds: 45 * 60,
+    };
+
+    expect(statsLines(starting)).toContain("ETA: 45m");
   });
 
   it("counts an SPRT's games without a maximum when it has none", () => {

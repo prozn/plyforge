@@ -6,11 +6,14 @@ import {
   followTest,
   isTestUpdated,
   subscribe,
+  TOTALS_REFRESH_MS,
 } from "./events";
 import {
+  getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getListTestsQueryKey,
+  type InstanceTotals,
   type ResultsPoint,
   type Test,
   type TestHistory,
@@ -69,6 +72,9 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     verdict: null,
     results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
     stats: null,
+    llr_trend: null,
+    workers: 0,
+    eta_seconds: null,
     created_at: "2026-01-01T12:00:00Z",
     finished_at: null,
     ...overrides,
@@ -304,6 +310,48 @@ describe("followInstance", () => {
     source().open();
 
     expect(await server.settle(2)).toEqual(page(makeTest()));
+  });
+
+  it("refetches the lists when a test they show changes state", () => {
+    const queryClient = new QueryClient();
+    const active = getListTestsQueryKey({ state: ["running", "pending"] });
+    queryClient.setQueryData(active, page(makeTest()));
+    followInstance(queryClient, connect);
+
+    source().send(updated(makeTest({ state: "finished" })));
+
+    expect(queryClient.getQueryState(active)?.isInvalidated).toBe(true);
+  });
+
+  it("refetches the totals as tests change, at most once every few seconds", () => {
+    vi.useFakeTimers();
+    try {
+      const queryClient = new QueryClient();
+      const key = getGetInstanceTotalsQueryKey();
+      const totals: InstanceTotals = {
+        workers_connected: 1,
+        workers_playing: 1,
+        threads_busy: 4,
+        games_per_minute: 7.5,
+        tests_running: 1,
+      };
+      const isInvalidated = () => queryClient.getQueryState(key)?.isInvalidated;
+      queryClient.setQueryData(key, totals);
+      followInstance(queryClient, connect);
+
+      source().send(updated(makeTest()));
+      expect(isInvalidated()).toBe(true);
+
+      queryClient.setQueryData(key, totals);
+      source().send(updated(makeTest()));
+      source().send(updated(makeTest()));
+      expect(isInvalidated()).toBe(false);
+
+      vi.advanceTimersByTime(TOTALS_REFRESH_MS);
+      expect(isInvalidated()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves the list alone for a running test it doesn't show", () => {
