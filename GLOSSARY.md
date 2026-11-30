@@ -35,7 +35,7 @@ A worker that an approver or its owner has stopped from receiving any work on th
 _Avoid_: Blocked worker, banned worker
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, or too many time losses) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many time losses) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
