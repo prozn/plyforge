@@ -1,0 +1,25 @@
+# A test's ETA follows the workers playing it, not its past rate
+
+A test's ETA is a time: the pairs it still needs divided by the pace of the workers holding live Batches on it. A Fixed-games test needs the pairs it hasn't finished. An SPRT needs the Brownian-model estimate of `stats.eta`, capped at the pairs left under its maximum games. Each live Batch that still has unfinished pairs adds a pair rate to the pool, and the rates are summed:
+
+```
+rate = (finished + concurrency) / (elapsed + pair_seconds(tc))
+```
+
+`finished` counts the finished pairs of every Batch the worker has played on the test, and `elapsed` sums the time from handing each out to its latest report. A pair counts as at least a second, as when Batches are sized. This is a gamma-Poisson estimate. Its prior is one round of pairs on every slot at the nominal pace, `concurrency / pair_seconds(tc)`, where `pair_seconds` assumes each side uses its whole clock (`plyforge.time_control`). So a worker that joins shortens the ETA as soon as it holds a Batch, before its first report. One that drops off lengthens the ETA once its lease runs out. A lease running out sends no event, so the dashboard and test page also refresh each minute to pick it up. As pairs finish, the worker's measured pace outweighs the prior. The ETA changes only when a Batch is handed out, reported on or runs out, never as time passes between reports, so a short gap doesn't make it jump. A worker's next Batch keeps the pace its earlier ones showed, so moving on to it doesn't pull the ETA back toward the nominal pace.
+
+The ETA is unknown, and shown as "–", when no worker holds a live Batch on the test (queued, paused or between Batches) and once it has finished. An SPRT also has no ETA before 100 pairs. The plug-in estimate ignores the uncertainty in the observed score, so early on it swings by orders of magnitude (`docs/research/sprt-elo-maths.md`, §6).
+
+## Considered Options
+
+- **The test's own past rate** (pairs so far over time since it started): it ignores workers joining and leaving, and a test that waited in the queue looks slow forever.
+- **Pool NPS or scaled bench**: no worker reports its speed yet. Once NPS scaling lands (#47), a worker's measured NPS against Reference NPS can sharpen the prior. The measured term stays as it is.
+- **Measured rate alone**: a joining worker counts for nothing until its first report, which can be minutes away while it builds.
+- **Nominal rate alone**: it never learns that engines rarely use their whole clock, so it overstates how long every test takes.
+- **Fishtest's prior blend for SPRTs** (expected games pulled toward 95 000 with a Beta-CDF weight): its constants are tied to Fishtest's book size and bounds, which Plyforge doesn't share. Withholding the time for the first 100 pairs is simpler and honest about the noise.
+
+## Consequences
+
+- Batches record when they were last reported on (`reported_at`). The migration fills it in for existing Batches with finished pairs from their lease, which every report set to run out one lease period later.
+- Only a worker's newest live Batch counts. A worker that restarts takes a new Batch while its old lease is still live, and counting both would double its slots.
+- The ETA is worked out on read from the Batches already loaded with the test, so it costs no extra query. This widens ADR 0003's "only the SPRT ETA is worked out on read": the pace is cheap arithmetic over a test's Batches, not statistics over its history. The dashboard's games per minute sums the same rates over every live Batch.

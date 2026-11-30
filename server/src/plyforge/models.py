@@ -338,6 +338,8 @@ class Batch(Base):
     concurrency: Mapped[int]
     created_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]
+    # When its latest report arrived; None until the first.
+    reported_at: Mapped[datetime | None]
     # The latest report, from Dev's point of view and counting finished pairs only.
     # `finished` holds their pair numbers as ranges, such as `0-41,43,45`.
     finished: Mapped[str] = mapped_column(Text, server_default="")

@@ -7,6 +7,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
+  getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getListTestsQueryKey,
@@ -136,35 +137,80 @@ export function followTest(
   );
 }
 
-/** Keeps every cached page of the test list current while the stream is open. */
+/** The least time between two refetches of the instance totals the stream sets off. */
+export const TOTALS_REFRESH_MS = 5000;
+
+/**
+ * Refetches the instance totals now, or once {@link TOTALS_REFRESH_MS} has passed since
+ * the last time, so a busy stream refetches them a few times a minute, not on every event.
+ */
+function totalsRefresher(queryClient: QueryClient) {
+  const queryKey = getGetInstanceTotalsQueryKey();
+  let last = Number.NEGATIVE_INFINITY;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = () => {
+    timer = undefined;
+    last = Date.now();
+    void queryClient.invalidateQueries({ queryKey });
+  };
+  return {
+    request() {
+      if (timer !== undefined) return;
+      const wait = last + TOTALS_REFRESH_MS - Date.now();
+      if (wait <= 0) run();
+      else timer = setTimeout(run, wait);
+    },
+    stop() {
+      clearTimeout(timer);
+    },
+  };
+}
+
+/**
+ * Keeps every cached page of the test list, and the instance totals, current while
+ * the stream is open.
+ */
 export function followInstance(queryClient: QueryClient, connect?: Connect): () => void {
   // A prefix of every page's key, so one call covers every cached page.
   const lists = getListTestsQueryKey();
-  return subscribe(
+  const totals = totalsRefresher(queryClient);
+  const unsubscribe = subscribe(
     getStreamEventsUrl(),
     {
       isEvent: isTestUpdated,
-      onOpen: () => refetch(queryClient, lists),
+      onOpen: () => {
+        refetch(queryClient, lists);
+        refetch(queryClient, getGetInstanceTotalsQueryKey());
+      },
       onEvent: ({ test }) => {
+        totals.request();
         if (queryClient.isFetching({ queryKey: lists }) > 0) {
           refetch(queryClient, lists);
           return;
         }
         let shown = false;
+        let moved = false;
         queryClient.setQueriesData<TestPage>({ queryKey: lists }, (page) => {
-          if (!page?.items.some((item) => item.id === test.id)) return page;
+          const cached = page?.items.find((item) => item.id === test.id);
+          if (!page || !cached) return page;
           shown = true;
+          if (cached.state !== test.state) moved = true;
           return { ...page, items: page.items.map((item) => (item.id === test.id ? test : item)) };
         });
-        // A new test goes on the first page, which only the server can lay out. A
-        // running test the pages don't show stays off them.
-        if (!shown && test.state === "pending") {
+        // A new or newly finished test goes on the first page of its list, and a test
+        // that changed state may belong on other pages, which only the server can lay
+        // out. A running test the pages don't show stays off them.
+        if (moved || (!shown && test.state !== "running")) {
           void queryClient.invalidateQueries({ queryKey: lists });
         }
       },
     },
     connect,
   );
+  return () => {
+    totals.stop();
+    unsubscribe();
+  };
 }
 
 /** Follows one test's stream while the calling component is mounted. */

@@ -157,6 +157,40 @@
         "title": "Estimate",
         "type": "object"
       },
+      "InstanceTotals": {
+        "description": "What the instance's workers are doing now.",
+        "properties": {
+          "games_per_minute": {
+            "title": "Games Per Minute",
+            "type": "number"
+          },
+          "tests_running": {
+            "title": "Tests Running",
+            "type": "integer"
+          },
+          "threads_busy": {
+            "title": "Threads Busy",
+            "type": "integer"
+          },
+          "workers_connected": {
+            "title": "Workers Connected",
+            "type": "integer"
+          },
+          "workers_playing": {
+            "title": "Workers Playing",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "workers_connected",
+          "workers_playing",
+          "threads_busy",
+          "games_per_minute",
+          "tests_running"
+        ],
+        "title": "InstanceTotals",
+        "type": "object"
+      },
       "Interval": {
         "description": "A value and its 95% confidence interval, which need not be symmetric.",
         "properties": {
@@ -549,6 +583,17 @@
             "title": "Engine",
             "type": "string"
           },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -575,6 +620,20 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "llr_trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llr Trend"
           },
           "results": {
             "$ref": "#/components/schemas/TestResults"
@@ -618,6 +677,10 @@
                 "type": "null"
               }
             ]
+          },
+          "workers": {
+            "title": "Workers",
+            "type": "integer"
           }
         },
         "required": [
@@ -634,6 +697,9 @@
           "verdict",
           "results",
           "stats",
+          "llr_trend",
+          "workers",
+          "eta_seconds",
           "created_at",
           "finished_at"
         ],
@@ -1021,6 +1087,16 @@
         "title": "Verdict",
         "type": "string"
       },
+      "VerdictFilter": {
+        "description": "A finished test's Verdict, or `none` for one that ended without one.",
+        "enum": [
+          "passed",
+          "failed",
+          "none"
+        ],
+        "title": "VerdictFilter",
+        "type": "string"
+      },
       "WorkerToken": {
         "properties": {
           "created_at": {
@@ -1344,6 +1420,48 @@
         ]
       }
     },
+    "/api/v1/instance/totals": {
+      "get": {
+        "description": "What the workers are doing now, for the dashboard's totals.",
+        "operationId": "get_instance_totals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceTotals"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Instance Totals",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "description": "The signed-in member.",
@@ -1411,6 +1529,67 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "$ref": "#/components/schemas/TestState"
+              },
+              "title": "State",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "engine",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Engine"
+            }
+          },
+          {
+            "in": "query",
+            "name": "author",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Author"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VerdictFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
             }
           }
         ],

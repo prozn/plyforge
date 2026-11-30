@@ -88,6 +88,17 @@ export interface Estimate {
 }
 
 /**
+ * What the instance's workers are doing now.
+ */
+export interface InstanceTotals {
+  games_per_minute: number;
+  tests_running: number;
+  threads_busy: number;
+  workers_connected: number;
+  workers_playing: number;
+}
+
+/**
  * A value and its 95% confidence interval, which need not be symmetric.
  */
 export interface Interval {
@@ -282,9 +293,11 @@ export interface Test {
   created_at: string;
   dev: Revision;
   engine: string;
+  eta_seconds: number | null;
   finished_at: string | null;
   games: number | null;
   id: number;
+  llr_trend: number[] | null;
   results: TestResults;
   sprt: SprtSettings | null;
   state: TestState;
@@ -292,6 +305,7 @@ export interface Test {
   tc: string;
   type: TestType;
   verdict: Verdict | null;
+  workers: number;
 }
 
 /**
@@ -382,6 +396,18 @@ export interface ValidationProblemDetail {
   type?: string;
 }
 
+/**
+ * A finished test's Verdict, or `none` for one that ended without one.
+ */
+export type VerdictFilter = typeof VerdictFilter[keyof typeof VerdictFilter];
+
+
+export const VerdictFilter = {
+  passed: 'passed',
+  failed: 'failed',
+  none: 'none',
+} as const;
+
 export interface WorkerToken {
   created_at: string;
   id: number;
@@ -422,6 +448,10 @@ export type ListTestsParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+  state?: TestState[];
+  engine?: string | null;
+  author?: string | null;
+  verdict?: VerdictFilter | null;
 };
 
 export type ListUsersParams = {
@@ -887,6 +917,120 @@ export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>
 
 
 
+export const getGetInstanceTotalsUrl = () => {
+
+
+
+
+  return `/api/v1/instance/totals`
+}
+
+/**
+ * What the workers are doing now, for the dashboard's totals.
+ * @summary Get Instance Totals
+ */
+export const getInstanceTotals = async ( options?: Parameters<typeof apiFetch>[1]): Promise<InstanceTotals> => {
+
+  return apiFetch<InstanceTotals>(getGetInstanceTotalsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetInstanceTotalsQueryKey = () => {
+    return [
+    `/api/v1/instance/totals`
+    ] as const;
+    }
+
+
+export const getGetInstanceTotalsQueryOptions = <TData = Awaited<ReturnType<typeof getInstanceTotals>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetInstanceTotalsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getInstanceTotals>>> = ({ signal }) => getInstanceTotals({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetInstanceTotalsQueryResult = NonNullable<Awaited<ReturnType<typeof getInstanceTotals>>>
+export type GetInstanceTotalsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * What the workers are doing now, for the dashboard's totals.
+ * @summary Get Instance Totals
+ */
+export function useGetInstanceTotals<TData = Awaited<ReturnType<typeof getInstanceTotals>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceTotals>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceTotals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * What the workers are doing now, for the dashboard's totals.
+ * @summary Get Instance Totals
+ */
+export function useGetInstanceTotals<TData = Awaited<ReturnType<typeof getInstanceTotals>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceTotals>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceTotals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * What the workers are doing now, for the dashboard's totals.
+ * @summary Get Instance Totals
+ */
+export function useGetInstanceTotals<TData = Awaited<ReturnType<typeof getInstanceTotals>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * What the workers are doing now, for the dashboard's totals.
+ * @summary Get Instance Totals
+ */
+export function useGetInstanceTotals<TData = Awaited<ReturnType<typeof getInstanceTotals>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceTotals>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetInstanceTotalsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetMeUrl = () => {
 
 
@@ -1005,6 +1149,14 @@ export const getListTestsUrl = (params?: ListTestsParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["state"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))

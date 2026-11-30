@@ -1,5 +1,6 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
+import enum
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -48,6 +49,30 @@ class Paging(BaseModel):
 
 
 PagingQuery = Annotated[Paging, Query()]
+
+
+class VerdictFilter(enum.StrEnum):
+    """A finished test's Verdict, or `none` for one that ended without one."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    NONE = "none"
+
+
+class TestFilters(Paging):
+    """One page of tests, newest first, keeping only those that match every filter given."""
+
+    # Any of these states.
+    state: list[TestState] = []
+    # The Engine's slug.
+    engine: str | None = None
+    # The author's username, in any case.
+    author: str | None = None
+    # Finished tests with this Verdict, or with none.
+    verdict: VerdictFilter | None = None
+
+
+TestFiltersQuery = Annotated[TestFilters, Query()]
 
 
 class SetupRequest(Model):
@@ -191,12 +216,34 @@ class Test(Model):
     results: TestResults
     # None until the first pair finishes.
     stats: TestStats | None
+    # SPRT tests only: up to about 50 LLRs from its history, oldest first and evenly
+    # spaced by report, always ending with the latest, for the dashboard's trend line.
+    llr_trend: list[float] | None
+    # The workers playing it now.
+    workers: int
+    # About how long until it finishes, at the pace of the workers playing it (ADR
+    # 0004). None when no worker is, once it has finished, and for an SPRT before
+    # SPRT_ETA_MIN_PAIRS pairs.
+    eta_seconds: float | None
     created_at: datetime
     finished_at: datetime | None
 
 
 class TestPage(Page[Test]):
     pass
+
+
+class InstanceTotals(Model):
+    """What the instance's workers are doing now."""
+
+    # Workers heard from within a lease period.
+    workers_connected: int
+    # Workers playing a Batch now, and the game slots they play on.
+    workers_playing: int
+    threads_busy: int
+    # At the pace behind each test's ETA (ADR 0004).
+    games_per_minute: float
+    tests_running: int
 
 
 class Interval(Model):

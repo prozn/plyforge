@@ -1,36 +1,50 @@
-import { Link } from "@tanstack/react-router";
+import { keepPreviousData } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useState } from "react";
 import { useLiveTests } from "@/api/events";
-import { useListTests } from "@/api/generated/plyforge";
-import { buttonVariants } from "@/components/ui/button";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  type ListTestsParams,
+  type Test,
+  useGetInstanceTotals,
+  useListEngines,
+  useListTests,
+  useListUsers,
+  type VerdictFilter,
+} from "@/api/generated/plyforge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
-import { stateLabel } from "./TestReport";
+import { StateBadge, TYPE_LABELS } from "./TestReport";
+import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
 
+const route = getRouteApi("/_app");
+
+// Running and queued tests are few, so they are shown in full, up to the API's page limit.
+const ACTIVE: ListTestsParams = { state: ["running", "pending"], limit: 200 };
+const FINISHED_PAGE = 25;
+/** Where this browser keeps a member's "Mine" toggle. */
+const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
+
+/** The tests dashboard: the instance's totals, then every test by state, live. */
 export function Dashboard() {
   useLiveTests();
-  const tests = useListTests();
-  if (!tests.data) return null;
+  // Refreshed each minute as well, since a lease running out sends no event but
+  // changes a test's workers and ETA.
+  const active = useListTests(ACTIVE, { query: { refetchInterval: 60_000 } });
+  const finished = useFinishedTests();
+  if (!active.data || !finished.page) return null;
 
-  if (tests.data.items.length === 0) {
-    return (
-      <section className="rounded-xl border border-dashed px-6 py-16 text-center">
-        <h1 className="text-lg font-semibold">No tests yet</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Register an Engine, then create a test and start a worker to play it.
-        </p>
-        <Link to="/tests/new" className={buttonVariants({ className: "mt-4" })}>
-          New test
-        </Link>
-      </section>
-    );
+  const tests = active.data.items;
+  if (tests.length === 0 && finished.page.total === 0 && !finished.filtered) {
+    return <NoTests />;
   }
+  // Oldest first, the order the scheduler hands them out in.
+  const byAge = (a: Test, b: Test) => a.id - b.id;
+  const sections: [string, Test[]][] = [
+    ["Running", tests.filter((t) => t.state === "running").sort(byAge)],
+    ["Queued", tests.filter((t) => t.state === "pending").sort(byAge)],
+  ];
 
   return (
     <>
@@ -39,43 +53,430 @@ export function Dashboard() {
           New test
         </Link>
       </PageHeader>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Test</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead className="hidden sm:table-cell">Engine</TableHead>
-            <TableHead>Dev vs Base</TableHead>
-            <TableHead className="hidden sm:table-cell">TC</TableHead>
-            <TableHead className="text-right">Games</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tests.data.items.map((test) => (
-            <TableRow key={test.id}>
-              <TableCell>
-                <Link
-                  to="/tests/$testId"
-                  params={{ testId: test.id }}
-                  className="font-medium underline-offset-4 hover:underline"
-                >
-                  #{test.id}
-                </Link>
-              </TableCell>
-              <TableCell>{stateLabel(test)}</TableCell>
-              <TableCell className="hidden sm:table-cell">{test.engine}</TableCell>
-              <TableCell className="font-mono text-xs">
-                {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}
-              </TableCell>
-              <TableCell className="hidden font-mono text-xs sm:table-cell">{test.tc}</TableCell>
-              <TableCell className="text-right whitespace-nowrap tabular-nums">
-                {test.results.games}
-                {test.games !== null && ` / ${test.games}`}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <Totals />
+      <div className="mt-6 space-y-8">
+        {sections.map(([title, items]) =>
+          items.length === 0 ? null : (
+            <Section key={title} title={title} count={items.length}>
+              <TestTable tests={items} />
+            </Section>
+          ),
+        )}
+        {active.data.total > tests.length && (
+          <p className="text-muted-foreground text-sm">
+            Showing {tests.length} of {active.data.total} running and queued tests.
+          </p>
+        )}
+        <Section
+          title="Finished"
+          count={finished.page.total}
+          controls={<FinishedFilters finished={finished} />}
+        >
+          {finished.page.items.length === 0 ? (
+            <p className="text-muted-foreground py-6 text-center text-sm">
+              No finished tests match.
+            </p>
+          ) : (
+            <TestTable tests={finished.page.items} />
+          )}
+          <Pager finished={finished} />
+        </Section>
+      </div>
     </>
+  );
+}
+
+function NoTests() {
+  return (
+    <section className="rounded-xl border border-dashed px-6 py-16 text-center">
+      <h1 className="text-lg font-semibold">No tests yet</h1>
+      <p className="text-muted-foreground mt-1 text-sm">
+        Register an Engine, then create a test and start a worker to play it.
+      </p>
+      <Link to="/tests/new" className={buttonVariants({ className: "mt-4" })}>
+        New test
+      </Link>
+    </section>
+  );
+}
+
+function Totals() {
+  const totals = useGetInstanceTotals({ query: { refetchInterval: 60_000 } }).data;
+  const tiles: [string, string][] = totals
+    ? [
+        ["Workers playing", `${totals.workers_playing} / ${totals.workers_connected}`],
+        ["Threads busy", String(totals.threads_busy)],
+        ["Games / min", totals.games_per_minute.toFixed(1)],
+        ["Tests running", String(totals.tests_running)],
+      ]
+    : [];
+  return (
+    // "Workers playing" links to the Workers page once it exists (#63).
+    <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
+      {tiles.map(([label, value]) => (
+        <div key={label} className="rounded-lg border px-3 py-2">
+          <dt className="text-muted-foreground text-xs">{label}</dt>
+          <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Section({
+  title,
+  count,
+  controls,
+  children,
+}: {
+  title: string;
+  count: number;
+  controls?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title}>
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h2 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
+          {title} <span className="tabular-nums opacity-70">{count}</span>
+        </h2>
+        {controls}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const HEADINGS = [
+  ["#", "w-12"],
+  ["State", "w-28"],
+  ["Engine", "w-24"],
+  // Takes the width the others leave: at least 12rem, from the table's min-width.
+  ["Dev vs Base", ""],
+  ["Type · TC", "w-28"],
+  ["Progress", "w-28"],
+  ["Trend", "w-28"],
+  ["Elo (95%)", "w-36 text-right"],
+  ["Games", "w-24 text-right"],
+  ["ETA", "w-16 text-right"],
+  ["Workers", "w-16 text-right"],
+  ["Author", "w-24 pl-4"],
+] as const;
+
+/**
+ * Tests as dense rows. The columns have fixed widths, so every section lines up, and
+ * a screen narrower than the table scrolls it sideways inside its own box.
+ */
+function TestTable({ tests }: { tests: Test[] }) {
+  return (
+    <div className="overflow-x-auto" data-testid="tests-table">
+      {/* The fixed columns take 66rem, leaving Dev vs Base at least 12rem. */}
+      <table className="w-full min-w-[78rem] table-fixed text-sm">
+        <thead className="text-muted-foreground text-left text-xs">
+          <tr>
+            {HEADINGS.map(([heading, width]) => (
+              <th key={heading} className={cn("py-1 font-normal", width)}>
+                {heading}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {tests.map((test) => (
+            <TestRow key={test.id} test={test} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TestRow({ test }: { test: Test }) {
+  // Queued tests have played nothing to show progress for.
+  const showProgress = test.state !== "pending";
+  const games = gamesLabel(test);
+  const sides = `${test.dev.ref} (${shortSha(test.dev.sha)}) vs ${test.base.ref} (${shortSha(test.base.sha)})`;
+  return (
+    <tr className="hover:bg-muted/50 border-t">
+      <td className="py-1.5">
+        <Link
+          to="/tests/$testId"
+          params={{ testId: test.id }}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          #{test.id}
+        </Link>
+      </td>
+      <td>
+        {/* Problem badges (Blocks, build failures) go beside the state. */}
+        <div className="flex gap-1">
+          <StateBadge test={test} />
+        </div>
+      </td>
+      <td className="truncate">{test.engine}</td>
+      <td className="pr-3 font-mono text-xs" title={sides}>
+        <div className="truncate text-sky-600 dark:text-sky-400">{test.dev.ref}</div>
+        <div className="text-muted-foreground truncate">vs {test.base.ref}</div>
+      </td>
+      <td className="text-muted-foreground text-xs">
+        <div className="truncate">
+          {TYPE_LABELS[test.type]}
+          {test.sprt && ` [${test.sprt.elo0}, ${test.sprt.elo1}]`}
+        </div>
+        <div className="truncate">{test.tc}</div>
+      </td>
+      <td className="pr-3">{showProgress && <Progress test={test} />}</td>
+      <td>{showProgress && <Trend test={test} />}</td>
+      <td className="text-right tabular-nums">{eloLabel(test)}</td>
+      <td className="text-right whitespace-nowrap tabular-nums">
+        <div>{games.played}</div>
+        {games.total && <div className="text-muted-foreground text-xs">{games.total}</div>}
+      </td>
+      <td className="text-right tabular-nums">{formatDuration(test.eta_seconds)}</td>
+      <td className="text-right tabular-nums">{test.state === "running" ? test.workers : ""}</td>
+      <td className="text-muted-foreground truncate pl-4">{test.author}</td>
+    </tr>
+  );
+}
+
+/** An SPRT's LLR between its bounds, or the share of a test's games played. */
+function Progress({ test }: { test: Test }) {
+  const { sprt } = test;
+  if (sprt) {
+    const llr = test.stats?.sprt?.llr ?? 0;
+    return (
+      <div title={`LLR ${llr.toFixed(2)} (${sprt.lower.toFixed(2)}, ${sprt.upper.toFixed(2)})`}>
+        <LlrBar llr={llr} lower={sprt.lower} upper={sprt.upper} />
+        <div className="text-muted-foreground mt-0.5 text-[10px] tabular-nums">
+          LLR {llr.toFixed(2)} ({sprt.lower.toFixed(2)}, {sprt.upper.toFixed(2)})
+        </div>
+      </div>
+    );
+  }
+  if (test.games === null) return null;
+  const fraction = Math.min(1, test.results.games / test.games);
+  return (
+    <div>
+      <div className="bg-muted h-2 rounded-full">
+        <div className="h-full rounded-full bg-sky-500" style={{ width: `${fraction * 100}%` }} />
+      </div>
+      <div className="text-muted-foreground mt-0.5 text-[10px] tabular-nums">
+        {Math.floor(fraction * 100)}%
+      </div>
+    </div>
+  );
+}
+
+/** A bar from zero to the LLR, between the lower bound (left) and the upper (right). */
+function LlrBar({ llr, lower, upper }: { llr: number; lower: number; upper: number }) {
+  const at = (value: number) => (Math.min(upper, Math.max(lower, value)) - lower) / (upper - lower);
+  const zero = at(0);
+  const end = at(llr);
+  return (
+    <div className="bg-muted relative h-2 rounded-full">
+      <div className="bg-border absolute inset-y-0 w-px" style={{ left: `${zero * 100}%` }} />
+      <div
+        className={cn("absolute inset-y-0 rounded-full", llr >= 0 ? "bg-green-500" : "bg-red-500")}
+        style={{
+          left: `${Math.min(zero, end) * 100}%`,
+          width: `${Math.abs(end - zero) * 100}%`,
+        }}
+      />
+    </div>
+  );
+}
+
+const TREND_WIDTH = 104;
+const TREND_HEIGHT = 22;
+
+/** An SPRT's LLR over its history, drawn between its bounds. */
+function Trend({ test }: { test: Test }) {
+  const { sprt, llr_trend: trend } = test;
+  if (!sprt || !trend || trend.length < 2) return null;
+  // Clamped to the bounds, so a finished SPRT's last LLR stays inside its row.
+  const y = (llr: number) => {
+    const clamped = Math.min(sprt.upper, Math.max(sprt.lower, llr));
+    return TREND_HEIGHT - ((clamped - sprt.lower) / (sprt.upper - sprt.lower)) * TREND_HEIGHT;
+  };
+  const points = trend
+    .map((llr, i) => `${((i / (trend.length - 1)) * TREND_WIDTH).toFixed(1)},${y(llr).toFixed(1)}`)
+    .join(" ");
+  const last = trend.at(-1) ?? 0;
+  return (
+    <svg
+      width={TREND_WIDTH}
+      height={TREND_HEIGHT}
+      className={last >= 0 ? "text-green-500" : "text-red-500"}
+      role="img"
+      aria-label="LLR trend"
+    >
+      <line
+        x1={0}
+        x2={TREND_WIDTH}
+        y1={y(0)}
+        y2={y(0)}
+        className="stroke-border"
+        strokeDasharray="2 2"
+      />
+      <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} />
+    </svg>
+  );
+}
+
+type FinishedFilter = { engine: string; author: string; verdict: VerdictFilter | "" };
+
+/** A page of finished tests, filtered as the viewer chose. "Mine" is kept per browser. */
+function useFinishedTests() {
+  const { me } = route.useRouteContext();
+  const [filter, setFilterState] = useState<FinishedFilter>({
+    engine: "",
+    author: "",
+    verdict: "",
+  });
+  const [mine, setMineState] = useState(() => readMine(me.username));
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    try {
+      localStorage.setItem(mineKey(me.username), mine ? "1" : "0");
+    } catch {
+      // Storage may be blocked; the toggle then lasts until the page is left.
+    }
+  }, [mine, me.username]);
+  const author = mine ? me.username : filter.author;
+  const query = useListTests(
+    {
+      state: ["finished"],
+      limit: FINISHED_PAGE,
+      offset,
+      // Left out when unset: the client would send null as the text "null".
+      engine: filter.engine || undefined,
+      author: author || undefined,
+      verdict: filter.verdict || undefined,
+    },
+    // The last page stays up while the next loads, so a filter change doesn't blank it.
+    { query: { placeholderData: keepPreviousData } },
+  );
+  return {
+    page: query.data,
+    filter,
+    mine,
+    offset,
+    filtered: Boolean(filter.engine || author || filter.verdict),
+    setFilter(change: Partial<FinishedFilter>) {
+      setFilterState((current) => ({ ...current, ...change }));
+      setOffset(0);
+    },
+    setMine(value: boolean) {
+      setMineState(value);
+      setOffset(0);
+    },
+    setOffset,
+  };
+}
+
+type Finished = ReturnType<typeof useFinishedTests>;
+
+function readMine(username: string): boolean {
+  try {
+    return localStorage.getItem(mineKey(username)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const VERDICTS: [VerdictFilter | "", string][] = [
+  ["", "Any verdict"],
+  ["passed", "Passed"],
+  ["failed", "Failed"],
+  ["none", "No verdict"],
+];
+
+function FinishedFilters({ finished }: { finished: Finished }) {
+  const engines = useListEngines({ limit: 200 }).data?.items ?? [];
+  const users = useListUsers({ limit: 200 }).data?.items ?? [];
+  const { filter, mine, setFilter, setMine } = finished;
+  const select = "h-8 w-auto text-sm";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <NativeSelect
+        aria-label="Engine"
+        className={select}
+        value={filter.engine}
+        onChange={(event) => setFilter({ engine: event.target.value })}
+      >
+        <option value="">Any engine</option>
+        {engines.map((engine) => (
+          <option key={engine.slug} value={engine.slug}>
+            {engine.name}
+          </option>
+        ))}
+      </NativeSelect>
+      <NativeSelect
+        aria-label="Author"
+        className={select}
+        value={mine ? "" : filter.author}
+        disabled={mine}
+        onChange={(event) => setFilter({ author: event.target.value })}
+      >
+        <option value="">Any author</option>
+        {users.map((user) => (
+          <option key={user.username} value={user.username}>
+            {user.username}
+          </option>
+        ))}
+      </NativeSelect>
+      <NativeSelect
+        aria-label="Verdict"
+        className={select}
+        value={filter.verdict}
+        onChange={(event) => {
+          const verdict = VERDICTS.find(([value]) => value === event.target.value);
+          setFilter({ verdict: verdict?.[0] ?? "" });
+        }}
+      >
+        {VERDICTS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </NativeSelect>
+      <Button
+        variant={mine ? "default" : "outline"}
+        size="sm"
+        aria-pressed={mine}
+        onClick={() => setMine(!mine)}
+      >
+        Mine
+      </Button>
+    </div>
+  );
+}
+
+function Pager({ finished }: { finished: Finished }) {
+  const { page, offset, setOffset } = finished;
+  if (!page || page.total <= FINISHED_PAGE) return null;
+  const last = Math.min(offset + FINISHED_PAGE, page.total);
+  return (
+    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
+      <span className="text-muted-foreground tabular-nums">
+        {offset + 1}–{last} of {page.total}
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={offset === 0}
+        onClick={() => setOffset(Math.max(0, offset - FINISHED_PAGE))}
+      >
+        Newer
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={last >= page.total}
+        onClick={() => setOffset(offset + FINISHED_PAGE)}
+      >
+        Older
+      </Button>
+    </div>
   );
 }

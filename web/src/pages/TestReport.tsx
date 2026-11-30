@@ -17,7 +17,10 @@ export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
   return { pending: "Pending", running: "Running", finished: "Finished" }[test.state];
 }
 
-const TYPE_LABELS: Record<Test["type"], string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
+export const TYPE_LABELS: Record<Test["type"], string> = {
+  fixed_games: "Fixed-games",
+  sprt: "SPRT",
+};
 
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",
@@ -34,7 +37,9 @@ const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
 export function TestReport() {
   const { testId } = route.useParams();
   useLiveTest(testId);
-  const test = useGetTest(testId).data;
+  // Refreshed each minute as well, since a lease running out sends no event but
+  // changes the ETA.
+  const test = useGetTest(testId, { query: { refetchInterval: 60_000 } }).data;
   const history = useGetTestHistory(testId).data;
   if (!test) return null;
 
@@ -89,7 +94,7 @@ export function TestReport() {
   );
 }
 
-function StateBadge({ test }: { test: Test }) {
+export function StateBadge({ test }: { test: Test }) {
   return (
     <span
       className={cn(

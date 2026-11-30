@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from plyforge import models, stats
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
-from plyforge.time_control import pair_seconds
+from plyforge.time_control import planned_pair_seconds
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
@@ -84,12 +84,8 @@ async def say_hello(
 
 
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:
-    """The whole pairs one game slot plays in about `batch_minutes`; at least one.
-
-    A pair counts as at least a second, so a test stored before time controls were
-    checked can't stop the scheduler.
-    """
-    return max(1, math.floor(batch_minutes * 60 / max(pair_seconds(tc), 1.0)))
+    """The whole pairs one game slot plays in about `batch_minutes`; at least one."""
+    return max(1, math.floor(batch_minutes * 60 / planned_pair_seconds(tc)))
 
 
 async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> int:
@@ -365,6 +361,7 @@ async def record_report(
         batch.pentanomial = list(report.pentanomial)
         batch.wins, batch.losses, batch.draws = report.wins, report.losses, report.draws
         batch.endings = _endings(report)
+        batch.reported_at = now
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE

@@ -6,11 +6,14 @@ import {
   followTest,
   isTestUpdated,
   subscribe,
+  TOTALS_REFRESH_MS,
 } from "./events";
 import {
+  getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getListTestsQueryKey,
+  type InstanceTotals,
   type ResultsPoint,
   type Test,
   type TestHistory,
@@ -69,6 +72,9 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     verdict: null,
     results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
     stats: null,
+    llr_trend: null,
+    workers: 0,
+    eta_seconds: null,
     created_at: "2026-01-01T12:00:00Z",
     finished_at: null,
     ...overrides,
@@ -110,6 +116,33 @@ function slowServer<T>(queryClient: QueryClient, queryKey: readonly unknown[], s
       unsubscribe();
       return queryClient.getQueryData(queryKey);
     },
+  };
+}
+
+/**
+ * A page watching `queryKey`, once its first load has arrived. Fetch n gets
+ * `snapshots[n]` at once, the last one repeating.
+ */
+async function answeringServer<T>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  snapshots: T[],
+) {
+  let fetches = 0;
+  const observer = new QueryObserver<T>(queryClient, {
+    queryKey,
+    queryFn: async () => {
+      const snapshot = snapshots[Math.min(fetches++, snapshots.length - 1)];
+      if (snapshot === undefined) throw new Error("no snapshot to answer with");
+      return snapshot;
+    },
+  });
+  const stop = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+  return {
+    data: () => observer.getCurrentResult().data,
+    fetches: () => fetches,
+    stop,
   };
 }
 
@@ -304,6 +337,67 @@ describe("followInstance", () => {
     source().open();
 
     expect(await server.settle(2)).toEqual(page(makeTest()));
+  });
+
+  it("refetches the lists when a test they show changes state", async () => {
+    const queryClient = new QueryClient();
+    const active = getListTestsQueryKey({ state: ["running", "pending"] });
+    const server = await answeringServer(queryClient, active, [page(makeTest()), page()]);
+    followInstance(queryClient, connect);
+
+    source().send(updated(makeTest({ state: "finished" })));
+
+    await vi.waitFor(() => expect(server.data()).toEqual(page()));
+    server.stop();
+  });
+
+  it("refetches the lists for a finished test they don't show", async () => {
+    const queryClient = new QueryClient();
+    const finished = getListTestsQueryKey({ state: ["finished"] });
+    const done = makeTest({ id: 3, state: "finished" });
+    const server = await answeringServer(queryClient, finished, [page(), page(done)]);
+    followInstance(queryClient, connect);
+
+    source().send(updated(done));
+
+    await vi.waitFor(() => expect(server.data()).toEqual(page(done)));
+    server.stop();
+  });
+
+  it("refetches the totals as tests change, at most once every few seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const queryClient = new QueryClient();
+      const totals = (workers_playing: number): InstanceTotals => ({
+        workers_connected: 2,
+        workers_playing,
+        threads_busy: 4 * workers_playing,
+        games_per_minute: 7.5 * workers_playing,
+        tests_running: 1,
+      });
+      const server = await answeringServer(queryClient, getGetInstanceTotalsQueryKey(), [
+        totals(0),
+        totals(1),
+        totals(2),
+      ]);
+      followInstance(queryClient, connect);
+
+      source().send(updated(makeTest()));
+      await vi.waitFor(() => expect(server.data()).toEqual(totals(1)));
+
+      // Within the window: no refetch now, one when it ends.
+      source().send(updated(makeTest()));
+      source().send(updated(makeTest()));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.fetches()).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(TOTALS_REFRESH_MS);
+      await vi.waitFor(() => expect(server.data()).toEqual(totals(2)));
+      expect(server.fetches()).toBe(3);
+      server.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves the list alone for a running test it doesn't show", () => {

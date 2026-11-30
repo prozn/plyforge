@@ -1,0 +1,287 @@
+"""The dashboard: the test list's filters, each test's pace and ETA, and the totals."""
+
+import uuid
+from datetime import timedelta
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+import pytest
+
+from conftest import drawn_pairs, raw_worker, setup_test
+
+if TYPE_CHECKING:
+    from stub_engine import StubEngineRepo
+
+    from conftest import Instance
+
+
+async def list_ids(instance: Instance, **params: str | list[str]) -> list[int]:
+    response = await instance.client.get("/api/v1/tests", params=params)
+    assert response.status_code == HTTPStatus.OK, response.text
+    return [test["id"] for test in response.json()["items"]]
+
+
+async def create_sprt(instance: Instance, elo1: float = 100, games: int | None = None) -> int:
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            "type": "sprt",
+            "engine": "stub",
+            "dev_ref": "patch",
+            "base_ref": "main",
+            "tc": "10+0.1",
+            "games": games,
+            "sprt": {"elo0": 0, "elo1": elo1},
+        },
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    return response.json()["id"]
+
+
+def scored_pairs(start: int, pentanomial: list[int]) -> dict[str, object]:
+    """A report of finished pairs numbered from `start`, by Dev's points in each pair."""
+    ll, ld, middle, wd, ww = pentanomial
+    count = sum(pentanomial)
+    # Each middle pair is a draw on both boards.
+    wins, losses, draws = 2 * ww + wd, 2 * ll + ld, ld + wd + 2 * middle
+    return {
+        "finished": f"{start}-{start + count - 1}",
+        "pentanomial": pentanomial,
+        "wins": wins,
+        "losses": losses,
+        "draws": draws,
+        "endings": {"normal": 2 * count},
+    }
+
+
+async def test_the_list_filters_tests_by_state(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    running, token = await setup_test(instance, stub_engine, games=100)
+    queued = (await instance.create_test("stub", "patch", "main", games=10))["id"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch()
+    assert batch is not None
+    assert batch["test_id"] == running
+
+    assert await list_ids(instance, state="pending") == [queued]
+    assert await list_ids(instance, state=["running", "pending"]) == [queued, running]
+    assert await list_ids(instance, state="finished") == []
+
+
+async def test_the_list_filters_tests_by_engine_and_author(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    stub_test, _ = await setup_test(instance, stub_engine, games=10)
+    await instance.register_engine(stub_engine.url, name="Other")
+    other_test = (await instance.create_test("other", "patch", "main"))["id"]
+
+    assert await list_ids(instance, engine="other") == [other_test]
+    assert await list_ids(instance, engine="stub", author="ADA") == [stub_test]
+    assert await list_ids(instance, author="bob") == []
+
+
+async def test_the_list_filters_finished_tests_by_verdict(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    no_verdict, token = await setup_test(instance, stub_engine, games=2)
+    passed = await create_sprt(instance)
+    failed = await create_sprt(instance)
+    async with raw_worker(instance, token, threads=2) as worker:
+        for pentanomial in ([0, 0, 1, 0, 0], [0, 0, 10, 0, 10], [10, 0, 10, 0, 0]):
+            batch = await worker.request_batch()
+            assert batch is not None
+            report = scored_pairs(batch["pair_start"], pentanomial)
+            assert (await worker.report(batch["id"], **report)).status_code == HTTPStatus.OK
+
+    assert await list_ids(instance, verdict="passed") == [passed]
+    assert await list_ids(instance, verdict="failed") == [failed]
+    assert await list_ids(instance, verdict="none") == [no_verdict]
+
+
+async def get_test(instance: Instance, test_id: int) -> dict:
+    return (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+
+
+async def test_a_fixed_games_tests_eta_follows_the_workers_playing_it(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    # 500 pairs at 10+0.1, which takes about 64 seconds a pair at full clock use.
+    test_id, token = await setup_test(instance, stub_engine, games=1000)
+    queued = await get_test(instance, test_id)
+    async with (
+        raw_worker(instance, token, threads=2) as first,
+        raw_worker(instance, token, threads=2) as second,
+    ):
+        first_batch = await first.request_batch()
+        assert first_batch is not None
+        alone = await get_test(instance, test_id)
+        assert await second.request_batch() is not None
+        together = await get_test(instance, test_id)
+        # The first worker finishes 10 pairs in 160 seconds, faster than nominal.
+        instance.clock.advance(timedelta(seconds=160))
+        await first.report(first_batch["id"], **drawn_pairs("0-9", 10))
+        measured = await get_test(instance, test_id)
+        # The second worker's lease runs out at 300 seconds.
+        instance.clock.advance(timedelta(seconds=141))
+        dropped = await get_test(instance, test_id)
+        instance.clock.advance(timedelta(seconds=160))
+        abandoned = await get_test(instance, test_id)
+
+    assert (queued["workers"], queued["eta_seconds"]) == (0, None)
+    assert alone["workers"] == 1
+    # Two slots at the nominal pace: 500 pairs at 1/32 of a pair a second.
+    assert alone["eta_seconds"] == pytest.approx(16_000)
+    assert together["workers"] == len([first, second])
+    assert together["eta_seconds"] == pytest.approx(8_000)
+    # (10 + 2) pairs over (160 + 64) seconds, plus the second worker's nominal pace.
+    assert measured["eta_seconds"] == pytest.approx(5776.84, abs=0.01)
+    assert dropped["workers"] == 1
+    assert dropped["eta_seconds"] == pytest.approx(9146.67, abs=0.01)
+    assert (abandoned["workers"], abandoned["eta_seconds"]) == (0, None)
+
+
+async def test_an_sprts_eta_waits_for_100_pairs_then_times_its_estimate(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    test_id = await create_sprt(instance, elo1=2)
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=8) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        instance.clock.advance(timedelta(seconds=100))
+        await worker.report(batch["id"], **drawn_pairs("0-98", 99))
+        early = await get_test(instance, test_id)
+        instance.clock.advance(timedelta(seconds=100))
+        await worker.report(batch["id"], **drawn_pairs("0-99", 100))
+        later = await get_test(instance, test_id)
+
+    assert early["stats"]["sprt"]["eta"]["remaining_pairs"] > 0
+    assert early["eta_seconds"] is None
+    remaining = later["stats"]["sprt"]["eta"]["remaining_pairs"]
+    # (100 + 8) pairs over (200 + 64) seconds.
+    assert later["eta_seconds"] == pytest.approx(remaining * 264 / 108)
+
+
+async def history_llrs(instance: Instance, test_id: int) -> list[float]:
+    history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
+    return [point["llr"] for point in history["points"]]
+
+
+def is_subsequence(short: list[float], long: list[float]) -> bool:
+    remaining = iter(long)
+    return all(any(item == candidate for candidate in remaining) for item in short)
+
+
+# Reports in the trend scenario, one point each, and how many it checks along the way.
+REPORTS = 120
+SHORT_HISTORY = 30
+
+
+async def test_an_sprts_trend_samples_the_llr_stored_with_its_history(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    fixed_id, token = await setup_test(instance, stub_engine, games=10)
+    test_id = await create_sprt(instance, elo1=2)
+    async with raw_worker(instance, token, threads=16) as worker:
+        fixed_batch = await worker.request_batch()
+        assert fixed_batch is not None
+        await worker.report(fixed_batch["id"], **drawn_pairs("0-4", 5))
+        batch = await worker.request_batch()
+        assert batch is not None
+        # Alternate pairs Dev wins and loses, so the LLR moves with every report
+        # but stays between the bounds.
+        pentanomial = [0, 0, 0, 0, 0]
+        for count in range(1, REPORTS + 1):
+            pentanomial[0 if count % 2 else 4] += 1
+            await worker.report(batch["id"], **scored_pairs(0, list(pentanomial)))
+            if count == SHORT_HISTORY:
+                short = await get_test(instance, test_id)
+                short_llrs = await history_llrs(instance, test_id)
+
+    long = await get_test(instance, test_id)
+    llrs = await history_llrs(instance, test_id)
+    assert (await get_test(instance, fixed_id))["llr_trend"] is None
+    assert short["llr_trend"] == short_llrs
+    assert len(llrs) == REPORTS
+    # Every third of 120 points, and the last.
+    assert len(long["llr_trend"]) == len(range(0, REPORTS, 3)) + 1
+    assert long["llr_trend"][0] == llrs[0]
+    assert long["llr_trend"][-1] == llrs[-1]
+    assert is_subsequence(long["llr_trend"], llrs)
+
+
+async def test_the_totals_count_the_workers_playing_and_their_pace(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=10)
+    async with raw_worker(instance, token, threads=8):
+        pass
+    # That worker was last heard from longer ago than a lease lasts.
+    instance.clock.advance(timedelta(minutes=6))
+    async with (
+        raw_worker(instance, token, threads=2) as playing,
+        raw_worker(instance, token, threads=4) as idle,
+    ):
+        assert await playing.request_batch() is not None
+        assert await idle.request_batch() is None
+        response = await instance.client.get("/api/v1/instance/totals")
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert response.json() == {
+        "workers_connected": 2,
+        "workers_playing": 1,
+        "threads_busy": 2,
+        # Two slots at 10+0.1, a pair each 64 seconds at the nominal pace.
+        "games_per_minute": pytest.approx(3.75),
+        "tests_running": 1,
+    }
+
+
+async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    # 1000 pairs; one slot gets 14 pairs a Batch at about 64 seconds a pair.
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+    async with raw_worker(instance, token, threads=1) as worker:
+        first = await worker.request_batch()
+        assert first is not None
+        # All 14 in 280 seconds, much faster than nominal.
+        instance.clock.advance(timedelta(seconds=280))
+        reply = await worker.report(first["id"], **drawn_pairs("0-13", 14))
+        assert reply.status_code == HTTPStatus.OK, reply.text
+        second = await worker.request_batch()
+        assert second is not None
+        fresh = await get_test(instance, test_id)
+        totals = (await instance.client.get("/api/v1/instance/totals")).json()
+        instance.clock.advance(timedelta(seconds=100))
+        await worker.report(second["id"], **drawn_pairs("14-18", 5))
+        reported = await get_test(instance, test_id)
+
+    # 986 pairs at (14 + 1) pairs over (280 + 64) seconds, not the nominal pace a
+    # fresh Batch would have.
+    assert fresh["eta_seconds"] == pytest.approx(22612.27, abs=0.01)
+    assert totals["games_per_minute"] == pytest.approx(5.2326, abs=0.0001)
+    # 981 pairs at both Batches' (19 + 1) pairs over (380 + 64) seconds.
+    assert reported["eta_seconds"] == pytest.approx(21778.2, abs=0.01)
+
+
+async def test_a_restarted_worker_counts_once_with_its_newest_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=1000)
+    worker_id = uuid.uuid4()
+    async with raw_worker(instance, token, threads=2, worker_id=worker_id) as before:
+        assert await before.request_batch() is not None
+    # It restarts with fewer threads while its first lease is still live.
+    async with raw_worker(instance, token, threads=1, worker_id=worker_id) as after:
+        assert await after.request_batch() is not None
+        test = await get_test(instance, test_id)
+        totals = (await instance.client.get("/api/v1/instance/totals")).json()
+
+    assert test["workers"] == 1
+    # 500 pairs at one slot's nominal pace of a pair every 64 seconds.
+    assert test["eta_seconds"] == pytest.approx(32_000)
+    assert totals["threads_busy"] == 1
+    assert totals["games_per_minute"] == pytest.approx(1.875)
