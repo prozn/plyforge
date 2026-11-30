@@ -259,7 +259,12 @@ class Test(Base):
 
 
 class ResultsPoint(Base):
-    """A test's totals after a report that finished new pairs, for its history charts."""
+    """A test's totals after a report that finished new pairs, for its history charts.
+
+    Its statistics are worked out once, from `pentanomial`, when the point is added, so
+    reading a long history costs no maths. If a formula changes, a migration works them
+    out again from the counts.
+    """
 
     __tablename__ = "results_points"
 
@@ -268,6 +273,14 @@ class ResultsPoint(Base):
     at: Mapped[datetime]
     # The test's pentanomial over every finished pair at that moment.
     pentanomial: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    # Logistic Elo under a normal approximation, and its 95% half-width.
+    elo: Mapped[float] = mapped_column(Float)
+    elo_error: Mapped[float] = mapped_column(Float)
+    # SPRT only: the LLR, and the median-unbiased logistic Elo with its 95% interval.
+    llr: Mapped[float | None] = mapped_column(Float)
+    sprt_elo: Mapped[float | None] = mapped_column(Float)
+    sprt_elo_low: Mapped[float | None] = mapped_column(Float)
+    sprt_elo_high: Mapped[float | None] = mapped_column(Float)
 
 
 class WorkerToken(Base):

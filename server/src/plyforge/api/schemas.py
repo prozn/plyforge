@@ -199,14 +199,25 @@ class TestPage(Page[Test]):
     pass
 
 
+class Interval(Model):
+    """A value and its 95% confidence interval, which need not be symmetric."""
+
+    value: float
+    low: float
+    high: float
+
+
 class ResultsPoint(Model):
     """The results after a report that finished new pairs: one point of a test's history."""
 
     at: datetime
     pairs: int
+    # Logistic Elo under a normal approximation.
     elo: Estimate
     # SPRT tests only.
     llr: float | None
+    # SPRT tests only: the median-unbiased logistic Elo, as in the stats block.
+    sprt_elo: Interval | None
 
 
 class TestHistory(Model):

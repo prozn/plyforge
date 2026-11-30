@@ -14,6 +14,7 @@ from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not
 from plyforge.api.engines import find_engine
 from plyforge.api.schemas import (
     Estimate,
+    Interval,
     PagingQuery,
     ResultsPoint,
     Revision,
@@ -114,13 +115,20 @@ def view_of(test: models.Test, author: str) -> Test:
     )
 
 
-def point_of(point: models.ResultsPoint, sprt: stats.Sprt | None) -> ResultsPoint:
-    elo = stats.elo(point.pentanomial)
+def point_of(point: models.ResultsPoint) -> ResultsPoint:
+    sprt_elo = None
+    if (
+        point.sprt_elo is not None
+        and point.sprt_elo_low is not None
+        and point.sprt_elo_high is not None
+    ):
+        sprt_elo = Interval(value=point.sprt_elo, low=point.sprt_elo_low, high=point.sprt_elo_high)
     return ResultsPoint(
         at=point.at,
         pairs=sum(point.pentanomial),
-        elo=Estimate(value=elo.value, error=elo.error),
-        llr=None if sprt is None else stats.llr(point.pentanomial, sprt),
+        elo=Estimate(value=point.elo, error=point.elo_error),
+        llr=point.llr,
+        sprt_elo=sprt_elo,
     )
 
 
@@ -150,7 +158,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         test_id,
         TestUpdated(
             test=view_of(test, author),
-            point=None if latest is None else point_of(latest, test.sprt),
+            point=None if latest is None else point_of(latest),
         ),
     )
     await db.commit()
@@ -250,16 +258,14 @@ async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
 @router.get("/{test_id}/history")
 async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
     """The results each time finished pairs were added, for the test page's charts."""
-    test = await db.get(models.Test, test_id)
-    if test is None:
+    if await db.get(models.Test, test_id) is None:
         raise test_not_found(test_id)
     points = await db.scalars(
         select(models.ResultsPoint)
         .where(models.ResultsPoint.test_id == test_id)
         .order_by(models.ResultsPoint.id)
     )
-    sprt = test.sprt
-    return TestHistory(points=[point_of(p, sprt) for p in points])
+    return TestHistory(points=[point_of(p) for p in points])
 
 
 @router.get("/{test_id}/events", response_class=EventSourceResponse)

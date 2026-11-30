@@ -157,6 +157,30 @@
         "title": "Estimate",
         "type": "object"
       },
+      "Interval": {
+        "description": "A value and its 95% confidence interval, which need not be symmetric.",
+        "properties": {
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "low",
+          "high"
+        ],
+        "title": "Interval",
+        "type": "object"
+      },
       "NewWorkerToken": {
         "description": "A worker token just created. `token` is shown this once and never again.",
         "properties": {
@@ -260,13 +284,24 @@
           "pairs": {
             "title": "Pairs",
             "type": "integer"
+          },
+          "sprt_elo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Interval"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "at",
           "pairs",
           "elo",
-          "llr"
+          "llr",
+          "sprt_elo"
         ],
         "title": "ResultsPoint",
         "type": "object"

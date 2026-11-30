@@ -166,6 +166,12 @@ async def test_a_recorded_stream_drives_an_sprt_test_to_pass(
     llrs = [point["llr"] for point in history["points"]]
     assert llrs[-1] == pytest.approx(sprt["llr"])
     assert all(llr < test["sprt"]["upper"] for llr in llrs[:-1])
+    # The chart ends where the stats block is: the median-unbiased Elo and interval.
+    assert history["points"][-1]["sprt_elo"] == {
+        "value": pytest.approx(sprt["elo"]),
+        "low": pytest.approx(sprt["elo_low"]),
+        "high": pytest.approx(sprt["elo_high"]),
+    }
 
 
 async def test_a_recorded_stream_drives_an_sprt_test_to_fail(

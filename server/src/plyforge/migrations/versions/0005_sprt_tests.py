@@ -1,5 +1,5 @@
 """SPRT tests: hypotheses, error rates, an optional maximum, and the verdict with the
-totals it froze.
+totals it froze. History points keep their statistics, worked out when they are added.
 
 Revision ID: 0005
 Revises: 0004
@@ -12,6 +12,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from plyforge import stats
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -22,6 +24,14 @@ depends_on: str | Sequence[str] | None = None
 
 ELO_MODEL = postgresql.ENUM("logistic", "normalized", name="elo_model", create_type=False)
 VERDICT = postgresql.ENUM("passed", "failed", name="verdict", create_type=False)
+
+_points = sa.table(
+    "results_points",
+    sa.column("id", sa.Integer()),
+    sa.column("pentanomial", postgresql.ARRAY(sa.Integer())),
+    sa.column("elo", sa.Float()),
+    sa.column("elo_error", sa.Float()),
+)
 
 
 def upgrade() -> None:
@@ -42,6 +52,28 @@ def upgrade() -> None:
     op.add_column("tests", sa.Column("verdict_wins", sa.Integer(), nullable=True))
     op.add_column("tests", sa.Column("verdict_losses", sa.Integer(), nullable=True))
     op.add_column("tests", sa.Column("verdict_draws", sa.Integer(), nullable=True))
+
+    _add_point_statistics()
+
+
+def _add_point_statistics() -> None:
+    """Give every history point its statistics. Points so far are all Fixed-games ones,
+    so they need only the plain Elo. It is worked out with today's `plyforge.stats`,
+    which is what the API computed for them on every read until now."""
+    for column in ("llr", "sprt_elo", "sprt_elo_low", "sprt_elo_high"):
+        op.add_column("results_points", sa.Column(column, sa.Float(), nullable=True))
+    op.add_column("results_points", sa.Column("elo", sa.Float(), nullable=True))
+    op.add_column("results_points", sa.Column("elo_error", sa.Float(), nullable=True))
+    bind = op.get_bind()
+    for point_id, pentanomial in bind.execute(sa.select(_points.c.id, _points.c.pentanomial)):
+        elo = stats.elo(pentanomial)
+        bind.execute(
+            _points.update()
+            .where(_points.c.id == point_id)
+            .values(elo=elo.value, elo_error=elo.error)
+        )
+    op.alter_column("results_points", "elo", nullable=False)
+    op.alter_column("results_points", "elo_error", nullable=False)
 
 
 def downgrade() -> None:

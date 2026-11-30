@@ -88,6 +88,15 @@ export interface Estimate {
 }
 
 /**
+ * A value and its 95% confidence interval, which need not be symmetric.
+ */
+export interface Interval {
+  high: number;
+  low: number;
+  value: number;
+}
+
+/**
  * A worker token just created. `token` is shown this once and never again.
  */
 export interface NewWorkerToken {
@@ -116,6 +125,7 @@ export interface ResultsPoint {
   elo: Estimate;
   llr: number | null;
   pairs: number;
+  sprt_elo: Interval | null;
 }
 
 /**

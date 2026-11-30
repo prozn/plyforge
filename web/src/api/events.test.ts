@@ -76,7 +76,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
 }
 
 function point(pairs: number, at: string): ResultsPoint {
-  return { at, pairs, elo: { value: 1.5, error: 20 }, llr: null };
+  return { at, pairs, elo: { value: 1.5, error: 20 }, llr: null, sprt_elo: null };
 }
 
 function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {

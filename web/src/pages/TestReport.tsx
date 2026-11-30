@@ -75,7 +75,10 @@ export function TestReport() {
         </Panel>
       )}
 
-      <Panel title="Elo" note="With its 95% interval, by pairs played">
+      <Panel
+        title={test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)"}
+        note="With its 95% interval, by pairs played"
+      >
         <EloChart points={history?.points ?? []} />
       </Panel>
 

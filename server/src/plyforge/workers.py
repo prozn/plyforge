@@ -274,6 +274,21 @@ def sprt_verdict(pentanomial: list[int], sprt: stats.Sprt) -> models.Verdict | N
     return None
 
 
+def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
+    """A history point of the test's results now, with its statistics worked out."""
+    pentanomial = test.pentanomial
+    elo = stats.elo(pentanomial)
+    point = models.ResultsPoint(
+        test_id=test.id, at=at, pentanomial=pentanomial, elo=elo.value, elo_error=elo.error
+    )
+    if (sprt := test.sprt) is not None:
+        result = stats.sprt_elo(pentanomial, sprt)
+        point.llr = result.llr
+        point.sprt_elo = result.elo
+        point.sprt_elo_low, point.sprt_elo_high = result.ci
+    return point
+
+
 def _finish_if_done(test: models.Test, now: datetime) -> None:
     """Finish the test once its LLR crosses a bound or it reaches its last pair.
 
@@ -336,7 +351,7 @@ async def record_report(
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
     if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
-        db.add(models.ResultsPoint(test_id=test.id, at=now, pentanomial=test.pentanomial))
+        db.add(results_point(test, now))
         _finish_if_done(test, now)
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
