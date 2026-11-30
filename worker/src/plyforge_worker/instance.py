@@ -12,9 +12,11 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
+    BuildFailure,
     Hello,
     Report,
     ReportReply,
+    StopBatch,
     Welcome,
 )
 
@@ -61,6 +63,10 @@ class InstanceClient:
         return _BENCH_REPLY.validate_python(
             await self._post(f"/worker/batch/{batch_id}/bench", body)
         )
+
+    async def failure(self, batch_id: int, failure: BuildFailure) -> StopBatch:
+        body = failure.model_dump(mode="json")
+        return StopBatch.model_validate(await self._post(f"/worker/batch/{batch_id}/failure", body))
 
     async def report(self, batch_id: int, report: Report) -> ReportReply:
         body = report.model_dump(mode="json")

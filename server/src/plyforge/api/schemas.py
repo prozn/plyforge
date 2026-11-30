@@ -241,6 +241,22 @@ class TestStats(Model):
     sprt: SprtStats | None
 
 
+class GameEndings(Model):
+    """How the games in the test's results ended, by fastchess's termination. Every one
+    is a normal result: a crash (`disconnect`) or a stall loses the game, as a time
+    forfeit or an illegal move does."""
+
+    normal: int
+    adjudication: int
+    time_forfeit: int
+    illegal_move: int
+    # The engine's process exited: a crash.
+    disconnect: int
+    # The engine stopped answering.
+    stall: int
+    interrupted: int
+
+
 class Test(Model):
     id: int
     type: TestType
@@ -262,6 +278,8 @@ class Test(Model):
     # were at that moment.
     verdict: Verdict | None
     results: TestResults
+    # How the games in `results` ended.
+    endings: GameEndings
     # None until the first pair finishes.
     stats: TestStats | None
     # SPRT tests only: up to about 50 LLRs from its history, oldest first and evenly
@@ -269,6 +287,8 @@ class Test(Model):
     llr_trend: list[float] | None
     # The workers playing it now.
     workers: int
+    # Some worker is Blocked from it by a failed build, and no worker has built it.
+    build_failing: bool
     # About how long until it finishes, at the pace of the workers playing it (ADR
     # 0004). None when no worker is, once it has finished, and for an SPRT before
     # SPRT_ETA_MIN_PAIRS pairs.
@@ -298,10 +318,14 @@ class Block(Model):
     side: Side | None
     expected: int | None
     reported: list[int] | None
-    # A failed bench: the side, and what went wrong in `detail`.
+    # A failed bench or build: the side, and what went wrong in `detail`. A failed
+    # build's log is at `/tests/{test_id}/workers/{worker_id}/build-log`.
     detail: str | None
     # Too slow: the worker's NPS factor, over the instance's limit.
     nps_factor: float | None
+    # Too many time losses: its time forfeits and games on the test.
+    time_forfeits: int | None
+    games: int | None
     since: datetime
 
 

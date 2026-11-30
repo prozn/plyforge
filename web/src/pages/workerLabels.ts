@@ -11,9 +11,17 @@ export function workerStatusLabel(worker: TestWorker): string {
   if (block.reason === "too_slow") {
     return `Too slow: NPS factor ${(block.nps_factor ?? 0).toFixed(2)}`;
   }
+  if (block.reason === "time_losses") {
+    const forfeits = block.time_forfeits ?? 0;
+    const games = block.games ?? 0;
+    const share = games === 0 ? 0 : (100 * forfeits) / games;
+    return `Blocked: ${count(forfeits)} time losses in ${count(games)} games (${share.toFixed(1)}%)`;
+  }
   const side = block.side ? SIDES[block.side] : "";
   if (block.reason === "bench_failed")
     return `Blocked: ${side} bench failed: ${block.detail ?? ""}`;
+  if (block.reason === "build_failed")
+    return `Blocked: ${side} build failed: ${block.detail ?? ""}`;
   const reported = block.reported ?? [];
   const distinct = [...new Set(reported)];
   if (block.expected === null || distinct.length > 1) {

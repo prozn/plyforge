@@ -22,6 +22,7 @@ from plyforge_protocol import (
     BenchReply,
     BenchReport,
     BenchResult,
+    BuildFailure,
     BuildSpec,
     Capabilities,
     Hello,
@@ -30,6 +31,7 @@ from plyforge_protocol import (
     Report,
     ReportReply,
     StopBatch,
+    Termination,
     Welcome,
     format_pair_ranges,
     parse_pair_ranges,
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
 SERVER_VERSION = version("plyforge")
 # A Batch's lease lasts this long after it is handed out or last reported on.
 LEASE = timedelta(minutes=5)
+# A worker whose time forfeits on a test pass this share of its games there is Blocked.
+MAX_TIME_FORFEIT_SHARE = 0.05
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
 
@@ -72,8 +76,8 @@ async def say_hello(
 ) -> tuple[Welcome, list[int]]:
     """Record the worker, creating it the first time its UUID is seen.
 
-    A hello is a restart, so it clears the worker's Blocks. Returns the welcome and the
-    tests it was Blocked from."""
+    A hello is a restart, so it clears the worker's Blocks, and its time forfeits so far
+    no longer count toward one. Returns the welcome and the tests it was Blocked from."""
     now = services.clock.now()
     unblocked = await db.scalars(
         delete(models.TestBlock)
@@ -81,6 +85,7 @@ async def say_hello(
         .returning(models.TestBlock.test_id)
     )
     test_ids = list(unblocked.all())
+    await clear_time_losses(db, worker_id)
     worker = await db.get(models.Worker, worker_id)
     if worker is None:
         worker = models.Worker(id=worker_id, created_at=now)
@@ -97,6 +102,17 @@ async def say_hello(
         retry_after=IDLE_RETRY_SECONDS,
     )
     return welcome, test_ids
+
+
+async def clear_time_losses(
+    db: AsyncSession, worker_id: uuid.UUID, test_id: int | None = None
+) -> None:
+    """Stop the worker's Batches so far, on one test or all, counting toward a time-loss
+    Block, so a restart or Retry starts its count afresh."""
+    conditions = [models.Batch.worker_id == worker_id, ~models.Batch.time_losses_cleared]
+    if test_id is not None:
+        conditions.append(models.Batch.test_id == test_id)
+    await db.execute(update(models.Batch).where(*conditions).values(time_losses_cleared=True))
 
 
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:
@@ -337,6 +353,7 @@ def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime
         test.verdict = verdict
         test.verdict_pentanomial = pentanomial
         test.verdict_wins, test.verdict_losses, test.verdict_draws = test.game_results
+        test.verdict_endings = test.endings
     test.state = models.TestState.FINISHED
     test.finished_at = now
 
@@ -463,6 +480,47 @@ async def record_bench(
     )
 
 
+async def record_failure(
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    failure: BuildFailure,
+) -> StopBatch:
+    """Block the worker from the Batch's test because an engine failed to build, keeping
+    the end of the build log. Its pairs go back to the test for other workers."""
+    batch, test, now = await _leased_batch(db, services, worker, batch_id)
+    if test.state == models.TestState.FINISHED:
+        batch.lease_expires_at = now
+        await db.commit()
+        return StopBatch()
+    block = models.TestBlock(
+        reason=models.BlockReason.BUILD_FAILED,
+        side=models.Side(failure.failed),
+        detail=failure.error,
+        log=failure.log,
+    )
+    await _block(db, batch, block, now)
+    return StopBatch()
+
+
+def _time_losses(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
+    """A Block if the worker's time forfeits on the test pass MAX_TIME_FORFEIT_SHARE of
+    its games there, since it last restarted or was retried."""
+    batches = [
+        batch
+        for batch in test.batches
+        if batch.worker_id == worker_id and not batch.time_losses_cleared
+    ]
+    games = sum(batch.wins + batch.losses + batch.draws for batch in batches)
+    forfeits = sum(batch.endings.get(Termination.TIME_FORFEIT, 0) for batch in batches)
+    if forfeits <= games * MAX_TIME_FORFEIT_SHARE:
+        return None
+    return models.TestBlock(
+        reason=models.BlockReason.TIME_LOSSES, time_forfeits=forfeits, games=games
+    )
+
+
 async def record_report(
     db: AsyncSession,
     services: Services,
@@ -475,7 +533,9 @@ async def record_report(
     A report that finishes no pair the Batch didn't already have finished (a replay,
     or an older report arriving late) leaves the totals alone. A finished test still
     stores its Batches' reports, but they no longer change its results, and the worker
-    is told to stop.
+    is told to stop. So is a worker whose time forfeits now pass MAX_TIME_FORFEIT_SHARE
+    of its games on the test: its results count, but it is Blocked from the test and
+    the Batch's unfinished pairs go back to it at once.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
@@ -502,6 +562,9 @@ async def record_report(
         point = results_point(test, now)
         test.latest_point = point
         _finish_if_done(test, point, now)
+    if test.state != models.TestState.FINISHED and (block := _time_losses(test, worker.id)):
+        await _block(db, batch, block, now)
+        return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
     action = "stop" if test.state == models.TestState.FINISHED else "continue"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())

@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING
 
 import anyio
 
+from plyforge_protocol import log_tail
+
 if TYPE_CHECKING:
     from plyforge_protocol import BuildSpec
 
 logger = logging.getLogger(__name__)
 
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
-# The end of a failed command's output kept for the error, as the instance will show it.
-LOG_TAIL_BYTES = 64 * 1024
 
 
 class BuildError(Exception):
@@ -34,8 +34,9 @@ async def _run(command: list[str], cwd: Path | None = None) -> None:
         command, cwd=cwd, env={**os.environ, **_GIT_ENV}, check=False, stderr=subprocess.STDOUT
     )
     if result.returncode != 0:
-        log = result.stdout[-LOG_TAIL_BYTES:].decode(errors="replace")
-        raise BuildError(f"{command[0]} {command[1]} exited with {result.returncode}", log)
+        raise BuildError(
+            f"{command[0]} {command[1]} exited with {result.returncode}", log_tail(result.stdout)
+        )
 
 
 def _digest(text: str) -> str:

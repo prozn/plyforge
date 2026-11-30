@@ -5,12 +5,19 @@ import platform
 import sys
 from http import HTTPStatus
 from importlib.metadata import version
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import anyio
 import httpx
 
-from plyforge_protocol import Capabilities, Hello, PlayBatch, ProblemType, Welcome
+from plyforge_protocol import (
+    BuildFailure,
+    Capabilities,
+    Hello,
+    PlayBatch,
+    ProblemType,
+    Welcome,
+)
 from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, build_engine
 from plyforge_worker.capabilities import cpu_name
@@ -21,7 +28,7 @@ from plyforge_worker.instance import InstanceClient, InstanceProblem
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from plyforge_protocol import Batch, ReportReply
+    from plyforge_protocol import Batch, BuildSpec, ReportReply
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -153,17 +160,17 @@ class Worker:
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
-        dev = await build_engine(batch.dev, self._home)
-        base = await build_engine(batch.base, self._home)
+        engines = await self._build_both(batch)
+        if engines is None:
+            return False
+        dev, base = engines
         if stop.is_set():
             return True
         report = await bench_engines(dev, base, batch.concurrency)
         try:
             reply = await self._instance.bench(batch.id, report)
         except InstanceProblem as problem:
-            if problem.type not in BATCH_GONE:
-                raise
-            logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
+            self._drop(batch, problem)
             return False
         if not isinstance(reply, PlayBatch):
             logger.warning("Batch %d: not played; the instance said stop", batch.id)
@@ -176,6 +183,40 @@ class Worker:
         command = fastchess_command(fastchess, batch, dev, base, reply.tc)
         await play(command, batch, tally, stop)
         return True
+
+    async def _build_both(self, batch: Batch) -> tuple[Path, Path] | None:
+        """Dev's and Base's engines, or None if either failed to build."""
+        dev = await self._build(batch, "dev", batch.dev)
+        if dev is None:
+            return None
+        base = await self._build(batch, "base", batch.base)
+        return None if base is None else (dev, base)
+
+    async def _build(
+        self, batch: Batch, side: Literal["dev", "base"], spec: BuildSpec
+    ) -> Path | None:
+        """Build one side's engine. When the build fails, tell the instance, which Blocks
+        this worker from the test, and return None: the build is never retried here."""
+        try:
+            return await build_engine(spec, self._home)
+        except BuildError as error:
+            logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
+            failure = BuildFailure(failed=side, error=str(error)[:500], log=error.log)
+        try:
+            await self._instance.failure(batch.id, failure)
+        except InstanceProblem as problem:
+            self._drop(batch, problem)
+            return None
+        logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
+        return None
+
+    @staticmethod
+    def _drop(batch: Batch, problem: InstanceProblem) -> None:
+        """Drop the Batch if the instance says it is no longer this worker's; otherwise
+        raise the problem."""
+        if problem.type not in BATCH_GONE:
+            raise problem
+        logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
 
     async def _report(self, batch: Batch, tally: PairTally) -> ReportReply | None:
         """Send the cumulative report, retrying for as long as the instance can't take it.
@@ -221,7 +262,7 @@ class Worker:
             except httpx.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
-            except (BuildError, GamesError) as error:
+            except GamesError as error:
                 logger.error("%s\n%s", error, error.log)  # the log is the detail
                 wait = self._retry_after
             if wait:

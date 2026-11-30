@@ -8,15 +8,17 @@ from fastapi import APIRouter
 from plyforge import models
 from plyforge.api.deps import CurrentWorker, CurrentWorkerToken, Db, ServicesDep, WorkerId
 from plyforge.api.tests import publish_test
-from plyforge.workers import offer_batch, record_bench, record_report, say_hello
+from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
 from plyforge_protocol import (
     BatchOffer,
     BenchFailure,
     BenchReply,
     BenchReport,
+    BuildFailure,
     Hello,
     Report,
     ReportReply,
+    StopBatch,
     Welcome,
 )
 
@@ -50,6 +52,16 @@ async def bench(
     services: ServicesDep,
 ) -> BenchReply:
     reply = await record_bench(db, services, worker, batch_id, body)
+    batch = await db.get_one(models.Batch, batch_id)
+    await publish_test(db, services, batch.test_id)
+    return reply
+
+
+@router.post("/batch/{batch_id}/failure")
+async def failure(
+    batch_id: int, body: BuildFailure, worker: CurrentWorker, db: Db, services: ServicesDep
+) -> StopBatch:
+    reply = await record_failure(db, services, worker, batch_id, body)
     batch = await db.get_one(models.Batch, batch_id)
     await publish_test(db, services, batch.test_id)
     return reply

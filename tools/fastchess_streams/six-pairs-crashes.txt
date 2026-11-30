@@ -1,0 +1,73 @@
+Warning: No opening book specified! Consider using one, otherwise all games will be played from the starting position.
+Warning: Unknown opening format, 2. All games will be played from the starting position.
+{"event":"tournament_started","schema":1,"version":"alpha 1.8.3","engines":["dev","base"],"total_games":12,"games_played":0,"resumed":false,"variant":"standard","type":"roundrobin","concurrency":2,"sprt":false,"thinking":false}
+Started game 1 of 12 (dev vs base)
+Started game 2 of 12 (base vs dev)
+{"event":"game_started","game":1,"round":1,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+{"event":"game_started","game":2,"round":1,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+{"event":"move","game":2,"ply":1,"side":"white","engine":"base","move":"b1c3","legal":true,"fen":"rnbqkbnr/pppppppp/8/8/8/2N5/PPPPPPPP/R1BQKBNR b KQkq - 1 1","time_ms":7,"wtime":2033,"btime":2020,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":2,"ply":2,"side":"black","engine":"dev","move":"e7e6","legal":true,"fen":"rnbqkbnr/pppp1ppp/4p3/8/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 2","time_ms":5,"wtime":2033,"btime":2035,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":2,"ply":3,"side":"white","engine":"base","move":"g1h3","legal":true,"fen":"rnbqkbnr/pppp1ppp/4p3/8/8/2N4N/PPPPPPPP/R1BQKB1R b KQkq - 1 2","time_ms":5,"wtime":2048,"btime":2035,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":2,"ply":4,"side":"black","engine":"dev","move":"c7c6","legal":true,"fen":"rnbqkbnr/pp1p1ppp/2p1p3/8/8/2N4N/PPPPPPPP/R1BQKB1R w KQkq - 0 3","time_ms":6,"wtime":2048,"btime":2049,"score":{"cp":0},"depth":1,"nodes":1}
+Finished game 2 (base vs dev): 0-1 {White disconnects}
+Started game 3 of 12 (dev vs base)
+{"event":"game_finished","game":2,"result":"0-1","termination":"disconnect","reason":"White disconnects","plies":18}
+{"event":"game_started","game":3,"round":2,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Finished game 1 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+Started game 4 of 12 (base vs dev)
+{"event":"game_finished","game":1,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":143}
+{"event":"game_started","game":4,"round":2,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Finished game 3 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+Started game 5 of 12 (dev vs base)
+{"event":"game_finished","game":3,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":203}
+{"event":"game_started","game":5,"round":3,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+{"event":"game_finished","game":4,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":67}
+Finished game 4 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+Started game 6 of 12 (base vs dev)
+{"event":"game_started","game":6,"round":3,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Finished game 5 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+Started game 7 of 12 (dev vs base)
+{"event":"game_finished","game":5,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":105}
+{"event":"game_started","game":7,"round":4,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Finished game 6 (base vs dev): 0-1 {White disconnects}
+Started game 8 of 12 (base vs dev)
+{"event":"game_finished","game":6,"result":"0-1","termination":"disconnect","reason":"White disconnects","plies":48}
+{"event":"game_started","game":8,"round":4,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+{"event":"game_finished","game":7,"result":"1-0","termination":"disconnect","reason":"Black disconnects","plies":23}
+Finished game 7 (dev vs base): 1-0 {Black disconnects}
+Started game 9 of 12 (dev vs base)
+{"event":"game_started","game":9,"round":5,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Warning; Engine base is not responsive
+Finished game 8 (base vs dev): 0-1 {White disconnects}
+Started game 10 of 12 (base vs dev)
+{"event":"game_finished","game":8,"result":"0-1","termination":"disconnect","reason":"White disconnects","plies":28}
+{"event":"game_started","game":10,"round":5,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Warning; Illegal move a1a1 played by base
+{"event":"game_finished","game":9,"result":"1-0","termination":"illegal_move","reason":"Black makes an illegal move","plies":21}
+Finished game 9 (dev vs base): 1-0 {Black makes an illegal move}
+Started game 11 of 12 (dev vs base)
+{"event":"game_started","game":11,"round":6,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+{"event":"game_finished","game":11,"result":"1-0","termination":"disconnect","reason":"Black disconnects","plies":21}
+Finished game 11 (dev vs base): 1-0 {Black disconnects}
+Started game 12 of 12 (base vs dev)
+{"event":"game_started","game":12,"round":6,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":2020,"btime":2020,"tc":"2+0.02","white_tc":"2+0.02","black_tc":"2+0.02"}
+Finished game 10 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":10,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":207}
+{"event":"game_finished","game":12,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":271}
+Finished game 12 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+--------------------------------------------------
+Results of dev vs base (2+0.02, NULL, NULL):
+Elo: 190.85 +/- 113.79, nElo: 425.52 +/- 196.58
+LOS: 100.00 %, DrawRatio: 16.67 %, PairsRatio: inf
+Games: 12, Wins: 6, Losses: 0, Draws: 6, Points: 9.0 (75.00 %)
+Ptnml(0-2): [0, 0, 1, 4, 1], WL/DD Ratio: 0.00
+--------------------------------------------------
+
+Player: base
+  Timeouts: 0
+  Crashed: 5
+
+{"event":"tournament_finished","reason":"completed","resumable":false}
+Finished match
+Total Time: 00:00:06 (hours:minutes:seconds)
+

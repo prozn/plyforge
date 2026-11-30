@@ -9,6 +9,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
    `StopBatch` because it is now Blocked from the test or the test has finished.
+   If building an engine fails instead, `POST /worker/batch/{id}/failure` with a
+   `BuildFailure` holding the end of the build log; the reply is a `StopBatch`. The
+   worker is Blocked from the test, and never retries the build on its own.
 4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
    A report may finish pairs only once the Batch is benched; until then, reports that
    finish none keep its lease alive while the engines build.
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -216,6 +219,36 @@ class BenchFailure(Message):
     error: Annotated[str, Field(min_length=1, max_length=500)]
 
 
+# The most of a build log a worker sends: its last 64 KB.
+LOG_TAIL_BYTES = 64 * 1024
+
+
+def log_tail(output: bytes) -> str:
+    """The end of a command's output, as text of at most LOG_TAIL_BYTES in UTF-8.
+
+    Bytes that aren't UTF-8 become replacement characters, and a character the cut
+    splits is dropped."""
+    text = output[-LOG_TAIL_BYTES:].decode(errors="replace")
+    return text.encode()[-LOG_TAIL_BYTES:].decode(errors="ignore")
+
+
+def _fits_the_log_tail(text: str) -> str:
+    if len(text.encode()) > LOG_TAIL_BYTES:
+        raise ValueError(f"must be at most {LOG_TAIL_BYTES} bytes in UTF-8")
+    return text
+
+
+class BuildFailure(Message):
+    """Building one engine failed: cloning, checking out or compiling it. The worker is
+    Blocked from the test, and doesn't try the build again on its own."""
+
+    failed: Literal["dev", "base"]
+    # What went wrong, such as `make -j exited with 2`.
+    error: Annotated[str, Field(min_length=1, max_length=500)]
+    # The end of the build's output, as `log_tail` cuts it.
+    log: Annotated[str, Field(max_length=LOG_TAIL_BYTES), AfterValidator(_fits_the_log_tail)]
+
+
 class PlayBatch(Message):
     """Play the Batch at `tc`: the test's time control scaled by `nps_factor`."""
 
@@ -227,8 +260,8 @@ class PlayBatch(Message):
 
 
 class StopBatch(Message):
-    """Don't play the Batch: the worker is Blocked from the test, and the Batch's pairs
-    went back to it. Ask for another Batch next."""
+    """Don't play the Batch: the worker is Blocked from the test, or the test has
+    finished, and the Batch's pairs went back to it. Ask for another Batch next."""
 
     action: Literal["stop"] = "stop"
     # None when the bench failed and so measured no speed.
@@ -275,6 +308,7 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "LOG_TAIL_BYTES",
     "MAX_BENCH",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
@@ -287,6 +321,7 @@ __all__ = [
     "BenchReport",
     "BenchResult",
     "BuildDir",
+    "BuildFailure",
     "BuildSpec",
     "Capabilities",
     "Hello",
@@ -299,5 +334,6 @@ __all__ = [
     "Termination",
     "Welcome",
     "format_pair_ranges",
+    "log_tail",
     "parse_pair_ranges",
 ]

@@ -17,6 +17,15 @@ const finished: Test = {
   sprt: null,
   verdict: null,
   results: { games: 12, wins: 3, losses: 0, draws: 9, pentanomial: [0, 0, 4, 1, 1] },
+  endings: {
+    normal: 12,
+    adjudication: 0,
+    time_forfeit: 0,
+    illegal_move: 0,
+    disconnect: 0,
+    stall: 0,
+    interrupted: 0,
+  },
   stats: {
     pairs: 6,
     elo: { value: 88.61601932493127, error: 118.5664468777145 },
@@ -26,6 +35,7 @@ const finished: Test = {
   },
   llr_trend: null,
   workers: 0,
+  build_failing: false,
   eta_seconds: null,
   created_at: "2026-11-29T10:00:00Z",
   finished_at: "2026-11-29T10:05:00Z",

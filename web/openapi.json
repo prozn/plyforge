@@ -26,6 +26,17 @@
             ],
             "title": "Expected"
           },
+          "games": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Games"
+          },
           "nps_factor": {
             "anyOf": [
               {
@@ -68,6 +79,17 @@
             "format": "date-time",
             "title": "Since",
             "type": "string"
+          },
+          "time_forfeits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Forfeits"
           }
         },
         "required": [
@@ -77,6 +99,8 @@
           "reported",
           "detail",
           "nps_factor",
+          "time_forfeits",
+          "games",
           "since"
         ],
         "title": "Block",
@@ -86,7 +110,9 @@
         "enum": [
           "bench_mismatch",
           "bench_failed",
-          "too_slow"
+          "too_slow",
+          "build_failed",
+          "time_losses"
         ],
         "title": "BlockReason",
         "type": "string"
@@ -279,6 +305,50 @@
           "error"
         ],
         "title": "Estimate",
+        "type": "object"
+      },
+      "GameEndings": {
+        "description": "How the games in the test's results ended, by fastchess's termination. Every one\nis a normal result: a crash (`disconnect`) or a stall loses the game, as a time\nforfeit or an illegal move does.",
+        "properties": {
+          "adjudication": {
+            "title": "Adjudication",
+            "type": "integer"
+          },
+          "disconnect": {
+            "title": "Disconnect",
+            "type": "integer"
+          },
+          "illegal_move": {
+            "title": "Illegal Move",
+            "type": "integer"
+          },
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "integer"
+          },
+          "normal": {
+            "title": "Normal",
+            "type": "integer"
+          },
+          "stall": {
+            "title": "Stall",
+            "type": "integer"
+          },
+          "time_forfeit": {
+            "title": "Time Forfeit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "normal",
+          "adjudication",
+          "time_forfeit",
+          "illegal_move",
+          "disconnect",
+          "stall",
+          "interrupted"
+        ],
+        "title": "GameEndings",
         "type": "object"
       },
       "InstanceTotals": {
@@ -756,6 +826,10 @@
           "base": {
             "$ref": "#/components/schemas/Revision"
           },
+          "build_failing": {
+            "title": "Build Failing",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -763,6 +837,9 @@
           },
           "dev": {
             "$ref": "#/components/schemas/Revision"
+          },
+          "endings": {
+            "$ref": "#/components/schemas/GameEndings"
           },
           "engine": {
             "title": "Engine",
@@ -890,9 +967,11 @@
           "sprt",
           "verdict",
           "results",
+          "endings",
           "stats",
           "llr_trend",
           "workers",
+          "build_failing",
           "eta_seconds",
           "created_at",
           "finished_at"
@@ -2312,6 +2391,69 @@
           }
         },
         "summary": "Get Test Workers",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/workers/{worker_id}/build-log": {
+      "get": {
+        "description": "The end of the build log of a worker Blocked from the test by a failed build, as\nplain text, so a link opens it in the browser.",
+        "operationId": "get_build_log",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Build Log",
         "tags": [
           "tests"
         ]

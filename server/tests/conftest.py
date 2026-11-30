@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 from asgi_lifespan import LifespanManager
-from fake_fastchess import Staging, fake_fastchess
+from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import DEFAULT_BENCH, StubEngineRepo
@@ -333,7 +333,8 @@ StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
 
 @pytest.fixture
 def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
-    """Start a real worker loop against the instance, with the fake fastchess."""
+    """Start a real worker loop against the instance, with the fake fastchess replaying
+    `stream`."""
 
     @asynccontextmanager
     async def start(
@@ -341,6 +342,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
         threads: int,
         transport: httpx.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
+        stream: Path = SIX_PAIRS_DEV_AHEAD,
     ) -> AsyncGenerator[Worker]:
         config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
         async with httpx.AsyncClient(
@@ -351,7 +353,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
                 http=http,
                 home=tmp_path / "worker",
                 threads=threads,
-                fastchess=fake_fastchess(tmp_path, staging=staging),
+                fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()
             yield worker

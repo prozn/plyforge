@@ -12,10 +12,13 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 SOURCES = Path(__file__).with_name("stub_engine")
 BUILD_DIR = "src"
 DEFAULT_BENCH = 1234567
+# The compiler error of a commit made with `breaks="build"`.
+BUILD_ERROR = "stub engine: this commit does not build"
 
 _GIT_ENV = {
     "GIT_AUTHOR_NAME": "Stub Author",
@@ -76,16 +79,19 @@ class StubEngineRepo:
         message: str,
         branch: str = "main",
         bench_line: bool = True,
-        bench_crashes: bool = False,
+        breaks: Literal["bench", "build"] | None = None,
     ) -> str:
         """Commit a change of bench to `branch` (created from HEAD if new); returns its SHA.
 
-        The message ends in a `Bench: N` line unless `bench_line` is False. With
-        `bench_crashes`, the engine's `bench` prints nothing and exits with status 1."""
+        The message ends in a `Bench: N` line unless `bench_line` is False. `breaks`
+        breaks the engine: with "bench", its `bench` prints nothing and exits with
+        status 1; with "build", compiling it stops at an `#error` naming BUILD_ERROR."""
         _git("checkout", "--quiet", "-B", branch, cwd=self._work)
         header = f"#define BENCH {bench}\n"
-        if bench_crashes:
+        if breaks == "bench":
             header += "#define BENCH_CRASHES 1\n"
+        elif breaks == "build":
+            header += f"#error {BUILD_ERROR}\n"
         (self._work / BUILD_DIR / "bench.h").write_text(header)
         _git("add", "--all", cwd=self._work)
         if bench_line:

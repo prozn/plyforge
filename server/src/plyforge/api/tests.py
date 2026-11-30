@@ -8,6 +8,7 @@ from datetime import datetime
 from http import HTTPStatus
 
 from fastapi import APIRouter
+from fastapi.responses import PlainTextResponse
 from fastapi.sse import EventSourceResponse
 from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,7 @@ from plyforge.api.engines import commit_bench, find_engine, pinned_sha
 from plyforge.api.schemas import (
     Block,
     Estimate,
+    GameEndings,
     Interval,
     ResultsPoint,
     Revision,
@@ -41,7 +43,8 @@ from plyforge.api.schemas import (
 )
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
-from plyforge_protocol import MAX_BENCH, Capabilities
+from plyforge.workers import clear_time_losses
+from plyforge_protocol import MAX_BENCH, Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -160,6 +163,23 @@ async def llr_trends(db: AsyncSession, tests: Iterable[models.Test]) -> dict[int
     return trends
 
 
+def build_failing(test: models.Test) -> bool:
+    """Whether some worker failed to build the test's engines and none built them. A
+    worker built them once it benched a Batch, even if the bench failed."""
+    reasons = {block.reason for block in test.blocks}
+    built = models.BlockReason.BENCH_FAILED in reasons or any(
+        batch.nps_factor is not None for batch in test.batches
+    )
+    return models.BlockReason.BUILD_FAILED in reasons and not built
+
+
+def endings_of(test: models.Test) -> GameEndings:
+    endings = test.endings
+    return GameEndings.model_validate(
+        {ending.value: endings.get(ending, 0) for ending in Termination}
+    )
+
+
 def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, list[float]]) -> Test:
     pentanomial = test.pentanomial
     wins, losses, draws = test.game_results
@@ -187,9 +207,11 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
             draws=draws,
             pentanomial=pentanomial,
         ),
+        endings=endings_of(test),
         stats=test_stats,
         llr_trend=trends.get(test.id),
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
+        build_failing=build_failing(test),
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
         created_at=test.created_at,
         finished_at=test.finished_at,
@@ -415,6 +437,8 @@ def _block_of(block: models.TestBlock) -> Block:
         reported=block.reported,
         nps_factor=block.nps_factor,
         detail=block.detail,
+        time_forfeits=block.time_forfeits,
+        games=block.games,
         since=block.created_at,
     )
 
@@ -499,7 +523,22 @@ async def retry_worker(
             f"No worker {worker_id} is Blocked from test {test_id}.",
         )
     await db.delete(block)
+    await clear_time_losses(db, worker_id, test_id)
     await db.commit()
     await publish_test(db, services, test_id)
     test = await _find_test(db, test_id)
     return await test_workers_of(db, test, services.clock.now())
+
+
+@router.get("/{test_id}/workers/{worker_id}/build-log", response_class=PlainTextResponse)
+async def get_build_log(test_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db) -> str:
+    """The end of the build log of a worker Blocked from the test by a failed build, as
+    plain text, so a link opens it in the browser."""
+    block = await db.get(models.TestBlock, (test_id, worker_id))
+    if block is None or block.log is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND,
+            "build-log-not-found",
+            f"Worker {worker_id} has no failed build on test {test_id}.",
+        )
+    return block.log

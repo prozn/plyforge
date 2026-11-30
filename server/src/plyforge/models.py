@@ -236,6 +236,7 @@ class Test(Base):
     verdict_wins: Mapped[int | None]
     verdict_losses: Mapped[int | None]
     verdict_draws: Mapped[int | None]
+    verdict_endings: Mapped[dict[str, int] | None] = mapped_column(JSONB)
     # The newest history point, whose statistics are those of the results. Set with
     # each point; None before the first pair finishes. The FK closes a cycle with
     # results_points, so it is added once both tables exist.
@@ -282,6 +283,17 @@ class Test(Base):
         totals = [0] * 5
         for batch in self.batches:
             totals = [a + b for a, b in zip(totals, batch.pentanomial, strict=True)]
+        return totals
+
+    @property
+    def endings(self) -> dict[str, int]:
+        """How the games counted in the results ended, by fastchess termination."""
+        if self.verdict_endings is not None:
+            return dict(self.verdict_endings)
+        totals: dict[str, int] = {}
+        for batch in self.batches:
+            for ending, count in batch.endings.items():
+                totals[ending] = totals.get(ending, 0) + count
         return totals
 
     @property
@@ -384,12 +396,17 @@ class Batch(Base):
     # Reference NPS over the worker's bench speed at the start of the Batch, which
     # scales its time control; None until the worker reports its bench.
     nps_factor: Mapped[float | None] = mapped_column(Float)
+    # Its time forfeits no longer count toward a time-loss Block: the worker restarted
+    # or was retried on the test since.
+    time_losses_cleared: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class BlockReason(enum.StrEnum):
     BENCH_MISMATCH = "bench_mismatch"
     BENCH_FAILED = "bench_failed"
     TOO_SLOW = "too_slow"
+    BUILD_FAILED = "build_failed"
+    TIME_LOSSES = "time_losses"
 
 
 class Side(enum.StrEnum):
@@ -402,7 +419,8 @@ class TestBlock(Base):
 
     A bench mismatch records the side, the bench expected and the bench reported; a
     failed bench, the side and what went wrong; a worker too slow for the test, its
-    NPS factor.
+    NPS factor; a failed build, the side, what went wrong and the end of the build log;
+    too many time losses, the worker's time forfeits and games on the test.
     """
 
     __tablename__ = "test_blocks"
@@ -420,4 +438,8 @@ class TestBlock(Base):
     reported: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
     nps_factor: Mapped[float | None] = mapped_column(Float)
     detail: Mapped[str | None] = mapped_column(Text)
+    # A failed build's last 64 KB of output. Deleted with the Block, or with the test.
+    log: Mapped[str | None] = mapped_column(Text)
+    time_forfeits: Mapped[int | None]
+    games: Mapped[int | None]
     created_at: Mapped[datetime]
