@@ -37,7 +37,9 @@ const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
 export function TestReport() {
   const { testId } = route.useParams();
   useLiveTest(testId);
-  const test = useGetTest(testId).data;
+  // Refreshed each minute as well, since a lease running out sends no event but
+  // changes the ETA.
+  const test = useGetTest(testId, { query: { refetchInterval: 60_000 } }).data;
   const history = useGetTestHistory(testId).data;
   if (!test) return null;
 

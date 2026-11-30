@@ -16,7 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
 import { StateBadge, TYPE_LABELS } from "./TestReport";
-import { formatDuration, gamesLabel } from "./testLabels";
+import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
 
 const route = getRouteApi("/_app");
 
@@ -29,7 +29,9 @@ const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
 /** The tests dashboard: the instance's totals, then every test by state, live. */
 export function Dashboard() {
   useLiveTests();
-  const active = useListTests(ACTIVE);
+  // Refreshed each minute as well, since a lease running out sends no event but
+  // changes a test's workers and ETA.
+  const active = useListTests(ACTIVE, { query: { refetchInterval: 60_000 } });
   const finished = useFinishedTests();
   if (!active.data || !finished.page) return null;
 
@@ -153,7 +155,7 @@ const HEADINGS = [
   ["Type · TC", "w-40"],
   ["Progress", "w-32"],
   ["Trend", "w-24"],
-  ["Elo (95%)", "w-32 text-right"],
+  ["Elo (95%)", "w-40 text-right"],
   ["Games", "w-36 text-right"],
   ["ETA", "w-20 text-right"],
   ["Workers", "w-20 text-right"],
@@ -188,7 +190,8 @@ function TestTable({ tests }: { tests: Test[] }) {
 }
 
 function TestRow({ test }: { test: Test }) {
-  const playing = test.state !== "pending";
+  // Queued tests have played nothing to show progress for.
+  const showProgress = test.state !== "pending";
   const dev = `${test.dev.ref} (${shortSha(test.dev.sha)})`;
   return (
     <tr className="hover:bg-muted/50 border-t">
@@ -217,29 +220,15 @@ function TestRow({ test }: { test: Test }) {
         {TYPE_LABELS[test.type]} · {test.tc}
         {test.sprt && ` [${test.sprt.elo0}, ${test.sprt.elo1}]`}
       </td>
-      <td className="pr-3">{playing && <Progress test={test} />}</td>
-      <td>{playing && <Trend test={test} />}</td>
+      <td className="pr-3">{showProgress && <Progress test={test} />}</td>
+      <td>{showProgress && <Trend test={test} />}</td>
       <td className="text-right tabular-nums">{eloLabel(test)}</td>
       <td className="text-right whitespace-nowrap tabular-nums">{gamesLabel(test)}</td>
-      <td className="text-right tabular-nums">
-        {test.state === "finished" ? "" : formatDuration(test.eta_seconds)}
-      </td>
+      <td className="text-right tabular-nums">{formatDuration(test.eta_seconds)}</td>
       <td className="text-right tabular-nums">{test.state === "running" ? test.workers : ""}</td>
       <td className="text-muted-foreground truncate pl-4">{test.author}</td>
     </tr>
   );
-}
-
-/** The plain Elo ± its 95% half-width, or an SPRT's median-unbiased Elo and interval. */
-function eloLabel(test: Test): string {
-  const { stats } = test;
-  if (!stats) return "–";
-  const signed = (value: number) => `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
-  if (stats.sprt) {
-    const { elo, elo_low, elo_high } = stats.sprt;
-    return `${signed(elo)} ± ${((elo_high - elo_low) / 2).toFixed(1)}`;
-  }
-  return `${signed(stats.elo.value)} ± ${stats.elo.error.toFixed(1)}`;
 }
 
 /** An SPRT's LLR between its bounds, or the share of a test's games played. */

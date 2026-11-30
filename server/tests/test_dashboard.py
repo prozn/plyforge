@@ -1,5 +1,6 @@
 """The dashboard: the test list's filters, each test's pace and ETA, and the totals."""
 
+import uuid
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -264,3 +265,23 @@ async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
     assert totals["games_per_minute"] == pytest.approx(5.2326, abs=0.0001)
     # 981 pairs at both Batches' (19 + 1) pairs over (380 + 64) seconds.
     assert reported["eta_seconds"] == pytest.approx(21778.2, abs=0.01)
+
+
+async def test_a_restarted_worker_counts_once_with_its_newest_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=1000)
+    worker_id = uuid.uuid4()
+    async with raw_worker(instance, token, threads=2, worker_id=worker_id) as before:
+        assert await before.request_batch() is not None
+    # It restarts with fewer threads while its first lease is still live.
+    async with raw_worker(instance, token, threads=1, worker_id=worker_id) as after:
+        assert await after.request_batch() is not None
+        test = await get_test(instance, test_id)
+        totals = (await instance.client.get("/api/v1/instance/totals")).json()
+
+    assert test["workers"] == 1
+    # 500 pairs at one slot's nominal pace of a pair every 64 seconds.
+    assert test["eta_seconds"] == pytest.approx(32_000)
+    assert totals["threads_busy"] == 1
+    assert totals["games_per_minute"] == pytest.approx(1.875)

@@ -69,7 +69,7 @@ function etaLines(test: Test): string[] {
     const pairs = Math.round(eta.remaining_pairs).toLocaleString("en-US");
     return [`ETA: ${time} (${pairs} pairs)  Pass chance: ${percent(eta.pass_probability)}`];
   }
-  return test.eta_seconds === null ? [] : [`ETA: ${time}`];
+  return test.state === "finished" ? [] : [`ETA: ${time}`];
 }
 
 /** The plain-text summary the Copy button puts on the clipboard, laid out as Fishtest's. */

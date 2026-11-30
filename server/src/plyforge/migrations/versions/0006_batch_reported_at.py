@@ -21,6 +21,13 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("batches", sa.Column("reported_at", sa.DateTime(timezone=True), nullable=True))
+    # Every report set the lease to run out one lease period (5 minutes) later, so a
+    # Batch with finished pairs was last reported on one lease period before its lease
+    # ends. Without this its pairs would count with no time taken, inflating the pace.
+    op.execute(
+        "UPDATE batches SET reported_at = lease_expires_at - interval '5 minutes' "
+        "WHERE finished <> ''"
+    )
 
 
 def downgrade() -> None:

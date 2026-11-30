@@ -119,6 +119,33 @@ function slowServer<T>(queryClient: QueryClient, queryKey: readonly unknown[], s
   };
 }
 
+/**
+ * A page watching `queryKey`, once its first load has arrived. Fetch n gets
+ * `snapshots[n]` at once, the last one repeating.
+ */
+async function answeringServer<T>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  snapshots: T[],
+) {
+  let fetches = 0;
+  const observer = new QueryObserver<T>(queryClient, {
+    queryKey,
+    queryFn: async () => {
+      const snapshot = snapshots[Math.min(fetches++, snapshots.length - 1)];
+      if (snapshot === undefined) throw new Error("no snapshot to answer with");
+      return snapshot;
+    },
+  });
+  const stop = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+  return {
+    data: () => observer.getCurrentResult().data,
+    fetches: () => fetches,
+    stop,
+  };
+}
+
 describe("subscribe", () => {
   it("hands each event's parsed payload to the handler", () => {
     const events: TestUpdated[] = [];
@@ -312,43 +339,62 @@ describe("followInstance", () => {
     expect(await server.settle(2)).toEqual(page(makeTest()));
   });
 
-  it("refetches the lists when a test they show changes state", () => {
+  it("refetches the lists when a test they show changes state", async () => {
     const queryClient = new QueryClient();
     const active = getListTestsQueryKey({ state: ["running", "pending"] });
-    queryClient.setQueryData(active, page(makeTest()));
+    const server = await answeringServer(queryClient, active, [page(makeTest()), page()]);
     followInstance(queryClient, connect);
 
     source().send(updated(makeTest({ state: "finished" })));
 
-    expect(queryClient.getQueryState(active)?.isInvalidated).toBe(true);
+    await vi.waitFor(() => expect(server.data()).toEqual(page()));
+    server.stop();
   });
 
-  it("refetches the totals as tests change, at most once every few seconds", () => {
+  it("refetches the lists for a finished test they don't show", async () => {
+    const queryClient = new QueryClient();
+    const finished = getListTestsQueryKey({ state: ["finished"] });
+    const done = makeTest({ id: 3, state: "finished" });
+    const server = await answeringServer(queryClient, finished, [page(), page(done)]);
+    followInstance(queryClient, connect);
+
+    source().send(updated(done));
+
+    await vi.waitFor(() => expect(server.data()).toEqual(page(done)));
+    server.stop();
+  });
+
+  it("refetches the totals as tests change, at most once every few seconds", async () => {
     vi.useFakeTimers();
     try {
       const queryClient = new QueryClient();
-      const key = getGetInstanceTotalsQueryKey();
-      const totals: InstanceTotals = {
-        workers_connected: 1,
-        workers_playing: 1,
-        threads_busy: 4,
-        games_per_minute: 7.5,
+      const totals = (workers_playing: number): InstanceTotals => ({
+        workers_connected: 2,
+        workers_playing,
+        threads_busy: 4 * workers_playing,
+        games_per_minute: 7.5 * workers_playing,
         tests_running: 1,
-      };
-      const isInvalidated = () => queryClient.getQueryState(key)?.isInvalidated;
-      queryClient.setQueryData(key, totals);
+      });
+      const server = await answeringServer(queryClient, getGetInstanceTotalsQueryKey(), [
+        totals(0),
+        totals(1),
+        totals(2),
+      ]);
       followInstance(queryClient, connect);
 
       source().send(updated(makeTest()));
-      expect(isInvalidated()).toBe(true);
+      await vi.waitFor(() => expect(server.data()).toEqual(totals(1)));
 
-      queryClient.setQueryData(key, totals);
+      // Within the window: no refetch now, one when it ends.
       source().send(updated(makeTest()));
       source().send(updated(makeTest()));
-      expect(isInvalidated()).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.fetches()).toBe(2);
 
-      vi.advanceTimersByTime(TOTALS_REFRESH_MS);
-      expect(isInvalidated()).toBe(true);
+      await vi.advanceTimersByTimeAsync(TOTALS_REFRESH_MS);
+      await vi.waitFor(() => expect(server.data()).toEqual(totals(2)));
+      expect(server.fetches()).toBe(3);
+      server.stop();
     } finally {
       vi.useRealTimers();
     }

@@ -61,7 +61,10 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
             models.Test.id.in_(leased), models.Test.state != models.TestState.FINISHED
         )
     )
-    playing = [(batch, test) for test in tests.all() for batch in pace.playing(test.batches, now)]
+    by_id = {test.id: test for test in tests.all()}
+    # Across every test at once, so a worker counts once wherever its newest Batch is.
+    batches = pace.playing((b for test in by_id.values() for b in test.batches), now)
+    playing = [(batch, by_id[batch.test_id]) for batch in batches]
     pairs_per_second = sum(pace.pair_rate(batch, test) for batch, test in playing)
     return InstanceTotals(
         workers_connected=connected or 0,

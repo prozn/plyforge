@@ -197,10 +197,10 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
           if (cached.state !== test.state) moved = true;
           return { ...page, items: page.items.map((item) => (item.id === test.id ? test : item)) };
         });
-        // A new test goes on the first page, and a test that changed state may belong
-        // on other pages, which only the server can lay out. A running test the pages
-        // don't show stays off them.
-        if (moved || (!shown && test.state === "pending")) {
+        // A new or newly finished test goes on the first page of its list, and a test
+        // that changed state may belong on other pages, which only the server can lay
+        // out. A running test the pages don't show stays off them.
+        if (moved || (!shown && test.state !== "running")) {
           void queryClient.invalidateQueries({ queryKey: lists });
         }
       },

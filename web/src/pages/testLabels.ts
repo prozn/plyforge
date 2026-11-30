@@ -25,3 +25,23 @@ export function gamesLabel(test: {
   const played = count(test.results.games);
   return test.games === null ? played : `${played} of ${count(test.games)}`;
 }
+
+/** A signed Elo to one decimal, with a true minus sign. */
+function signed(value: number): string {
+  const text = Math.abs(value).toFixed(1);
+  return value < 0 && text !== "0.0" ? `−${text}` : `+${text}`;
+}
+
+/**
+ * The plain Elo ± its 95% half-width, or an SPRT's median-unbiased Elo with its 95%
+ * interval, which need not be symmetric; "–" before the first pair.
+ */
+export function eloLabel(test: Pick<Test, "stats">): string {
+  const { stats } = test;
+  if (!stats) return "–";
+  if (stats.sprt) {
+    const { elo, elo_low, elo_high } = stats.sprt;
+    return `${signed(elo)} [${signed(elo_low)}, ${signed(elo_high)}]`;
+  }
+  return `${signed(stats.elo.value)} ± ${stats.elo.error.toFixed(1)}`;
+}

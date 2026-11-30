@@ -25,6 +25,13 @@ def pair_seconds(tc: str) -> float:
     return 2 * 2 * per_side  # two sides, two games
 
 
+def planned_pair_seconds(tc: str) -> float:
+    """`pair_seconds`, counting a pair as at least a second, for sizing Batches and
+    pacing tests. A test stored before time controls were checked can't then stop the
+    scheduler or give an infinite pace."""
+    return max(pair_seconds(tc), 1.0)
+
+
 def checked_time_control(tc: str) -> str:
     """`tc`, once it parses and gives the engines some time to play."""
     if pair_seconds(tc) <= 0:

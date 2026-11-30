@@ -117,6 +117,13 @@ describe("statsLines", () => {
     expect(statsLines(starting)).toContain("ETA: 45m");
   });
 
+  it("shows an unknown ETA as a dash until the test finishes", () => {
+    const waiting: Test = { ...finished, state: "pending", stats: null };
+
+    expect(statsLines(waiting)).toContain("ETA: –");
+    expect(statsLines(finished).some((line) => line.startsWith("ETA"))).toBe(false);
+  });
+
   it("counts an SPRT's games without a maximum when it has none", () => {
     expect(statsLines({ ...running, games: null })[0]).toBe(
       "Games: 12  Pairs: 6  W: 3  L: 0  D: 9",
@@ -145,6 +152,7 @@ describe("statsLines", () => {
     expect(statsLines(pending)).toEqual([
       "Games: 0 of 12  Pairs: 0  W: 0  L: 0  D: 0",
       "Ptnml(0-2): [0, 0, 0, 0, 0]",
+      "ETA: –",
     ]);
   });
 });
