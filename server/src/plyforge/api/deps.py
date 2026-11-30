@@ -75,6 +75,11 @@ async def get_stream_user(request: Request, response: Response, services: Servic
 
 StreamUser = Annotated[User, Depends(get_stream_user)]
 
+
+def test_not_found(test_id: int) -> Problem:
+    return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
+
+
 type Events = ObjectReceiveStream[TestUpdated]
 
 
@@ -94,7 +99,7 @@ async def subscribe_to_test(
     once the stream opens misses nothing."""
     async with services.database.session() as db:
         if await db.get(Test, test_id) is None:
-            raise Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
+            raise test_not_found(test_id)
     with services.events.subscribe(test_id) as events:
         yield events
 

@@ -1,6 +1,12 @@
-import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
-import { type EventSourceLike, followInstance, followTest, subscribe } from "./events";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type EventSourceLike,
+  followInstance,
+  followTest,
+  isTestUpdated,
+  subscribe,
+} from "./events";
 import {
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
@@ -78,7 +84,11 @@ function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {
 describe("subscribe", () => {
   it("hands each event's parsed payload to the handler", () => {
     const events: TestUpdated[] = [];
-    subscribe<TestUpdated>("/api/v1/events", { onEvent: (e) => events.push(e) }, connect);
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: (e) => events.push(e) },
+      connect,
+    );
 
     source().send(updated(makeTest()));
 
@@ -88,7 +98,11 @@ describe("subscribe", () => {
 
   it("tells the caller each time the stream opens, so it can refetch", () => {
     let opened = 0;
-    subscribe("/api/v1/events", { onOpen: () => opened++, onEvent: () => {} }, connect);
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onOpen: () => opened++, onEvent: () => {} },
+      connect,
+    );
 
     source().open();
     source().open(); // the browser reconnected
@@ -96,18 +110,27 @@ describe("subscribe", () => {
     expect(opened).toBe(2);
   });
 
-  it("skips a message that isn't a typed event", () => {
+  it("skips a message that isn't an event it was asked for", () => {
     const events: unknown[] = [];
-    subscribe("/api/v1/events", { onEvent: (e) => events.push(e) }, connect);
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: (e) => events.push(e) },
+      connect,
+    );
 
     source().message("not json");
     source().send({ no: "type" });
+    source().send({ type: "worker.updated", worker: {} });
 
     expect(events).toEqual([]);
   });
 
   it("closes the stream on unsubscribe", () => {
-    const unsubscribe = subscribe("/api/v1/events", { onEvent: () => {} }, connect);
+    const unsubscribe = subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: () => {} },
+      connect,
+    );
 
     unsubscribe();
 
@@ -157,6 +180,35 @@ describe("followTest", () => {
     expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({ points: [first] });
   });
 
+  it("fetches again rather than patch a snapshot that is still on its way", async () => {
+    const queryClient = new QueryClient();
+    const first = point(10, "2026-01-01T12:00:00Z");
+    const second = point(20, "2026-01-01T12:01:00Z");
+    // The history as the server had it when each fetch began.
+    const snapshots = [{ points: [first] }, { points: [first, second] }];
+    let fetches = 0;
+    const releases: (() => void)[] = [];
+    const observer = new QueryObserver<TestHistory>(queryClient, {
+      queryKey: getGetTestHistoryQueryKey(7),
+      queryFn: () => {
+        const snapshot = snapshots[Math.min(fetches++, 1)];
+        return new Promise((resolve) => releases.push(() => resolve(snapshot ?? { points: [] })));
+      },
+    });
+    const unsubscribeObserver = observer.subscribe(() => {});
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(makeTest(), second)); // arrives before the first fetch answers
+    await vi.waitFor(() => expect(fetches).toBe(2));
+    for (const release of releases) release();
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
+      points: [first, second],
+    });
+    unsubscribeObserver();
+  });
+
   it("leaves a history it never fetched to the refetch", () => {
     const queryClient = new QueryClient();
     followTest(queryClient, 7, connect);
@@ -185,13 +237,23 @@ describe("followInstance", () => {
     expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
   });
 
-  it("refetches the list for a test it doesn't show, such as a new one", () => {
+  it("refetches the list for a new test", () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(getListTestsQueryKey(), page(makeTest({ id: 8 })));
     followInstance(queryClient, connect);
 
-    source().send(updated(makeTest({ id: 9 })));
+    source().send(updated(makeTest({ id: 9, state: "pending" })));
 
     expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(true);
+  });
+
+  it("leaves the list alone for a running test it doesn't show", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getListTestsQueryKey(), page(makeTest({ id: 8 })));
+    followInstance(queryClient, connect);
+
+    source().send(updated(makeTest({ id: 3, state: "running" })));
+
+    expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
   });
 });

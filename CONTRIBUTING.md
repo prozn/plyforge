@@ -108,7 +108,8 @@ count too.
   Choose them with care, and don't rename them casually.
 - Errors are RFC 9457 problem details. Raise `plyforge.problems.Problem` with a `type`
   that names the kind of problem.
-- Lists take `limit` and `offset` and return a `Page` with `total`.
+- Lists take `limit` and `offset` and return a `Page` with `total`. A chart's series,
+  such as a test's history, is one object rather than a list of resources.
 - The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
 
 ### Database

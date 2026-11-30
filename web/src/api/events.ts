@@ -13,6 +13,7 @@ import {
   getStreamEventsUrl,
   getStreamTestEventsUrl,
   type ResultsPoint,
+  type Test,
   type TestHistory,
   type TestPage,
   type TestUpdated,
@@ -30,35 +31,66 @@ export type Connect = (url: string) => EventSourceLike;
 // Same-origin, so the session cookie goes along.
 const connectEventSource: Connect = (url) => new EventSource(url);
 
-function isTypedEvent(value: unknown): boolean {
+/**
+ * Whether a payload is a `test.updated` event. The server builds every event from
+ * its Pydantic models, which the generated types mirror, so the `type` decides.
+ */
+export function isTestUpdated(value: unknown): value is TestUpdated {
   return (
-    typeof value === "object" && value !== null && "type" in value && typeof value.type === "string"
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "test.updated" &&
+    "test" in value &&
+    typeof value.test === "object"
   );
 }
 
 /**
- * Follows the stream at `url` until the returned function is called. The browser
- * reconnects on its own; `onOpen` runs on every (re)connect.
+ * Follows the stream at `url` until the returned function is called, handing on
+ * the payloads `isEvent` accepts. The browser reconnects on its own; `onOpen` runs
+ * on every (re)connect.
  */
 export function subscribe<T extends { type: string }>(
   url: string,
-  handlers: { onOpen?: () => void; onEvent: (event: T) => void },
+  handlers: {
+    isEvent: (payload: unknown) => payload is T;
+    onOpen?: () => void;
+    onEvent: (event: T) => void;
+  },
   connect: Connect = connectEventSource,
 ): () => void {
   const source = connect(url);
   source.onopen = () => handlers.onOpen?.();
   source.onmessage = (message) => {
-    let payload: T;
+    let payload: unknown;
     try {
-      // The server builds every event from its Pydantic models, which the generated
-      // types mirror; the payload is trusted to match once it looks like an event.
       payload = JSON.parse(message.data);
     } catch {
       return;
     }
-    if (isTypedEvent(payload)) handlers.onEvent(payload);
+    if (handlers.isEvent(payload)) handlers.onEvent(payload);
   };
   return () => source.close();
+}
+
+/**
+ * Applies `update` to a cached query, unless a fetch is in flight: that snapshot may
+ * predate the event and would overwrite it, so the fetch starts again instead.
+ */
+function patch<T>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  update: (data: T | undefined) => T | undefined,
+) {
+  if (queryClient.isFetching({ queryKey }) > 0) {
+    // Invalidating alone would join a first load already in flight; cancel it first.
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  } else {
+    queryClient.setQueryData<T>(queryKey, update);
+  }
 }
 
 /** The history with `point` added, unless it already reaches that many pairs. */
@@ -74,17 +106,19 @@ export function followTest(
   testId: number,
   connect?: Connect,
 ): () => void {
-  return subscribe<TestUpdated>(
+  return subscribe(
     getStreamTestEventsUrl(testId),
     {
+      isEvent: isTestUpdated,
       onOpen: () => {
         void queryClient.invalidateQueries({ queryKey: getGetTestQueryKey(testId) });
         void queryClient.invalidateQueries({ queryKey: getGetTestHistoryQueryKey(testId) });
       },
       onEvent: ({ test, point }) => {
-        queryClient.setQueryData(getGetTestQueryKey(test.id), test);
+        patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
         if (point) {
-          queryClient.setQueryData<TestHistory>(
+          patch<TestHistory>(
+            queryClient,
             getGetTestHistoryQueryKey(test.id),
             (history) => history && withPoint(history, point),
           );
@@ -98,9 +132,10 @@ export function followTest(
 /** Keeps every cached page of the test list current while the stream is open. */
 export function followInstance(queryClient: QueryClient, connect?: Connect): () => void {
   const lists = { queryKey: getListTestsQueryKey() };
-  return subscribe<TestUpdated>(
+  return subscribe(
     getStreamEventsUrl(),
     {
+      isEvent: isTestUpdated,
       onOpen: () => void queryClient.invalidateQueries(lists),
       onEvent: ({ test }) => {
         let shown = false;
@@ -109,8 +144,9 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
           shown = true;
           return { ...page, items: page.items.map((item) => (item.id === test.id ? test : item)) };
         });
-        // A new test, or one that moved onto a page: only the server knows where.
-        if (!shown) void queryClient.invalidateQueries(lists);
+        // A new test goes on the first page, which only the server can lay out. A
+        // running test the pages don't show stays off them.
+        if (!shown && test.state === "pending") void queryClient.invalidateQueries(lists);
       },
     },
     connect,

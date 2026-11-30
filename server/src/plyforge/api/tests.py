@@ -10,7 +10,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge import models, stats
-from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents
+from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
 from plyforge.api.engines import find_engine
 from plyforge.api.schemas import (
     Estimate,
@@ -175,15 +175,11 @@ async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
     )
 
 
-def _not_found(test_id: int) -> Problem:
-    return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
-
-
 @router.get("/{test_id}")
 async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
     row = (await db.execute(_tests_with_authors().where(models.Test.id == test_id))).one_or_none()
     if row is None:
-        raise _not_found(test_id)
+        raise test_not_found(test_id)
     test, author = row
     return view_of(test, author)
 
@@ -192,7 +188,7 @@ async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
 async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
     """The results each time finished pairs were added, for the test page's charts."""
     if await db.get(models.Test, test_id) is None:
-        raise _not_found(test_id)
+        raise test_not_found(test_id)
     points = await db.scalars(
         select(models.ResultsPoint)
         .where(models.ResultsPoint.test_id == test_id)

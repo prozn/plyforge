@@ -265,7 +265,7 @@ def _test_pentanomial(test: models.Test) -> list[int]:
 
 
 def _test_pairs(test: models.Test) -> int:
-    return sum(sum(b.pentanomial) for b in test.batches)
+    return sum(_test_pentanomial(test))
 
 
 async def record_report(
