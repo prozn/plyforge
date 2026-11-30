@@ -288,12 +288,9 @@ class Test(Base):
     @property
     def build_failing(self) -> bool:
         """Whether some worker is Blocked by a failed build and no worker has built the
-        engines. A worker built them once it benched a Batch, even if the bench failed."""
-        reasons = {block.reason for block in self.blocks}
-        built = BlockReason.BENCH_FAILED in reasons or any(
-            batch.nps_factor is not None for batch in self.batches
-        )
-        return BlockReason.BUILD_FAILED in reasons and not built
+        engines."""
+        failed = any(block.reason == BlockReason.BUILD_FAILED for block in self.blocks)
+        return failed and not any(batch.built for batch in self.batches)
 
     @property
     def endings(self) -> dict[str, int]:
@@ -406,9 +403,11 @@ class Batch(Base):
     # Reference NPS over the worker's bench speed at the start of the Batch, which
     # scales its time control; None until the worker reports its bench.
     nps_factor: Mapped[float | None] = mapped_column(Float)
-    # Its time forfeits no longer count toward a time-loss Block: the worker restarted
-    # or was retried on the test since.
-    time_forfeits_cleared: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Its worker built both engines: it benched them, even if a bench failed.
+    built: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Left out of its worker's time-loss count, games and time forfeits alike: the
+    # worker restarted or was retried on the test since.
+    time_loss_count_reset: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class BlockReason(enum.StrEnum):

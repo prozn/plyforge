@@ -1,6 +1,6 @@
 """Build failures and time losses: two more Block reasons, a failed build's log tail,
-a time-loss Block's counts, which Batches no longer count toward one, and the game
-endings an SPRT's verdict froze.
+a time-loss Block's counts, which Batches' workers built the engines, which Batches
+no longer count toward a time-loss Block, and the game endings an SPRT's verdict froze.
 
 Revision ID: 0008
 Revises: 0007
@@ -31,8 +31,12 @@ def upgrade() -> None:
     op.add_column("tests", sa.Column("verdict_endings", postgresql.JSONB(), nullable=True))
     op.add_column(
         "batches",
+        sa.Column("built", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+    )
+    op.add_column(
+        "batches",
         sa.Column(
-            "time_forfeits_cleared", sa.Boolean(), server_default=sa.text("false"), nullable=False
+            "time_loss_count_reset", sa.Boolean(), server_default=sa.text("false"), nullable=False
         ),
     )
 

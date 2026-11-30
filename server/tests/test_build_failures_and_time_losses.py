@@ -11,12 +11,14 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from fake_fastchess import SIX_PAIRS_CRASHES, SIX_PAIRS_TIME_FORFEITS
-from stub_engine import BUILD_ERROR
+from report_hook import ReportHook, lose, too_many_requests
+from stub_engine import BUILD_ERROR, NO_BINARY
 
 from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
 from plyforge_protocol import Termination
 
 if TYPE_CHECKING:
+    import httpx
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartWorker
@@ -63,8 +65,27 @@ async def test_a_build_failure_blocks_the_worker_with_its_log(
     }
     log = await instance.client.get(f"/api/v1/tests/{test_id}/workers/{row['id']}/build-log")
     assert log.status_code == HTTPStatus.OK, log.text
-    assert log.headers["content-type"].startswith("text/plain")
-    assert log.text == BUILD_LOG
+    assert log.json() == {
+        "worker": row["name"],
+        "side": "dev",
+        "error": "make -j exited with 2",
+        "log": BUILD_LOG,
+        "since": row["block"]["since"],
+    }
+
+
+async def test_a_worker_with_no_failed_build_has_no_build_log(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        await worker.request_batch()
+        [row] = await workers_of(instance, test_id)
+        log = await instance.client.get(f"/api/v1/tests/{test_id}/workers/{row['id']}/build-log")
+
+    assert log.status_code == HTTPStatus.NOT_FOUND
+    assert log.json()["type"] == "build-log-not-found"
 
 
 async def test_a_real_worker_whose_build_fails_is_blocked_and_never_retries(
@@ -87,7 +108,7 @@ async def test_a_real_worker_whose_build_fails_is_blocked_and_never_retries(
     assert (row["block"]["reason"], row["block"]["side"]) == ("build_failed", "dev")
     assert row["block"]["detail"].startswith("make")
     log = await instance.client.get(f"/api/v1/tests/{test['id']}/workers/{row['id']}/build-log")
-    assert BUILD_ERROR in log.text
+    assert BUILD_ERROR in log.json()["log"]
 
 
 async def test_a_build_failure_reported_after_the_lease_ran_out_still_blocks(
@@ -116,6 +137,71 @@ async def test_a_build_failure_reported_after_the_lease_ran_out_still_blocks(
     assert reissued["pair_start"] == batch["pair_start"]
     rows = {row["status"] for row in await workers_of(instance, test_id)}
     assert rows == {"blocked", "playing"}
+
+
+async def test_a_build_directory_that_does_not_exist_is_a_build_failure(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
+    await instance.register_engine(stub_engine.url, build_dir="nowhere")
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=THREADS) as worker:
+        assert await worker.work_once() is None  # given a Batch, then Blocked
+        retry_after = await worker.work_once()
+
+    assert retry_after is not None
+    [row] = await workers_of(instance, test["id"])
+    assert (row["block"]["reason"], row["block"]["side"]) == ("build_failed", "dev")
+    assert "nowhere" in row["block"]["detail"]
+
+
+async def test_make_that_builds_no_binary_is_a_build_failure_with_its_output(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=PATCH_BENCH, message="Lost target", branch="patch", breaks="binary")
+    await instance.register_engine(stub_engine.url)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=THREADS) as worker:
+        assert await worker.work_once() is None  # given a Batch, then Blocked
+
+    [row] = await workers_of(instance, test["id"])
+    assert row["block"]["reason"] == "build_failed"
+    assert row["block"]["detail"].startswith("make did not produce")
+    log = await instance.client.get(f"/api/v1/tests/{test['id']}/workers/{row['id']}/build-log")
+    assert NO_BINARY in log.json()["log"]
+
+
+async def test_a_lost_build_failure_report_is_retried_before_any_other_work(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=PATCH_BENCH, message="Typo", branch="patch", breaks="build")
+    await instance.register_engine(stub_engine.url)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=2000)
+    token = (await instance.new_worker_token())["token"]
+
+    lost, throttled = 1, 2  # which failure reports go wrong
+
+    def lose_then_throttle(n: int, request: httpx.Request) -> httpx.Response | None:
+        if n == lost:
+            lose(request)
+        return too_many_requests() if n == throttled else None
+
+    flaky = ReportHook(instance.transport, lose_then_throttle, call="failure")
+    async with start_worker(token, threads=THREADS, transport=flaky) as worker:
+        assert await worker.work_once() is None  # given a Batch, then Blocked
+        retry_after = await worker.work_once()
+
+    assert flaky.reports == throttled + 1  # lost, throttled, then delivered
+    assert retry_after is not None  # Blocked: no second build of the same revision
+    [row] = await workers_of(instance, test["id"])
+    assert row["block"]["reason"] == "build_failed"
 
 
 async def report_build_failure(worker: RawWorker) -> None:
@@ -170,6 +256,9 @@ async def test_time_forfeits_past_5_percent_block_the_worker_but_still_count(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await setup_test(instance, stub_engine, games=2000)
+    # 3 of 60 games is 5%, which doesn't pass it; 4 of 62 does.
+    limit_pairs, limit_forfeits = 30, 3
+    pairs, forfeits = 31, 4
 
     async with (
         raw_worker(instance, token, threads=4) as flaky,  # a Batch of over 31 pairs
@@ -177,11 +266,12 @@ async def test_time_forfeits_past_5_percent_block_the_worker_but_still_count(
     ):
         batch = await flaky.request_batch()
         assert batch is not None
-        assert batch["pair_count"] > 31  # noqa: PLR2004  # room for both reports
+        assert batch["pair_count"] > pairs  # room for both reports
         first = batch["pair_start"]
-        # 3 of 60 games is 5%, which doesn't pass it; 4 of 62 does.
-        at_limit = await flaky.report(batch["id"], **forfeited_pairs(first, 30, 3))
-        past_it = await flaky.report(batch["id"], **forfeited_pairs(first, 31, 4))
+        at_limit = await flaky.report(
+            batch["id"], **forfeited_pairs(first, limit_pairs, limit_forfeits)
+        )
+        past_it = await flaky.report(batch["id"], **forfeited_pairs(first, pairs, forfeits))
         again = await flaky.request_batch(bench=False)
         other = await steady.request_batch(bench=False)
 
@@ -191,14 +281,14 @@ async def test_time_forfeits_past_5_percent_block_the_worker_but_still_count(
     assert again is None
     # Its unfinished pairs went straight back to the test.
     assert other is not None
-    assert other["pair_start"] == first + 31
+    assert other["pair_start"] == first + pairs
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "running"
-    assert test["results"]["games"] == 62  # noqa: PLR2004  # the forfeits count as wins
-    assert test["results"]["wins"] == 4  # noqa: PLR2004
+    # Every game counts, each forfeit as Dev's win.
+    assert (test["results"]["games"], test["results"]["wins"]) == (2 * pairs, forfeits)
     [row, _] = await workers_of(instance, test_id)
     assert row["block"]["reason"] == "time_losses"
-    assert (row["block"]["time_forfeits"], row["block"]["games"]) == (4, 62)
+    assert (row["block"]["time_forfeits"], row["block"]["games"]) == (forfeits, 2 * pairs)
 
 
 async def test_time_forfeits_in_fewer_than_50_games_never_block(
@@ -323,3 +413,47 @@ async def test_every_fastchess_ending_shows_on_the_test(
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["endings"] == one_of_each
+
+
+async def test_time_losses_block_the_worker_even_on_the_report_that_finishes_the_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    pairs, forfeits = 25, 3  # 3 of 50 games
+    test_id, token = await setup_test(instance, stub_engine, games=2 * pairs)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        reply = await worker.report(batch["id"], **forfeited_pairs(0, pairs, forfeits))
+
+    assert reply.json()["action"] == "stop"
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"
+    [row] = await workers_of(instance, test_id)
+    assert row["block"]["reason"] == "time_losses"
+
+
+async def test_a_retried_worker_that_built_the_engines_keeps_the_build_from_failing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as broken,
+        raw_worker(instance, token, threads=THREADS) as built,
+    ):
+        await report_build_failure(broken)
+        batch = await built.request_batch(bench=False)
+        assert batch is not None
+        # It built both engines, but Dev's bench crashed: Blocked, yet the build works.
+        await built.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={"failed": "dev", "error": "stub-1234 bench exited with 1"},
+        )
+        before = await build_failing(instance, test_id)
+        rows = await workers_of(instance, test_id)
+        [bench_failed] = [row for row in rows if row["block"]["reason"] == "bench_failed"]
+        await instance.client.post(f"/api/v1/tests/{test_id}/workers/{bench_failed['id']}/retry")
+        after = await build_failing(instance, test_id)
+
+    assert (before, after) == (False, False)

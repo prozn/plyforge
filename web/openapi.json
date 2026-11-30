@@ -117,6 +117,40 @@
         "title": "BlockReason",
         "type": "string"
       },
+      "BuildLog": {
+        "description": "Why a worker failed to build one side of a test, with the end of its output.",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "log": {
+            "title": "Log",
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker",
+          "side",
+          "error",
+          "log",
+          "since"
+        ],
+        "title": "BuildLog",
+        "type": "object"
+      },
       "BuildProfile": {
         "properties": {
           "build_dir": {
@@ -2398,7 +2432,7 @@
     },
     "/api/v1/tests/{test_id}/workers/{worker_id}/build-log": {
       "get": {
-        "description": "The end of the build log of a worker Blocked from the test by a failed build, as\nplain text, so a link opens it in the browser.",
+        "description": "The end of the build log of a worker Blocked from the test by a failed build.",
         "operationId": "get_build_log",
         "parameters": [
           {
@@ -2424,9 +2458,9 @@
         "responses": {
           "200": {
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/BuildLog"
                 }
               }
             },
@@ -2434,7 +2468,7 @@
           },
           "422": {
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ValidationProblemDetail"
                 }
@@ -2444,7 +2478,7 @@
           },
           "4XX": {
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetail"
                 }

@@ -4,7 +4,7 @@
 `before(n, request)`, with `n` counting reports from 1. `before` may raise to lose the
 report on the way, as `lose` does, return a response to answer it in the instance's
 place, or return None to let it through. Reports that reach the instance are kept, in
-order, in `delivered`.
+order, in `delivered`. Pass `call="failure"` to handle build-failure reports instead.
 """
 
 import json
@@ -35,14 +35,16 @@ class ReportHook(httpx.AsyncBaseTransport):
         self,
         inner: httpx.AsyncBaseTransport,
         before: Callable[[int, httpx.Request], httpx.Response | None],
+        call: str = "report",
     ) -> None:
         self._inner = inner
         self._before = before
+        self._suffix = f"/{call}"
         self.reports = 0
         self.delivered: list[dict] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if not request.url.path.endswith("/report"):
+        if not request.url.path.endswith(self._suffix):
             return await self._inner.handle_async_request(request)
         self.reports += 1
         if (answer := self._before(self.reports, request)) is not None:

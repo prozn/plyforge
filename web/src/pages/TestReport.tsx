@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
 import {
-  getGetBuildLogUrl,
   getGetTestWorkersQueryKey,
   retryWorker,
   type Test,
@@ -256,14 +255,13 @@ function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
         <div className="flex items-center gap-2">
           <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
           {worker.block?.reason === "build_failed" && (
-            <a
+            <Link
               className="text-sm whitespace-nowrap underline underline-offset-2"
-              href={getGetBuildLogUrl(testId, worker.id)}
-              target="_blank"
-              rel="noreferrer"
+              to="/tests/$testId/workers/$workerId/build-log"
+              params={{ testId, workerId: worker.id }}
             >
               Build log
-            </a>
+            </Link>
           )}
           {worker.block && (
             <Button

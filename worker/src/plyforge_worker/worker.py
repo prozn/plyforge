@@ -26,9 +26,10 @@ from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    from plyforge_protocol import Batch, BuildSpec, ReportReply, Side
+    from plyforge_protocol import Batch, ReportReply, Side
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -186,26 +187,28 @@ class Worker:
 
     async def _build_both(self, batch: Batch) -> tuple[Path, Path] | None:
         """Dev's and Base's engines, or None if either failed to build."""
-        dev = await self._build(batch, "dev", batch.dev)
+        dev = await self._build(batch, "dev")
         if dev is None:
             return None
-        base = await self._build(batch, "base", batch.base)
+        base = await self._build(batch, "base")
         return None if base is None else (dev, base)
 
-    async def _build(self, batch: Batch, side: Side, spec: BuildSpec) -> Path | None:
+    async def _build(self, batch: Batch, side: Side) -> Path | None:
         """Build one side's engine. When the build fails, tell the instance, which Blocks
-        this worker from the test, and return None: the build is never retried here."""
+        this worker from the test, and return None: the build is never retried here.
+
+        The failure is sent until the instance takes it, before the worker asks for any
+        other work: otherwise it could be handed the same build again."""
+        spec = batch.dev if side == "dev" else batch.base
         try:
             return await build_engine(spec, self._home)
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
             failure = BuildFailure(failed=side, error=str(error)[:500], log=error.log)
-        try:
-            await self._instance.failure(batch.id, failure)
-        except InstanceProblem as problem:
-            self._drop(batch, problem)
-            return None
-        logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
+        if await self._deliver(
+            batch, "build failure", lambda: self._instance.failure(batch.id, failure)
+        ):
+            logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
         return None
 
     @staticmethod
@@ -223,17 +226,28 @@ class Worker:
         ran out: its unfinished pairs are someone else's now.
         """
         report = tally.report()
+        return await self._deliver(batch, "report", lambda: self._instance.report(batch.id, report))
+
+    async def _deliver[T](
+        self, batch: Batch, what: str, send: Callable[[], Awaitable[T]]
+    ) -> T | None:
+        """`send()`'s answer, retrying with backoff for as long as the instance can't
+        take the call: it can't be reached, or it is busy or failing.
+
+        Returns None when the Batch is no longer this worker's, such as after its lease
+        ran out. Raises any other problem.
+        """
         backoff = _FIRST_REPORT_RETRY_SECONDS
         while True:
             try:
-                return await self._instance.report(batch.id, report)
+                return await send()
             except InstanceProblem as problem:
                 if problem.type in BATCH_GONE:
                     logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
                     return None
                 if not _retryable(problem):
                     raise
-                logger.warning("Batch %d: report failed (%s); retrying", batch.id, problem)
+                logger.warning("Batch %d: %s failed (%s); retrying", batch.id, what, problem)
             except httpx.TransportError as error:
                 logger.warning("Batch %d: can't reach the instance (%s); retrying", batch.id, error)
             await anyio.sleep(backoff)

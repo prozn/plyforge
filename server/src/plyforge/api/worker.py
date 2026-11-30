@@ -4,10 +4,12 @@ It is kept out of the public OpenAPI schema and the generated client.
 """
 
 from fastapi import APIRouter
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge import models
 from plyforge.api.deps import CurrentWorker, CurrentWorkerToken, Db, ServicesDep, WorkerId
 from plyforge.api.tests import publish_test
+from plyforge.services import Services
 from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
 from plyforge_protocol import (
     BatchOffer,
@@ -23,6 +25,12 @@ from plyforge_protocol import (
 )
 
 router = APIRouter(prefix="/worker", include_in_schema=False)
+
+
+async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: int) -> None:
+    """Tell the event streams that the Batch's test changed."""
+    batch = await db.get_one(models.Batch, batch_id)
+    await publish_test(db, services, batch.test_id)
 
 
 @router.post("/hello")
@@ -52,8 +60,7 @@ async def bench(
     services: ServicesDep,
 ) -> BenchReply:
     reply = await record_bench(db, services, worker, batch_id, body)
-    batch = await db.get_one(models.Batch, batch_id)
-    await publish_test(db, services, batch.test_id)
+    await _publish_batch_test(db, services, batch_id)
     return reply
 
 
@@ -62,8 +69,7 @@ async def failure(
     batch_id: int, body: BuildFailure, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> StopBatch:
     reply = await record_failure(db, services, worker, batch_id, body)
-    batch = await db.get_one(models.Batch, batch_id)
-    await publish_test(db, services, batch.test_id)
+    await _publish_batch_test(db, services, batch_id)
     return reply
 
 
@@ -72,6 +78,5 @@ async def report(
     batch_id: int, body: Report, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> ReportReply:
     reply = await record_report(db, services, worker, batch_id, body)
-    batch = await db.get_one(models.Batch, batch_id)
-    await publish_test(db, services, batch.test_id)
+    await _publish_batch_test(db, services, batch_id)
     return reply

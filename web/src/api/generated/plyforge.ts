@@ -58,6 +58,17 @@ export interface Block {
   time_forfeits: number | null;
 }
 
+/**
+ * Why a worker failed to build one side of a test, with the end of its output.
+ */
+export interface BuildLog {
+  error: string;
+  log: string;
+  side: Side;
+  since: string;
+  worker: string;
+}
+
 export interface BuildProfile {
   build_dir: string;
   check_bench: boolean;
@@ -2062,14 +2073,13 @@ export const getGetBuildLogUrl = (testId: number,
 }
 
 /**
- * The end of the build log of a worker Blocked from the test by a failed build, as
- * plain text, so a link opens it in the browser.
+ * The end of the build log of a worker Blocked from the test by a failed build.
  * @summary Get Build Log
  */
 export const getBuildLog = async (testId: number,
-    workerId: string, options?: Parameters<typeof apiFetch>[1]): Promise<string> => {
+    workerId: string, options?: Parameters<typeof apiFetch>[1]): Promise<BuildLog> => {
 
-  return apiFetch<string>(getGetBuildLogUrl(testId,workerId),
+  return apiFetch<BuildLog>(getGetBuildLogUrl(testId,workerId),
   {
     ...options,
     method: 'GET'
@@ -2114,8 +2124,7 @@ export type GetBuildLogQueryError = ValidationProblemDetail | ProblemDetail
 
 
 /**
- * The end of the build log of a worker Blocked from the test by a failed build, as
- * plain text, so a link opens it in the browser.
+ * The end of the build log of a worker Blocked from the test by a failed build.
  * @summary Get Build Log
  */
 export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2130,8 +2139,7 @@ export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, 
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The end of the build log of a worker Blocked from the test by a failed build, as
- * plain text, so a link opens it in the browser.
+ * The end of the build log of a worker Blocked from the test by a failed build.
  * @summary Get Build Log
  */
 export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2146,8 +2154,7 @@ export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, 
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The end of the build log of a worker Blocked from the test by a failed build, as
- * plain text, so a link opens it in the browser.
+ * The end of the build log of a worker Blocked from the test by a failed build.
  * @summary Get Build Log
  */
 export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2156,8 +2163,7 @@ export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, 
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The end of the build log of a worker Blocked from the test by a failed build, as
- * plain text, so a link opens it in the browser.
+ * The end of the build log of a worker Blocked from the test by a failed build.
  * @summary Get Build Log
  */
 export function useGetBuildLog<TData = Awaited<ReturnType<typeof getBuildLog>>, TError = ValidationProblemDetail | ProblemDetail>(

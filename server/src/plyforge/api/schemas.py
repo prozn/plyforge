@@ -319,13 +319,26 @@ class Block(Model):
     expected: int | None
     reported: list[int] | None
     # A failed bench or build: the side, and what went wrong in `detail`. A failed
-    # build's log is at `/tests/{test_id}/workers/{worker_id}/build-log`.
+    # build's log is `GET /tests/{test_id}/workers/{worker_id}/build-log`.
     detail: str | None
     # Too slow: the worker's NPS factor, over the instance's limit.
     nps_factor: float | None
     # Too many time losses: its time forfeits and games on the test.
     time_forfeits: int | None
     games: int | None
+    since: datetime
+
+
+class BuildLog(Model):
+    """Why a worker failed to build one side of a test, with the end of its output."""
+
+    # The worker's name.
+    worker: str
+    side: Side
+    # What went wrong, such as `make -j exited with 2`.
+    error: str
+    # The last 64 KB of the build's output.
+    log: str
     since: datetime
 
 

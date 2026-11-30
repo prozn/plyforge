@@ -229,9 +229,9 @@ LOG_TAIL_BYTES = 64 * 1024
 def log_tail(output: bytes) -> str:
     """The end of a command's output, as text of at most LOG_TAIL_BYTES in UTF-8.
 
-    Bytes that aren't UTF-8 become replacement characters, and a character the cut
-    splits is dropped."""
-    text = output[-LOG_TAIL_BYTES:].decode(errors="replace")
+    Bytes that aren't UTF-8, and NULs, which the instance can't store, become
+    replacement characters. A character the cut splits is dropped."""
+    text = output[-LOG_TAIL_BYTES:].decode(errors="replace").replace("\x00", "\ufffd")
     return text.encode()[-LOG_TAIL_BYTES:].decode(errors="ignore")
 
 
@@ -241,15 +241,26 @@ def _fits_the_log_tail(text: str) -> str:
     return text
 
 
+def _no_nul(text: str) -> str:
+    if "\x00" in text:
+        raise ValueError("must not contain a NUL character")
+    return text
+
+
 class BuildFailure(Message):
     """Building one engine failed: cloning, checking out or compiling it. The worker is
     Blocked from the test, and doesn't try the build again on its own."""
 
     failed: Side
     # What went wrong, such as `make -j exited with 2`.
-    error: Annotated[str, Field(min_length=1, max_length=500)]
+    error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
     # The end of the build's output, as `log_tail` cuts it.
-    log: Annotated[str, Field(max_length=LOG_TAIL_BYTES), AfterValidator(_fits_the_log_tail)]
+    log: Annotated[
+        str,
+        Field(max_length=LOG_TAIL_BYTES),
+        AfterValidator(_fits_the_log_tail),
+        AfterValidator(_no_nul),
+    ]
 
 
 class PlayBatch(Message):

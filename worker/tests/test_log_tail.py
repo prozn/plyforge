@@ -32,6 +32,16 @@ def test_bytes_that_are_not_utf8_stay_within_64_kb() -> None:
     assert len(tail.encode()) <= LOG_TAIL_BYTES
 
 
+def test_nul_bytes_become_replacement_characters() -> None:
+    # Postgres text can't hold a NUL, and a compiler may print one.
+    assert log_tail(b"cc: error\x00 here\n") == "cc: error\ufffd here\n"
+
+
+def test_a_log_with_a_nul_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        BuildFailure(failed="dev", error="make failed", log="cc: error\x00")
+
+
 def test_a_log_over_64_kb_is_refused() -> None:
     with pytest.raises(ValidationError):
         BuildFailure(failed="dev", error="make failed", log="é" * LOG_TAIL_BYTES)

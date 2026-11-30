@@ -8,7 +8,6 @@ from datetime import datetime
 from http import HTTPStatus
 
 from fastapi import APIRouter
-from fastapi.responses import PlainTextResponse
 from fastapi.sse import EventSourceResponse
 from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +18,7 @@ from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not
 from plyforge.api.engines import commit_bench, find_engine, pinned_sha
 from plyforge.api.schemas import (
     Block,
+    BuildLog,
     Estimate,
     GameEndings,
     Interval,
@@ -43,7 +43,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
-from plyforge.workers import clear_time_forfeits
+from plyforge.workers import reset_time_loss_counts
 from plyforge_protocol import MAX_BENCH, Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
@@ -513,22 +513,28 @@ async def retry_worker(
             f"No worker {worker_id} is Blocked from test {test_id}.",
         )
     await db.delete(block)
-    await clear_time_forfeits(db, worker_id, test_id)
+    await reset_time_loss_counts(db, worker_id, test_id)
     await db.commit()
     await publish_test(db, services, test_id)
     test = await _find_test(db, test_id)
     return await test_workers_of(db, test, services.clock.now())
 
 
-@router.get("/{test_id}/workers/{worker_id}/build-log", response_class=PlainTextResponse)
-async def get_build_log(test_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db) -> str:
-    """The end of the build log of a worker Blocked from the test by a failed build, as
-    plain text, so a link opens it in the browser."""
+@router.get("/{test_id}/workers/{worker_id}/build-log")
+async def get_build_log(test_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db) -> BuildLog:
+    """The end of the build log of a worker Blocked from the test by a failed build."""
     block = await db.get(models.TestBlock, (test_id, worker_id))
-    if block is None or block.log is None:
+    if block is None or block.log is None or block.side is None or block.detail is None:
         raise Problem(
             HTTPStatus.NOT_FOUND,
             "build-log-not-found",
             f"Worker {worker_id} has no failed build on test {test_id}.",
         )
-    return block.log
+    worker = await db.get_one(models.Worker, worker_id)
+    return BuildLog(
+        worker=worker.name,
+        side=block.side,
+        error=block.detail,
+        log=block.log,
+        since=block.created_at,
+    )
