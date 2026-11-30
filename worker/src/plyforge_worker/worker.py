@@ -8,7 +8,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 import anyio
-import httpx
+import httpx2
 
 from plyforge_protocol import (
     BuildFailure,
@@ -61,7 +61,7 @@ class Worker:
         self,
         config: WorkerConfig,
         *,
-        http: httpx.AsyncClient,
+        http: httpx2.AsyncClient,
         home: Path,
         threads: int,
         fastchess: Path | None = None,
@@ -248,7 +248,7 @@ class Worker:
                 if not _retryable(problem):
                     raise
                 logger.warning("Batch %d: %s failed (%s); retrying", batch.id, what, problem)
-            except httpx.TransportError as error:
+            except httpx2.TransportError as error:
                 logger.warning("Batch %d: can't reach the instance (%s); retrying", batch.id, error)
             await anyio.sleep(backoff)
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
@@ -271,7 +271,7 @@ class Worker:
                 logger.warning("The instance refused a call: %s", problem)
                 greeted = problem.type != ProblemType.HELLO_REQUIRED
                 wait = self._retry_after
-            except httpx.TransportError as error:
+            except httpx2.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
             except GamesError as error:

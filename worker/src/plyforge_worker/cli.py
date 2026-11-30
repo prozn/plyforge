@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import anyio
-import httpx
+import httpx2
 
 from plyforge_worker.config import ConfigError, default_home, load_or_create
 from plyforge_worker.instance import InstanceProblem
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"plyforge-worker: {error}")
 
     async def run() -> None:
-        async with httpx.AsyncClient(base_url=config.url, timeout=60) as http:
+        async with httpx2.AsyncClient(base_url=config.url, timeout=60) as http:
             worker = Worker(config, http=http, home=args.home, threads=args.threads)
             await worker.run()
 

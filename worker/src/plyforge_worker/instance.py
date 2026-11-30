@@ -21,7 +21,7 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
-    import httpx
+    import httpx2
 
     from plyforge_worker.config import WorkerConfig
 
@@ -42,7 +42,7 @@ class InstanceProblem(Exception):  # named after the RFC 9457 problem it carries
 class InstanceClient:
     """Calls the instance's `/worker` endpoints with the worker's credentials."""
 
-    def __init__(self, http: httpx.AsyncClient, config: WorkerConfig) -> None:
+    def __init__(self, http: httpx2.AsyncClient, config: WorkerConfig) -> None:
         self._http = http
         self._headers = {
             "Authorization": f"Bearer {config.token}",

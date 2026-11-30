@@ -18,7 +18,7 @@ from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
 from plyforge_protocol import Termination
 
 if TYPE_CHECKING:
-    import httpx
+    import httpx2
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartWorker
@@ -188,7 +188,7 @@ async def test_a_lost_build_failure_report_is_retried_before_any_other_work(
 
     lost, throttled = 1, 2  # which failure reports go wrong
 
-    def lose_then_throttle(n: int, request: httpx.Request) -> httpx.Response | None:
+    def lose_then_throttle(n: int, request: httpx2.Request) -> httpx2.Response | None:
         if n == lost:
             lose(request)
         return too_many_requests() if n == throttled else None

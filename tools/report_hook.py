@@ -11,30 +11,30 @@ import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-def lose(request: httpx.Request) -> None:
+def lose(request: httpx2.Request) -> None:
     """Lose a call on the way, as a network outage or a stopped instance would."""
-    raise httpx.ConnectError("the instance is down", request=request)
+    raise httpx2.ConnectError("the instance is down", request=request)
 
 
-def too_many_requests() -> httpx.Response:
+def too_many_requests() -> httpx2.Response:
     """The instance (or a proxy in front of it) asking the worker to slow down."""
     status = HTTPStatus.TOO_MANY_REQUESTS
-    return httpx.Response(
+    return httpx2.Response(
         status, json={"type": "about:blank", "title": status.phrase, "status": status}
     )
 
 
-class ReportHook(httpx.AsyncBaseTransport):
+class ReportHook(httpx2.AsyncBaseTransport):
     def __init__(
         self,
-        inner: httpx.AsyncBaseTransport,
-        before: Callable[[int, httpx.Request], httpx.Response | None],
+        inner: httpx2.AsyncBaseTransport,
+        before: Callable[[int, httpx2.Request], httpx2.Response | None],
         call: str = "report",
     ) -> None:
         self._inner = inner
@@ -43,7 +43,7 @@ class ReportHook(httpx.AsyncBaseTransport):
         self.reports = 0
         self.delivered: list[dict] = []
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         if not request.url.path.endswith(self._suffix):
             return await self._inner.handle_async_request(request)
         self.reports += 1

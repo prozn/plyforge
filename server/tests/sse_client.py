@@ -1,6 +1,6 @@
 """A client for Server-Sent Events that reads the stream as the app writes it.
 
-httpx's ASGI transport waits for the whole body before it returns, and an event
+httpx2's ASGI transport waits for the whole body before it returns, and an event
 stream never ends, so this drives the ASGI app itself: the response arrives event by
 event, and leaving the context manager disconnects the client.
 """
@@ -12,7 +12,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
-import httpx
+import httpx2
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -27,7 +27,7 @@ EVENT_TIMEOUT = 5.0
 @dataclass
 class EventStream:
     status: int
-    headers: httpx.Headers
+    headers: httpx2.Headers
     # The body when the response is not a stream, such as a problem.
     body: bytes
     _chunks: ObjectReceiveStream[bytes]
@@ -61,7 +61,7 @@ class EventStream:
 async def event_stream(
     app: ASGIApp, url: str, headers: dict[str, str] | None = None
 ) -> AsyncGenerator[EventStream]:
-    request = httpx.Request("GET", url, headers=headers)
+    request = httpx2.Request("GET", url, headers=headers)
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -114,7 +114,7 @@ async def event_stream(
         try:
             yield EventStream(
                 status=start["status"],
-                headers=httpx.Headers(
+                headers=httpx2.Headers(
                     [(k.decode(), v.decode()) for k, v in start.get("headers", [])]
                 ),
                 body=bytes(body),
