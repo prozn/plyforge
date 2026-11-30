@@ -108,7 +108,8 @@ count too.
   Choose them with care, and don't rename them casually.
 - Errors are RFC 9457 problem details. Raise `plyforge.problems.Problem` with a `type`
   that names the kind of problem.
-- Lists take `limit` and `offset` and return a `Page` with `total`.
+- Lists take `limit` and `offset` and return a `Page` with `total`. A chart's series,
+  such as a test's history, is one object rather than a list of resources.
 - The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
 
 ### Database
@@ -128,6 +129,7 @@ compilers, git hosts, the clock and outgoing HTTP.
   session and each test runs in a transaction that is rolled back. The `instance`
   fixture is a running instance; `start_instance` starts one, and starting it again
   in the same test is a restart. `instance.clock` controls time.
+  `instance.events(path)` reads an event stream event by event, as a browser would.
   Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
   recorded fastchess stdout from `tools/fastchess_streams/`). Record a new stream
@@ -138,7 +140,7 @@ compilers, git hosts, the clock and outgoing HTTP.
   written by `just stats-golden`), never from re-deriving the formulas in the test.
   Where Fishtest has no Python for a value, the script may transcribe the formula from
   a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
-- **Web** (`web/src/**/*.test.ts`): Vitest for logic that lives only in the SPA.
+- **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 
 New behaviour comes with tests; there is no coverage gate.

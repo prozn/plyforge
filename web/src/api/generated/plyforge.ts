@@ -101,6 +101,15 @@ export interface ProblemDetail {
 }
 
 /**
+ * The results after a report that finished new pairs: one point of a test's history.
+ */
+export interface ResultsPoint {
+  at: string;
+  elo: Estimate;
+  pairs: number;
+}
+
+/**
  * One side's Revision: the ref as typed and the commit it was pinned to.
  */
 export interface Revision {
@@ -219,11 +228,28 @@ export interface TestCreate {
   tc: string;
 }
 
+/**
+ * How the results grew, oldest first: a point each time finished pairs were added.
+ */
+export interface TestHistory {
+  points: ResultsPoint[];
+}
+
 export interface TestPage {
   items: Test[];
   limit: number;
   offset: number;
   total: number;
+}
+
+/**
+ * A test changed. `point` is its latest history point, None before any pair finishes,
+ * so a repeated event adds nothing to a chart that already has it.
+ */
+export interface TestUpdated {
+  point: ResultsPoint | null;
+  test: Test;
+  type: 'test.updated';
 }
 
 export type UserStatus = typeof UserStatus[keyof typeof UserStatus];
@@ -648,6 +674,125 @@ export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TErr
 
 
 
+export const getStreamEventsUrl = () => {
+
+
+
+
+  return `/api/v1/events`
+}
+
+/**
+ * Every test's changes as Server-Sent Events. Refetch what you show once the stream
+ * opens: events carry no IDs and are not replayed.
+ * @summary Stream Events
+ */
+export const streamEvents = async ( options?: Parameters<typeof apiFetch>[1]): Promise<string> => {
+
+  return apiFetch<string>(getStreamEventsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamEventsQueryKey = () => {
+    return [
+    `/api/v1/events`
+    ] as const;
+    }
+
+
+export const getStreamEventsQueryOptions = <TData = Awaited<ReturnType<typeof streamEvents>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamEventsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamEvents>>> = ({ signal }) => streamEvents({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamEventsQueryResult = NonNullable<Awaited<ReturnType<typeof streamEvents>>>
+export type StreamEventsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * Every test's changes as Server-Sent Events. Refetch what you show once the stream
+ * opens: events carry no IDs and are not replayed.
+ * @summary Stream Events
+ */
+export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every test's changes as Server-Sent Events. Refetch what you show once the stream
+ * opens: events carry no IDs and are not replayed.
+ * @summary Stream Events
+ */
+export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every test's changes as Server-Sent Events. Refetch what you show once the stream
+ * opens: events carry no IDs and are not replayed.
+ * @summary Stream Events
+ */
+export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every test's changes as Server-Sent Events. Refetch what you show once the stream
+ * opens: events carry no IDs and are not replayed.
+ * @summary Stream Events
+ */
+export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamEventsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetMeUrl = () => {
 
 
@@ -1035,6 +1180,239 @@ export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError =
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetTestQueryOptions(testId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStreamTestEventsUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/events`
+}
+
+/**
+ * One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+ * events carry no IDs and are not replayed.
+ * @summary Stream Test Events
+ */
+export const streamTestEvents = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<string> => {
+
+  return apiFetch<string>(getStreamTestEventsUrl(testId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamTestEventsQueryKey = (testId: number,) => {
+    return [
+    `/api/v1/tests/${testId}/events`
+    ] as const;
+    }
+
+
+export const getStreamTestEventsQueryOptions = <TData = Awaited<ReturnType<typeof streamTestEvents>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamTestEventsQueryKey(testId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamTestEvents>>> = ({ signal }) => streamTestEvents(testId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamTestEventsQueryResult = NonNullable<Awaited<ReturnType<typeof streamTestEvents>>>
+export type StreamTestEventsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+ * events carry no IDs and are not replayed.
+ * @summary Stream Test Events
+ */
+export function useStreamTestEvents<TData = Awaited<ReturnType<typeof streamTestEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamTestEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamTestEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+ * events carry no IDs and are not replayed.
+ * @summary Stream Test Events
+ */
+export function useStreamTestEvents<TData = Awaited<ReturnType<typeof streamTestEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamTestEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamTestEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+ * events carry no IDs and are not replayed.
+ * @summary Stream Test Events
+ */
+export function useStreamTestEvents<TData = Awaited<ReturnType<typeof streamTestEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+ * events carry no IDs and are not replayed.
+ * @summary Stream Test Events
+ */
+export function useStreamTestEvents<TData = Awaited<ReturnType<typeof streamTestEvents>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamTestEvents>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamTestEventsQueryOptions(testId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetTestHistoryUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/history`
+}
+
+/**
+ * The results each time finished pairs were added, for the test page's charts.
+ * @summary Get Test History
+ */
+export const getTestHistory = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<TestHistory> => {
+
+  return apiFetch<TestHistory>(getGetTestHistoryUrl(testId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTestHistoryQueryKey = (testId: number,) => {
+    return [
+    `/api/v1/tests/${testId}/history`
+    ] as const;
+    }
+
+
+export const getGetTestHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getTestHistory>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTestHistoryQueryKey(testId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTestHistory>>> = ({ signal }) => getTestHistory(testId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTestHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getTestHistory>>>
+export type GetTestHistoryQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The results each time finished pairs were added, for the test page's charts.
+ * @summary Get Test History
+ */
+export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHistory>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTestHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getTestHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The results each time finished pairs were added, for the test page's charts.
+ * @summary Get Test History
+ */
+export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHistory>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTestHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getTestHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The results each time finished pairs were added, for the test page's charts.
+ * @summary Get Test History
+ */
+export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHistory>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The results each time finished pairs were added, for the test page's charts.
+ * @summary Get Test History
+ */
+export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHistory>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTestHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTestHistoryQueryOptions(testId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

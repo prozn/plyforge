@@ -1,7 +1,7 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -152,6 +152,29 @@ class Test(Model):
 
 class TestPage(Page[Test]):
     pass
+
+
+class ResultsPoint(Model):
+    """The results after a report that finished new pairs: one point of a test's history."""
+
+    at: datetime
+    pairs: int
+    elo: Estimate
+
+
+class TestHistory(Model):
+    """How the results grew, oldest first: a point each time finished pairs were added."""
+
+    points: list[ResultsPoint]
+
+
+class TestUpdated(Model):
+    """A test changed. `point` is its latest history point, None before any pair finishes,
+    so a repeated event adds nothing to a chart that already has it."""
+
+    type: Literal["test.updated"] = "test.updated"
+    test: Test
+    point: ResultsPoint | None
 
 
 class TestCreate(Model):

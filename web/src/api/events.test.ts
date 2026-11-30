@@ -1,0 +1,316 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type EventSourceLike,
+  followInstance,
+  followTest,
+  isTestUpdated,
+  subscribe,
+} from "./events";
+import {
+  getGetTestHistoryQueryKey,
+  getGetTestQueryKey,
+  getListTestsQueryKey,
+  type ResultsPoint,
+  type Test,
+  type TestHistory,
+  type TestPage,
+  type TestUpdated,
+} from "./generated/plyforge";
+
+/** Stands in for the browser's EventSource; the test plays the server. */
+class FakeEventSource implements EventSourceLike {
+  static last: FakeEventSource | undefined;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((message: MessageEvent<string>) => void) | null = null;
+  closed = false;
+
+  constructor(readonly url: string) {
+    FakeEventSource.last = this;
+  }
+
+  open() {
+    this.onopen?.(new Event("open"));
+  }
+
+  send(payload: unknown) {
+    this.message(JSON.stringify(payload));
+  }
+
+  message(data: string) {
+    this.onmessage?.(new MessageEvent("message", { data }));
+  }
+
+  close() {
+    this.closed = true;
+  }
+}
+
+function source(): FakeEventSource {
+  const last = FakeEventSource.last;
+  if (!last) throw new Error("nothing subscribed");
+  return last;
+}
+
+const connect = (url: string) => new FakeEventSource(url);
+
+function makeTest(overrides: Partial<Test> = {}): Test {
+  return {
+    id: 7,
+    type: "fixed_games",
+    state: "running",
+    engine: "stub",
+    author: "ada",
+    dev: { ref: "patch", sha: "a".repeat(40) },
+    base: { ref: "main", sha: "b".repeat(40) },
+    tc: "10+0.1",
+    games: 200,
+    results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
+    stats: null,
+    created_at: "2026-01-01T12:00:00Z",
+    finished_at: null,
+    ...overrides,
+  };
+}
+
+function point(pairs: number, at: string): ResultsPoint {
+  return { at, pairs, elo: { value: 1.5, error: 20 } };
+}
+
+function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {
+  return { type: "test.updated", test, point: latest };
+}
+
+/**
+ * A page watching `queryKey`, whose fetches the test answers. Fetch n returns
+ * `snapshots[n]`: what the server held when that fetch began. Nothing answers until
+ * `settle`, so a test can act while the first load is still on its way.
+ */
+function slowServer<T>(queryClient: QueryClient, queryKey: readonly unknown[], snapshots: T[]) {
+  let fetches = 0;
+  const answers: (() => void)[] = [];
+  const observer = new QueryObserver<T>(queryClient, {
+    queryKey,
+    queryFn: () => {
+      const snapshot = snapshots[Math.min(fetches++, snapshots.length - 1)];
+      return new Promise<T>((resolve, reject) =>
+        answers.push(() => (snapshot === undefined ? reject() : resolve(snapshot))),
+      );
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  return {
+    /** Waits for `count` fetches, answers them all, and returns what the cache holds. */
+    async settle(count: number) {
+      await vi.waitFor(() => expect(fetches).toBe(count));
+      for (const answer of answers) answer();
+      await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+      unsubscribe();
+      return queryClient.getQueryData(queryKey);
+    },
+  };
+}
+
+describe("subscribe", () => {
+  it("hands each event's parsed payload to the handler", () => {
+    const events: TestUpdated[] = [];
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: (e) => events.push(e) },
+      connect,
+    );
+
+    source().send(updated(makeTest()));
+
+    expect(source().url).toBe("/api/v1/events");
+    expect(events).toEqual([updated(makeTest())]);
+  });
+
+  it("tells the caller each time the stream opens, so it can refetch", () => {
+    let opened = 0;
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onOpen: () => opened++, onEvent: () => {} },
+      connect,
+    );
+
+    source().open();
+    source().open(); // the browser reconnected
+
+    expect(opened).toBe(2);
+  });
+
+  it("skips a message that isn't an event it was asked for", () => {
+    const events: unknown[] = [];
+    subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: (e) => events.push(e) },
+      connect,
+    );
+
+    source().message("not json");
+    source().send({ no: "type" });
+    source().send({ type: "worker.updated", worker: {} });
+
+    expect(events).toEqual([]);
+  });
+
+  it("closes the stream on unsubscribe", () => {
+    const unsubscribe = subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, onEvent: () => {} },
+      connect,
+    );
+
+    unsubscribe();
+
+    expect(source().closed).toBe(true);
+  });
+});
+
+describe("followTest", () => {
+  it("refetches the test and its history whenever the stream opens", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getGetTestQueryKey(7), makeTest());
+    queryClient.setQueryData(getGetTestHistoryQueryKey(7), { points: [] });
+    followTest(queryClient, 7, connect);
+
+    source().open();
+
+    expect(source().url).toBe("/api/v1/tests/7/events");
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(getGetTestQueryKey(7))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(getGetTestHistoryQueryKey(7))?.isInvalidated).toBe(true);
+    });
+  });
+
+  it("replaces the cached test and adds the new history point", () => {
+    const queryClient = new QueryClient();
+    const first = point(10, "2026-01-01T12:00:00Z");
+    queryClient.setQueryData(getGetTestQueryKey(7), makeTest());
+    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), { points: [first] });
+    followTest(queryClient, 7, connect);
+    const later = makeTest({ state: "finished" });
+    const second = point(20, "2026-01-01T12:01:00Z");
+
+    source().send(updated(later, second));
+
+    expect(queryClient.getQueryData(getGetTestQueryKey(7))).toEqual(later);
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
+      points: [first, second],
+    });
+  });
+
+  it("adds a point the history already has only once", () => {
+    const queryClient = new QueryClient();
+    const first = point(10, "2026-01-01T12:00:00Z");
+    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), { points: [first] });
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(makeTest(), first));
+
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({ points: [first] });
+  });
+
+  it("fetches again rather than patch a snapshot that is still on its way", async () => {
+    const queryClient = new QueryClient();
+    const first = point(10, "2026-01-01T12:00:00Z");
+    const second = point(20, "2026-01-01T12:01:00Z");
+    const server = slowServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [first] },
+      { points: [first, second] },
+    ]);
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(makeTest(), second)); // arrives before the first fetch answers
+
+    expect(await server.settle(2)).toEqual({ points: [first, second] });
+  });
+
+  it("fetches again when the stream opens during a first load", async () => {
+    const queryClient = new QueryClient();
+    const before = makeTest({ state: "pending" });
+    const after = makeTest({ state: "running" });
+    const server = slowServer<Test>(queryClient, getGetTestQueryKey(7), [before, after]);
+    followTest(queryClient, 7, connect);
+
+    source().open(); // the first load began before the stream, so it may miss a change
+
+    expect(await server.settle(2)).toEqual(after);
+  });
+
+  it("leaves a history it never fetched to the refetch", () => {
+    const queryClient = new QueryClient();
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(makeTest(), point(10, "2026-01-01T12:00:00Z")));
+
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toBeUndefined();
+  });
+});
+
+describe("followInstance", () => {
+  function page(...items: Test[]): TestPage {
+    return { items, total: items.length, limit: 50, offset: 0 };
+  }
+
+  it("patches a test on every cached page of the list", () => {
+    const queryClient = new QueryClient();
+    const other = makeTest({ id: 8 });
+    queryClient.setQueryData(getListTestsQueryKey(), page(other, makeTest()));
+    followInstance(queryClient, connect);
+    const later = makeTest({ results: { ...makeTest().results, games: 4 } });
+
+    source().send(updated(later));
+
+    expect(queryClient.getQueryData(getListTestsQueryKey())).toEqual(page(other, later));
+    expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
+  });
+
+  it("refetches the list for a new test", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getListTestsQueryKey(), page(makeTest({ id: 8 })));
+    followInstance(queryClient, connect);
+
+    source().send(updated(makeTest({ id: 9, state: "pending" })));
+
+    expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(true);
+  });
+
+  it("fetches the list again rather than patch a page that is still on its way", async () => {
+    const queryClient = new QueryClient();
+    const later = makeTest({ results: { ...makeTest().results, games: 4 } });
+    const server = slowServer<TestPage>(queryClient, getListTestsQueryKey(), [
+      page(makeTest()),
+      page(later),
+    ]);
+    followInstance(queryClient, connect);
+
+    source().send(updated(later));
+
+    expect(await server.settle(2)).toEqual(page(later));
+  });
+
+  it("fetches the list again when the stream opens during a first load", async () => {
+    const queryClient = new QueryClient();
+    const server = slowServer<TestPage>(queryClient, getListTestsQueryKey(), [
+      page(),
+      page(makeTest()),
+    ]);
+    followInstance(queryClient, connect);
+
+    source().open();
+
+    expect(await server.settle(2)).toEqual(page(makeTest()));
+  });
+
+  it("leaves the list alone for a running test it doesn't show", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getListTestsQueryKey(), page(makeTest({ id: 8 })));
+    followInstance(queryClient, connect);
+
+    source().send(updated(makeTest({ id: 3, state: "running" })));
+
+    expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
+  });
+});

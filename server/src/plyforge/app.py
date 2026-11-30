@@ -62,6 +62,7 @@ def create_app(
         try:
             yield
         finally:
+            services.events.close()
             await services.database.dispose()
 
     app = FastAPI(

@@ -1,10 +1,20 @@
 import { Link } from "@tanstack/react-router";
+import { useLiveTests } from "@/api/events";
 import { useListTests } from "@/api/generated/plyforge";
 import { buttonVariants } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { PageHeader, shortSha } from "./Field";
 import { stateLabel } from "./TestReport";
 
 export function Dashboard() {
+  useLiveTests();
   const tests = useListTests();
   if (!tests.data) return null;
 
@@ -29,21 +39,21 @@ export function Dashboard() {
           New test
         </Link>
       </PageHeader>
-      <table className="w-full text-sm">
-        <thead className="text-muted-foreground text-left">
-          <tr className="border-b">
-            <th className="py-2 font-medium">Test</th>
-            <th className="py-2 font-medium">State</th>
-            <th className="py-2 font-medium">Engine</th>
-            <th className="py-2 font-medium">Dev vs Base</th>
-            <th className="py-2 font-medium">TC</th>
-            <th className="py-2 text-right font-medium">Games</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Test</TableHead>
+            <TableHead>State</TableHead>
+            <TableHead className="hidden sm:table-cell">Engine</TableHead>
+            <TableHead>Dev vs Base</TableHead>
+            <TableHead className="hidden sm:table-cell">TC</TableHead>
+            <TableHead className="text-right">Games</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {tests.data.items.map((test) => (
-            <tr key={test.id} className="border-b">
-              <td className="py-2">
+            <TableRow key={test.id}>
+              <TableCell>
                 <Link
                   to="/tests/$testId"
                   params={{ testId: test.id }}
@@ -51,20 +61,20 @@ export function Dashboard() {
                 >
                   #{test.id}
                 </Link>
-              </td>
-              <td className="py-2">{stateLabel(test.state)}</td>
-              <td className="py-2">{test.engine}</td>
-              <td className="py-2 font-mono text-xs">
+              </TableCell>
+              <TableCell>{stateLabel(test.state)}</TableCell>
+              <TableCell className="hidden sm:table-cell">{test.engine}</TableCell>
+              <TableCell className="font-mono text-xs">
                 {test.dev.ref} ({shortSha(test.dev.sha)}) vs {test.base.ref}
-              </td>
-              <td className="py-2 font-mono text-xs">{test.tc}</td>
-              <td className="py-2 text-right tabular-nums">
+              </TableCell>
+              <TableCell className="hidden font-mono text-xs sm:table-cell">{test.tc}</TableCell>
+              <TableCell className="text-right whitespace-nowrap tabular-nums">
                 {test.results.games} / {test.games}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </>
   );
 }

@@ -1,26 +1,33 @@
 """Tests: creating a Fixed-games test and following its results."""
 
 import secrets
+from collections.abc import AsyncIterable
 from http import HTTPStatus
 
 from fastapi import APIRouter
+from fastapi.sse import EventSourceResponse
 from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge import models, stats
-from plyforge.api.deps import CurrentUser, Db, ServicesDep
+from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
 from plyforge.api.engines import find_engine
 from plyforge.api.schemas import (
     Estimate,
     PagingQuery,
+    ResultsPoint,
     Revision,
     Test,
     TestCreate,
+    TestHistory,
     TestPage,
     TestResults,
     TestStats,
+    TestUpdated,
 )
 from plyforge.mirrors import MirrorError
 from plyforge.problems import RESPONSES, Problem
+from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -40,13 +47,10 @@ def stats_of(pentanomial: list[int]) -> TestStats | None:
 
 
 def view_of(test: models.Test, author: str) -> Test:
-    pentanomial = [0] * 5
-    wins = losses = draws = 0
-    for batch in test.batches:
-        pentanomial = [a + b for a, b in zip(pentanomial, batch.pentanomial, strict=True)]
-        wins += batch.wins
-        losses += batch.losses
-        draws += batch.draws
+    pentanomial = test.pentanomial
+    wins = sum(batch.wins for batch in test.batches)
+    losses = sum(batch.losses for batch in test.batches)
+    draws = sum(batch.draws for batch in test.batches)
     return Test(
         id=test.id,
         type=test.type,
@@ -68,6 +72,44 @@ def view_of(test: models.Test, author: str) -> Test:
         created_at=test.created_at,
         finished_at=test.finished_at,
     )
+
+
+def point_of(point: models.ResultsPoint) -> ResultsPoint:
+    elo = stats.elo(point.pentanomial)
+    return ResultsPoint(
+        at=point.at,
+        pairs=sum(point.pentanomial),
+        elo=Estimate(value=elo.value, error=elo.error),
+    )
+
+
+async def publish_test(db: AsyncSession, services: Services, test_id: int) -> None:
+    """Tell the event streams the test changed. Call it once the change is committed.
+
+    It reads the test afresh under the test's row lock, which reports also take, and
+    publishes before letting go. So the test and its latest point come from one moment,
+    and events go out in the order the changes were committed: an earlier request can't
+    publish older totals after a later one.
+    """
+    rows = await db.execute(
+        _tests_with_authors()
+        .where(models.Test.id == test_id)
+        .with_for_update(of=models.Test)
+        # The session may hold Batches it loaded before another request's report.
+        .execution_options(populate_existing=True)
+    )
+    test, author = rows.one()
+    latest = await db.scalar(
+        select(models.ResultsPoint)
+        .where(models.ResultsPoint.test_id == test_id)
+        .order_by(models.ResultsPoint.id.desc())
+        .limit(1)
+    )
+    services.events.publish(
+        test_id,
+        TestUpdated(test=view_of(test, author), point=None if latest is None else point_of(latest)),
+    )
+    await db.commit()
 
 
 async def _resolve(services: ServicesDep, engine: models.Engine, ref: str) -> str:
@@ -117,6 +159,7 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
     )
     db.add(test)
     await db.commit()
+    await publish_test(db, services, test.id)
     return view_of(test, user.username)
 
 
@@ -147,6 +190,29 @@ async def list_tests(_: CurrentUser, db: Db, paging: PagingQuery) -> TestPage:
 async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
     row = (await db.execute(_tests_with_authors().where(models.Test.id == test_id))).one_or_none()
     if row is None:
-        raise Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
+        raise test_not_found(test_id)
     test, author = row
     return view_of(test, author)
+
+
+# Not paged, unlike lists: the Elo chart draws every point at once, and it is the
+# only reader. Page it, or thin it out on the server, if another reader needs that.
+@router.get("/{test_id}/history")
+async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
+    """The results each time finished pairs were added, for the test page's charts."""
+    if await db.get(models.Test, test_id) is None:
+        raise test_not_found(test_id)
+    points = await db.scalars(
+        select(models.ResultsPoint)
+        .where(models.ResultsPoint.test_id == test_id)
+        .order_by(models.ResultsPoint.id)
+    )
+    return TestHistory(points=[point_of(p) for p in points])
+
+
+@router.get("/{test_id}/events", response_class=EventSourceResponse)
+async def stream_test_events(test_id: int, events: TestEvents) -> AsyncIterable[TestUpdated]:
+    """One test's changes as Server-Sent Events. Refetch the test once the stream opens:
+    events carry no IDs and are not replayed."""
+    async for event in events:
+        yield event

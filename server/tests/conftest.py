@@ -28,6 +28,10 @@ from stub_engine import StubEngineRepo
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from fastapi import FastAPI
+
+from sse_client import EventStream, event_stream
+
 from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
@@ -89,6 +93,14 @@ class Instance:
     # The app's transport, for clients other than the browser, such as workers.
     transport: httpx.ASGITransport
     url: str
+    app: FastAPI
+
+    def events(
+        self, path: str, headers: dict[str, str] | None = None
+    ) -> AbstractAsyncContextManager[EventStream]:
+        """Open an event stream as the browser would, with its session cookie."""
+        cookie = "; ".join(f"{name}={value}" for name, value in self.client.cookies.items())
+        return event_stream(self.app, f"{self.url}{path}", {"Cookie": cookie, **(headers or {})})
 
     def setup_link(self) -> str:
         """The most recent setup link the instance printed to its log."""
@@ -184,6 +196,50 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
     await engine.dispose()
 
 
+@dataclass
+class RawWorker:
+    client: httpx.AsyncClient
+
+    async def request_batch(self) -> dict | None:
+        response = await self.client.post("/worker/batch")
+        assert response.status_code == HTTPStatus.OK, response.text
+        return response.json()["batch"]
+
+    async def report(self, batch_id: int, **report: object) -> httpx.Response:
+        return await self.client.post(f"/worker/batch/{batch_id}/report", json=report)
+
+
+async def setup_test(
+    instance: Instance, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
+) -> tuple[int, str]:
+    """Create a Fixed-games test and a worker token; returns the test ID and the token."""
+    test_id = await instance.create_stub_test(stub_engine, games, tc)
+    token = (await instance.new_worker_token())["token"]
+    return test_id, token
+
+
+@asynccontextmanager
+async def raw_worker(
+    instance: Instance, token: str, threads: int, worker_id: uuid.UUID | None = None
+) -> AsyncGenerator[RawWorker]:
+    async with worker_client(instance, token, worker_id) as client:
+        response = await client.post("/worker/hello", json=hello(threads))
+        assert response.status_code == HTTPStatus.OK, response.text
+        yield RawWorker(client)
+
+
+def drawn_pairs(pairs: str, count: int) -> dict[str, object]:
+    """A report of `count` finished pairs, numbered `pairs`, each with two draws."""
+    return {
+        "finished": pairs,
+        "pentanomial": [0, 0, count, 0, 0],
+        "wins": 0,
+        "losses": 0,
+        "draws": 2 * count,
+        "endings": {"normal": 2 * count},
+    }
+
+
 StartInstance = Callable[..., AbstractAsyncContextManager[Instance]]
 
 
@@ -217,7 +273,9 @@ def start_instance(
             LifespanManager(app),
             httpx.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
         ):
-            yield Instance(client=client, clock=clock, caplog=caplog, transport=transport, url=url)
+            yield Instance(
+                client=client, clock=clock, caplog=caplog, transport=transport, url=url, app=app
+            )
 
     return start
 

@@ -9,6 +9,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 
@@ -53,24 +61,24 @@ export function WorkerTokens() {
             <p className="text-muted-foreground text-sm">No worker tokens yet.</p>
           )}
           {tokens.data && tokens.data.items.length > 0 && (
-            <table className="w-full text-sm">
-              <thead className="text-muted-foreground text-left">
-                <tr className="border-b">
-                  <th className="py-2 font-medium">Label</th>
-                  <th className="py-2 font-medium">Created</th>
-                  <th className="py-2 font-medium">Last used</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Label</TableHead>
+                  <TableHead>Created</TableHead>
+                  <TableHead>Last used</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {tokens.data.items.map((token) => (
-                  <tr key={token.id} className="border-b">
-                    <td className="py-2 font-medium">{token.label}</td>
-                    <td className="py-2">{formatTime(token.created_at)}</td>
-                    <td className="py-2">{formatTime(token.last_used_at)}</td>
-                  </tr>
+                  <TableRow key={token.id}>
+                    <TableCell className="font-medium">{token.label}</TableCell>
+                    <TableCell>{formatTime(token.created_at)}</TableCell>
+                    <TableCell>{formatTime(token.last_used_at)}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
         </section>
         <Card>
