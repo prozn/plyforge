@@ -198,3 +198,12 @@ def test_the_probe_reads_this_machines_topology() -> None:
     if sys.platform == "linux":
         assert topology.named_cpus
         assert topology.cpus() <= os.sched_getaffinity(0)
+
+
+@pytest.mark.parametrize("threads", [0, -1])
+def test_threads_below_one_is_an_error_with_or_without_cpus(tmp_path: Path, threads: int) -> None:
+    topology = hybrid(tmp_path)
+
+    for request in (CpuRequest(threads=threads), CpuRequest(threads=threads, cpus=(0, 2))):
+        with pytest.raises(CpuChoiceError, match="at least 1"):
+            choose_cpus(topology, request, platform_name="linux")

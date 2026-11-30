@@ -141,6 +141,12 @@ def _grouped[K](
     return groups
 
 
+def cpu_number(name: str) -> int | None:
+    """The CPU a sysfs `cpuN` directory is for, such as 3 for `cpu3`; None for others."""
+    match = _CPU_DIR.match(name)
+    return int(match[1]) if match else None
+
+
 def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topology:
     """The Core classes sysfs (mounted at `sysfs`) describes, keeping only `allowed`
     CPUs: by default every CPU it lists.
@@ -150,7 +156,7 @@ def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topol
     cpu_root = sysfs / "devices/system/cpu"
     try:
         present = sorted(
-            int(match[1]) for entry in cpu_root.iterdir() if (match := _CPU_DIR.match(entry.name))
+            number for entry in cpu_root.iterdir() if (number := cpu_number(entry.name)) is not None
         )
     except OSError:
         present = []
@@ -305,13 +311,6 @@ def sysctl(name: str) -> int | str | None:
     return int.from_bytes(raw, sys.byteorder) if size.value in {4, 8} else None
 
 
-def windows_processor_info() -> bytes:
-    """`GetLogicalProcessorInformationEx(RelationProcessorCore)`'s buffer."""
-    from plyforge_worker import windows  # noqa: PLC0415  # Windows only
-
-    return windows.processor_cores()
-
-
 def probe_topology(platform_name: str = sys.platform) -> Topology:
     """This machine's Core classes, limited to the CPUs the worker may use. Where the OS
     has no probe, or the probe finds nothing, every CPU is one class of unknown cores."""
@@ -377,7 +376,11 @@ def _idle_named(topology: Topology, used: set[int]) -> tuple[str, ...]:
             len(set(core) - used) for core in core_class.cores if used.intersection(core)
         )
         idle.append(_idle_text(core_class, len(unused), siblings))
-    return tuple(text for text in idle if text)
+    return _nonempty(idle)
+
+
+def _nonempty(texts: list[str]) -> tuple[str, ...]:
+    return tuple(text for text in texts if text)
 
 
 def _idle_text(core_class: CoreClass, unused: int, siblings: int) -> str:
@@ -391,19 +394,17 @@ def _idle_text(core_class: CoreClass, unused: int, siblings: int) -> str:
     return f"{core_class.name}: {', '.join(parts)}" if parts else ""
 
 
-def _chosen_cpus(topology: Topology, request: CpuRequest) -> tuple[int, ...]:
-    if request.cpus is None:
-        raise ValueError("no CPUs requested")
-    unknown = sorted(set(request.cpus) - topology.cpus())
+def _chosen_cpus(
+    topology: Topology, named: tuple[int, ...], threads: int | None
+) -> tuple[int, ...]:
+    unknown = sorted(set(named) - topology.cpus())
     if unknown:
         listed = ", ".join(map(str, unknown))
         raise CpuChoiceError(f"--cpus names CPUs this worker can't use: {listed}")
-    threads = request.threads or len(request.cpus)
-    if threads > len(request.cpus):
-        raise CpuChoiceError(
-            f"--threads {threads} is more than the {len(request.cpus)} CPUs --cpus names"
-        )
-    return request.cpus[:threads]
+    threads = len(named) if threads is None else threads
+    if threads > len(named):
+        raise CpuChoiceError(f"--threads {threads} is more than the {len(named)} CPUs --cpus names")
+    return named[:threads]
 
 
 def choose_cpus(
@@ -414,6 +415,8 @@ def choose_cpus(
     all` adds the slower classes after it, and only `--cpus` may name SMT siblings.
     Where the worker can't pin (macOS), the plan is a thread count only."""
     can_pin = platform_name in PINNING_PLATFORMS and topology.named_cpus
+    if request.threads is not None and request.threads < 1:
+        raise CpuChoiceError("--threads must be at least 1")
     if request.cpus is not None:
         if platform_name == "darwin":
             raise CpuChoiceError("--cpus doesn't work on macOS, which can't pin processes to CPUs")
@@ -421,13 +424,11 @@ def choose_cpus(
             raise CpuChoiceError(
                 "--cpus needs to know which CPU is which, and the probe can't tell"
             )
-        cpus = _chosen_cpus(topology, request)
+        cpus = _chosen_cpus(topology, request.cpus, request.threads)
         return CpuPlan(len(cpus), cpus, _idle_named(topology, set(cpus)))
-    if request.threads is not None and request.threads < 1:
-        raise CpuChoiceError("--threads must be at least 1")
     classes = topology.classes if request.cores == Cores.ALL else topology.classes[:1]
     available = sum(c.physical for c in classes)
-    threads = request.threads or available
+    threads = available if request.threads is None else request.threads
     if threads > available:
         names = " and ".join(c.name for c in classes)
         more = "--cpus" if request.cores == Cores.ALL else "--cores all or --cpus"
@@ -445,4 +446,4 @@ def choose_cpus(
         left -= used
         siblings = core_class.logical - core_class.physical if used else 0
         idle.append(_idle_text(core_class, core_class.physical - used, siblings))
-    return CpuPlan(threads, None, tuple(text for text in idle if text))
+    return CpuPlan(threads, None, _nonempty(idle))

@@ -10,22 +10,21 @@ the machine is to the list in `fake_topology.py`.
 """
 
 import json
-import re
 import sys
 from pathlib import Path
 
+from fake_topology import OUTPUTS
+
 from plyforge_worker import cpus
 
-OUTPUTS = Path(__file__).with_name("topology_outputs")
 _SYSFS = Path("/sys")
-_CPU_DIR = re.compile(r"^cpu\d+$")
 
 
 def _sysfs_lines() -> list[str]:
     paths: list[Path] = []
     cpu_root = _SYSFS / "devices/system/cpu"
     for cpu in sorted(cpu_root.iterdir(), key=lambda p: p.name):
-        if _CPU_DIR.match(cpu.name):
+        if cpus.cpu_number(cpu.name) is not None:
             paths += [cpu / f"topology/{name}" for name in cpus.SIBLING_FILES]
             paths.append(cpu / "cpu_capacity")
     paths += [_SYSFS / f"devices/{pmu}/cpus" for pmu, _ in cpus.HYBRID_PMUS]
@@ -45,7 +44,9 @@ def record(name: str) -> Path:
         path.write_text("\n".join(_sysfs_lines()) + "\n")
     elif sys.platform == "win32":
         path = OUTPUTS / f"{name}.hex"
-        path.write_text(cpus.windows_processor_info().hex() + "\n")
+        from plyforge_worker import windows  # noqa: PLC0415  # Windows only
+
+        path.write_text(windows.processor_cores().hex() + "\n")
     elif sys.platform == "darwin":
         path = OUTPUTS / f"{name}.json"
         path.write_text(json.dumps(cpus.macos_sysctls(cpus.sysctl), indent=2) + "\n")

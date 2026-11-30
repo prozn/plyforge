@@ -24,8 +24,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# How often the worker looks for new engines under fastchess on Windows.
-CHILD_SCAN_SECONDS = 1.0
+# How often the worker looks for new engines under fastchess on Windows: often, since
+# an engine runs under EcoQoS until it is found.
+CHILD_SCAN_SECONDS = 0.2
 
 
 def _pinned_command(command: Sequence[str], cpus: Sequence[int]) -> list[str]:
