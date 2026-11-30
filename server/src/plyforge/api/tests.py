@@ -184,6 +184,8 @@ async def get_test(test_id: int, _: CurrentUser, db: Db) -> Test:
     return view_of(test, author)
 
 
+# Not paged, unlike lists: the Elo chart draws every point at once, and it is the
+# only reader. Page it, or thin it out on the server, if another reader needs that.
 @router.get("/{test_id}/history")
 async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
     """The results each time finished pairs were added, for the test page's charts."""
