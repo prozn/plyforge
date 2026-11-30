@@ -125,7 +125,7 @@ function Configuration({ test }: { test: Test }) {
     ["Dev", `${test.dev.ref} (${shortSha(test.dev.sha)})`, "dev-revision"],
     ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision"],
     ["Time control", test.tc],
-    [test.sprt ? "Maximum games" : "Games", test.games.toLocaleString()],
+    [test.sprt ? "Maximum games" : "Games", test.games?.toLocaleString() ?? "None"],
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ["Author", test.author],
     ["Created", dateTime(test.created_at)],

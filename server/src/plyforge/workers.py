@@ -43,6 +43,8 @@ LEASE = timedelta(minutes=5)
 IDLE_RETRY_SECONDS = 30.0
 
 _random = secrets.SystemRandom()
+# Pair numbers are Postgres integers: a test with no maximum ends here.
+_LAST_PAIR = 2**31 - 1
 
 
 def new_worker_token() -> str:
@@ -144,7 +146,8 @@ def claimed_pairs(test: models.Test, now: datetime) -> list[range]:
 def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | None:
     """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end
     or the end of an expired Batch they belonged to."""
-    start, end = 0, test.pairs
+    last = _LAST_PAIR if test.pairs is None else test.pairs
+    start, end = 0, last
     for pairs in sorted(claimed_pairs(test, now), key=lambda r: r.start):
         if pairs.start > start:
             end = pairs.start
@@ -154,7 +157,7 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
     for batch in test.batches:
         if now >= batch.lease_expires_at and start in _batch_pairs(batch):
             end = min(end, batch.pair_start + batch.pair_count)
-    stop = min(end, test.pairs, start + limit)
+    stop = min(end, last, start + limit)
     return range(start, stop) if start < stop else None
 
 
@@ -279,7 +282,7 @@ def _finish_if_done(test: models.Test, now: datetime) -> None:
     pentanomial = test.reported_pentanomial
     sprt = test.sprt
     verdict = None if sprt is None else sprt_verdict(pentanomial, sprt)
-    if verdict is None and sum(pentanomial) < test.pairs:
+    if verdict is None and (test.pairs is None or sum(pentanomial) < test.pairs):
         return
     if verdict is not None:
         test.verdict = verdict

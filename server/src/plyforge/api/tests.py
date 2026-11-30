@@ -54,12 +54,10 @@ def sprt_stats_of(test: models.Test, sprt: stats.Sprt) -> SprtStats:
     eta = None
     if test.state != models.TestState.FINISHED:
         estimate = stats.eta(pentanomial, sprt)
-        # The test stops at its maximum, verdict or not.
-        pairs_left = test.pairs - sum(test.reported_pentanomial)
-        eta = SprtEta(
-            pass_probability=estimate.pass_probability,
-            remaining_pairs=min(estimate.remaining_pairs, pairs_left),
-        )
+        remaining = estimate.remaining_pairs
+        if test.pairs is not None:  # it stops at its maximum, verdict or not
+            remaining = min(remaining, test.pairs - sum(test.reported_pentanomial))
+        eta = SprtEta(pass_probability=estimate.pass_probability, remaining_pairs=remaining)
     return SprtStats(
         llr=result.llr,
         elo=result.elo,
@@ -100,7 +98,7 @@ def view_of(test: models.Test, author: str) -> Test:
         dev=Revision(ref=test.dev_ref, sha=test.dev_sha),
         base=Revision(ref=test.base_ref, sha=test.base_sha),
         tc=test.tc,
-        games=test.pairs * 2,
+        games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         verdict=test.verdict,
         results=TestResults(
@@ -200,7 +198,7 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         base_ref=body.base_ref,
         base_sha=await _resolve(services, engine, body.base_ref),
         tc=body.tc,
-        pairs=body.games // 2,
+        pairs=None if body.games is None else body.games // 2,
         opening_seed=secrets.randbelow(2**31),
         elo0=None if sprt is None else sprt.elo0,
         elo1=None if sprt is None else sprt.elo1,

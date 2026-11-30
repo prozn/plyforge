@@ -39,7 +39,7 @@ export function statsLines(test: Test): string[] {
   const { results, stats } = test;
   const pairs = results.pentanomial.reduce((sum, count) => sum + count, 0);
   const lines = [
-    `Games: ${results.games} of ${test.games}  Pairs: ${pairs}  W: ${results.wins}  L: ${results.losses}  D: ${results.draws}`,
+    `Games: ${results.games}${test.games === null ? "" : ` of ${test.games}`}  Pairs: ${pairs}  W: ${results.wins}  L: ${results.losses}  D: ${results.draws}`,
     `Ptnml(0-2): [${results.pentanomial.join(", ")}]`,
   ];
   if (!stats) return lines;

@@ -17,7 +17,7 @@ MAX_BATCHES = 10
 
 
 def sprt_test(
-    sprt: dict[str, object] | None, games: int = 1000, type_: str = "sprt"
+    sprt: dict[str, object] | None, games: int | None = None, type_: str = "sprt"
 ) -> dict[str, object]:
     """The body creating an SPRT test of the stub engine's `patch` against `main`."""
     return {
@@ -35,7 +35,7 @@ async def create_sprt_test(
     instance: Instance,
     stub_engine: StubEngineRepo,
     sprt: dict[str, object],
-    games: int = 1000,
+    games: int | None = None,
 ) -> int:
     """Create an SPRT test of the stub engine's `patch` against `main`; returns its ID."""
     await instance.create_first_admin()
@@ -95,6 +95,7 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "beta": 0.5}, id="beta-a-coin-toss"),
         pytest.param("sprt", {"elo0": 0, "elo1": 500}, id="elo1-out-of-range"),
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "model": "bayes"}, id="unknown-model"),
+        pytest.param("fixed_games", None, id="fixed-games-without-games"),
     ],
 )
 async def test_an_sprt_test_needs_sound_hypotheses(
@@ -108,11 +109,46 @@ async def test_an_sprt_test_needs_sound_hypotheses(
     assert response.json()["type"] == "validation-error"
 
 
+async def test_an_sprt_test_may_have_no_maximum(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id = await create_sprt_test(instance, stub_engine, {"elo0": 0, "elo1": 2})
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, threads=4) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        reply = await worker.report(batch["id"], **drawn_pairs("0-9", 10))
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["games"] is None
+    assert reply.json()["action"] == "continue"
+    assert test["state"] == "running"
+    # All draws: the LLR doesn't move, so it would take a long time to decide.
+    assert test["stats"]["sprt"]["eta"]["remaining_pairs"] > 0
+
+
+async def test_a_rejected_sprt_says_what_is_wrong(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_stub_test(stub_engine, games=12)
+
+    response = await instance.client.post("/api/v1/tests", json=sprt_test({"elo0": 2, "elo1": 2}))
+
+    assert response.json()["errors"] == [
+        {
+            "loc": ["body", "sprt"],
+            "msg": "Elo1 must be greater than Elo0.",
+            "type": "value_error",
+        }
+    ]
+
+
 async def test_a_recorded_stream_drives_an_sprt_test_to_pass(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
 ) -> None:
     # The recording has Dev about 160 nElo ahead, far clear of H0: nElo = 0.
-    test_id = await create_sprt_test(instance, stub_engine, {"elo0": 0, "elo1": 20})
+    test_id = await create_sprt_test(instance, stub_engine, {"elo0": 0, "elo1": 20}, games=1000)
 
     await play_until_idle(instance, start_worker)
 
@@ -137,7 +173,7 @@ async def test_a_recorded_stream_drives_an_sprt_test_to_fail(
 ) -> None:
     # Dev's lead in the recording, about 90 Elo, falls well short of H0: Elo = 150.
     test_id = await create_sprt_test(
-        instance, stub_engine, {"elo0": 150, "elo1": 200, "model": "logistic"}
+        instance, stub_engine, {"elo0": 150, "elo1": 200, "model": "logistic"}, games=1000
     )
 
     await play_until_idle(instance, start_worker)

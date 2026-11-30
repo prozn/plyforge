@@ -273,7 +273,7 @@ export interface Test {
   dev: Revision;
   engine: string;
   finished_at: string | null;
-  games: number;
+  games: number | null;
   id: number;
   results: TestResults;
   sprt: SprtSettings | null;
@@ -285,8 +285,8 @@ export interface Test {
 }
 
 /**
- * A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays
- * at most `games`.
+ * A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
+ * SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
  */
 export interface TestCreate {
   /**
@@ -302,11 +302,7 @@ export interface TestCreate {
      */
   dev_ref: string;
   engine: string;
-  /**
-     * @minimum 2
-     * @maximum 1000000
-     */
-  games: number;
+  games?: number | null;
   sprt?: SprtCreate | null;
   /**
      * @maxLength 64

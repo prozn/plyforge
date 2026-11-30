@@ -527,8 +527,15 @@
             "title": "Finished At"
           },
           "games": {
-            "title": "Games",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Games"
           },
           "id": {
             "title": "Id",
@@ -599,7 +606,7 @@
         "type": "object"
       },
       "TestCreate": {
-        "description": "A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays\nat most `games`.",
+        "description": "A test between two Revisions of one Engine. A Fixed-games test plays `games`. An\nSPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.",
         "properties": {
           "base_ref": {
             "maxLength": 255,
@@ -620,11 +627,18 @@
             "type": "string"
           },
           "games": {
-            "maximum": 1000000.0,
-            "minimum": 2.0,
-            "multipleOf": 2.0,
-            "title": "Games",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 2.0,
+                "multipleOf": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Games"
           },
           "sprt": {
             "anyOf": [
@@ -651,8 +665,7 @@
           "engine",
           "dev_ref",
           "base_ref",
-          "tc",
-          "games"
+          "tc"
         ],
         "title": "TestCreate",
         "type": "object"

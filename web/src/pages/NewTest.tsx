@@ -20,7 +20,20 @@ import { Field, PageHeader } from "./Field";
 const DEFAULT_ELO0 = 0;
 const DEFAULT_ELO1 = 2;
 const DEFAULT_ERROR_RATE = 0.05;
-const DEFAULT_GAMES: Record<TestType, number> = { fixed_games: 1000, sprt: 100_000 };
+const DEFAULT_GAMES = 1000;
+
+// The server names a rejected field by its key; the form shows it by its label.
+const FIELD_LABELS = {
+  engine: "Engine",
+  dev_ref: "Dev Revision",
+  base_ref: "Base Revision",
+  tc: "Time control",
+  elo0: "Elo0",
+  elo1: "Elo1",
+  model: "Bounds in",
+  alpha: "α",
+  beta: "β",
+};
 
 function testTypeOf(value: string): TestType | undefined {
   return Object.values(TestType).find((type) => type === value);
@@ -61,7 +74,8 @@ export function NewTest() {
       dev_ref: String(form.get("dev_ref")),
       base_ref: String(form.get("base_ref")),
       tc: String(form.get("tc")),
-      games: Number(form.get("games")),
+      // Blank only for an SPRT test with no maximum.
+      games: form.get("games") ? Number(form.get("games")) : null,
       sprt: type === "sprt" ? sprtOf(form) : null,
     });
   }
@@ -143,7 +157,7 @@ export function NewTest() {
                 label={type === "sprt" ? "Maximum games" : "Games"}
                 hint={
                   type === "sprt"
-                    ? "Where the test stops if the LLR never crosses a bound."
+                    ? "Optional. Without it, the test plays until its verdict."
                     : "An even number: games are played in pairs."
                 }
               >
@@ -153,16 +167,19 @@ export function NewTest() {
                     key={type}
                     name="games"
                     type="number"
-                    required
+                    required={type === "fixed_games"}
                     min={2}
                     step={2}
-                    defaultValue={DEFAULT_GAMES[type]}
+                    defaultValue={type === "sprt" ? undefined : DEFAULT_GAMES}
                   />
                 )}
               </Field>
             </div>
             {type === "sprt" && <SprtFields />}
-            <FormError error={mutation.error} />
+            <FormError
+              error={mutation.error}
+              labels={{ ...FIELD_LABELS, games: type === "sprt" ? "Maximum games" : "Games" }}
+            />
             <Button type="submit" disabled={mutation.isPending || engine === undefined}>
               Create test
             </Button>
@@ -187,8 +204,6 @@ function SprtFields() {
               type="number"
               required
               step="any"
-              min={-200}
-              max={200}
               defaultValue={DEFAULT_ELO0}
             />
           )}
@@ -201,8 +216,6 @@ function SprtFields() {
               type="number"
               required
               step="any"
-              min={-200}
-              max={200}
               defaultValue={DEFAULT_ELO1}
             />
           )}
@@ -225,8 +238,6 @@ function SprtFields() {
               type="number"
               required
               step="any"
-              min={0.001}
-              max={0.499}
               defaultValue={DEFAULT_ERROR_RATE}
             />
           )}
@@ -239,8 +250,6 @@ function SprtFields() {
               type="number"
               required
               step="any"
-              min={0.001}
-              max={0.499}
               defaultValue={DEFAULT_ERROR_RATE}
             />
           )}

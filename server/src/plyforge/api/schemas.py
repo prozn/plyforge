@@ -180,8 +180,9 @@ class Test(Model):
     dev: Revision
     base: Revision
     tc: str
-    # Every game a Fixed-games test plays; the most an SPRT test may play.
-    games: int
+    # Every game a Fixed-games test plays; the most an SPRT test may play, or None
+    # when it plays until its verdict.
+    games: int | None
     # SPRT tests only.
     sprt: SprtSettings | None
     # Set when an SPRT's LLR crosses a bound. Its results and stats then stay as they
@@ -242,26 +243,28 @@ class SprtCreate(Model):
     @model_validator(mode="after")
     def _ordered(self) -> SprtCreate:
         if self.elo1 <= self.elo0:
-            raise ValueError("elo1 must be greater than elo0")
+            raise ValueError("Elo1 must be greater than Elo0.")
         return self
 
 
 class TestCreate(Model):
-    """A test between two Revisions of one Engine. An SPRT test needs `sprt`, and plays
-    at most `games`."""
+    """A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
+    SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given."""
 
     type: TestType = TestType.FIXED_GAMES
     engine: str
     dev_ref: Ref
     base_ref: Ref
     tc: TimeControl
-    games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
+    games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)] | None = None
     sprt: SprtCreate | None = None
 
     @model_validator(mode="after")
-    def _sprt_matches_type(self) -> TestCreate:
+    def _settings_match_type(self) -> TestCreate:
         if (self.type == TestType.SPRT) != (self.sprt is not None):
-            raise ValueError("sprt is required for an SPRT test and only for one")
+            raise ValueError("An SPRT test needs its hypotheses, and only an SPRT test.")
+        if self.type == TestType.FIXED_GAMES and self.games is None:
+            raise ValueError("A Fixed-games test needs a number of games.")
         return self
 
 

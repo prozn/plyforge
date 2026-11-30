@@ -69,7 +69,8 @@ export function Dashboard() {
               </TableCell>
               <TableCell className="hidden font-mono text-xs sm:table-cell">{test.tc}</TableCell>
               <TableCell className="text-right whitespace-nowrap tabular-nums">
-                {test.results.games} / {test.games}
+                {test.results.games}
+                {test.games !== null && ` / ${test.games}`}
               </TableCell>
             </TableRow>
           ))}

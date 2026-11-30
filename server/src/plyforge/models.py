@@ -186,8 +186,9 @@ class Test(Base):
     base_sha: Mapped[str] = mapped_column(String(40))
 
     tc: Mapped[str] = mapped_column(String(64))
-    # Every pair a Fixed-games test plays; the most an SPRT test may play.
-    pairs: Mapped[int]
+    # Every pair a Fixed-games test plays; the most an SPRT test may play, if it has
+    # a maximum.
+    pairs: Mapped[int | None]
     # Shuffles the Book: pair n plays position n of the shuffled order, wrapping.
     opening_seed: Mapped[int]
 

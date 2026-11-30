@@ -91,6 +91,12 @@ describe("statsLines", () => {
     ]);
   });
 
+  it("counts an SPRT's games without a maximum when it has none", () => {
+    expect(statsLines({ ...running, games: null })[0]).toBe(
+      "Games: 12  Pairs: 6  W: 3  L: 0  D: 9",
+    );
+  });
+
   it("drops the ETA once an SPRT has its verdict", () => {
     expect(statsLines(passed)).toContain("LLR: 2.96 (-2.94, 2.94) [0.00, 2.00] nElo");
     expect(statsLines(passed).some((line) => line.startsWith("ETA"))).toBe(false);

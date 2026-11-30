@@ -1,4 +1,5 @@
-"""SPRT tests: hypotheses, error rates, and the verdict with the totals it froze.
+"""SPRT tests: hypotheses, error rates, an optional maximum, and the verdict with the
+totals it froze.
 
 Revision ID: 0005
 Revises: 0004
@@ -28,6 +29,7 @@ def upgrade() -> None:
     bind = op.get_bind()
     ELO_MODEL.create(bind)
     VERDICT.create(bind)
+    op.alter_column("tests", "pairs", existing_type=sa.Integer(), nullable=True)
     op.add_column("tests", sa.Column("elo0", sa.Float(), nullable=True))
     op.add_column("tests", sa.Column("elo1", sa.Float(), nullable=True))
     op.add_column("tests", sa.Column("elo_model", ELO_MODEL, nullable=True))
