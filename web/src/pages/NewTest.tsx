@@ -8,6 +8,7 @@ import {
   type SprtCreate,
   type TestCreate,
   TestType,
+  useGetEligibility,
   useListEngines,
   useResolveRevision,
 } from "@/api/generated/plyforge";
@@ -17,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { FormError } from "./AuthCard";
 import { benchNote } from "./benchLabels";
+import { eligibilitySummary } from "./eligibilityLabels";
 import { checksBench, SCALE_METHOD_LABELS } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 
@@ -40,7 +42,12 @@ const FIELD_LABELS = {
   dev_bench: "Dev bench",
   base_bench: "Base bench",
   scale_method: "Scale by",
+  dev_threads: "Threads",
+  base_threads: "Threads",
+  syzygy: "Syzygy tables",
 };
+
+const SYZYGY_PIECES = [3, 4, 5, 6, 7];
 
 function testTypeOf(value: string): TestType | undefined {
   return Object.values(TestType).find((type) => type === value);
@@ -76,6 +83,10 @@ export function NewTest() {
   // defaults to the Engine's default Base ref.
   const [devRef, setDevRef] = useState("");
   const [typedBaseRef, setTypedBaseRef] = useState<string | null>(null);
+  // Threads per engine, and the Syzygy pieces the test needs, for counting the workers
+  // that could play it.
+  const [threads, setThreads] = useState(1);
+  const [syzygy, setSyzygy] = useState<number | null>(null);
   const mutation = useMutation({
     mutationFn: (body: TestCreate) => createTest(body),
     onSuccess: async (test) => {
@@ -102,6 +113,9 @@ export function NewTest() {
       dev_bench: benchOf(form.get("dev_bench")),
       base_bench: benchOf(form.get("base_bench")),
       scale_method: scaleMethodOf(String(form.get("scale_method"))),
+      dev_threads: threads,
+      base_threads: threads,
+      syzygy,
     });
   }
 
@@ -242,7 +256,45 @@ export function NewTest() {
                 </NativeSelect>
               )}
             </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Threads" hint="Each engine's Threads, so the threads one game takes.">
+                {(id) => (
+                  <Input
+                    id={id}
+                    name="threads"
+                    type="number"
+                    min={1}
+                    required
+                    value={threads}
+                    onChange={(event) => setThreads(Math.max(1, Number(event.target.value) || 1))}
+                  />
+                )}
+              </Field>
+              <Field
+                label="Syzygy tables"
+                hint="Workers need these to play; games adjudicate with them."
+              >
+                {(id) => (
+                  <NativeSelect
+                    id={id}
+                    name="syzygy"
+                    value={syzygy ?? ""}
+                    onChange={(event) =>
+                      setSyzygy(event.target.value ? Number(event.target.value) : null)
+                    }
+                  >
+                    <option value="">None</option>
+                    {SYZYGY_PIECES.map((pieces) => (
+                      <option key={pieces} value={pieces}>
+                        {pieces}-piece
+                      </option>
+                    ))}
+                  </NativeSelect>
+                )}
+              </Field>
+            </div>
             {type === "sprt" && <SprtFields />}
+            {engine && <EligibleWorkers engine={engine.slug} threads={threads} syzygy={syzygy} />}
             <FormError
               error={mutation.error}
               labels={{ ...FIELD_LABELS, games: type === "sprt" ? "Maximum games" : "Games" }}
@@ -297,6 +349,53 @@ function BenchField({
         />
       )}
     </Field>
+  );
+}
+
+/**
+ * How many active workers could play the test as set, warning (not blocking) when none
+ * could, with the requirements each of the others fails.
+ */
+function EligibleWorkers({
+  engine,
+  threads,
+  syzygy,
+}: {
+  engine: string;
+  threads: number;
+  syzygy: number | null;
+}) {
+  const eligibility = useGetEligibility({
+    engine,
+    dev_threads: threads,
+    base_threads: threads,
+    syzygy,
+  });
+  if (!eligibility.data) return null;
+  const summary = eligibilitySummary(eligibility.data);
+  const others = eligibility.data.workers.filter((worker) => worker.unmet.length > 0);
+  return (
+    <div className="grid gap-2 text-sm" role="status">
+      <p className={summary.warning ? "text-amber-600" : "text-muted-foreground"}>{summary.text}</p>
+      {others.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">Why the others can't</summary>
+          <ul className="mt-2 grid gap-2">
+            {others.map((worker) => (
+              <li key={worker.id}>
+                <span className="font-medium">{worker.name}</span>{" "}
+                <span className="text-muted-foreground">({worker.owner})</span>
+                <ul className="ml-4 list-disc text-muted-foreground">
+                  {worker.unmet.map((unmet) => (
+                    <li key={unmet.requirement + unmet.detail}>{unmet.detail}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 

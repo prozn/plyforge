@@ -6,7 +6,7 @@ import anyio
 from fastapi import FastAPI
 
 from plyforge import problems, spa
-from plyforge.api import browser, engines, tests, v1, worker, worker_tokens
+from plyforge.api import browser, engines, tests, v1, worker, worker_tokens, workers
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
@@ -88,6 +88,7 @@ def create_app(
     app.include_router(engines.router)
     app.include_router(tests.router)
     app.include_router(worker_tokens.router)
+    app.include_router(workers.router)
     app.include_router(worker.router)
     if settings.web_dir is not None:
         spa.install(app, settings.web_dir)

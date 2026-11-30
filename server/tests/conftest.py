@@ -22,6 +22,7 @@ import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
+from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import DEFAULT_BENCH, StubEngineRepo
@@ -37,6 +38,7 @@ from plyforge.app import create_app
 from plyforge.db import Database
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import WorkerConfig
 from plyforge_worker.worker import Worker
 from scratch_postgres import migrated_postgres
@@ -47,13 +49,30 @@ PATCH_BENCH = 7654321
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
-def hello(threads: int = 4, name: str = "box-1", cpu: str | None = None) -> dict[str, object]:
-    """A worker's `hello` body."""
-    return {
-        "name": name,
-        "version": "0.1.0",
-        "capabilities": {"os": "linux", "arch": "x86_64", "threads": threads, "cpu": cpu},
+# What a typical Linux worker's toolchain probe finds.
+TOOLS = {"git": "2.53.0", "make": "4.4.1", "gcc": "15.2.0"}
+CPU_FLAGS = ["sse2", "sse41", "sse42", "popcnt", "avx", "avx2", "bmi2"]
+
+
+def hello(
+    threads: int = 4, name: str = "box-1", cpu: str | None = None, **capabilities: object
+) -> dict[str, object]:
+    """A worker's `hello` body: a Linux machine with gcc, unless `capabilities` say
+    otherwise. Every compiler in its tools sees CPU_FLAGS, unless `cpu_flags` says."""
+    body = {
+        "os": "linux",
+        "arch": "x86_64",
+        "threads": threads,
+        "cpu": cpu,
+        "tools": TOOLS,
+        **capabilities,
     }
+    tools = body["tools"]
+    assert isinstance(tools, dict)
+    body.setdefault(
+        "cpu_flags", {name: CPU_FLAGS for name in tools if name in {"gcc", "clang", "rust"}}
+    )
+    return {"name": name, "version": "0.1.0", "capabilities": body}
 
 
 HELLO = hello()
@@ -331,20 +350,36 @@ def stub_engine(tmp_path: Path) -> StubEngineRepo:
 StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
 
 
+def host_cc_as_gcc() -> FakeTools:
+    """Tools whose probe finds git, make and the host's `cc` and `c++`, which build the
+    stub engine, answering as the recorded GCC 15.2. Start a worker with `--cc cc --cxx
+    c++` to probe them."""
+    return FakeTools({**BASICS, **c_compiler("cc", "c++", GCC_DUMP)})
+
+
 @pytest.fixture
 def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
     """Start a real worker loop against the instance, with the fake fastchess replaying
     `stream`."""
 
     @asynccontextmanager
-    async def start(
+    async def start(  # noqa: PLR0913  # one keyword option per faked boundary
         token: str,
         threads: int,
+        *,
         transport: httpx2.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
         stream: Path = SIX_PAIRS_DEV_AHEAD,
+        tools: FakeTools | None = None,
     ) -> AsyncGenerator[Worker]:
+        """The worker probes `tools`, which answer the probe's commands from recorded
+        output, as it would the real ones. By default they find the host's `cc` and `c++`
+        as gcc 15.2, pinned with `--cc` and `--cxx`."""
         config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
+        options = ProbeOptions(threads=threads)
+        if tools is None:
+            tools = host_cc_as_gcc()
+            options = ProbeOptions(threads=threads, cc="cc", cxx="c++")
         async with httpx2.AsyncClient(
             transport=transport or instance.transport, base_url=instance.url
         ) as http:
@@ -352,7 +387,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
                 config,
                 http=http,
                 home=tmp_path / "worker",
-                threads=threads,
+                probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()

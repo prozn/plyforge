@@ -43,9 +43,9 @@ fix:
     uv run ruff check --fix
     pnpm -C web exec biome check --write .
 
-# Server scenario tests (needs Docker for Postgres).
+# Server scenario tests (needs Docker for Postgres). `test-worker` runs the worker's.
 test *args:
-    uv run pytest {{ args }}
+    uv run pytest server/tests {{ args }}
 
 # Fail when the ORM models and the migrations disagree (needs Docker).
 alembic-check:
@@ -54,6 +54,10 @@ alembic-check:
 # Write a migration from the model changes (needs Docker).
 migration message:
     uv run python tools/alembic_scratch.py revision --autogenerate -m "{{ message }}"
+
+# The worker's tests, including those that run this machine's real tools.
+test-worker *args:
+    uv run pytest worker/tests -m "native or not native" {{ args }}
 
 test-web:
     pnpm -C web exec vitest run
@@ -81,7 +85,7 @@ e2e: image
         pnpm -C web exec playwright test
 
 # Everything, as the release gate will run it. Needs Docker.
-ci: lint test alembic-check test-web e2e
+ci: lint test test-worker alembic-check test-web e2e
 
 # A local instance for manual testing. Its state lives in `.dev/` and the
 # `plyforge-dev-db` container; `just dev-reset` removes both.
@@ -120,6 +124,11 @@ dev-reset:
     docker rm --force --volumes {{ dev_db }} >/dev/null 2>&1 || true
     docker volume rm {{ dev_db }} >/dev/null 2>&1 || true
     rm -rf .dev
+
+# Record this machine's compiler outputs for the toolchain probe tests; name C compilers
+# to record those instead of gcc, clang and rustc.
+record-toolchain *compilers:
+    uv run python tools/record_toolchain.py {{ compilers }}
 
 # Rewrite the golden values in server/tests/data by running Fishtest's own stats code.
 stats-golden:

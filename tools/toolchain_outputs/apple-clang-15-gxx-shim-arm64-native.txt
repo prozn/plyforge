@@ -1,0 +1,21 @@
+#define _LP64 1
+#define __AARCH64EL__ 1
+#define __APPLE_CC__ 6000
+#define __APPLE__ 1
+#define __ARM_FEATURE_CRC32 1
+#define __ARM_FEATURE_DOTPROD 1
+#define __ARM_NEON 1
+#define __ARM_NEON__ 1
+#define __GNUC_MINOR__ 2
+#define __GNUC_PATCHLEVEL__ 1
+#define __GNUC__ 4
+#define __MACH__ 1
+#define __VERSION__ "Apple LLVM 15.0.0 (clang-1500.3.9.4)"
+#define __aarch64__ 1
+#define __apple_build_version__ 15000309
+#define __arm64__ 1
+#define __clang__ 1
+#define __clang_major__ 15
+#define __clang_minor__ 0
+#define __clang_patchlevel__ 0
+#define __clang_version__ "15.0.0 (clang-1500.3.9.4)"

@@ -116,9 +116,21 @@ class PairTally:
         )
 
 
-def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path, tc: str) -> list[str]:
-    """fastchess's arguments for a Batch, played at `tc`: the test's time control scaled
-    to this worker's speed. Without a Book, games start from the initial position."""
+def fastchess_command(
+    fastchess: Path, batch: Batch, engines: tuple[Path, Path], tc: str, syzygy: str | None = None
+) -> list[str]:
+    """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
+    `tc`: the test's time control scaled to this worker's speed. Without a Book, games
+    start from the initial position.
+
+    Each engine gets its side's `Threads` when that is more than the UCI default of one.
+    A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`."""
+    dev_options = [f"option.Threads={batch.dev_threads}"] if batch.dev_threads > 1 else []
+    base_options = [f"option.Threads={batch.base_threads}"] if batch.base_threads > 1 else []
+    dev, base = engines
+    tablebases = []
+    if batch.syzygy is not None and syzygy is not None:
+        tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
     return [
         str(fastchess),
         "-events", "file=-",
@@ -127,8 +139,9 @@ def fastchess_command(fastchess: Path, batch: Batch, dev: Path, base: Path, tc: 
         "-games", "2",
         "-repeat",
         "-recover",
-        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}",
-        "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}",
+        *tablebases,
+        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,
+        "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}", *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 

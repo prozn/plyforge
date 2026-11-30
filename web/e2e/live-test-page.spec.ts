@@ -15,14 +15,19 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
     extraHTTPHeaders: {
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      "X-Plyforge-Protocol-Version": "4",
+      "X-Plyforge-Protocol-Version": "5",
     },
   });
   const hello = await worker.post("/worker/hello", {
     data: {
       name: "e2e-fake",
       version: "0.0.0",
-      capabilities: { os: "linux", arch: "x86_64", threads: 1 },
+      capabilities: {
+        os: "linux",
+        arch: "x86_64",
+        threads: 1,
+        tools: { git: "2.53.0", make: "4.4.1", gcc: "15.2.0" },
+      },
     },
   });
   expect(hello.ok()).toBe(true);

@@ -31,6 +31,12 @@ async def test_a_member_registers_an_engine_with_a_default_build_profile(
                 "is_default": True,
                 "reference_nps": None,
                 "check_bench": True,
+                "compilers": [
+                    {"compiler": "gcc", "min_version": None},
+                    {"compiler": "clang", "min_version": None},
+                ],
+                "cpu_flags": [],
+                "oses": [],
             }
         ],
     }

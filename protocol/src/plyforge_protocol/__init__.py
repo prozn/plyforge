@@ -33,13 +33,27 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from plyforge_protocol.toolchain import (
+    COMPANIONS,
+    CPU_FLAG_MACROS,
+    PROBES,
+    Companion,
+    Compiler,
+    CpuFlag,
+    OperatingSystem,
+    ToolProbe,
+    at_least,
+    in_list_order,
+    operating_system,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -127,18 +141,82 @@ def _valid_pair_ranges(text: str) -> str:
 PairRanges = Annotated[str, Field(max_length=1_000_000), AfterValidator(_valid_pair_ranges)]
 
 
-class Capabilities(Message):
-    """What the worker can do. Later protocol versions add the toolchain and CPU flags."""
+# A dotted version number, such as `15` or `13.2.0`.
+Version = Annotated[str, Field(max_length=32, pattern=r"^\d+(\.\d+)*$")]
+ToolName = Annotated[str, Field(min_length=1, max_length=32)]
+# Syzygy tables cover at most seven pieces; three is the smallest set.
+MIN_SYZYGY_PIECES = 3
+MAX_SYZYGY_PIECES = 7
+SyzygyPieces = Annotated[int, Field(ge=MIN_SYZYGY_PIECES, le=MAX_SYZYGY_PIECES)]
 
-    os: str
+
+class Capabilities(Message):
+    """What the worker can do, used to decide which tests it may be given."""
+
+    os: OperatingSystem
     arch: str
+    # The CPU threads it plays games on.
     threads: Annotated[int, Field(ge=1)]
     # The CPU's model name, as the operating system gives it, if it can tell.
     cpu: Annotated[str, Field(max_length=200)] | None = None
+    # The machine's logical CPUs and memory, if it can tell.
+    cpus: Annotated[int, Field(ge=1)] | None = None
+    ram_mb: Annotated[int, Field(ge=1)] | None = None
+    # The tools the probe table found, with their versions: `git`, `make`, and
+    # compilers by their `Compiler` name.
+    tools: Annotated[dict[ToolName, Version], Field(max_length=32)] = Field(default_factory=dict)
+    # The CPU flags each compiler's `native` builds may use: an older compiler may not
+    # know a flag the CPU has.
+    cpu_flags: dict[Compiler, list[CpuFlag]] = Field(default_factory=dict)
+    # The most pieces its Syzygy tables cover; None without tables.
+    syzygy: SyzygyPieces | None = None
+
+
+class AcceptedCompiler(Message):
+    """A compiler a Build profile builds with, if it is at least `min_version`."""
+
+    compiler: Compiler
+    min_version: Version | None = None
+
+    def __str__(self) -> str:
+        """Such as `clang 15 or newer`, or `gcc` with no minimum."""
+        if self.min_version is None:
+            return self.compiler.value
+        return f"{self.compiler.value} {self.min_version} or newer"
+
+
+class UsedCompiler(Message):
+    """The compiler a worker built an engine with."""
+
+    compiler: Compiler
+    version: Version
+
+    def __str__(self) -> str:
+        """Such as `gcc 15.2.0`."""
+        return f"{self.compiler.value} {self.version}"
+
+
+def choose_compiler(
+    accepted: Iterable[AcceptedCompiler],
+    capabilities: Capabilities,
+    cpu_flags: Iterable[CpuFlag] = (),
+) -> UsedCompiler | None:
+    """The first accepted compiler the worker has, new enough and seeing every one of
+    `cpu_flags`; None if there is none."""
+    needed = set(cpu_flags)
+    for wanted in accepted:
+        version = capabilities.tools.get(wanted.compiler)
+        if (
+            version is not None
+            and (wanted.min_version is None or at_least(version, wanted.min_version))
+            and needed <= set(capabilities.cpu_flags.get(wanted.compiler, ()))
+        ):
+            return UsedCompiler(compiler=wanted.compiler, version=version)
+    return None
 
 
 class Hello(Message):
-    """Sent at startup and whenever the Capabilities change."""
+    """Sent at startup and whenever the Capabilities change. A hello is a restart."""
 
     name: Annotated[str, Field(min_length=1, max_length=100)]
     version: str
@@ -161,6 +239,11 @@ class BuildSpec(Message):
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
+    # The compilers its Build profile accepts, in order of preference, and the CPU flags
+    # it requires: the worker builds with the first it has that sees those flags,
+    # passing gcc and clang to make as `CC=` and `CXX=`.
+    compilers: Annotated[list[AcceptedCompiler], Field(min_length=1)]
+    cpu_flags: list[CpuFlag] = Field(default_factory=list)
 
 
 class Batch(Message):
@@ -176,8 +259,14 @@ class Batch(Message):
     pair_start: Count
     pair_count: Annotated[int, Field(ge=1)]
     opening_seed: Count
-    # Games played at once, from the worker's threads and the test's threads per game.
+    # Games played at once: the worker's threads over the most threads a side's engine
+    # uses per game.
     concurrency: Annotated[int, Field(ge=1)]
+    # Each side's engine's `Threads` UCI option.
+    dev_threads: Annotated[int, Field(ge=1)]
+    base_threads: Annotated[int, Field(ge=1)]
+    # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
+    syzygy: SyzygyPieces | None = None
     # A fastchess time control, such as `10+0.1`.
     tc: str
     dev: BuildSpec
@@ -206,14 +295,22 @@ class BenchResult(Message):
         return self
 
 
-class BenchReport(Message):
+class Compiled(Message):
+    """The compilers the worker built, or tried to build, each side with; None for a
+    side it hadn't got to, or had no accepted compiler for."""
+
+    dev_compiler: UsedCompiler | None = None
+    base_compiler: UsedCompiler | None = None
+
+
+class BenchReport(Compiled):
     """Both engines' benches, run after a short warm-up at the start of a Batch."""
 
     dev: BenchResult
     base: BenchResult
 
 
-class BenchFailure(Message):
+class BenchFailure(Compiled):
     """One engine's bench crashed, timed out or printed no node count and speed. The
     worker is Blocked from the test, like one whose bench doesn't match."""
 
@@ -247,7 +344,7 @@ def _no_nul(text: str) -> str:
     return text
 
 
-class BuildFailure(Message):
+class BuildFailure(Compiled):
     """Building one engine failed: cloning, checking out or compiling it. The worker is
     Blocked from the test, and doesn't try the build again on its own."""
 
@@ -322,12 +419,18 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "COMPANIONS",
+    "CPU_FLAG_MACROS",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
+    "MAX_SYZYGY_PIECES",
+    "MIN_SYZYGY_PIECES",
+    "PROBES",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",
+    "AcceptedCompiler",
     "Batch",
     "BatchOffer",
     "BenchFailure",
@@ -338,7 +441,12 @@ __all__ = [
     "BuildFailure",
     "BuildSpec",
     "Capabilities",
+    "Companion",
+    "Compiled",
+    "Compiler",
+    "CpuFlag",
     "Hello",
+    "OperatingSystem",
     "PairRanges",
     "PlayBatch",
     "ProblemType",
@@ -346,9 +454,17 @@ __all__ = [
     "ReportReply",
     "Side",
     "StopBatch",
+    "SyzygyPieces",
     "Termination",
+    "ToolProbe",
+    "UsedCompiler",
+    "Version",
     "Welcome",
+    "at_least",
+    "choose_compiler",
     "format_pair_ranges",
+    "in_list_order",
     "log_tail",
+    "operating_system",
     "parse_pair_ranges",
 ]

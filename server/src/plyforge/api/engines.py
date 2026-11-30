@@ -91,6 +91,9 @@ async def create_engine(
                 is_default=True,
                 build_dir=body.build_dir,
                 check_bench=body.check_bench,
+                compilers=[c.model_dump(mode="json") for c in body.compilers],
+                cpu_flags=list(dict.fromkeys(body.cpu_flags)),
+                oses=list(dict.fromkeys(body.oses)),
             )
         ],
     )

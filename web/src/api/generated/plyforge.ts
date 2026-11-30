@@ -24,6 +24,27 @@ import type {
 } from '@tanstack/react-query';
 
 import { apiFetch } from '../fetcher';
+/**
+ * A toolchain a Build profile may accept. gcc and clang are passed to `make` as
+ * `CC=` and `CXX=`; rust builds through the engine's makefile calling cargo.
+ */
+export type Compiler = typeof Compiler[keyof typeof Compiler];
+
+
+export const Compiler = {
+  gcc: 'gcc',
+  clang: 'clang',
+  rust: 'rust',
+} as const;
+
+/**
+ * A compiler a Build profile builds with, if it is at least `min_version`.
+ */
+export interface AcceptedCompiler {
+  compiler: Compiler;
+  min_version?: string | null;
+}
+
 export type BlockReason = typeof BlockReason[keyof typeof BlockReason];
 
 
@@ -69,12 +90,91 @@ export interface BuildLog {
   worker: string;
 }
 
+/**
+ * The fixed list of CPU features a worker reports and a Build profile may require.
+ */
+export type CpuFlag = typeof CpuFlag[keyof typeof CpuFlag];
+
+
+export const CpuFlag = {
+  sse2: 'sse2',
+  ssse3: 'ssse3',
+  sse41: 'sse41',
+  sse42: 'sse42',
+  popcnt: 'popcnt',
+  avx: 'avx',
+  avx2: 'avx2',
+  bmi: 'bmi',
+  bmi2: 'bmi2',
+  fma: 'fma',
+  avx512f: 'avx512f',
+  avx512bw: 'avx512bw',
+  avx512dq: 'avx512dq',
+  avx512vl: 'avx512vl',
+  avx512vnni: 'avx512vnni',
+  avxvnni: 'avxvnni',
+  neon: 'neon',
+  dotprod: 'dotprod',
+  sve: 'sve',
+} as const;
+
+export type OperatingSystem = typeof OperatingSystem[keyof typeof OperatingSystem];
+
+
+export const OperatingSystem = {
+  linux: 'linux',
+  macos: 'macos',
+  windows: 'windows',
+} as const;
+
 export interface BuildProfile {
   build_dir: string;
   check_bench: boolean;
+  compilers: AcceptedCompiler[];
+  cpu_flags: CpuFlag[];
   is_default: boolean;
   name: string;
+  oses: OperatingSystem[];
   reference_nps: number | null;
+}
+
+/**
+ * A kind of requirement a worker can fail.
+ */
+export type Requirement = typeof Requirement[keyof typeof Requirement];
+
+
+export const Requirement = {
+  tools: 'tools',
+  compiler: 'compiler',
+  cpu_flags: 'cpu_flags',
+  os: 'os',
+  threads: 'threads',
+  syzygy: 'syzygy',
+} as const;
+
+export interface UnmetRequirement {
+  detail: string;
+  requirement: Requirement;
+}
+
+export interface WorkerEligibility {
+  id: string;
+  name: string;
+  os: OperatingSystem;
+  owner: string;
+  threads: number;
+  unmet: UnmetRequirement[];
+}
+
+/**
+ * How many active workers, heard from within a lease period, could play a test.
+ * Workers that qualify come first, then by name.
+ */
+export interface Eligibility {
+  active: number;
+  qualifying: number;
+  workers: WorkerEligibility[];
 }
 
 export type EloModel = typeof EloModel[keyof typeof EloModel];
@@ -103,6 +203,12 @@ export interface EngineCreate {
   build_dir?: string;
   check_bench?: boolean;
   /**
+     * @minItems 1
+     * @maxItems 8
+     */
+  compilers?: AcceptedCompiler[];
+  cpu_flags?: CpuFlag[];
+  /**
      * @minLength 1
      * @maxLength 255
      * @pattern ^[^\s-]\S*$
@@ -114,6 +220,7 @@ export interface EngineCreate {
      * @pattern [A-Za-z0-9]
      */
   name: string;
+  oses?: OperatingSystem[];
   /**
      * @minimum 1
      * @maximum 2147483647
@@ -383,9 +490,11 @@ export const Verdict = {
 export interface Test {
   author: string;
   base: Revision;
+  base_threads: number;
   build_failing: boolean;
   created_at: string;
   dev: Revision;
+  dev_threads: number;
   endings: GameEndings;
   engine: string;
   eta_seconds: number | null;
@@ -399,6 +508,7 @@ export interface Test {
   sprt: SprtSettings | null;
   state: TestState;
   stats: TestStats | null;
+  syzygy: number | null;
   tc: string;
   type: TestType;
   verdict: Verdict | null;
@@ -417,6 +527,11 @@ export interface TestCreate {
      * @pattern ^[^\s-]\S*$
      */
   base_ref: string;
+  /**
+     * @minimum 1
+     * @maximum 1024
+     */
+  base_threads?: number;
   dev_bench?: number | null;
   /**
      * @minLength 1
@@ -424,10 +539,16 @@ export interface TestCreate {
      * @pattern ^[^\s-]\S*$
      */
   dev_ref: string;
+  /**
+     * @minimum 1
+     * @maximum 1024
+     */
+  dev_threads?: number;
   engine: string;
   games?: number | null;
   scale_method?: ScaleMethod;
   sprt?: SprtCreate | null;
+  syzygy?: number | null;
   /**
      * @maxLength 64
      * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
@@ -477,6 +598,7 @@ export const TestWorkerStatus = {
  */
 export interface TestWorker {
   block: Block | null;
+  compiler: string | null;
   cpu: string | null;
   id: string;
   last_report_at: string | null;
@@ -616,6 +738,21 @@ export type ListWorkerTokensParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+};
+
+export type GetEligibilityParams = {
+  engine: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  dev_threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  base_threads?: number;
+  syzygy?: number | null;
 };
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -2569,6 +2706,132 @@ export const useCreateWorkerToken = <TError = ValidationProblemDetail | ProblemD
       > => {
       return useMutation(getCreateWorkerTokenMutationOptions(options), queryClient);
     }
+
+export const getGetEligibilityUrl = (params: GetEligibilityParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/workers/eligibility?${stringifiedParams}` : `/api/v1/workers/eligibility`
+}
+
+/**
+ * Which active workers could play a test of the Engine with these settings, and the
+ * requirements each of the others fails.
+ * @summary Get Eligibility
+ */
+export const getEligibility = async (params: GetEligibilityParams, options?: Parameters<typeof apiFetch>[1]): Promise<Eligibility> => {
+
+  return apiFetch<Eligibility>(getGetEligibilityUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetEligibilityQueryKey = (params?: GetEligibilityParams,) => {
+    return [
+    `/api/v1/workers/eligibility`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetEligibilityQueryOptions = <TData = Awaited<ReturnType<typeof getEligibility>>, TError = ValidationProblemDetail | ProblemDetail>(params: GetEligibilityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetEligibilityQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getEligibility>>> = ({ signal }) => getEligibility(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetEligibilityQueryResult = NonNullable<Awaited<ReturnType<typeof getEligibility>>>
+export type GetEligibilityQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * Which active workers could play a test of the Engine with these settings, and the
+ * requirements each of the others fails.
+ * @summary Get Eligibility
+ */
+export function useGetEligibility<TData = Awaited<ReturnType<typeof getEligibility>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: GetEligibilityParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEligibility>>,
+          TError,
+          Awaited<ReturnType<typeof getEligibility>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Which active workers could play a test of the Engine with these settings, and the
+ * requirements each of the others fails.
+ * @summary Get Eligibility
+ */
+export function useGetEligibility<TData = Awaited<ReturnType<typeof getEligibility>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: GetEligibilityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEligibility>>,
+          TError,
+          Awaited<ReturnType<typeof getEligibility>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Which active workers could play a test of the Engine with these settings, and the
+ * requirements each of the others fails.
+ * @summary Get Eligibility
+ */
+export function useGetEligibility<TData = Awaited<ReturnType<typeof getEligibility>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: GetEligibilityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Which active workers could play a test of the Engine with these settings, and the
+ * requirements each of the others fails.
+ * @summary Get Eligibility
+ */
+export function useGetEligibility<TData = Awaited<ReturnType<typeof getEligibility>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: GetEligibilityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEligibility>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetEligibilityQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCompleteSetupUrl = () => {
 

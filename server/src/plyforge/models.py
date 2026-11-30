@@ -124,6 +124,13 @@ class Engine(Base):
     )
 
 
+# A Build profile accepts gcc, then clang, unless it says otherwise.
+DEFAULT_COMPILERS_SQL = (
+    """'[{"compiler": "gcc", "min_version": null}, {"compiler": "clang", "min_version": null}]'"""
+    "::jsonb"
+)
+
+
 class BuildProfile(Base):
     """One way of compiling an Engine."""
 
@@ -149,6 +156,15 @@ class BuildProfile(Base):
     # Whether a test needs each side's bench up front, typed or read from the commit's
     # `Bench:` line. Off, the first bench a worker reports becomes the expected one.
     check_bench: Mapped[bool] = mapped_column(server_default=text("true"))
+    # The compilers it builds with, in order of preference, as protocol
+    # `AcceptedCompiler`s: `{"compiler": "clang", "min_version": "15"}`.
+    compilers: Mapped[list[dict[str, str | None]]] = mapped_column(
+        JSONB, server_default=text(DEFAULT_COMPILERS_SQL)
+    )
+    # CPU flags a worker must have, from the protocol's list; none by default.
+    cpu_flags: Mapped[list[str]] = mapped_column(ARRAY(String(32)), server_default="{}")
+    # The operating systems a worker may run; empty allows any.
+    oses: Mapped[list[str]] = mapped_column(ARRAY(String(16)), server_default="{}")
 
     def resolved_reference_nps(self, engine: Engine) -> int:
         return engine.reference_nps if self.reference_nps is None else self.reference_nps
@@ -210,6 +226,11 @@ class Test(Base):
     # one, for a side whose Build profile doesn't check the bench against the commit.
     dev_bench: Mapped[int | None]
     base_bench: Mapped[int | None]
+    # Each side's engine's `Threads` UCI option, so the threads one game takes.
+    dev_threads: Mapped[int] = mapped_column(server_default=text("1"))
+    base_threads: Mapped[int] = mapped_column(server_default=text("1"))
+    # The pieces of Syzygy tables a worker needs to play the test; None for none.
+    syzygy: Mapped[int | None]
 
     # The time control at Reference NPS, which each worker's NPS factor scales.
     tc: Mapped[str] = mapped_column(String(64))
@@ -403,6 +424,10 @@ class Batch(Base):
     # Reference NPS over the worker's bench speed at the start of the Batch, which
     # scales its time control; None until the worker reports its bench.
     nps_factor: Mapped[float | None] = mapped_column(Float)
+    # The compilers its worker built Dev and Base with, such as `gcc 15.2.0`; None until
+    # it reports its bench.
+    dev_compiler: Mapped[str | None] = mapped_column(String(64))
+    base_compiler: Mapped[str | None] = mapped_column(String(64))
     # Its worker built both engines: it benched them, even if a bench failed.
     built: Mapped[bool] = mapped_column(server_default=text("false"))
     # Left out of its worker's time-loss count, games and time forfeits alike: the
