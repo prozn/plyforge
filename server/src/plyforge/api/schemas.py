@@ -20,7 +20,7 @@ from plyforge.models import (
 )
 from plyforge.stats import EloModel
 from plyforge.time_control import TIME_CONTROL, checked_time_control
-from plyforge_protocol import BuildDir
+from plyforge_protocol import MAX_BENCH, BuildDir
 
 Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -109,7 +109,7 @@ TimeControl = Annotated[
 # Nodes per second, as a bench reports them.
 Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
 # A bench's node count, which a commit's `Bench:` line gives.
-Bench = Annotated[int, Field(ge=0, le=2**31 - 1)]
+Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 
 
 class BuildProfile(Model):

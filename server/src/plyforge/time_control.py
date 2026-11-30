@@ -9,17 +9,24 @@ TIME_CONTROL = re.compile(r"^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$")
 MOVES_PER_SIDE = 60
 
 
-def pair_seconds(tc: str) -> float:
-    """About how long one game pair takes, with each side using its whole clock over
-    `MOVES_PER_SIDE` moves."""
+def _parse(tc: str) -> tuple[int | None, float, float | None]:
+    """The moves before the clock resets, the base seconds and the increment, with the
+    moves and increment None when `tc` leaves them out."""
     match = TIME_CONTROL.match(tc)
     if match is None:
         raise ValueError(f"not a time control: {tc}")
     moves_text, base_text, inc_text = match.groups()
-    moves = int(moves_text or 0)
-    if moves_text is not None and moves == 0:
+    if moves_text is not None and int(moves_text) == 0:
         raise ValueError("the moves before the clock resets must be at least 1")
-    base, inc = float(base_text), float(inc_text or 0)
+    moves = None if moves_text is None else int(moves_text)
+    return moves, float(base_text), None if inc_text is None else float(inc_text)
+
+
+def pair_seconds(tc: str) -> float:
+    """About how long one game pair takes, with each side using its whole clock over
+    `MOVES_PER_SIDE` moves."""
+    moves, base, increment = _parse(tc)
+    inc = increment or 0
     periods = MOVES_PER_SIDE / moves if moves else 1
     per_side = base * periods + inc * MOVES_PER_SIDE
     return 2 * 2 * per_side  # two sides, two games
@@ -48,13 +55,10 @@ def scaled_time_control(tc: str, factor: float) -> str:
     """`tc` with its base time and increment multiplied by `factor`, as a worker plays it
     so its engines search as many nodes as at Reference NPS. The moves before the clock
     resets stay as they are."""
-    match = TIME_CONTROL.match(tc)
-    if match is None:
-        raise ValueError(f"not a time control: {tc}")
-    moves_text, base_text, inc_text = match.groups()
-    scaled = _seconds(float(base_text) * factor)
-    if moves_text is not None:
-        scaled = f"{moves_text}/{scaled}"
-    if inc_text is not None:
-        scaled += f"+{_seconds(float(inc_text) * factor)}"
+    moves, base, increment = _parse(tc)
+    scaled = _seconds(base * factor)
+    if moves is not None:
+        scaled = f"{moves}/{scaled}"
+    if increment is not None:
+        scaled += f"+{_seconds(increment * factor)}"
     return scaled

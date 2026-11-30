@@ -12,8 +12,9 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from stub_engine import DEFAULT_BENCH
 
-from conftest import drawn_pairs, hello, raw_worker
+from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -21,8 +22,7 @@ if TYPE_CHECKING:
     from conftest import Instance, RawWorker, StartWorker
 
 THREADS = 2
-MAIN_BENCH = 1234567  # the stub's first commit, on `main` (Base)
-PATCH_BENCH = 7654321  # the `patch` commit (Dev)
+MAIN_BENCH = DEFAULT_BENCH  # the stub's first commit, on `main` (Base)
 WRONG_BENCH = 111
 DOUBLED = 2.0  # NPS factor of a worker at half the Reference NPS
 QUADRUPLED = 4.0  # over the default limit of 3
@@ -90,7 +90,7 @@ async def test_the_time_control_is_scaled_by_reference_nps_over_base_speed(
     _, token = await stub_test(instance, stub_engine, reference_nps=2_000_000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
-        batch = await worker.request_batch()
+        batch = await worker.request_batch(bench=False)
         assert batch is not None
         reply = await report_bench(
             worker,
@@ -116,7 +116,7 @@ async def test_the_scaling_method_picks_whose_speed_counts(
     _, token = await stub_test(instance, stub_engine, reference_nps=2_000_000, scale_method=method)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
-        batch = await worker.request_batch()
+        batch = await worker.request_batch(bench=False)
         assert batch is not None
         reply = await report_bench(
             worker,
@@ -137,13 +137,13 @@ async def test_a_worker_too_slow_for_the_limit_is_refused_that_test(
         raw_worker(instance, token, threads=THREADS) as slow,
         raw_worker(instance, token, threads=THREADS) as fast,
     ):
-        batch = await slow.request_batch()
+        batch = await slow.request_batch(bench=False)
         assert batch is not None
         reply = await report_bench(
             slow, batch["id"], base=bench_of(MAIN_BENCH, 1_000_000)
         )  # factor 4, over the default limit of 3
-        again = await slow.request_batch()
-        other = await fast.request_batch()
+        again = await slow.request_batch(bench=False)
+        other = await fast.request_batch(bench=False)
 
     assert reply["action"] == "stop"
     assert reply["nps_factor"] == QUADRUPLED
@@ -164,11 +164,11 @@ async def test_a_bench_mismatch_blocks_the_worker_but_not_the_test(
         raw_worker(instance, token, threads=THREADS) as wrong,
         raw_worker(instance, token, threads=THREADS) as right,
     ):
-        batch = await wrong.request_batch()
+        batch = await wrong.request_batch(bench=False)
         assert batch is not None
         reply = await report_bench(wrong, batch["id"], dev=bench_of(111, 1_000_000))
-        again = await wrong.request_batch()
-        other = await right.request_batch()
+        again = await wrong.request_batch(bench=False)
+        other = await right.request_batch(bench=False)
         assert other is not None
         played = await report_bench(right, other["id"])
 
@@ -186,7 +186,7 @@ async def test_a_typed_bench_wins_over_the_commits(
     test_id, token = await stub_test(instance, stub_engine, dev_bench=111)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
-        batch = await worker.request_batch()
+        batch = await worker.request_batch(bench=False)
         assert batch is not None
         reply = await report_bench(worker, batch["id"], dev=bench_of(111, 1_000_000))
 
@@ -234,10 +234,10 @@ async def test_with_the_check_off_the_first_reported_bench_becomes_expected(
         raw_worker(instance, token, threads=THREADS) as first,
         raw_worker(instance, token, threads=THREADS) as second,
     ):
-        batch = await first.request_batch()
+        batch = await first.request_batch(bench=False)
         assert batch is not None
         played = await report_bench(first, batch["id"], dev=bench_of(WRONG_BENCH, 1_000_000))
-        other = await second.request_batch()
+        other = await second.request_batch(bench=False)
         assert other is not None
         refused = await report_bench(second, other["id"], dev=bench_of(PATCH_BENCH, 1_000_000))
 
@@ -281,13 +281,18 @@ async def test_the_workers_table_lists_blocked_workers_first_with_the_reason(
             instance, token, threads=THREADS, hello_body=hello(THREADS, "wrong", "Odd CPU")
         ) as wrong,
     ):
-        batch = await fast.request_batch()
+        batch = await fast.request_batch(bench=False)
         assert batch is not None
-        await report_bench(fast, batch["id"], base=bench_of(MAIN_BENCH, 1_000_000, slots=4))
+        await report_bench(
+            fast,
+            batch["id"],
+            dev=bench_of(PATCH_BENCH, 4_000_000, slots=4),
+            base=bench_of(MAIN_BENCH, 1_000_000, slots=4),
+        )
         await fast.report(batch["id"], **drawn_pairs("0-2", 3))
         reported_at = instance.clock.now()
         instance.clock.advance(timedelta(seconds=10))
-        other = await wrong.request_batch()
+        other = await wrong.request_batch(bench=False)
         assert other is not None
         await report_bench(wrong, other["id"], dev=bench_of(111, 1_000_000))
         workers = await workers_of(instance, test_id)
@@ -335,7 +340,7 @@ async def test_a_too_slow_worker_shows_its_factor_in_the_table(
     test_id, token = await stub_test(instance, stub_engine, reference_nps=4_000_000)
 
     async with raw_worker(instance, token, threads=THREADS) as slow:
-        batch = await slow.request_batch()
+        batch = await slow.request_batch(bench=False)
         assert batch is not None
         await report_bench(slow, batch["id"])
 
@@ -346,11 +351,11 @@ async def test_a_too_slow_worker_shows_its_factor_in_the_table(
 
 
 async def block_one_worker(worker: RawWorker) -> None:
-    batch = await worker.request_batch()
+    batch = await worker.request_batch(bench=False)
     assert batch is not None
     reply = await report_bench(worker, batch["id"], dev=bench_of(111, 1_000_000))
     assert reply["action"] == "stop"
-    assert await worker.request_batch() is None
+    assert await worker.request_batch(bench=False) is None
 
 
 async def test_retry_clears_a_block(instance: Instance, stub_engine: StubEngineRepo) -> None:
@@ -360,7 +365,7 @@ async def test_retry_clears_a_block(instance: Instance, stub_engine: StubEngineR
         await block_one_worker(worker)
         [row] = await workers_of(instance, test_id)
         retried = await instance.client.post(f"/api/v1/tests/{test_id}/workers/{row['id']}/retry")
-        again = await worker.request_batch()
+        again = await worker.request_batch(bench=False)
 
     assert retried.status_code == HTTPStatus.OK, retried.text
     assert retried.json()["workers"][0]["status"] == "idle"
@@ -387,7 +392,7 @@ async def test_a_restart_clears_every_block(
     async with raw_worker(instance, token, threads=THREADS) as worker:
         await block_one_worker(worker)
         await worker.restart()
-        again = await worker.request_batch()
+        again = await worker.request_batch(bench=False)
 
     assert again is not None
     assert again["test_id"] == test_id
@@ -444,7 +449,7 @@ async def test_a_blocked_worker_never_sets_the_expected_bench(
     token = (await instance.new_worker_token())["token"]
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
-        batch = await worker.request_batch()
+        batch = await worker.request_batch(bench=False)
         assert batch is not None
         # Dev is consistent, but Base's slots disagree: a Block, so nothing is learnt.
         reply = await report_bench(
@@ -465,13 +470,13 @@ async def test_a_failed_bench_blocks_the_worker_with_the_error(
     test_id, token = await stub_test(instance, stub_engine)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
-        batch = await worker.request_batch()
+        batch = await worker.request_batch(bench=False)
         assert batch is not None
         response = await worker.client.post(
             f"/worker/batch/{batch['id']}/bench",
             json={"failed": "dev", "error": "stub-1234 bench exited with 1"},
         )
-        again = await worker.request_batch()
+        again = await worker.request_batch(bench=False)
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert response.json() == {"action": "stop", "nps_factor": None}
@@ -504,3 +509,110 @@ async def test_a_real_worker_whose_bench_crashes_is_blocked_and_the_test_goes_on
     [row] = await workers_of(instance, test["id"])
     assert (row["block"]["reason"], row["block"]["side"]) == ("bench_failed", "dev")
     assert "exited with 1" in row["block"]["detail"]
+
+
+async def test_no_results_count_before_the_batch_is_benched(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await stub_test(instance, stub_engine)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        # While it builds, the worker reports nothing finished to keep its lease.
+        alive = await worker.report(
+            batch["id"], finished="", pentanomial=[0] * 5, wins=0, losses=0, draws=0
+        )
+        early = await worker.report(batch["id"], **drawn_pairs("0-2", 3))
+        await report_bench(worker, batch["id"])
+        later = await worker.report(batch["id"], **drawn_pairs("0-2", 3))
+
+    assert alive.status_code == HTTPStatus.OK
+    assert early.status_code == HTTPStatus.CONFLICT
+    assert early.json()["type"] == "bench-required"
+    assert later.status_code == HTTPStatus.OK
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["results"]["games"] == 6  # noqa: PLR2004  # the three pairs, once
+
+
+async def test_a_bench_needs_one_result_per_slot(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await stub_test(instance, stub_engine)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        response = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={
+                "dev": bench_of(PATCH_BENCH, 1_000_000, slots=1),
+                "base": bench_of(MAIN_BENCH, 1_000_000, slots=1),
+            },
+        )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert response.json()["type"] == "bench-invalid"
+
+
+async def test_a_bench_after_the_test_finished_says_stop(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            "type": "sprt",
+            "engine": "stub",
+            "dev_ref": "patch",
+            "base_ref": "main",
+            "tc": "10+0.1",
+            "sprt": {"elo0": 0, "elo1": 20},
+        },
+    )
+    test_id = response.json()["id"]
+    token = (await instance.new_worker_token())["token"]
+
+    async with (
+        raw_worker(instance, token, threads=4) as late,
+        raw_worker(instance, token, threads=4) as winner,
+    ):
+        slow = await late.request_batch(bench=False)
+        batch = await winner.request_batch()
+        assert slow is not None
+        assert batch is not None
+        pairs = batch["pair_count"]
+        first, last = batch["pair_start"], batch["pair_start"] + pairs - 1
+        # Dev wins both games of all but six pairs and draws those: the LLR passes.
+        won = await winner.report(
+            batch["id"],
+            finished=f"{first}-{last}",
+            pentanomial=[0, 0, 6, 0, pairs - 6],
+            wins=2 * (pairs - 6),
+            losses=0,
+            draws=12,
+        )
+        assert won.status_code == HTTPStatus.OK, won.text
+        reply = await report_bench(late, slow["id"])
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["verdict"] == "passed"
+    assert reply == {"action": "stop", "nps_factor": None}
+    assert await workers_of(instance, test_id) != []
+    assert all(w["block"] is None for w in await workers_of(instance, test_id))
+
+
+async def test_a_commit_bench_out_of_range_is_refused(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    stub_engine.commit(bench=2**31, message="Huge bench", branch="patch")
+    await instance.register_engine(stub_engine.url)
+
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert response.json()["type"] == "bench-out-of-range"

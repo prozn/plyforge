@@ -41,7 +41,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
-from plyforge_protocol import Capabilities
+from plyforge_protocol import MAX_BENCH, Capabilities
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -251,6 +251,13 @@ async def _checked_bench(
             HTTPStatus.UNPROCESSABLE_CONTENT,
             "bench-missing",
             f"The {side.value.title()} commit {sha[:12]} has no Bench: line. Type its bench.",
+        )
+    if bench > MAX_BENCH:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "bench-out-of-range",
+            f"The {side.value.title()} commit {sha[:12]} says Bench: {bench}, more than "
+            f"{MAX_BENCH}. Type its bench.",
         )
     return bench
 

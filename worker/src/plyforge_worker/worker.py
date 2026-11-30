@@ -11,8 +11,9 @@ import anyio
 import httpx
 
 from plyforge_protocol import Capabilities, Hello, PlayBatch, ProblemType, Welcome
-from plyforge_worker.bench import bench_engines, cpu_name
+from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, build_engine
+from plyforge_worker.capabilities import cpu_name
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
@@ -165,8 +166,10 @@ class Worker:
             logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
             return False
         if not isinstance(reply, PlayBatch):
-            logger.warning("Batch %d: Blocked from test %d", batch.id, batch.test_id)
+            logger.warning("Batch %d: not played; the instance said stop", batch.id)
             return False
+        if stop.is_set():  # a report during the bench said the test is done
+            return True
         logger.info(
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )

@@ -37,3 +37,13 @@ def test_the_totals_come_from_the_last_lines_that_give_them(
 def test_output_without_totals_is_an_error() -> None:
     with pytest.raises(BenchError):
         parse_bench("uciok\nreadyok\n")
+
+
+def test_a_speed_of_zero_is_an_error() -> None:
+    with pytest.raises(BenchError):
+        parse_bench("OVERALL: 4120000 nodes 0 nps\n")
+
+
+def test_a_node_count_too_large_to_report_is_an_error() -> None:
+    with pytest.raises(BenchError):
+        parse_bench(f"OVERALL: {2**31} nodes 1000000 nps\n")

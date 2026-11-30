@@ -187,8 +187,9 @@ function benchLabel(bench: number | null): string {
 
 /** The workers that played the test or are Blocked from it, with Retry for a Block. */
 function WorkersTable({ testId }: { testId: number }) {
-  // Refetched by the test's event stream as the test changes.
-  const workers = useGetTestWorkers(testId).data?.workers;
+  // Refetched by the test's event stream as the test changes, and each minute as well,
+  // since a lease running out sends no event but ends a worker's "Playing" (ADR 0004).
+  const workers = useGetTestWorkers(testId, { query: { refetchInterval: 60_000 } }).data?.workers;
   if (!workers) return null;
   if (workers.length === 0) {
     return <p className="text-muted-foreground text-sm">No worker has played this test yet.</p>;

@@ -5,11 +5,13 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
    counts as a restart: it clears every Block the worker had.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
-3. `POST /worker/batch/{id}/bench` with a `BenchReport`, once both engines are built, or
-   a `BenchFailure` when a bench failed; the reply is a `BenchReply`: `PlayBatch` with
-   the time control scaled to the worker's speed, or `StopBatch` because it is now
-   Blocked from the test.
+3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
+   slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
+   is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
+   `StopBatch` because it is now Blocked from the test or the test has finished.
 4. `POST /worker/batch/{id}/report` with a cumulative `Report`; the reply is a `ReportReply`.
+   A report may finish pairs only once the Batch is benched; until then, reports that
+   finish none keep its lease alive while the engines build.
    Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
    the pairs not yet reported finished go back to the test and further reports get
    `lease-expired`. Retry a report that got no answer: replaying it counts once.
@@ -49,6 +51,8 @@ class ProblemType(enum.StrEnum):
     BATCH_NOT_FOUND = "batch-not-found"
     LEASE_EXPIRED = "lease-expired"
     REPORT_INVALID = "report-invalid"
+    BENCH_REQUIRED = "bench-required"
+    BENCH_INVALID = "bench-invalid"
     WORKER_ID_MISSING = "worker-id-missing"
 
 
@@ -57,6 +61,10 @@ class Message(BaseModel):
 
 
 Count = Annotated[int, Field(ge=0)]
+# The largest bench a node count may be: the instance stores benches as 32-bit integers.
+MAX_BENCH = 2**31 - 1
+# A bench's node count.
+Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 
 
 def _inside_the_repo(path: str) -> str:
@@ -182,7 +190,7 @@ class BenchResult(Message):
     """One engine's `<binary> bench`, run on every game slot at once: each slot's node
     count and nodes per second, in slot order."""
 
-    nodes: Annotated[list[Count], Field(min_length=1, max_length=1024)]
+    nodes: Annotated[list[Bench], Field(min_length=1, max_length=1024)]
     nps: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=1, max_length=1024)]
 
     @model_validator(mode="after")
@@ -267,6 +275,7 @@ class ReportReply(Message):
 
 
 __all__ = [
+    "MAX_BENCH",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "WORKER_ID_HEADER",

@@ -6,16 +6,16 @@ the CPU to the clock speed it holds under load.
 """
 
 import logging
-import platform
 import re
 import subprocess
-import sys
-from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import anyio
 
-from plyforge_protocol import BenchFailure, BenchReport, BenchResult
+from plyforge_protocol import MAX_BENCH, BenchFailure, BenchReport, BenchResult
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +52,17 @@ def parse_bench(output: str) -> tuple[int, int]:
         if nps is None and (match := _NPS.search(clean)):
             nps = _first_number(match)
         if nodes is not None and nps is not None:
-            return nodes, nps
+            return _checked(nodes, nps, output)
     raise BenchError("the bench printed no node count and speed", output[-_LOG_TAIL_CHARS:])
+
+
+def _checked(nodes: int, nps: int, output: str) -> tuple[int, int]:
+    """The totals, once the protocol can carry them: a speed, and a node count that fits."""
+    if nps <= 0:
+        raise BenchError("the bench reported a speed of 0 nps", output[-_LOG_TAIL_CHARS:])
+    if nodes > MAX_BENCH:
+        raise BenchError(f"the bench's node count {nodes} is too large", output[-_LOG_TAIL_CHARS:])
+    return nodes, nps
 
 
 async def _bench_once(binary: Path) -> tuple[int, int]:
@@ -68,6 +77,8 @@ async def _bench_once(binary: Path) -> tuple[int, int]:
             )
     except TimeoutError as error:
         raise BenchError(f"{binary.name} bench timed out", "") from error
+    except OSError as error:  # the binary wouldn't start
+        raise BenchError(f"{binary.name} bench could not start: {error}", "") from error
     output = result.stdout.decode(errors="replace")
     if result.returncode != 0:
         raise BenchError(
@@ -105,21 +116,3 @@ async def bench_engines(dev: Path, base: Path, slots: int) -> BenchReport | Benc
         logger.error("%s bench failed: %s\n%s", side, error, error.log)  # the log is the detail
         return BenchFailure(failed=side, error=str(error)[:500])
     return BenchReport(dev=dev_result, base=base_result)
-
-
-def _linux_cpu(cpuinfo: Path) -> str | None:
-    try:
-        text = cpuinfo.read_text(errors="replace")
-    except OSError:
-        return None
-    for line in text.splitlines():
-        key, _, value = line.partition(":")
-        if key.strip() in {"model name", "Hardware", "Processor"} and value.strip():
-            return value.strip()
-    return None
-
-
-def cpu_name() -> str | None:
-    """The CPU's model name as the operating system gives it, if it can tell."""
-    name = _linux_cpu(Path("/proc/cpuinfo")) if sys.platform == "linux" else None
-    return (name or platform.processor())[:200] or None

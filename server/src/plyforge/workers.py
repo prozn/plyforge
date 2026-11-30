@@ -419,6 +419,11 @@ async def record_bench(
     Batch's lease then ends at once, so its pairs go back to the test for other workers.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
+    if test.state == models.TestState.FINISHED:
+        # Finished while the worker benched: nothing to play, and nothing to Block.
+        batch.lease_expires_at = now
+        await db.commit()
+        return StopBatch()
     if isinstance(report, BenchFailure):
         failed = models.TestBlock(
             reason=models.BlockReason.BENCH_FAILED,
@@ -427,6 +432,12 @@ async def record_bench(
         )
         await _block(db, batch, failed, now)
         return StopBatch()
+    if not len(report.dev.nodes) == len(report.base.nodes) == batch.concurrency:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            ProblemType.BENCH_INVALID,
+            f"Bench each engine on all {batch.concurrency} game slots at once.",
+        )
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
@@ -468,6 +479,12 @@ async def record_report(
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
+    if finished and batch.nps_factor is None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            ProblemType.BENCH_REQUIRED,
+            "Bench the Batch before reporting finished pairs.",
+        )
     pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
     if known == finished and not _same_totals(batch, report):

@@ -213,14 +213,14 @@ export function NewTest() {
             {checkBench && engine && (
               <div className="grid gap-4 sm:grid-cols-2">
                 <BenchField
-                  key={engine.slug}
+                  key={`dev-${engine.slug}`}
                   label="Dev bench"
                   name="dev_bench"
                   engine={engine.slug}
                   gitRef={devRef}
                 />
                 <BenchField
-                  key={engine.slug}
+                  key={`base-${engine.slug}`}
                   label="Base bench"
                   name="base_bench"
                   engine={engine.slug}
