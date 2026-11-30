@@ -422,6 +422,14 @@ async def _block(
     await db.commit()
 
 
+async def _stop_finished(db: AsyncSession, batch: models.Batch, now: datetime) -> StopBatch:
+    """End the Batch of a test that finished while the worker built or benched: nothing
+    to play, and nothing to Block."""
+    batch.lease_expires_at = now
+    await db.commit()
+    return StopBatch()
+
+
 async def record_bench(
     db: AsyncSession,
     services: Services,
@@ -437,10 +445,7 @@ async def record_bench(
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     if test.state == models.TestState.FINISHED:
-        # Finished while the worker benched: nothing to play, and nothing to Block.
-        batch.lease_expires_at = now
-        await db.commit()
-        return StopBatch()
+        return await _stop_finished(db, batch, now)
     if isinstance(report, BenchFailure):
         failed = models.TestBlock(
             reason=models.BlockReason.BENCH_FAILED,
@@ -491,9 +496,7 @@ async def record_failure(
     the end of the build log. Its pairs go back to the test for other workers."""
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     if test.state == models.TestState.FINISHED:
-        batch.lease_expires_at = now
-        await db.commit()
-        return StopBatch()
+        return await _stop_finished(db, batch, now)
     block = models.TestBlock(
         reason=models.BlockReason.BUILD_FAILED,
         side=models.Side(failure.failed),
@@ -504,7 +507,7 @@ async def record_failure(
     return StopBatch()
 
 
-def _time_losses(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
+def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
     """A Block if the worker's time forfeits on the test pass MAX_TIME_FORFEIT_SHARE of
     its games there, since it last restarted or was retried."""
     batches = [
@@ -562,7 +565,7 @@ async def record_report(
         point = results_point(test, now)
         test.latest_point = point
         _finish_if_done(test, point, now)
-    if test.state != models.TestState.FINISHED and (block := _time_losses(test, worker.id)):
+    if test.state != models.TestState.FINISHED and (block := _time_loss_block(test, worker.id)):
         await _block(db, batch, block, now)
         return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
     action = "stop" if test.state == models.TestState.FINISHED else "continue"

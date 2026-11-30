@@ -163,16 +163,6 @@ async def llr_trends(db: AsyncSession, tests: Iterable[models.Test]) -> dict[int
     return trends
 
 
-def build_failing(test: models.Test) -> bool:
-    """Whether some worker failed to build the test's engines and none built them. A
-    worker built them once it benched a Batch, even if the bench failed."""
-    reasons = {block.reason for block in test.blocks}
-    built = models.BlockReason.BENCH_FAILED in reasons or any(
-        batch.nps_factor is not None for batch in test.batches
-    )
-    return models.BlockReason.BUILD_FAILED in reasons and not built
-
-
 def endings_of(test: models.Test) -> GameEndings:
     endings = test.endings
     return GameEndings.model_validate(
@@ -211,7 +201,7 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         stats=test_stats,
         llr_trend=trends.get(test.id),
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
-        build_failing=build_failing(test),
+        build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
         created_at=test.created_at,
         finished_at=test.finished_at,

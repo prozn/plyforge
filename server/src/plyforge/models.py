@@ -286,6 +286,16 @@ class Test(Base):
         return totals
 
     @property
+    def build_failing(self) -> bool:
+        """Whether some worker is Blocked by a failed build and no worker has built the
+        engines. A worker built them once it benched a Batch, even if the bench failed."""
+        reasons = {block.reason for block in self.blocks}
+        built = BlockReason.BENCH_FAILED in reasons or any(
+            batch.nps_factor is not None for batch in self.batches
+        )
+        return BlockReason.BUILD_FAILED in reasons and not built
+
+    @property
     def endings(self) -> dict[str, int]:
         """How the games counted in the results ended, by fastchess termination."""
         if self.verdict_endings is not None:
