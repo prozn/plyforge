@@ -21,7 +21,8 @@ _PROBE_TIMEOUT_SECONDS = 30.0
 
 
 async def run_tool(command: Sequence[str]) -> str | None:
-    """`command`'s output, with empty stdin; None if it isn't found, fails or hangs.
+    """`command`'s output, with empty stdin and `\n` line endings, as on Windows gcc
+    ends them with CRLF; None if it isn't found, fails or hangs.
 
     Never the worker's own stdin: a compiler reading its source from `-` would wait on
     a terminal. (anyio takes `input=b""` as no input at all.)"""
@@ -37,7 +38,7 @@ async def run_tool(command: Sequence[str]) -> str | None:
             return None
         if result.returncode != 0:
             return None
-        return result.stdout.decode(errors="replace")
+        return result.stdout.decode(errors="replace").replace("\r\n", "\n")
     return None
 
 
