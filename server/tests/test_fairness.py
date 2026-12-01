@@ -123,8 +123,9 @@ async def stickiness(
         async with raw_worker(instance, token, 16, hello_body=hello(16)) as big:
             assert await next_batch_test(big) == first
         second = await new_test(instance)
-        threads = joining_threads
-        async with raw_worker(instance, token, threads, hello_body=hello(threads)) as joining:
+        async with raw_worker(
+            instance, token, joining_threads, hello_body=hello(joining_threads)
+        ) as joining:
             assert await next_batch_test(joining) == second
         await finish(worker, batch)
         return first, second, await next_batch_test(worker)

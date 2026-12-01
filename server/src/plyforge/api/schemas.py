@@ -488,7 +488,7 @@ class SprtCreate(Model):
 # The threads one engine searches with in each game.
 Threads = Annotated[int, Field(ge=1, le=1024)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
-# A relative weight: a test with throughput 200 gets twice the threads of one with 100.
+# Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
 
 
@@ -512,7 +512,6 @@ class TestCreate(Model):
     # Syzygy tables of this many pieces a worker needs to play the test, which fastchess
     # adjudicates with.
     syzygy: SyzygyPieces | None = None
-    # Only approvers and admins may set a priority other than 0.
     priority: Priority = 0
     throughput: Throughput = 100
 

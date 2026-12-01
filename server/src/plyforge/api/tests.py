@@ -286,12 +286,6 @@ def _default_profile(engine: models.Engine) -> models.BuildProfile:
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Create a Fixed-games or SPRT test, pinning both Revisions to commits."""
-    if body.priority != 0 and user.role == models.Role.MEMBER:
-        raise Problem(
-            HTTPStatus.FORBIDDEN,
-            "priority-forbidden",
-            "Only approvers and admins may set a test's priority.",
-        )
     engine = await find_engine(db, body.engine)
     profile = _default_profile(engine)
     sprt = body.sprt

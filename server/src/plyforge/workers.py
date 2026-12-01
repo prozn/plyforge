@@ -42,7 +42,7 @@ from plyforge_protocol import (
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Iterable
+    from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -206,7 +206,7 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 
 
 async def _threads_playing(
-    db: AsyncSession, tests: Iterable[models.Test], worker: models.Worker, now: datetime
+    db: AsyncSession, tests: Sequence[models.Test], worker: models.Worker, now: datetime
 ) -> dict[int, int]:
     """The threads of the workers other than `worker` playing each test now. A worker
     counts once, on the test of its newest Batch."""
@@ -242,14 +242,16 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
             models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked)
         )
     )
+    open_tests = candidates.all()
     playable = {
         test.id: (test, requirements)
-        for test in candidates.all()
+        for test in open_tests
         if not unmet(capabilities, requirements := Requirements.of_test(test), pins)
         and first_free_pairs(test, now, 1) is not None
     }
     tests = [test for test, _ in playable.values()]
-    threads = await _threads_playing(db, tests, worker, now)
+    # Over every open test, so a worker that moved on counts on its newest test only.
+    threads = await _threads_playing(db, open_tests, worker, now)
     current = await db.scalar(
         select(models.Batch.test_id)
         .where(models.Batch.worker_id == worker.id)
@@ -265,7 +267,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
         current,
     )
     for test_id in order:
-        requirements = playable[test_id][1]
+        _, requirements = playable[test_id]
         # Read again under the lock: a report may have finished the test, or another
         # offer leased its pairs, since it was read.
         test = await db.scalar(

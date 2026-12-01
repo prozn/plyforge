@@ -34,7 +34,7 @@ async def get_eligibility(
     engine = await find_engine(db, query.engine)
     profile = next(p for p in engine.build_profiles if p.is_default)
     requirements = Requirements.build(
-        engine, [profile], [query.dev_threads, query.base_threads], query.syzygy
+        [engine], [profile], [query.dev_threads, query.base_threads], query.syzygy
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)
