@@ -328,17 +328,17 @@ def sysctl(name: str) -> int | str | None:
     return int.from_bytes(raw, sys.byteorder) if size.value in {4, 8} else None
 
 
-def probe_topology(platform_name: str = sys.platform) -> Topology:
+def probe_topology() -> Topology:
     """This machine's Core classes, limited to the CPUs the worker may use. Where the OS
     has no probe, or the probe finds nothing, every CPU is one class of unknown cores."""
     topology: Topology | None = None
-    if platform_name == "linux":
+    if sys.platform == "linux":
         topology = linux_topology(Path("/sys"), os.sched_getaffinity(0))
-    elif platform_name == "win32":
+    elif sys.platform == "win32":
         from plyforge_worker import windows  # noqa: PLC0415  # Windows only
 
         topology = windows_topology(windows.processor_cores(), windows.allowed_cpus())
-    elif platform_name == "darwin":
+    elif sys.platform == "darwin":
         topology = macos_topology(sysctl)
     if topology is not None and all(c.physical for c in topology.classes):
         return topology

@@ -20,6 +20,8 @@ _MIN_ARGS = 2
 def main(argv: list[str]) -> None:
     if len(argv) < _MIN_ARGS:
         sys.exit("usage: python -m plyforge_worker.pin CPUS COMMAND [ARGS...]")
+    if sys.platform != "linux":
+        sys.exit("plyforge_worker.pin runs on Linux only")
     cpus, command = argv[0], argv[1:]
     try:
         os.sched_setaffinity(0, parse_cpu_list(cpus))
