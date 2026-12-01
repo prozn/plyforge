@@ -21,7 +21,10 @@ noted, and each name says where it came from:
 - `windows-i9-13900k.hex`: an i9-13900K, 8 P-cores with HT at
   efficiency class 1 (processors 0-15) and 16 E-cores at class 0 (16-31).
 - `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8
-  Performance and 4 Efficiency cores.
+  Performance and 4 Efficiency cores. A macOS VM can't record it: one on an M1 Pro
+  sees a single perflevel, as below, so it needs a Mac running macOS directly.
+- `macos-m1-pro-vm-4cpu.json`: a 4-CPU macOS 27 VM on an M1 Pro. The VM hides the
+  host's Performance and Efficiency cores behind one perflevel named `Standard`.
 
 Replace the hand-written ones with recordings when such a machine is at hand.
 """

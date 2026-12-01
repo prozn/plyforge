@@ -146,6 +146,16 @@ def test_macos_classes_are_its_perflevels_as_counts() -> None:
     assert topology.source == "sysctl hw.perflevel"
 
 
+def test_a_mac_vm_is_one_class_of_its_cores() -> None:
+    sysctls = macos_sysctl("macos-m1-pro-vm-4cpu")
+
+    topology = macos_topology(sysctls.get)
+
+    assert topology.classes == (CoreClass("Standard", counts=(4, 4)),)
+    plan = choose_cpus(topology, CpuRequest(), platform_name="darwin")
+    assert (plan.threads, plan.cpus, plan.idle) == (4, None, ())
+
+
 def test_a_mac_without_perflevels_is_one_class() -> None:
     sysctls = {"hw.physicalcpu": 4, "hw.logicalcpu": 8}
 
