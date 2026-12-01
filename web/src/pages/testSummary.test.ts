@@ -16,6 +16,8 @@ const finished: Test = {
   dev_threads: 1,
   base_threads: 1,
   syzygy: null,
+  priority: 0,
+  throughput: 100,
   games: 12,
   sprt: null,
   verdict: null,

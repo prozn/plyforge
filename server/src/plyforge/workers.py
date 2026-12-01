@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, update
 
-from plyforge import models, stats
-from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, unmet
+from plyforge import fairness, models, pace, stats
+from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import planned_pair_seconds, scaled_time_control
@@ -42,6 +42,7 @@ from plyforge_protocol import (
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Iterable
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -204,25 +205,67 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
     return range(start, stop) if start < stop else None
 
 
+async def _threads_playing(
+    db: AsyncSession, tests: Iterable[models.Test], worker: models.Worker, now: datetime
+) -> dict[int, int]:
+    """The threads of the workers other than `worker` playing each test now. A worker
+    counts once, on the test of its newest Batch."""
+    newest: dict[uuid.UUID, models.Batch] = {}
+    for test in tests:
+        for batch in pace.playing(test.batches, now):
+            known = newest.get(batch.worker_id)
+            if batch.worker_id != worker.id and (known is None or batch.id > known.id):
+                newest[batch.worker_id] = batch
+    threads = dict.fromkeys((test.id for test in tests), 0)
+    if not newest:
+        return threads
+    others = await db.scalars(select(models.Worker).where(models.Worker.id.in_(newest)))
+    for other in others:
+        capabilities = Capabilities.model_validate(other.capabilities)
+        threads[newest[other.id].test_id] += capabilities.threads
+    return threads
+
+
 async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
-    """Lease the worker the lowest free pairs of the oldest test that has some, leaving
-    out the tests it is Blocked from and those it can't play."""
+    """Lease the worker the lowest free pairs of the test the fairness rule picks among
+    those with free pairs, leaving out the tests it is Blocked from and those it can't
+    play. Should another offer take that test's pairs first, the next test in the
+    rule's order is leased instead."""
     now = services.clock.now()
     worker.last_seen_at = now
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
+    pins = pins_of(worker)
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
     candidates = await db.scalars(
-        select(models.Test)
-        .where(models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked))
-        .order_by(models.Test.id)
+        select(models.Test).where(
+            models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked)
+        )
     )
-    playable = [
-        (test.id, requirements)
+    playable = {
+        test.id: (test, requirements)
         for test in candidates.all()
-        if not unmet(capabilities, requirements := Requirements.of_test(test))
-    ]
-    for test_id, requirements in playable:
+        if not unmet(capabilities, requirements := Requirements.of_test(test), pins)
+        and first_free_pairs(test, now, 1) is not None
+    }
+    tests = [test for test, _ in playable.values()]
+    threads = await _threads_playing(db, tests, worker, now)
+    current = await db.scalar(
+        select(models.Batch.test_id)
+        .where(models.Batch.worker_id == worker.id)
+        .order_by(models.Batch.id.desc())
+        .limit(1)
+    )
+    order = fairness.offer_order(
+        (
+            fairness.Candidate(test.id, test.priority, test.throughput, threads[test.id])
+            for test in tests
+        ),
+        capabilities.threads,
+        current,
+    )
+    for test_id in order:
+        requirements = playable[test_id][1]
         # Read again under the lock: a report may have finished the test, or another
         # offer leased its pairs, since it was read.
         test = await db.scalar(

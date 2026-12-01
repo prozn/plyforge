@@ -38,6 +38,10 @@ _Avoid_: Core type, cluster
 A worker that an approver or its owner has stopped from receiving any work on the instance until it is re-enabled.
 _Avoid_: Blocked worker, banned worker
 
+**Engine pin**:
+An Engine an admin restricts a worker to; a pinned worker plays only tests of the Engines it is pinned to.
+_Avoid_: Focus, only list
+
 **Blocked**:
 Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many Time forfeits) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
@@ -107,6 +111,14 @@ _Avoid_: SSPA, tune (as a noun for the run)
 **Time forfeit**:
 A game an engine lost by running out of time on its clock. It counts as a normal result, but a worker whose time forfeits pass 5% of at least 50 games on a test is Blocked from it for time losses.
 _Avoid_: Time loss (for one game), flag
+
+**Priority**:
+A test's scheduling level; a worker is offered only tests of the highest priority it can play, and a higher priority waits for running Batches to end rather than interrupting them.
+_Avoid_: Urgency
+
+**Throughput**:
+A test's relative weight within its priority level: the tests of one level share their workers' threads in proportion to it, 100 by default.
+_Avoid_: Share, weight (in formal text)
 
 **Batch**:
 A run of game pairs from one test, leased to one worker until a deadline; pairs it doesn't finish go back to the test.

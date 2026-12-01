@@ -74,6 +74,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     dev_threads: 1,
     base_threads: 1,
     syzygy: null,
+    priority: 0,
+    throughput: 100,
     games: 200,
     sprt: null,
     verdict: null,

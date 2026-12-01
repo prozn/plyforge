@@ -190,6 +190,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         dev_threads=test.dev_threads,
         base_threads=test.base_threads,
         syzygy=test.syzygy,
+        priority=test.priority,
+        throughput=test.throughput,
         games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         verdict=test.verdict,
@@ -284,6 +286,12 @@ def _default_profile(engine: models.Engine) -> models.BuildProfile:
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Create a Fixed-games or SPRT test, pinning both Revisions to commits."""
+    if body.priority != 0 and user.role == models.Role.MEMBER:
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "priority-forbidden",
+            "Only approvers and admins may set a test's priority.",
+        )
     engine = await find_engine(db, body.engine)
     profile = _default_profile(engine)
     sprt = body.sprt
@@ -313,6 +321,8 @@ async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: Ser
         dev_threads=body.dev_threads,
         base_threads=body.base_threads,
         syzygy=body.syzygy,
+        priority=body.priority,
+        throughput=body.throughput,
         tc=body.tc,
         pairs=None if body.games is None else body.games // 2,
         opening_seed=secrets.randbelow(2**31),
