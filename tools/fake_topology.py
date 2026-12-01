@@ -3,8 +3,12 @@
 The files in `topology_outputs/` are real, recorded with `just record-topology` unless
 noted, and each name says where it came from:
 
-- `linux-x86_64-vm-4cpu.sysfs`: a 4-CPU x86-64 Linux VM on a Ryzen 9 5900XT, no SMT
-  visible, `cpu_capacity` 1024 everywhere.
+- `linux-x86_64-vm-4cpu.sysfs` and `.cpuinfo`: a 4-CPU x86-64 Linux VM on a Ryzen 9
+  5900XT, no SMT visible, `cpu_capacity` 1024 everywhere.
+- `linux-x86_64-4core-smt.cpuinfo`: written by hand, not recorded: `/proc/cpuinfo`
+  for 4 cores with SMT, numbered as Intel does, so CPUs n and n+4 share core n.
+- `linux-rk3588-arm64.cpuinfo`: written by hand, not recorded: ARM's `/proc/cpuinfo`
+  has no `physical id` or `core id`, so only `processor` survives recording.
 - `linux-i5-14600k-hybrid.sysfs`: written by hand, not recorded: an i5-14600K as
   fishtest#2450 reports it, `cpu_core` 0-11 (6 P-cores with HT) and `cpu_atom` 12-19,
   with `cpu_capacity` 1024 everywhere as the kernel leaves it on hybrid parts with SMT.
@@ -38,6 +42,11 @@ def sysfs_tree(name: str, root: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents + "\n")
     return root
+
+
+def cpuinfo(name: str) -> Path:
+    """A recorded machine's `/proc/cpuinfo` fields, as a file the probe can read."""
+    return OUTPUTS / f"{name}.cpuinfo"
 
 
 def windows_buffer(name: str) -> bytes:

@@ -3,7 +3,8 @@
     uv run just record-topology <name>
 
 On Linux it writes the sysfs files the probe reads as `<name>.sysfs`, one
-`path: contents` line per file, with paths relative to `/sys`. On Windows it writes
+`path: contents` line per file, with paths relative to `/sys`, and the `/proc/cpuinfo`
+fields it reads without CPU sysfs as `<name>.cpuinfo`. On Windows it writes
 `GetLogicalProcessorInformationEx(RelationProcessorCore)`'s buffer as hex in
 `<name>.hex`, and on macOS the `hw.*` sysctls the probe reads as `<name>.json`. Add what
 the machine is to the list in `fake_topology.py`.
@@ -38,24 +39,40 @@ def _sysfs_lines() -> list[str]:
     return lines
 
 
-def record(name: str) -> Path:
+def _cpuinfo_text() -> str:
+    """`/proc/cpuinfo` cut to the fields the probe reads, one block per CPU."""
+    blocks = Path("/proc/cpuinfo").read_text().strip().split("\n\n")
+    kept = [
+        "\n".join(
+            line for line in block.splitlines() if line.split(":")[0].strip() in cpus.CPUINFO_FIELDS
+        )
+        for block in blocks
+    ]
+    return "\n\n".join(kept) + "\n"
+
+
+def record(name: str) -> list[Path]:
     if sys.platform == "linux":
         path = OUTPUTS / f"{name}.sysfs"
         path.write_text("\n".join(_sysfs_lines()) + "\n")
-    elif sys.platform == "win32":
+        cpuinfo = OUTPUTS / f"{name}.cpuinfo"
+        cpuinfo.write_text(_cpuinfo_text())
+        return [path, cpuinfo]
+    if sys.platform == "win32":
         path = OUTPUTS / f"{name}.hex"
         from plyforge_worker import windows  # noqa: PLC0415  # Windows only
 
         path.write_text(windows.processor_cores().hex() + "\n")
-    elif sys.platform == "darwin":
+        return [path]
+    if sys.platform == "darwin":
         path = OUTPUTS / f"{name}.json"
         path.write_text(json.dumps(cpus.macos_sysctls(cpus.sysctl), indent=2) + "\n")
-    else:
-        raise SystemExit(f"no topology probe for {sys.platform}")
-    return path
+        return [path]
+    raise SystemExit(f"no topology probe for {sys.platform}")
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:  # noqa: PLR2004  # the script and a name
         raise SystemExit("usage: record_topology.py <name>")
-    print(f"wrote {record(sys.argv[1])}")
+    for path in record(sys.argv[1]):
+        print(f"wrote {path}")

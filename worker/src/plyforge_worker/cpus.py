@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 # The files naming a CPU's SMT siblings, current name first.
 SIBLING_FILES = ("core_cpus_list", "thread_siblings_list")
-# Intel hybrid PMUs listing each core type's CPUs, fastest first, with the class name.
+# Intel hybrid PMUs listing each Core class's CPUs, fastest first, with the class name.
 HYBRID_PMUS = (("cpu_core", "P-cores"), ("cpu_atom", "E-cores"), ("cpu_lowpower", "LP E-cores"))
 
 _CPU_LIST = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
@@ -95,6 +95,9 @@ class Topology:
 
     classes: tuple[CoreClass, ...]
     source: str
+    # False when the probe knows the CPUs but not which are SMT siblings, so each CPU
+    # counts as its own core.
+    smt_known: bool = True
 
     @property
     def named_cpus(self) -> bool:
@@ -147,12 +150,37 @@ def cpu_number(name: str) -> int | None:
     return int(match[1]) if match else None
 
 
-def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topology:
+# The /proc/cpuinfo fields that say which physical core a CPU is on; x86 has them.
+CPUINFO_FIELDS = ("processor", "physical id", "core id")
+_CPUINFO_FIELD = re.compile(rf"^({'|'.join(CPUINFO_FIELDS)})\s*:\s*(\d+)\s*$", re.MULTILINE)
+
+
+def cpuinfo_cores(cpuinfo: str, allowed: Collection[int]) -> tuple[tuple[int, ...], ...] | None:
+    """The physical cores `/proc/cpuinfo` gives the `allowed` CPUs, by `physical id` and
+    `core id`, ordered as `CoreClass.cores` is; None unless every allowed CPU has both,
+    as on ARM, where it has neither."""
+    ids: dict[int, tuple[int, int]] = {}
+    for block in cpuinfo.split("\n\n"):
+        fields = dict(_CPUINFO_FIELD.findall(block))
+        if all(field in fields for field in CPUINFO_FIELDS):
+            ids[int(fields["processor"])] = (int(fields["physical id"]), int(fields["core id"]))
+    if not allowed or not all(cpu in ids for cpu in allowed):
+        return None
+    cores: dict[tuple[int, int], list[int]] = {}
+    for cpu in sorted(allowed):
+        cores.setdefault(ids[cpu], []).append(cpu)
+    return tuple(sorted((tuple(cpus) for cpus in cores.values()), key=lambda core: core[0]))
+
+
+def linux_topology(
+    sysfs: Path, allowed: Collection[int] | None = None, cpuinfo: Path | None = None
+) -> Topology:
     """The Core classes sysfs (mounted at `sysfs`) describes, keeping only `allowed`
     CPUs: by default every CPU it lists.
 
-    Core types come from the Intel hybrid PMUs' CPU lists, else from `cpu_capacity`
-    where it differs between CPUs; SMT siblings from each CPU's topology."""
+    Core classes come from the Intel hybrid PMUs' CPU lists, else from `cpu_capacity`
+    where it differs between CPUs; SMT siblings from each CPU's topology. Without CPU
+    sysfs, the SMT siblings come from `cpuinfo` (`/proc/cpuinfo`) where it says."""
     cpu_root = sysfs / "devices/system/cpu"
     try:
         present = sorted(
@@ -175,11 +203,15 @@ def linux_topology(sysfs: Path, allowed: Collection[int] | None = None) -> Topol
         cores.setdefault(core)
     by_first = sorted(cores, key=lambda core: core[0])
     if not by_first and allowed:
-        # No CPU sysfs, as in some containers: the allowed CPUs are still known, though
-        # not which are SMT siblings.
+        # No CPU sysfs, as in some containers: the allowed CPUs are still known, and
+        # /proc/cpuinfo may still say which are SMT siblings.
+        text = None if cpuinfo is None else _read(cpuinfo)
+        if text and (found := cpuinfo_cores(text, allowed)):
+            source = "/proc/cpuinfo, no CPU sysfs, one Core class"
+            return Topology((CoreClass("all cores", cores=found),), source)
         unknown = tuple((cpu,) for cpu in sorted(allowed))
         source = "sched_getaffinity, no CPU sysfs, so SMT unknown"
-        return Topology((CoreClass("all cores", cores=unknown),), source)
+        return Topology((CoreClass("all cores", cores=unknown),), source, smt_known=False)
 
     pmu_lists = {
         name: found
@@ -333,7 +365,7 @@ def probe_topology() -> Topology:
     has no probe, or the probe finds nothing, every CPU is one class of unknown cores."""
     topology: Topology | None = None
     if sys.platform == "linux":
-        topology = linux_topology(Path("/sys"), os.sched_getaffinity(0))
+        topology = linux_topology(Path("/sys"), os.sched_getaffinity(0), Path("/proc/cpuinfo"))
     elif sys.platform == "win32":
         from plyforge_worker import windows  # noqa: PLC0415  # Windows only
 
@@ -373,11 +405,14 @@ class CpuRequest:
 @dataclass(frozen=True)
 class CpuPlan:
     """The threads the worker plays on and, where it can pin, which CPUs: slot i's CPU
-    is `cpus[i]`. `idle` says what it leaves unused, by Core class."""
+    is `cpus[i]`. `idle` says what it leaves unused, by Core class. `smt_unknown` is
+    set when the worker chose the CPUs without knowing which are SMT siblings, so it
+    may play on both threads of a core."""
 
     threads: int
     cpus: tuple[int, ...] | None
     idle: tuple[str, ...]
+    smt_unknown: bool = False
 
     def describe(self) -> str:
         where = "unpinned" if self.cpus is None else f"CPUs {format_cpu_list(self.cpus)}"
@@ -455,12 +490,13 @@ def choose_cpus(
         )
     if can_pin:
         cpus = tuple(core[0] for c in classes for core in c.cores)[:threads]
-        return CpuPlan(threads, cpus, _idle_named(topology, set(cpus)))
-    idle: list[str] = []
+        idle = _idle_named(topology, set(cpus))
+        return CpuPlan(threads, cpus, idle, smt_unknown=not topology.smt_known)
+    unpinned_idle: list[str] = []
     left = threads
     for core_class in topology.classes:
         used = min(left, core_class.physical) if core_class in classes else 0
         left -= used
         siblings = core_class.logical - core_class.physical if used else 0
-        idle.append(_idle_text(core_class, core_class.physical - used, siblings))
-    return CpuPlan(threads, None, _nonempty(idle))
+        unpinned_idle.append(_idle_text(core_class, core_class.physical - used, siblings))
+    return CpuPlan(threads, None, _nonempty(unpinned_idle))

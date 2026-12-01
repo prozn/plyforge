@@ -8,7 +8,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from fake_topology import macos_sysctl, sysfs_tree, windows_buffer
+from fake_topology import cpuinfo, macos_sysctl, sysfs_tree, windows_buffer
 
 from plyforge_worker.cpus import (
     CoreClass,
@@ -100,13 +100,44 @@ def test_32_bit_python_reads_windows_records_with_4_byte_masks() -> None:
     ]
 
 
-def test_without_cpu_sysfs_each_allowed_cpu_is_a_core_of_one_class(tmp_path: Path) -> None:
-    """As in a container that masks /sys/devices/system/cpu: the CPUs the worker may
-    use are still known, so it can still pin to them."""
-    topology = linux_topology(tmp_path, allowed={4, 5, 6, 7})
+def test_without_cpu_sysfs_cpuinfo_names_the_smt_siblings(tmp_path: Path) -> None:
+    """As in a container that masks /sys/devices/system/cpu: x86's /proc/cpuinfo still
+    says which CPUs share a core."""
+    topology = linux_topology(
+        tmp_path, allowed={0, 1, 4, 5}, cpuinfo=cpuinfo("linux-x86_64-4core-smt")
+    )
+
+    assert topology.classes == (CoreClass("all cores", cores=((0, 4), (1, 5))),)
+    assert topology.smt_known
+    plan = choose_cpus(topology, CpuRequest(), platform_name="linux")
+    assert plan.cpus == (0, 1)
+    assert not plan.smt_unknown
+
+
+def test_without_cpu_sysfs_a_recorded_vms_cpus_are_each_a_core(tmp_path: Path) -> None:
+    topology = linux_topology(
+        tmp_path, allowed={0, 1, 2, 3}, cpuinfo=cpuinfo("linux-x86_64-vm-4cpu")
+    )
+
+    assert topology.classes == (CoreClass("all cores", cores=((0,), (1,), (2,), (3,))),)
+    assert topology.source == "/proc/cpuinfo, no CPU sysfs, one Core class"
+
+
+@pytest.mark.parametrize("info", [None, "linux-rk3588-arm64"])
+def test_without_cpu_sysfs_or_core_ids_each_cpu_counts_as_a_core(
+    tmp_path: Path, info: str | None
+) -> None:
+    """The CPUs the worker may use are still known, so it can still pin to them, but
+    not which are SMT siblings, as on ARM, whose /proc/cpuinfo has no core ids."""
+    topology = linux_topology(
+        tmp_path, allowed={4, 5, 6, 7}, cpuinfo=None if info is None else cpuinfo(info)
+    )
 
     assert topology.classes == (CoreClass("all cores", cores=((4,), (5,), (6,), (7,))),)
     assert topology.source == "sched_getaffinity, no CPU sysfs, so SMT unknown"
+    assert choose_cpus(topology, CpuRequest(), platform_name="linux").smt_unknown
+    chosen = choose_cpus(topology, CpuRequest(cpus=(4, 5)), platform_name="linux")
+    assert not chosen.smt_unknown  # the operator chose them
 
 
 def test_macos_classes_are_its_perflevels_as_counts() -> None:

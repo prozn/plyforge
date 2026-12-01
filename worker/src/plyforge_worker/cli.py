@@ -115,6 +115,11 @@ def _choose_cpus(args: argparse.Namespace) -> CpuPlan:
     except CpuChoiceError as error:
         sys.exit(f"plyforge-worker: {error}")
     logger.info("%s", plan.describe())
+    if plan.smt_unknown:
+        logger.warning(
+            "Can't tell which CPUs are SMT siblings, so each counts as a core and the "
+            "worker may play on both threads of one: choose with --threads or --cpus"
+        )
     return plan
 
 
