@@ -20,9 +20,9 @@ noted, and each name says where it came from:
   efficiency class 1 (processors 0-3) and eight E-cores at class 0 (4-11).
 - `windows-i9-13900k.hex`: an i9-13900K, 8 P-cores with HT at
   efficiency class 1 (processors 0-15) and 16 E-cores at class 0 (16-31).
-- `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8
-  Performance and 4 Efficiency cores. A macOS VM can't record it: one on an M1 Pro
-  sees a single perflevel, as below, so it needs a Mac running macOS directly.
+- `macos-m1-pro-10core.json`: an M1 Pro MacBook Pro running macOS directly, 8
+  Performance and 2 Efficiency cores. Its owner ran `sysctl` by hand for the keys the
+  probe reads, as `just record-topology` would have.
 - `macos-m1-pro-vm-10cpu.json`: a macOS 27 VM given all ten cores of an M1 Pro. The
   VM hides the host's 8 Performance and 2 Efficiency cores behind one perflevel named
   `Standard`, so the worker plays on all ten.

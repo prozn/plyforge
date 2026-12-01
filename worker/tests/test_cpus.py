@@ -134,13 +134,13 @@ def test_without_cpu_sysfs_or_core_ids_each_cpu_counts_as_a_core(
 
 
 def test_macos_classes_are_its_perflevels_as_counts() -> None:
-    sysctls = macos_sysctl("macos-m2-pro-12core")
+    sysctls = macos_sysctl("macos-m1-pro-10core")
 
     topology = macos_topology(sysctls.get)
 
     assert topology.classes == (
         CoreClass("Performance", counts=(8, 8)),
-        CoreClass("Efficiency", counts=(4, 4)),
+        CoreClass("Efficiency", counts=(2, 2)),
     )
     assert not topology.named_cpus
     assert topology.source == "sysctl hw.perflevel"
@@ -171,8 +171,8 @@ def hybrid(tmp_path: Path) -> Topology:
 
 
 def mac() -> Topology:
-    """An M2 Pro: 8 Performance and 4 Efficiency cores."""
-    return macos_topology(macos_sysctl("macos-m2-pro-12core").get)
+    """An M1 Pro: 8 Performance and 2 Efficiency cores."""
+    return macos_topology(macos_sysctl("macos-m1-pro-10core").get)
 
 
 def test_by_default_a_worker_plays_on_one_cpu_per_fast_core(tmp_path: Path) -> None:
@@ -240,11 +240,11 @@ def test_cpus_the_worker_cannot_use_are_refused(tmp_path: Path) -> None:
 def test_macos_defaults_to_its_performance_cores_unpinned() -> None:
     plan = choose_cpus(mac(), CpuRequest(), platform_name="darwin")
 
-    assert plan.threads == 8  # noqa: PLR2004  # the M2 Pro's Performance cores
+    assert plan.threads == 8  # noqa: PLR2004  # the M1 Pro's Performance cores
     assert plan.cpus is None
-    assert plan.idle == ("Efficiency: all 4 cores",)
+    assert plan.idle == ("Efficiency: all 2 cores",)
     every_core = choose_cpus(mac(), CpuRequest(cores=Cores.ALL), platform_name="darwin")
-    assert every_core.threads == 12  # noqa: PLR2004  # the M2 Pro's 8 + 4 cores
+    assert every_core.threads == 10  # noqa: PLR2004  # the M1 Pro's 8 + 2 cores
 
 
 def test_cpus_on_macos_is_an_error() -> None:
