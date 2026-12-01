@@ -81,6 +81,16 @@ def test_windows_leaves_out_processors_outside_the_affinity_mask() -> None:
     assert [c.cores for c in topology.classes] == [((0,), (2, 3)), ((4,),)]
 
 
+def test_a_recorded_i9_13900k_is_eight_p_cores_with_ht_and_sixteen_e_cores() -> None:
+    topology = windows_topology(windows_buffer("windows-i9-13900k"))
+
+    p_cores, e_cores = topology.classes
+    assert p_cores.cores == tuple((cpu, cpu + 1) for cpu in range(0, 16, 2))
+    assert e_cores.cores == tuple((cpu,) for cpu in range(16, 32))
+    plan = choose_cpus(topology, CpuRequest(), platform_name="win32")
+    assert plan.cpus == tuple(range(0, 16, 2))
+
+
 def test_32_bit_python_reads_windows_records_with_4_byte_masks() -> None:
     topology = windows_topology(windows_buffer("windows-i5-1235u-x86"))
 
