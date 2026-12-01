@@ -26,7 +26,7 @@ from fake_toolchain import (
 )
 
 from plyforge_protocol import CpuFlag
-from plyforge_worker.toolchain import ToolchainError, probe_toolchain
+from plyforge_worker.toolchain import ToolchainError, probe_toolchain, run_tool
 
 pytestmark = pytest.mark.anyio
 
@@ -214,6 +214,17 @@ def test_a_compiler_reading_stdin_is_not_left_waiting_on_the_workers() -> None:
                 pipe.close()
 
     assert output.strip() == "0"
+
+
+async def test_windows_line_endings_reach_the_parsers_as_newlines() -> None:
+    """gcc on Windows ends its `-dM -E` lines with CRLF, and a `\r` left on `__GNUC__`'s
+    value would make it no version at all. The recorded outputs are LF, as the recorder
+    reads them with `text=True`."""
+    crlf = r"import sys; sys.stdout.buffer.write(b'#define __GNUC__ 15\r\n#define X 2\r\n')"
+
+    output = await run_tool([sys.executable, "-c", crlf])
+
+    assert output == "#define __GNUC__ 15\n#define X 2\n"
 
 
 async def test_a_hidden_compiler_is_not_reported() -> None:

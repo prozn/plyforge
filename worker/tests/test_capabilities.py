@@ -4,40 +4,14 @@ fastchess."""
 import os
 from pathlib import Path
 
-from plyforge_protocol import Batch
-from plyforge_worker.capabilities import syzygy_pieces
+import pytest
+from fake_batch import batch
+from fake_toolchain import BASICS, FakeTools
+from pydantic import ValidationError
+
+from plyforge_protocol import Capabilities, OperatingSystem
+from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_pieces
 from plyforge_worker.games import fastchess_command
-
-SHA = "0" * 40
-
-
-def batch(**settings: object) -> Batch:
-    side = {
-        "engine": "stub",
-        "repo_url": "file:///stub.git",
-        "ref": "main",
-        "sha": SHA,
-        "build_dir": "src",
-        "compilers": [{"compiler": "gcc"}],
-    }
-    return Batch.model_validate(
-        {
-            "id": 1,
-            "test_id": 1,
-            "pair_start": 0,
-            "pair_count": 4,
-            "opening_seed": 7,
-            "concurrency": 2,
-            "dev_threads": 1,
-            "base_threads": 1,
-            "tc": "10+0.1",
-            "dev": side,
-            "base": side,
-            "lease_seconds": 300,
-            **settings,
-        }
-    )
-
 
 # The first bytes of every Syzygy WDL table, and of a DTZ table.
 WDL_MAGIC = bytes([0x71, 0xE8, 0x23, 0x5D])
@@ -89,3 +63,53 @@ def test_a_test_needing_syzygy_adjudicates_with_the_workers_tables() -> None:
 
     assert "-tb" not in plain
     assert needed[needed.index("-tb") : needed.index("-tb") + 4] == ["-tb", "/tb", "-tbpieces", "6"]
+
+
+def test_single_threaded_games_are_pinned_to_the_cpu_list() -> None:
+    command = fastchess_command(
+        Path("fc"), batch(), (Path("d"), Path("b")), "1+0", affinity=(0, 2, 4, 5)
+    )
+
+    assert command[command.index("-use-affinity") + 1] == "0,2,4-5"
+
+
+def test_multi_threaded_games_and_workers_without_a_list_are_not() -> None:
+    threaded = fastchess_command(
+        Path("fc"), batch(base_threads=2), (Path("d"), Path("b")), "1+0", affinity=(0, 2)
+    )
+    unlisted = fastchess_command(Path("fc"), batch(), (Path("d"), Path("b")), "1+0")
+
+    assert "-use-affinity" not in threaded
+    assert "-use-affinity" not in unlisted
+
+
+@pytest.mark.anyio
+async def test_capabilities_report_the_cpu_list_in_use() -> None:
+    cpus = [4, 6]
+
+    machine = await probe_machine(
+        ProbeOptions(threads=len(cpus), cpus=tuple(cpus)), FakeTools(BASICS)
+    )
+
+    assert machine.capabilities.threads == len(cpus)
+    assert machine.capabilities.cpu_list == cpus
+
+
+@pytest.mark.parametrize(
+    ("threads", "cpu_list"),
+    [(3, [0, 2]), (2, [0, 0])],
+    ids=["too few CPUs", "a CPU twice"],
+)
+def test_a_cpu_list_names_one_distinct_cpu_per_thread(threads: int, cpu_list: list[int]) -> None:
+    with pytest.raises(ValidationError, match="one distinct CPU for each thread"):
+        Capabilities(os=OperatingSystem.LINUX, arch="x86_64", threads=threads, cpu_list=cpu_list)
+
+
+def test_more_slots_than_listed_cpus_plays_without_use_affinity() -> None:
+    """fastchess refuses a list shorter than its concurrency, so it is left out; the hard
+    mask still keeps the games on the worker's CPUs."""
+    command = fastchess_command(
+        Path("fc"), batch(concurrency=3), (Path("d"), Path("b")), "1+0", affinity=(0, 2)
+    )
+
+    assert "-use-affinity" not in command

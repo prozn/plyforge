@@ -216,7 +216,15 @@ class Worker:
         dev, base = engines
         if stop.is_set():
             return True
-        report = (await bench_engines(dev, base, batch.concurrency)).model_copy(
+        cpus = machine.capabilities.cpu_list
+        if cpus is not None and batch.concurrency > len(cpus):
+            logger.warning(
+                "Batch %d: %d game slots on %d CPUs; slots will share CPUs",
+                batch.id,
+                batch.concurrency,
+                len(cpus),
+            )
+        report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
             update=_compiled(compilers)
         )
         try:
@@ -232,8 +240,10 @@ class Worker:
         logger.info(
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
-        command = fastchess_command(fastchess, batch, (dev, base), reply.tc, machine.syzygy_path)
-        await play(command, batch, tally, stop)
+        command = fastchess_command(
+            fastchess, batch, (dev, base), reply.tc, machine.syzygy_path, affinity=cpus
+        )
+        await play(command, batch, tally, stop, cpus=cpus)
         return True
 
     async def _build_both(

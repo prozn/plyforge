@@ -130,6 +130,10 @@ dev-reset:
 record-toolchain *compilers:
     uv run python tools/record_toolchain.py {{ compilers }}
 
+# Record this machine's CPU topology for the topology probe tests, as `NAME`.
+record-topology name:
+    uv run python tools/record_topology.py {{ name }}
+
 # Rewrite the golden values in server/tests/data by running Fishtest's own stats code.
 stats-golden:
     uv run --isolated --no-project --python 3.14 --with scipy==1.16.3 --with markupsafe==3.0.3 python tools/fishtest_golden.py

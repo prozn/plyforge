@@ -4,6 +4,10 @@
 
 The first run saves the URL, the token and a new worker UUID, so later runs need
 no arguments. Every option has a matching `PLYFORGE_*` environment variable.
+
+By default it plays on one CPU per physical core of the machine's fastest Core class,
+leaving SMT siblings and slower cores idle: `--threads`, `--cores all` and `--cpus`
+change that.
 """
 
 import argparse
@@ -11,6 +15,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import anyio
 import httpx2
@@ -18,13 +23,37 @@ import httpx2
 from plyforge_protocol import Compiler
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import ConfigError, default_home, load_or_create
+from plyforge_worker.cpus import (
+    Cores,
+    CpuChoiceError,
+    CpuListError,
+    CpuRequest,
+    choose_cpus,
+    parse_cpu_list,
+    probe_topology,
+)
 from plyforge_worker.instance import InstanceProblem
 from plyforge_worker.toolchain import ToolchainError
 from plyforge_worker.worker import WORKER_VERSION, Worker
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
-def _parser() -> argparse.ArgumentParser:
-    env = os.environ.get
+    from plyforge_worker.cpus import CpuPlan
+
+logger = logging.getLogger(__name__)
+
+
+def _cpu_list(text: str) -> tuple[int, ...]:
+    try:
+        return parse_cpu_list(text)
+    except CpuListError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
+    """The command's options, defaulting to their `PLYFORGE_*` variables in `environ`."""
+    env = environ.get
     parser = argparse.ArgumentParser(prog="plyforge-worker")
     parser.add_argument("--version", action="version", version=WORKER_VERSION)
     parser.add_argument("--url", default=env("PLYFORGE_URL"), help="the instance's URL")
@@ -33,8 +62,22 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--threads",
         type=int,
-        default=int(env("PLYFORGE_THREADS") or os.cpu_count() or 1),
-        help="CPU threads to play games on",
+        default=env("PLYFORGE_THREADS"),
+        help="CPU threads to play games on: by default one per physical core of the fastest cores",
+    )
+    parser.add_argument(
+        "--cores",
+        type=Cores,
+        choices=list(Cores),
+        default=env("PLYFORGE_CORES") or Cores.FAST,
+        help="play on the fastest Core class only, or on every class, fastest first",
+    )
+    parser.add_argument(
+        "--cpus",
+        type=_cpu_list,
+        default=env("PLYFORGE_CPUS"),
+        help="exactly the CPUs to play on, such as 0,2,4-7; the only way to use SMT "
+        "siblings (not on macOS)",
     )
     parser.add_argument("--cc", default=env("PLYFORGE_CC"), help="the C compiler's path")
     parser.add_argument("--cxx", default=env("PLYFORGE_CXX"), help="the C++ compiler's path")
@@ -59,8 +102,44 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def cpu_request(args: argparse.Namespace) -> CpuRequest:
+    return CpuRequest(threads=args.threads, cores=args.cores, cpus=args.cpus)
+
+
+def _choose_cpus(args: argparse.Namespace) -> CpuPlan:
+    """The CPUs to play on, logging the topology and what the worker leaves idle."""
+    topology = probe_topology()
+    logger.info("CPU topology (%s): %s", topology.source, topology.describe())
+    try:
+        plan = choose_cpus(topology, cpu_request(args))
+    except CpuChoiceError as error:
+        sys.exit(f"plyforge-worker: {error}")
+    logger.info("%s", plan.describe())
+    if plan.smt_unknown:
+        logger.warning(
+            "Can't tell which CPUs are SMT siblings, so each counts as a core and the "
+            "worker may play on both threads of one: choose with --threads or --cpus"
+        )
+    return plan
+
+
+def _opt_out_of_ecoqos() -> None:
+    """On Windows, keep the worker out of EcoQoS, which can move a process to E-cores or
+    slow it down. It covers the worker alone: Windows doesn't pass the opt-out to child
+    processes, so fastchess, its engines and benches are opted out one by one. A failure
+    only warns: the worker still plays."""
+    if sys.platform != "win32":
+        return
+    from plyforge_worker import windows  # noqa: PLC0415  # Windows only
+
+    try:
+        windows.opt_out_of_ecoqos()
+    except OSError as error:
+        logger.warning("Can't opt the worker out of EcoQoS: %s", error)
+
+
 def main(argv: list[str] | None = None) -> None:
-    args = _parser().parse_args(argv)
+    args = parser().parse_args(argv)
     logging.basicConfig(
         stream=sys.stdout, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -70,8 +149,11 @@ def main(argv: list[str] | None = None) -> None:
         config = load_or_create(args.home, url=args.url, token=args.token, name=args.name)
     except ConfigError as error:
         sys.exit(f"plyforge-worker: {error}")
+    plan = _choose_cpus(args)
+    _opt_out_of_ecoqos()
     options = ProbeOptions(
-        threads=args.threads,
+        threads=plan.threads,
+        cpus=plan.cpus,
         cc=args.cc,
         cxx=args.cxx,
         hidden=frozenset(args.hide),

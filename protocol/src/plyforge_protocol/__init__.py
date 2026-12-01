@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -170,6 +170,19 @@ class Capabilities(Message):
     cpu_flags: dict[Compiler, list[CpuFlag]] = Field(default_factory=dict)
     # The most pieces its Syzygy tables cover; None without tables.
     syzygy: SyzygyPieces | None = None
+    # The logical CPUs it plays on, one per thread, where it pins its games and benches:
+    # game slot i, and its bench, run on the i-th. None where it can't pin (macOS).
+    cpu_list: (
+        Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1024)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _one_cpu_per_thread(self) -> Capabilities:
+        if self.cpu_list is not None and (
+            len(self.cpu_list) != self.threads or len(set(self.cpu_list)) != self.threads
+        ):
+            raise ValueError("cpu_list must name one distinct CPU for each thread")
+        return self
 
 
 class AcceptedCompiler(Message):
