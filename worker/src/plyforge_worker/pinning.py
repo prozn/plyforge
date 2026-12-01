@@ -87,8 +87,8 @@ async def run_process(
 
 async def keep_children_out_of_ecoqos(process: Process) -> None:
     """On Windows, opt each new child of `process`, such as fastchess's engines, out of
-    EcoQoS, until cancelled. The docs don't say whether children inherit the opt-out,
-    so it is set on each one after launch."""
+    EcoQoS, until cancelled. Children inherit the affinity mask but not the opt-out, so
+    it is set on each one after launch."""
     if sys.platform != "win32":
         return
     from plyforge_worker import windows  # noqa: PLC0415  # Windows only

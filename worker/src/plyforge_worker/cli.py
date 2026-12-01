@@ -120,9 +120,9 @@ def _choose_cpus(args: argparse.Namespace) -> CpuPlan:
 
 def _opt_out_of_ecoqos() -> None:
     """On Windows, keep the worker out of EcoQoS, which can move a process to E-cores or
-    slow it down. fastchess, its engines and benches opt out on their own; this covers
-    the builds it runs too, if Windows passes the opt-out to child processes, which its
-    docs don't say. A failure only warns: the worker still plays."""
+    slow it down. It covers the worker alone: Windows doesn't pass the opt-out to child
+    processes, so fastchess, its engines and benches are opted out one by one. A failure
+    only warns: the worker still plays."""
     if sys.platform != "win32":
         return
     from plyforge_worker import windows  # noqa: PLC0415  # Windows only

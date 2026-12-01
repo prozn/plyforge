@@ -23,7 +23,7 @@ TH32CS_SNAPPROCESS = 0x2
 TH32CS_SNAPTHREAD = 0x4
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 CREATE_SUSPENDED = 0x00000004
-# SetProcessInformation's PROCESS_INFORMATION_CLASS ProcessPowerThrottling.
+# Set/GetProcessInformation's PROCESS_INFORMATION_CLASS ProcessPowerThrottling.
 PROCESS_POWER_THROTTLING = 4
 PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1
 PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1
@@ -96,6 +96,12 @@ def _kernel32() -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_size_t),
     )
     kernel32.SetProcessInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    )
+    kernel32.GetProcessInformation.argtypes = (
         wintypes.HANDLE,
         ctypes.c_int,
         ctypes.c_void_p,
@@ -205,6 +211,24 @@ def opt_out_of_ecoqos(pid: int | None = None) -> None:
         _opt_out_of_ecoqos(kernel32, handle)
     finally:
         kernel32.CloseHandle(handle)
+
+
+def ecoqos_opted_out(pid: int) -> bool:
+    """Whether process `pid` has opted out of EcoQoS, as `opt_out_of_ecoqos` does."""
+    kernel32 = _kernel32()
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        raise _failed("OpenProcess")
+    try:
+        state = _PowerThrottlingState(PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0)
+        if not kernel32.GetProcessInformation(
+            handle, PROCESS_POWER_THROTTLING, ctypes.byref(state), ctypes.sizeof(state)
+        ):
+            raise _failed("GetProcessInformation")
+    finally:
+        kernel32.CloseHandle(handle)
+    speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+    return bool(state.ControlMask & speed) and not state.StateMask & speed
 
 
 def _resume(kernel32: ctypes.CDLL, pid: int) -> None:
