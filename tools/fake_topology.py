@@ -23,8 +23,9 @@ noted, and each name says where it came from:
 - `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8
   Performance and 4 Efficiency cores. A macOS VM can't record it: one on an M1 Pro
   sees a single perflevel, as below, so it needs a Mac running macOS directly.
-- `macos-m1-pro-vm-4cpu.json`: a 4-CPU macOS 27 VM on an M1 Pro. The VM hides the
-  host's Performance and Efficiency cores behind one perflevel named `Standard`.
+- `macos-m1-pro-vm-10cpu.json`: a macOS 27 VM given all ten cores of an M1 Pro. The
+  VM hides the host's 8 Performance and 2 Efficiency cores behind one perflevel named
+  `Standard`, so the worker plays on all ten.
 
 Replace the hand-written ones with recordings when such a machine is at hand.
 """

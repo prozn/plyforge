@@ -147,13 +147,13 @@ def test_macos_classes_are_its_perflevels_as_counts() -> None:
 
 
 def test_a_mac_vm_is_one_class_of_its_cores() -> None:
-    sysctls = macos_sysctl("macos-m1-pro-vm-4cpu")
+    sysctls = macos_sysctl("macos-m1-pro-vm-10cpu")
 
     topology = macos_topology(sysctls.get)
 
-    assert topology.classes == (CoreClass("Standard", counts=(4, 4)),)
+    assert topology.classes == (CoreClass("Standard", counts=(10, 10)),)
     plan = choose_cpus(topology, CpuRequest(), platform_name="darwin")
-    assert (plan.threads, plan.cpus, plan.idle) == (4, None, ())
+    assert (plan.threads, plan.cpus, plan.idle) == (10, None, ())  # Efficiency cores too
 
 
 def test_a_mac_without_perflevels_is_one_class() -> None:

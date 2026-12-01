@@ -1,6 +1,0 @@
-{
-  "hw.nperflevels": 1,
-  "hw.perflevel0.physicalcpu": 4,
-  "hw.perflevel0.logicalcpu": 4,
-  "hw.perflevel0.name": "Standard"
-}
