@@ -6,6 +6,7 @@ Linux, `GetLogicalProcessorInformationEx` through ctypes on Windows and `sysctlb
 on macOS. A topology it can't tell apart counts as one class.
 """
 
+import ctypes
 import enum
 import os
 import re
@@ -331,22 +332,8 @@ def macos_topology(sysctl: Sysctl) -> Topology:
     )
 
 
-MACOS_SYSCTLS = ("hw.nperflevels", "hw.physicalcpu", "hw.logicalcpu")
-_PERFLEVEL_SYSCTLS = ("name", "physicalcpu", "logicalcpu")
-
-
-def macos_sysctls(sysctl: Sysctl) -> dict[str, int | str]:
-    """Every sysctl `macos_topology` reads, for recording."""
-    names = list(MACOS_SYSCTLS)
-    for level in range(_count(sysctl, "hw.nperflevels") or 0):
-        names += [f"hw.perflevel{level}.{field}" for field in _PERFLEVEL_SYSCTLS]
-    return {name: value for name in names if (value := sysctl(name)) is not None}
-
-
 def sysctl(name: str) -> int | str | None:
     """A macOS sysctl through `sysctlbyname`: an integer, else a string; None if unset."""
-    import ctypes  # noqa: PLC0415  # macOS only
-
     libc = ctypes.CDLL(None, use_errno=True)
     size = ctypes.c_size_t(0)
     if libc.sysctlbyname(name.encode(), None, ctypes.byref(size), None, 0) != 0 or not size.value:

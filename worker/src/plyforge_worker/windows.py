@@ -7,13 +7,14 @@ the process's primary group, so the worker plays only on CPUs in its own group.
 
 import ctypes
 import sys
+from contextlib import contextmanager
 from ctypes import wintypes
 from typing import TYPE_CHECKING
 
 from plyforge_worker.cpus import GROUP_SIZE, RELATION_PROCESSOR_CORE
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Generator
 
 ERROR_INSUFFICIENT_BUFFER = 122
 PROCESS_SET_INFORMATION = 0x0200
@@ -23,6 +24,8 @@ TH32CS_SNAPPROCESS = 0x2
 TH32CS_SNAPTHREAD = 0x4
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 CREATE_SUSPENDED = 0x00000004
+# What ResumeThread returns when it fails: (DWORD)-1.
+RESUME_THREAD_FAILED = 0xFFFFFFFF
 # Set/GetProcessInformation's PROCESS_INFORMATION_CLASS ProcessPowerThrottling.
 PROCESS_POWER_THROTTLING = 4
 PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1
@@ -198,35 +201,37 @@ def _opt_out_of_ecoqos(kernel32: ctypes.CDLL, handle: int) -> None:
         raise _failed("SetProcessInformation")
 
 
+@contextmanager
+def _opened_process(kernel32: ctypes.CDLL, pid: int, access: int) -> Generator[int]:
+    """A handle to process `pid` with `access` rights, closed on leaving."""
+    handle = kernel32.OpenProcess(access, False, pid)
+    if not handle:
+        raise _failed("OpenProcess")
+    try:
+        yield handle
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def opt_out_of_ecoqos(pid: int | None = None) -> None:
     """Keep process `pid`, by default the worker itself, out of EcoQoS."""
     kernel32 = _kernel32()
     if pid is None:
         _opt_out_of_ecoqos(kernel32, kernel32.GetCurrentProcess())
         return
-    handle = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
-    if not handle:
-        raise _failed("OpenProcess")
-    try:
+    with _opened_process(kernel32, pid, PROCESS_SET_INFORMATION) as handle:
         _opt_out_of_ecoqos(kernel32, handle)
-    finally:
-        kernel32.CloseHandle(handle)
 
 
 def ecoqos_opted_out(pid: int) -> bool:
     """Whether process `pid` has opted out of EcoQoS, as `opt_out_of_ecoqos` does."""
     kernel32 = _kernel32()
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        raise _failed("OpenProcess")
-    try:
-        state = _PowerThrottlingState(PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0)
+    state = _PowerThrottlingState(PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0)
+    with _opened_process(kernel32, pid, PROCESS_QUERY_LIMITED_INFORMATION) as handle:
         if not kernel32.GetProcessInformation(
             handle, PROCESS_POWER_THROTTLING, ctypes.byref(state), ctypes.sizeof(state)
         ):
             raise _failed("GetProcessInformation")
-    finally:
-        kernel32.CloseHandle(handle)
     speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED
     return bool(state.ControlMask & speed) and not state.StateMask & speed
 
@@ -245,7 +250,7 @@ def _resume(kernel32: ctypes.CDLL, pid: int) -> None:
                 if not thread:
                     raise _failed("OpenThread")
                 try:
-                    if kernel32.ResumeThread(thread) == 0xFFFFFFFF:  # noqa: PLR2004  # (DWORD)-1
+                    if kernel32.ResumeThread(thread) == RESUME_THREAD_FAILED:
                         raise _failed("ResumeThread")
                 finally:
                     kernel32.CloseHandle(thread)
@@ -258,19 +263,13 @@ def start_suspended(pid: int, cpus: Collection[int] | None) -> None:
     """Set up process `pid`, created with CREATE_SUSPENDED, then resume it: a hard
     affinity mask over `cpus`, if given, which its children inherit, and EcoQoS off."""
     kernel32 = _kernel32()
-    handle = kernel32.OpenProcess(
-        PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, False, pid
-    )
-    if not handle:
-        raise _failed("OpenProcess")
-    try:
+    access = PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION
+    with _opened_process(kernel32, pid, access) as handle:
         if cpus is not None:
             mask = _group_mask(kernel32, handle, cpus)
             if not kernel32.SetProcessAffinityMask(handle, mask):
                 raise _failed("SetProcessAffinityMask")
         _opt_out_of_ecoqos(kernel32, handle)
-    finally:
-        kernel32.CloseHandle(handle)
     _resume(kernel32, pid)
 
 

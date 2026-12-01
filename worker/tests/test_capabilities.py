@@ -85,15 +85,24 @@ def test_multi_threaded_games_and_workers_without_a_list_are_not() -> None:
 
 @pytest.mark.anyio
 async def test_capabilities_report_the_cpu_list_in_use() -> None:
-    machine = await probe_machine(ProbeOptions(threads=2, cpus=(4, 6)), FakeTools(BASICS))
+    cpus = [4, 6]
 
-    assert machine.capabilities.threads == 2  # noqa: PLR2004  # one per CPU
-    assert machine.capabilities.cpu_list == [4, 6]
+    machine = await probe_machine(
+        ProbeOptions(threads=len(cpus), cpus=tuple(cpus)), FakeTools(BASICS)
+    )
+
+    assert machine.capabilities.threads == len(cpus)
+    assert machine.capabilities.cpu_list == cpus
 
 
-def test_a_cpu_list_names_one_cpu_per_thread() -> None:
+@pytest.mark.parametrize(
+    ("threads", "cpu_list"),
+    [(3, [0, 2]), (2, [0, 0])],
+    ids=["too few CPUs", "a CPU twice"],
+)
+def test_a_cpu_list_names_one_distinct_cpu_per_thread(threads: int, cpu_list: list[int]) -> None:
     with pytest.raises(ValidationError, match="one distinct CPU for each thread"):
-        Capabilities(os=OperatingSystem.LINUX, arch="x86_64", threads=3, cpu_list=[0, 2])
+        Capabilities(os=OperatingSystem.LINUX, arch="x86_64", threads=threads, cpu_list=cpu_list)
 
 
 def test_more_slots_than_listed_cpus_plays_without_use_affinity() -> None:

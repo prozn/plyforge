@@ -14,12 +14,10 @@ noted, and each name says where it came from:
   with `cpu_capacity` 1024 everywhere as the kernel leaves it on hybrid parts with SMT.
 - `linux-rk3588-arm64.sysfs`: written by hand, not recorded: an RK3588, four
   Cortex-A55 at capacity 414 (CPUs 0-3) and four Cortex-A76 at 1024 (CPUs 4-7).
-- `windows-i5-1235u.hex`: built by hand, not recorded: the
-  `RelationProcessorCore` records of an i5-1235U as fishtest#2450 reports them, two
-  P-cores with HT at efficiency class 1 (processors 0-3) and eight E-cores at class 0
-  (4-11).
-- `windows-i5-1235u-x86.hex`: built by hand, not recorded: the same records as 32-bit
-  Python receives them, with 4-byte affinity masks.
+- `windows-i5-1235u-x86.hex`: built by hand, not recorded: the
+  `RelationProcessorCore` records of an i5-1235U as fishtest#2450 reports them, as
+  32-bit Python receives them, with 4-byte affinity masks: two P-cores with HT at
+  efficiency class 1 (processors 0-3) and eight E-cores at class 0 (4-11).
 - `windows-i9-13900k.hex`: an i9-13900K, 8 P-cores with HT at
   efficiency class 1 (processors 0-15) and 16 E-cores at class 0 (16-31).
 - `macos-m2-pro-12core.json`: written by hand, not recorded: an M2 Pro with 8

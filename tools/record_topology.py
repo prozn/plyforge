@@ -51,6 +51,20 @@ def _cpuinfo_text() -> str:
     return "\n\n".join(kept) + "\n"
 
 
+def _macos_sysctls() -> dict[str, int | str]:
+    """Every sysctl the probe reads on this Mac, by running it."""
+    read: dict[str, int | str] = {}
+
+    def recording(name: str) -> int | str | None:
+        value = cpus.sysctl(name)
+        if value is not None:
+            read[name] = value
+        return value
+
+    cpus.macos_topology(recording)
+    return read
+
+
 def record(name: str) -> list[Path]:
     if sys.platform == "linux":
         path = OUTPUTS / f"{name}.sysfs"
@@ -66,7 +80,7 @@ def record(name: str) -> list[Path]:
         return [path]
     if sys.platform == "darwin":
         path = OUTPUTS / f"{name}.json"
-        path.write_text(json.dumps(cpus.macos_sysctls(cpus.sysctl), indent=2) + "\n")
+        path.write_text(json.dumps(_macos_sysctls(), indent=2) + "\n")
         return [path]
     raise SystemExit(f"no topology probe for {sys.platform}")
 

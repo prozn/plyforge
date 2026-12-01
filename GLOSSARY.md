@@ -31,7 +31,7 @@ What a worker reports it can do (its operating system, CPU features, compilers, 
 _Avoid_: Specs, system info
 
 **Core class**:
-A worker's physical cores of one speed, such as the P-cores or E-cores of a hybrid CPU; a CPU whose core types can't be told apart is one class. A worker plays on its fastest class unless told otherwise.
+A worker's physical cores of one speed, such as the P-cores or E-cores of a hybrid CPU; a CPU whose cores can't be told apart is one class. A worker plays on its fastest class unless told otherwise.
 _Avoid_: Core type, cluster
 
 **Disabled worker**:

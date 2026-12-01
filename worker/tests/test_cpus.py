@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_a_linux_machine_without_core_types_is_one_class(tmp_path: Path) -> None:
+def test_a_linux_machine_whose_cores_cant_be_told_apart_is_one_class(tmp_path: Path) -> None:
     topology = linux_topology(sysfs_tree("linux-x86_64-vm-4cpu", tmp_path))
 
     assert topology.classes == (CoreClass("all cores", cores=((0,), (1,), (2,), (3,))),)
@@ -67,28 +67,21 @@ def test_cpus_the_worker_may_not_use_are_left_out(tmp_path: Path) -> None:
 
 
 def test_windows_classes_come_from_the_efficiency_class_highest_first() -> None:
-    topology = windows_topology(windows_buffer("windows-i5-1235u"))
+    """A recorded i9-13900K: 8 P-cores with HT and 16 E-cores."""
+    topology = windows_topology(windows_buffer("windows-i9-13900k"))
 
     p_cores, e_cores = topology.classes
-    assert p_cores == CoreClass("efficiency class 1", cores=((0, 1), (2, 3)))
-    assert e_cores.cores == tuple((cpu,) for cpu in range(4, 12))
+    assert p_cores == CoreClass(
+        "efficiency class 1", cores=tuple((cpu, cpu + 1) for cpu in range(0, 16, 2))
+    )
+    assert e_cores == CoreClass("efficiency class 0", cores=tuple((cpu,) for cpu in range(16, 32)))
     assert topology.source == "GetLogicalProcessorInformationEx"
 
 
 def test_windows_leaves_out_processors_outside_the_affinity_mask() -> None:
-    topology = windows_topology(windows_buffer("windows-i5-1235u"), allowed={0, 2, 3, 4})
+    topology = windows_topology(windows_buffer("windows-i9-13900k"), allowed={0, 2, 3, 16})
 
-    assert [c.cores for c in topology.classes] == [((0,), (2, 3)), ((4,),)]
-
-
-def test_a_recorded_i9_13900k_is_eight_p_cores_with_ht_and_sixteen_e_cores() -> None:
-    topology = windows_topology(windows_buffer("windows-i9-13900k"))
-
-    p_cores, e_cores = topology.classes
-    assert p_cores.cores == tuple((cpu, cpu + 1) for cpu in range(0, 16, 2))
-    assert e_cores.cores == tuple((cpu,) for cpu in range(16, 32))
-    plan = choose_cpus(topology, CpuRequest(), platform_name="win32")
-    assert plan.cpus == tuple(range(0, 16, 2))
+    assert [c.cores for c in topology.classes] == [((0,), (2, 3)), ((16,),)]
 
 
 def test_32_bit_python_reads_windows_records_with_4_byte_masks() -> None:
@@ -181,11 +174,12 @@ def test_by_default_a_worker_plays_on_one_cpu_per_fast_core(tmp_path: Path) -> N
 
 
 def test_on_windows_too_the_default_leaves_smt_siblings_and_e_cores_idle() -> None:
-    topology = windows_topology(windows_buffer("windows-i5-1235u"))
+    topology = windows_topology(windows_buffer("windows-i9-13900k"))
 
     plan = choose_cpus(topology, CpuRequest(), platform_name="win32")
 
-    assert plan.cpus == (0, 2)
+    assert plan.cpus == tuple(range(0, 16, 2))
+    assert plan.idle == ("efficiency class 1: 8 SMT siblings", "efficiency class 0: all 16 cores")
 
 
 def test_threads_takes_that_many_fast_cores(tmp_path: Path) -> None:
