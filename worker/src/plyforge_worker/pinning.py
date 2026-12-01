@@ -30,9 +30,9 @@ CHILD_SCAN_SECONDS = 0.2
 
 
 def _pinned_command(command: Sequence[str], cpus: Sequence[int]) -> list[str]:
-    # -I: no current directory or user site on the path, as the cwd may be an engine's
-    # checkout.
-    return [sys.executable, "-I", "-m", "plyforge_worker.pin", format_cpu_list(cpus), *command]
+    # -P: the current directory, which may be an engine's checkout, stays off the path;
+    # the user site and PYTHONPATH, where the worker itself may be installed, stay on it.
+    return [sys.executable, "-P", "-m", "plyforge_worker.pin", format_cpu_list(cpus), *command]
 
 
 async def open_process(
@@ -88,22 +88,27 @@ async def run_process(
 async def keep_children_out_of_ecoqos(process: Process) -> None:
     """On Windows, opt each new child of `process`, such as fastchess's engines, out of
     EcoQoS, until cancelled. Children inherit the affinity mask but not the opt-out, so
-    it is set on each one after launch."""
+    it is set on each one after launch. A failure is tried again at the next scan."""
     if sys.platform != "win32":
         return
     from plyforge_worker import windows  # noqa: PLC0415  # Windows only
 
-    seen: set[int] = set()
+    opted_out: set[int] = set()
+    warned = False
     while True:
         try:
             children = windows.child_pids(process.pid)
         except OSError as error:
-            logger.warning("Can't list fastchess's engines: %s", error)
-            return
-        for pid in children - seen:
+            if not warned:
+                logger.warning("Can't list fastchess's engines, still trying: %s", error)
+                warned = True
+            children = opted_out
+        for pid in children - opted_out:
             try:
                 windows.opt_out_of_ecoqos(pid)
             except OSError as error:  # it may have exited already
-                logger.debug("Can't opt process %d out of EcoQoS: %s", pid, error)
-        seen = children
+                logger.debug("Can't opt process %d out of EcoQoS yet: %s", pid, error)
+            else:
+                opted_out.add(pid)
+        opted_out &= children
         await anyio.sleep(CHILD_SCAN_SECONDS)

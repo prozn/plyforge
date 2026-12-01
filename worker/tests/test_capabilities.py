@@ -5,43 +5,13 @@ import os
 from pathlib import Path
 
 import pytest
+from fake_batch import batch
 from fake_toolchain import BASICS, FakeTools
 from pydantic import ValidationError
 
-from plyforge_protocol import Batch, Capabilities, OperatingSystem
+from plyforge_protocol import Capabilities, OperatingSystem
 from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_pieces
 from plyforge_worker.games import fastchess_command
-
-SHA = "0" * 40
-
-
-def batch(**settings: object) -> Batch:
-    side = {
-        "engine": "stub",
-        "repo_url": "file:///stub.git",
-        "ref": "main",
-        "sha": SHA,
-        "build_dir": "src",
-        "compilers": [{"compiler": "gcc"}],
-    }
-    return Batch.model_validate(
-        {
-            "id": 1,
-            "test_id": 1,
-            "pair_start": 0,
-            "pair_count": 4,
-            "opening_seed": 7,
-            "concurrency": 2,
-            "dev_threads": 1,
-            "base_threads": 1,
-            "tc": "10+0.1",
-            "dev": side,
-            "base": side,
-            "lease_seconds": 300,
-            **settings,
-        }
-    )
-
 
 # The first bytes of every Syzygy WDL table, and of a DTZ table.
 WDL_MAGIC = bytes([0x71, 0xE8, 0x23, 0x5D])
