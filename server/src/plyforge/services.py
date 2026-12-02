@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from plyforge.api.schemas import TestEvent
     from plyforge.clock import Clock
     from plyforge.db import Database
+    from plyforge.github import GitHub
     from plyforge.mirrors import Mirrors
     from plyforge.settings import Settings
 
@@ -19,6 +20,7 @@ class Services:
     database: Database
     clock: Clock
     mirrors: Mirrors
+    github: GitHub
     # Live updates for the event streams.
     events: Broker[TestEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.

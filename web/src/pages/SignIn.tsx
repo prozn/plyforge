@@ -11,11 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthCard, FormError } from "./AuthCard";
+import { GitHubButton, GitHubError } from "./GitHubButton";
+import { githubErrorMessage } from "./githubSignIn";
 
 const route = getRouteApi("/sign-in");
 
 export function SignIn() {
-  const { redirect } = route.useSearch();
+  const { redirect, github_error } = route.useSearch();
   const router = useRouter();
   const queryClient = useQueryClient();
   const usernameId = useId();
@@ -41,6 +43,7 @@ export function SignIn() {
   return (
     <AuthCard title="Sign in" description="Sign in to your account on this instance.">
       <form onSubmit={submit} className="grid gap-4">
+        <GitHubError message={githubErrorMessage(github_error)} />
         <div className="grid gap-2">
           <Label htmlFor={usernameId}>Username</Label>
           <Input id={usernameId} name="username" autoComplete="username" required autoFocus />
@@ -59,6 +62,7 @@ export function SignIn() {
         <Button type="submit" disabled={mutation.isPending}>
           Sign in
         </Button>
+        {registration?.github && <GitHubButton>Sign in with GitHub</GitHubButton>}
         {registration?.open && (
           <p className="text-muted-foreground text-center text-sm">
             New here?{" "}

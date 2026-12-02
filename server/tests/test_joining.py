@@ -47,14 +47,6 @@ async def _register(
     return browser, await browser.post("/auth/register", json=body)
 
 
-async def _open_registration(instance: Instance) -> None:
-    response = await instance.client.patch(
-        "/api/v1/instance/settings", json={"open_registration": True}
-    )
-    assert response.status_code == HTTPStatus.OK, response.text
-    assert response.json() == {"open_registration": True}
-
-
 async def test_an_invite_works_once(instance: Instance) -> None:
     await instance.create_first_admin()
     token = await instance.invite()
@@ -134,21 +126,21 @@ async def test_registration_is_closed_by_default(instance: Instance) -> None:
     registration = await browser.get("/auth/registration")
     _, response = await _register(instance, "grace")
 
-    assert registration.json() == {"open": False}
+    assert registration.json() == {"open": False, "github": False}
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "registration-closed"
 
 
 async def test_closing_registration_again_refuses_new_accounts(instance: Instance) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
 
     closed = await instance.client.patch(
         "/api/v1/instance/settings", json={"open_registration": False}
     )
     _, response = await _register(instance, "grace")
 
-    assert closed.json() == {"open_registration": False}
+    assert closed.json()["open_registration"] is False
     assert (await instance.client.get("/api/v1/instance/settings")).json() == closed.json()
     assert response.json()["type"] == "registration-closed"
 
@@ -157,13 +149,13 @@ async def test_open_registration_makes_a_pending_account_that_can_only_wait(
     instance: Instance,
 ) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
 
     browser, response = await _register(instance, "grace")
     tests = await browser.get("/api/v1/tests")
 
     assert response.status_code == HTTPStatus.CREATED, response.text
-    assert (await browser.get("/auth/registration")).json() == {"open": True}
+    assert (await browser.get("/auth/registration")).json() == {"open": True, "github": False}
     assert await _me(browser) == {"username": "grace", "role": "member", "status": "pending"}
     assert tests.status_code == HTTPStatus.FORBIDDEN
     assert tests.json()["type"] == "awaiting-approval"
@@ -171,7 +163,7 @@ async def test_open_registration_makes_a_pending_account_that_can_only_wait(
 
 async def test_a_pending_account_can_sign_in_again_to_wait(instance: Instance) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
     await _register(instance, "grace")
     browser = await instance.browser()
 
@@ -183,7 +175,7 @@ async def test_a_pending_account_can_sign_in_again_to_wait(instance: Instance) -
 
 async def test_an_admin_approves_a_pending_account_with_a_role(instance: Instance) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
     browser, _ = await _register(instance, "grace")
 
     pending = await instance.client.get("/api/v1/users", params={"status": "pending"})
@@ -199,7 +191,7 @@ async def test_an_admin_approves_a_pending_account_with_a_role(instance: Instanc
 async def test_members_dont_see_pending_accounts(instance: Instance) -> None:
     await instance.create_first_admin()
     member = await instance.join("bob")
-    await _open_registration(instance)
+    await instance.open_registration()
     await _register(instance, "grace")
 
     listed = await member.get("/api/v1/users")
@@ -211,7 +203,7 @@ async def test_rejecting_a_pending_account_deletes_it_so_the_name_is_free(
     instance: Instance,
 ) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
     browser, _ = await _register(instance, "grace")
 
     rejected = await instance.client.delete("/api/v1/users/grace")

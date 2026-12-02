@@ -8,11 +8,13 @@ import {
 } from "@tanstack/react-router";
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated/plyforge";
+import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AwaitingApproval } from "@/pages/AwaitingApproval";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { Engines } from "@/pages/Engines";
+import { githubErrorParam } from "@/pages/githubSignIn";
 import { NewTest } from "@/pages/NewTest";
 import { People } from "@/pages/People";
 import { Register } from "@/pages/Register";
@@ -108,6 +110,15 @@ const peopleRoute = createRoute({
   component: People,
 });
 
+const accountRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/account",
+  validateSearch: (search: Record<string, unknown>): { github_error?: string } => ({
+    github_error: githubErrorParam(search),
+  }),
+  component: Account,
+});
+
 const workerTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/worker-tokens",
@@ -124,8 +135,11 @@ function localPath(value: unknown): string | undefined {
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
-  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { redirect?: string; github_error?: string } => ({
     redirect: localPath(search.redirect),
+    github_error: githubErrorParam(search),
   }),
   component: SignIn,
 });
@@ -142,8 +156,13 @@ const setupRoute = createRoute({
 const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/register",
-  validateSearch: (search: Record<string, unknown>): { invite?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { invite?: string; github?: boolean; github_error?: string } => ({
     invite: typeof search.invite === "string" ? search.invite : undefined,
+    github_error: githubErrorParam(search),
+    // Set when GitHub sent back an account that links to no account yet.
+    github: search.github === 1 || search.github === "1" || search.github === true || undefined,
   }),
   component: Register,
 });
@@ -165,6 +184,7 @@ const routeTree = rootRoute.addChildren([
     testRoute,
     buildLogRoute,
     workerTokensRoute,
+    accountRoute,
     peopleRoute,
   ]),
   awaitingApprovalRoute,

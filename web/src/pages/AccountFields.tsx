@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 /** A new account's username, as the server accepts it. */
-export function UsernameField() {
+export function UsernameField({ defaultValue }: { defaultValue?: string }) {
   const id = useId();
   return (
     <div className="grid gap-2">
@@ -12,6 +12,7 @@ export function UsernameField() {
         id={id}
         name="username"
         autoComplete="username"
+        defaultValue={defaultValue}
         required
         maxLength={39}
         pattern="[A-Za-z0-9][A-Za-z0-9_\-]*"

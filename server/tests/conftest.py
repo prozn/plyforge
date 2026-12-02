@@ -22,6 +22,7 @@ import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
+from fake_github import FakeGitHub
 from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -122,6 +123,8 @@ class Instance:
     app: FastAPI
     # Closes the extra browsers when the instance stops.
     stack: AsyncExitStack
+    # The GitHub the instance signs people in with, once an admin turns it on.
+    github: FakeGitHub
 
     def events(
         self,
@@ -158,6 +161,45 @@ class Instance:
         )
         assert response.status_code == HTTPStatus.CREATED, response.text
         return browser
+
+    async def enable_github(self) -> None:
+        """Turn on GitHub sign-in with the fake GitHub's OAuth app, as the signed-in
+        admin."""
+        response = await self.client.patch(
+            "/api/v1/instance/settings",
+            json={
+                "github_sign_in": True,
+                "github_client_id": self.github.client_id,
+                "github_client_secret": self.github.client_secret,
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+
+    async def github_sign_in(self, browser: httpx2.AsyncClient, login: str, **params: str) -> str:
+        """Go through GitHub's sign-in as `login` in `browser`, starting with `params`;
+        returns the page the instance sends the browser to afterwards."""
+        start = await browser.get("/auth/github/start", params=params)
+        assert start.status_code == HTTPStatus.SEE_OTHER, start.text
+        callback = await browser.get(self.github.authorize(start.headers["location"], login))
+        assert callback.status_code == HTTPStatus.SEE_OTHER, callback.text
+        return callback.headers["location"]
+
+    async def github_link(self, browser: httpx2.AsyncClient, login: str) -> str:
+        """Link GitHub as `login` to the account signed in in `browser`, as its Account
+        page does; returns the page the instance sends the browser to afterwards."""
+        start = await browser.post("/auth/github/link")
+        assert start.status_code == HTTPStatus.OK, start.text
+        callback = await browser.get(self.github.authorize(start.json()["url"], login))
+        assert callback.status_code == HTTPStatus.SEE_OTHER, callback.text
+        return callback.headers["location"]
+
+    async def open_registration(self) -> None:
+        """Let people register without an Invite, as the signed-in admin."""
+        response = await self.client.patch(
+            "/api/v1/instance/settings", json={"open_registration": True}
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert response.json()["open_registration"] is True
 
     def setup_link(self) -> str:
         """The most recent setup link the instance printed to its log."""
@@ -337,6 +379,7 @@ def start_instance(
     database_url: str,
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
+    github: FakeGitHub,
 ) -> StartInstance:
     """Start an instance. Starting it again in the same test models a restart."""
     caplog.set_level(logging.INFO, logger="plyforge")
@@ -355,7 +398,13 @@ def start_instance(
                 **overrides,
             }
         )
-        app = create_app(settings, database=Database(connection), clock=clock, migrate=False)
+        app = create_app(
+            settings,
+            database=Database(connection),
+            clock=clock,
+            migrate=False,
+            github_transport=github.transport,
+        )
         transport = httpx2.ASGITransport(app=app)
         async with (
             LifespanManager(app),
@@ -370,9 +419,16 @@ def start_instance(
                 url=url,
                 app=app,
                 stack=stack,
+                github=github,
             )
 
     return start
+
+
+@pytest.fixture
+def github() -> FakeGitHub:
+    """GitHub, with an OAuth app registered for the instance at http://plyforge.test."""
+    return FakeGitHub()
 
 
 @pytest.fixture

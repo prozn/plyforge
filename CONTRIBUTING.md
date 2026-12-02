@@ -139,7 +139,8 @@ compilers, git hosts, the clock and outgoing HTTP.
   `instance.events(path)` reads an event stream event by event, as a browser would.
   Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
-  recorded fastchess stdout from `tools/fastchess_streams/`). Record a new stream
+  recorded fastchess stdout from `tools/fastchess_streams/`) and `fake_github.py` (GitHub's
+  OAuth authorize page, token exchange and `/user`, reached over an `httpx2.MockTransport`). Record a new stream
   rather than hand-writing one; the module docstring says how.
 - **Statistics** (`server/tests/test_stats.py`): `plyforge.stats` is pure maths, so it is
   tested directly. Expected values come from the worked examples in the research

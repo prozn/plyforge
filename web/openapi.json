@@ -532,15 +532,70 @@
         "title": "GameEndings",
         "type": "object"
       },
+      "GitHubAuthorization": {
+        "description": "GitHub's page to send the browser to, to finish what was started.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "GitHubAuthorization",
+        "type": "object"
+      },
+      "GitHubIdentity": {
+        "description": "The GitHub account this browser signed in with, which no account links yet.",
+        "properties": {
+          "login": {
+            "title": "Login",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login"
+        ],
+        "title": "GitHubIdentity",
+        "type": "object"
+      },
       "InstanceSettings": {
         "properties": {
+          "github_callback_url": {
+            "title": "Github Callback Url",
+            "type": "string"
+          },
+          "github_client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Client Id"
+          },
+          "github_client_secret_set": {
+            "title": "Github Client Secret Set",
+            "type": "boolean"
+          },
+          "github_sign_in": {
+            "title": "Github Sign In",
+            "type": "boolean"
+          },
           "open_registration": {
             "title": "Open Registration",
             "type": "boolean"
           }
         },
         "required": [
-          "open_registration"
+          "open_registration",
+          "github_sign_in",
+          "github_client_id",
+          "github_client_secret_set",
+          "github_callback_url"
         ],
         "title": "InstanceSettings",
         "type": "object"
@@ -548,6 +603,43 @@
       "InstanceSettingsUpdate": {
         "additionalProperties": false,
         "properties": {
+          "github_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Client Id"
+          },
+          "github_client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Client Secret"
+          },
+          "github_sign_in": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Sign In"
+          },
           "open_registration": {
             "anyOf": [
               {
@@ -891,8 +983,13 @@
         "type": "object"
       },
       "RegisterRequest": {
-        "description": "Join with an Invite's token, which skips approval, or without one when\nregistration is open, to wait for an admin's approval.",
+        "description": "Join with an Invite's token, which skips approval, or without one when\nregistration is open, to wait for an admin's approval. The account signs in with\nthe password given or, with `github`, with the GitHub account this browser just\nsigned in with.",
         "properties": {
+          "github": {
+            "default": false,
+            "title": "Github",
+            "type": "boolean"
+          },
           "invite": {
             "anyOf": [
               {
@@ -905,10 +1002,17 @@
             "title": "Invite"
           },
           "password": {
-            "maxLength": 1024,
-            "minLength": 8,
-            "title": "Password",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
           },
           "username": {
             "maxLength": 39,
@@ -919,22 +1023,26 @@
           }
         },
         "required": [
-          "username",
-          "password"
+          "username"
         ],
         "title": "RegisterRequest",
         "type": "object"
       },
       "Registration": {
-        "description": "Whether people may register without an Invite, and wait for approval.",
+        "description": "How people may join and sign in: whether they may register without an Invite,\nand wait for approval, and whether they may use GitHub as well as a password.",
         "properties": {
+          "github": {
+            "title": "Github",
+            "type": "boolean"
+          },
           "open": {
             "title": "Open",
             "type": "boolean"
           }
         },
         "required": [
-          "open"
+          "open",
+          "github"
         ],
         "title": "Registration",
         "type": "object"
@@ -1116,6 +1224,32 @@
         ],
         "title": "Side",
         "type": "string"
+      },
+      "SignInMethods": {
+        "description": "How the signed-in account signs in. It always keeps at least one way.",
+        "properties": {
+          "github": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github"
+          },
+          "password": {
+            "title": "Password",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "password",
+          "github"
+        ],
+        "title": "SignInMethods",
+        "type": "object"
       },
       "SignInRequest": {
         "properties": {
@@ -2995,6 +3129,48 @@
         ]
       }
     },
+    "/api/v1/me/sign-in-methods": {
+      "get": {
+        "description": "How the signed-in account signs in: with a password, with GitHub, or both.",
+        "operationId": "get_sign_in_methods",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInMethods"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Sign In Methods",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/tests": {
       "get": {
         "operationId": "list_tests",
@@ -4430,6 +4606,125 @@
         ]
       }
     },
+    "/auth/github": {
+      "delete": {
+        "description": "Unlink the signed-in account's GitHub account, as long as it has a password to\nsign in with. Browser-only, like linking, as no API token may change how an account\nsigns in.",
+        "operationId": "unlink_github",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Unlink Github",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/github/identity": {
+      "get": {
+        "description": "The GitHub account this browser just signed in with, which links to no account\nyet, for registering with it.",
+        "operationId": "get_github_identity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubIdentity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Github Identity",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/github/link": {
+      "post": {
+        "description": "Start linking a GitHub account to the signed-in account: send the browser to the\nURL returned. GitHub sends it back to finish the link, as long as this account is\nstill the one signed in.",
+        "operationId": "link_github",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAuthorization"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Link Github",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
     "/auth/invites/{token}": {
       "get": {
         "description": "The role an Invite's link offers, if it is still valid.",
@@ -4537,7 +4832,7 @@
     },
     "/auth/register": {
       "post": {
-        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole; without one, while registration is open, it is a pending account until an\nadmin approves it as a member or with another role.",
+        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole; without one, while registration is open, it is a pending account until an\nadmin approves it as a member or with another role. With `github`, the account\nsigns in with the GitHub account this browser just signed in with.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -4589,7 +4884,7 @@
     },
     "/auth/registration": {
       "get": {
-        "description": "Whether people may register without an Invite.",
+        "description": "Whether people may register without an Invite, and whether they may join and sign\nin with GitHub.",
         "operationId": "get_registration",
         "responses": {
           "200": {

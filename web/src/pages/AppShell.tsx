@@ -72,9 +72,15 @@ export function AppShell() {
             <NavLinks admin={me.role === "admin"} />
           </nav>
           <div className="ml-auto hidden items-center gap-3 text-sm sm:flex">
-            <span className="text-muted-foreground" data-testid="signed-in-as">
+            <Link
+              to="/account"
+              search={{}}
+              title="Your account"
+              className="text-muted-foreground hover:text-foreground [&.active]:text-foreground"
+              data-testid="signed-in-as"
+            >
               {me.username}
-            </span>
+            </Link>
             {signOutButton}
           </div>
           <Button
@@ -95,7 +101,14 @@ export function AppShell() {
               <NavLinks admin={me.role === "admin"} onNavigate={closeMenu} className="py-2" />
             </nav>
             <div className="mt-2 flex items-center gap-3 border-t pt-4 text-sm">
-              <span className="text-muted-foreground">Signed in as {me.username}</span>
+              <Link
+                to="/account"
+                search={{}}
+                onClick={closeMenu}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                Signed in as {me.username}
+              </Link>
               <div className="ml-auto">{signOutButton}</div>
             </div>
           </div>

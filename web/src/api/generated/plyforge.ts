@@ -265,11 +265,32 @@ export interface GameEndings {
   time_forfeit: number;
 }
 
+/**
+ * GitHub's page to send the browser to, to finish what was started.
+ */
+export interface GitHubAuthorization {
+  url: string;
+}
+
+/**
+ * The GitHub account this browser signed in with, which no account links yet.
+ */
+export interface GitHubIdentity {
+  login: string;
+}
+
 export interface InstanceSettings {
+  github_callback_url: string;
+  github_client_id: string | null;
+  github_client_secret_set: boolean;
+  github_sign_in: boolean;
   open_registration: boolean;
 }
 
 export interface InstanceSettingsUpdate {
+  github_client_id?: string | null;
+  github_client_secret?: string | null;
+  github_sign_in?: boolean | null;
   open_registration?: boolean | null;
 }
 
@@ -390,15 +411,14 @@ export interface ProblemDetail {
 
 /**
  * Join with an Invite's token, which skips approval, or without one when
- * registration is open, to wait for an admin's approval.
+ * registration is open, to wait for an admin's approval. The account signs in with
+ * the password given or, with `github`, with the GitHub account this browser just
+ * signed in with.
  */
 export interface RegisterRequest {
+  github?: boolean;
   invite?: string | null;
-  /**
-     * @minLength 8
-     * @maxLength 1024
-     */
-  password: string;
+  password?: string | null;
   /**
      * @minLength 1
      * @maxLength 39
@@ -408,9 +428,11 @@ export interface RegisterRequest {
 }
 
 /**
- * Whether people may register without an Invite, and wait for approval.
+ * How people may join and sign in: whether they may register without an Invite,
+ * and wait for approval, and whether they may use GitHub as well as a password.
  */
 export interface Registration {
+  github: boolean;
   open: boolean;
 }
 
@@ -470,6 +492,14 @@ export interface SetupRequest {
      * @pattern ^[A-Za-z0-9][A-Za-z0-9_-]*$
      */
   username: string;
+}
+
+/**
+ * How the signed-in account signs in. It always keeps at least one way.
+ */
+export interface SignInMethods {
+  github: string | null;
+  password: boolean;
 }
 
 export interface SignInRequest {
@@ -2205,6 +2235,120 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Val
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetMeQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetSignInMethodsUrl = () => {
+
+
+
+
+  return `/api/v1/me/sign-in-methods`
+}
+
+/**
+ * How the signed-in account signs in: with a password, with GitHub, or both.
+ * @summary Get Sign In Methods
+ */
+export const getSignInMethods = async ( options?: Parameters<typeof apiFetch>[1]): Promise<SignInMethods> => {
+
+  return apiFetch<SignInMethods>(getGetSignInMethodsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSignInMethodsQueryKey = () => {
+    return [
+    `/api/v1/me/sign-in-methods`
+    ] as const;
+    }
+
+
+export const getGetSignInMethodsQueryOptions = <TData = Awaited<ReturnType<typeof getSignInMethods>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSignInMethodsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSignInMethods>>> = ({ signal }) => getSignInMethods({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSignInMethodsQueryResult = NonNullable<Awaited<ReturnType<typeof getSignInMethods>>>
+export type GetSignInMethodsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * How the signed-in account signs in: with a password, with GitHub, or both.
+ * @summary Get Sign In Methods
+ */
+export function useGetSignInMethods<TData = Awaited<ReturnType<typeof getSignInMethods>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSignInMethods>>,
+          TError,
+          Awaited<ReturnType<typeof getSignInMethods>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How the signed-in account signs in: with a password, with GitHub, or both.
+ * @summary Get Sign In Methods
+ */
+export function useGetSignInMethods<TData = Awaited<ReturnType<typeof getSignInMethods>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSignInMethods>>,
+          TError,
+          Awaited<ReturnType<typeof getSignInMethods>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How the signed-in account signs in: with a password, with GitHub, or both.
+ * @summary Get Sign In Methods
+ */
+export function useGetSignInMethods<TData = Awaited<ReturnType<typeof getSignInMethods>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How the signed-in account signs in: with a password, with GitHub, or both.
+ * @summary Get Sign In Methods
+ */
+export function useGetSignInMethods<TData = Awaited<ReturnType<typeof getSignInMethods>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSignInMethods>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSignInMethodsQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -4401,6 +4545,285 @@ export const useSetWorkerPins = <TError = ValidationProblemDetail | ProblemDetai
       return useMutation(getSetWorkerPinsMutationOptions(options), queryClient);
     }
 
+export const getUnlinkGithubUrl = () => {
+
+
+
+
+  return `/auth/github`
+}
+
+/**
+ * Unlink the signed-in account's GitHub account, as long as it has a password to
+ * sign in with. Browser-only, like linking, as no API token may change how an account
+ * signs in.
+ * @summary Unlink Github
+ */
+export const unlinkGithub = async ( options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getUnlinkGithubUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getUnlinkGithubMutationKey = () => ['unlinkGithub'] as const;
+
+export const getUnlinkGithubMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof unlinkGithub>>, TError,void, TContext> => {
+
+const mutationKey = getUnlinkGithubMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unlinkGithub>>, void> = () => {
+
+
+          return  unlinkGithub(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnlinkGithubMutationResult = NonNullable<Awaited<ReturnType<typeof unlinkGithub>>>
+
+    export type UnlinkGithubMutationError = ValidationProblemDetail | ProblemDetail
+
+
+    /**
+ * Unlink the signed-in account's GitHub account, as long as it has a password to
+ * sign in with. Browser-only, like linking, as no API token may change how an account
+ * signs in.
+ * @summary Unlink Github
+ */
+export const useUnlinkGithub = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof unlinkGithub>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getUnlinkGithubMutationOptions(options), queryClient);
+    }
+
+export const getGetGithubIdentityUrl = () => {
+
+
+
+
+  return `/auth/github/identity`
+}
+
+/**
+ * The GitHub account this browser just signed in with, which links to no account
+ * yet, for registering with it.
+ * @summary Get Github Identity
+ */
+export const getGithubIdentity = async ( options?: Parameters<typeof apiFetch>[1]): Promise<GitHubIdentity> => {
+
+  return apiFetch<GitHubIdentity>(getGetGithubIdentityUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetGithubIdentityQueryKey = () => {
+    return [
+    `/auth/github/identity`
+    ] as const;
+    }
+
+
+export const getGetGithubIdentityQueryOptions = <TData = Awaited<ReturnType<typeof getGithubIdentity>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetGithubIdentityQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGithubIdentity>>> = ({ signal }) => getGithubIdentity({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetGithubIdentityQueryResult = NonNullable<Awaited<ReturnType<typeof getGithubIdentity>>>
+export type GetGithubIdentityQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The GitHub account this browser just signed in with, which links to no account
+ * yet, for registering with it.
+ * @summary Get Github Identity
+ */
+export function useGetGithubIdentity<TData = Awaited<ReturnType<typeof getGithubIdentity>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGithubIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getGithubIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The GitHub account this browser just signed in with, which links to no account
+ * yet, for registering with it.
+ * @summary Get Github Identity
+ */
+export function useGetGithubIdentity<TData = Awaited<ReturnType<typeof getGithubIdentity>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGithubIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getGithubIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The GitHub account this browser just signed in with, which links to no account
+ * yet, for registering with it.
+ * @summary Get Github Identity
+ */
+export function useGetGithubIdentity<TData = Awaited<ReturnType<typeof getGithubIdentity>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The GitHub account this browser just signed in with, which links to no account
+ * yet, for registering with it.
+ * @summary Get Github Identity
+ */
+export function useGetGithubIdentity<TData = Awaited<ReturnType<typeof getGithubIdentity>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGithubIdentity>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetGithubIdentityQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLinkGithubUrl = () => {
+
+
+
+
+  return `/auth/github/link`
+}
+
+/**
+ * Start linking a GitHub account to the signed-in account: send the browser to the
+ * URL returned. GitHub sends it back to finish the link, as long as this account is
+ * still the one signed in.
+ * @summary Link Github
+ */
+export const linkGithub = async ( options?: Parameters<typeof apiFetch>[1]): Promise<GitHubAuthorization> => {
+
+  return apiFetch<GitHubAuthorization>(getLinkGithubUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getLinkGithubMutationKey = () => ['linkGithub'] as const;
+
+export const getLinkGithubMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext> => {
+
+const mutationKey = getLinkGithubMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkGithub>>, void> = () => {
+
+
+          return  linkGithub(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkGithubMutationResult = NonNullable<Awaited<ReturnType<typeof linkGithub>>>
+
+    export type LinkGithubMutationError = ValidationProblemDetail | ProblemDetail
+
+
+    /**
+ * Start linking a GitHub account to the signed-in account: send the browser to the
+ * URL returned. GitHub sends it back to finish the link, as long as this account is
+ * still the one signed in.
+ * @summary Link Github
+ */
+export const useLinkGithub = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof linkGithub>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getLinkGithubMutationOptions(options), queryClient);
+    }
+
 export const getPreviewInviteUrl = (token: string,) => {
 
 
@@ -4604,7 +5027,8 @@ export const getRegisterUrl = () => {
 /**
  * Create an account and sign it in. An Invite makes it active with the Invite's
  * role; without one, while registration is open, it is a pending account until an
- * admin approves it as a member or with another role.
+ * admin approves it as a member or with another role. With `github`, the account
+ * signs in with the GitHub account this browser just signed in with.
  * @summary Register
  */
 export const register = async (registerRequest: RegisterRequest, options?: Parameters<typeof apiFetch>[1]): Promise<User> => {
@@ -4659,7 +5083,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /**
  * Create an account and sign it in. An Invite makes it active with the Invite's
  * role; without one, while registration is open, it is a pending account until an
- * admin approves it as a member or with another role.
+ * admin approves it as a member or with another role. With `github`, the account
+ * signs in with the GitHub account this browser just signed in with.
  * @summary Register
  */
 export const useRegister = <TError = ValidationProblemDetail | ProblemDetail,
@@ -4682,7 +5107,8 @@ export const getGetRegistrationUrl = () => {
 }
 
 /**
- * Whether people may register without an Invite.
+ * Whether people may register without an Invite, and whether they may join and sign
+ * in with GitHub.
  * @summary Get Registration
  */
 export const getRegistration = async ( options?: Parameters<typeof apiFetch>[1]): Promise<Registration> => {
@@ -4730,7 +5156,8 @@ export type GetRegistrationQueryError = ValidationProblemDetail | ProblemDetail
 
 
 /**
- * Whether people may register without an Invite.
+ * Whether people may register without an Invite, and whether they may join and sign
+ * in with GitHub.
  * @summary Get Registration
  */
 export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -4744,7 +5171,8 @@ export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistra
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Whether people may register without an Invite.
+ * Whether people may register without an Invite, and whether they may join and sign
+ * in with GitHub.
  * @summary Get Registration
  */
 export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -4758,7 +5186,8 @@ export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistra
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Whether people may register without an Invite.
+ * Whether people may register without an Invite, and whether they may join and sign
+ * in with GitHub.
  * @summary Get Registration
  */
 export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -4766,7 +5195,8 @@ export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistra
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Whether people may register without an Invite.
+ * Whether people may register without an Invite, and whether they may join and sign
+ * in with GitHub.
  * @summary Get Registration
  */
 export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(

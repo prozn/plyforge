@@ -139,29 +139,71 @@ class InvitePreview(Model):
 
 
 class Registration(Model):
-    """Whether people may register without an Invite, and wait for approval."""
+    """How people may join and sign in: whether they may register without an Invite,
+    and wait for approval, and whether they may use GitHub as well as a password."""
 
     open: bool
+    github: bool
 
 
 class RegisterRequest(Model):
     """Join with an Invite's token, which skips approval, or without one when
-    registration is open, to wait for an admin's approval."""
+    registration is open, to wait for an admin's approval. The account signs in with
+    the password given or, with `github`, with the GitHub account this browser just
+    signed in with."""
 
     username: Username
-    password: NewPassword
+    password: NewPassword | None = None
+    github: bool = False
     invite: str | None = None
+
+    @model_validator(mode="after")
+    def _one_sign_in_method(self) -> RegisterRequest:
+        if (self.password is None) == (not self.github):
+            raise ValueError("give a password, or set github to join with GitHub")
+        return self
+
+
+class GitHubIdentity(Model):
+    """The GitHub account this browser signed in with, which no account links yet."""
+
+    login: str
+
+
+class GitHubAuthorization(Model):
+    """GitHub's page to send the browser to, to finish what was started."""
+
+    url: str
+
+
+class SignInMethods(Model):
+    """How the signed-in account signs in. It always keeps at least one way."""
+
+    password: bool
+    # The linked GitHub account's login, as of its last sign-in.
+    github: str | None
 
 
 class InstanceSettings(Model):
     # People may register without an Invite and wait for an admin's approval.
     open_registration: bool
+    # People may join and sign in with GitHub, through the OAuth app below.
+    github_sign_in: bool
+    github_client_id: str | None
+    # The secret is write-only.
+    github_client_secret_set: bool
+    # The callback URL to give the OAuth app at GitHub, at the instance's public URL.
+    github_callback_url: str
 
 
 class InstanceSettingsUpdate(Model):
     model_config = ConfigDict(extra="forbid")
 
     open_registration: bool | None = None
+    # Turning GitHub sign-in on needs the OAuth app's client ID and secret.
+    github_sign_in: bool | None = None
+    github_client_id: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    github_client_secret: Annotated[str, Field(min_length=1, max_length=255)] | None = None
 
 
 class VerdictFilter(enum.StrEnum):
