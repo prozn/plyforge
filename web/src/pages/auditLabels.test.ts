@@ -119,6 +119,12 @@ describe("entryDetail", () => {
     expect(entryDetail(pins)).toBe("Engine pins Any Engine → stub");
   });
 
+  it("names the GitHub account linked or unlinked", () => {
+    const linked = entry({ action: "user.github_linked", details: { github: "gracehopper" } });
+
+    expect(entryDetail(linked)).toBe("GitHub account gracehopper");
+  });
+
   it("is empty for an entry that needs no detail", () => {
     expect(entryDetail(entry({ action: "test.paused" }))).toBe("");
   });

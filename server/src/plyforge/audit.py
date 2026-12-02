@@ -23,6 +23,10 @@ if TYPE_CHECKING:
     from plyforge.models import Engine, Invite, Test, User, Worker, WorkerToken
 
 
+# The longest label an entry keeps; a longer one, such as a test's with long refs, is cut.
+LABEL_LENGTH = 255
+
+
 @dataclass(frozen=True)
 class Subject:
     """What an entry is about: its kind, its ID and how it was labelled at the time."""
@@ -30,6 +34,10 @@ class Subject:
     type: AuditSubject
     id: str | None = None
     label: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.label is not None and len(self.label) > LABEL_LENGTH:
+            object.__setattr__(self, "label", self.label[:LABEL_LENGTH])
 
 
 def of_test(test: Test) -> Subject:

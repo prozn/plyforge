@@ -51,10 +51,33 @@ def upgrade() -> None:
     op.create_index(op.f("ix_audit_entries_action"), "audit_entries", ["action"])
     op.create_index(op.f("ix_audit_entries_actor_id"), "audit_entries", ["actor_id"])
     op.create_index(
-        "ix_audit_entries_in_log", "audit_entries", ["id"], postgresql_where=sa.text("in_log")
+        "ix_audit_entries_in_log",
+        "audit_entries",
+        ["at", "id"],
+        postgresql_where=sa.text("in_log"),
     )
     op.create_index(
-        "ix_audit_entries_subject", "audit_entries", ["subject_type", "subject_id", "id"]
+        "ix_audit_entries_subject", "audit_entries", ["subject_type", "subject_id", "at", "id"]
+    )
+    # Tests made before the audit log existed get the creation entry their History starts
+    # with, from their author and creation time. As at creation, the instance-wide log
+    # shows it only for a priority other than the default.
+    op.execute(
+        """
+        INSERT INTO audit_entries (
+            at, actor_id, actor_name, action, subject_type, subject_id, subject_label,
+            details, in_log
+        )
+        SELECT
+            t.created_at, t.author_id, u.username, 'test.created', 'test', t.id::text,
+            left(e.slug || ' ' || t.dev_ref || ' vs ' || t.base_ref, 255),
+            jsonb_build_object('priority', t.priority, 'throughput', t.throughput),
+            t.priority <> 0
+        FROM tests t
+        JOIN users u ON u.id = t.author_id
+        JOIN engines e ON e.id = t.dev_engine_id
+        ORDER BY t.id
+        """
     )
 
 

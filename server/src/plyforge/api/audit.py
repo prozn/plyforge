@@ -37,12 +37,13 @@ def entry_view(entry: models.AuditEntry) -> AuditEntry:
 async def entries_page(
     db: AsyncSession, conditions: list[ColumnElement[bool]], paging: Paging
 ) -> AuditPage:
-    """One page of the entries meeting `conditions`, newest first."""
+    """One page of the entries meeting `conditions`, newest first: by when they happened,
+    which can differ from the order concurrent requests committed them in."""
     total = await db.scalar(select(func.count()).select_from(models.AuditEntry).where(*conditions))
     entries = await db.scalars(
         select(models.AuditEntry)
         .where(*conditions)
-        .order_by(models.AuditEntry.id.desc())
+        .order_by(models.AuditEntry.at.desc(), models.AuditEntry.id.desc())
         .limit(paging.limit)
         .offset(paging.offset)
     )

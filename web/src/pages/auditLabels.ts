@@ -29,6 +29,9 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "user.deactivated": "Account deactivated",
   "user.reactivated": "Account reactivated",
   "user.password_reset_created": "Password-reset link made",
+  "user.password_reset_used": "Password reset",
+  "user.github_linked": "GitHub linked",
+  "user.github_unlinked": "GitHub unlinked",
   "invite.created": "Invite created",
   "invite.revoked": "Invite revoked",
   "worker_token.created": "Worker token created",
@@ -152,6 +155,9 @@ export function entryDetail(entry: AuditEntry): string {
       return deleted(details);
     case "user.registered":
       return registered(details);
+    case "user.github_linked":
+    case "user.github_unlinked":
+      return `GitHub account ${text(details.github)}`;
     case "invite.created":
       return `As ${roleLabel(details.role)}`;
     case "worker.registered":

@@ -11,6 +11,7 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
 from psycopg.errors import UniqueViolation
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -67,7 +68,7 @@ async def complete_setup(
     db.add(user)
     state.setup_token_hash = None
     await db.flush()
-    _audit_registered(db, user, "setup")
+    _audit_registered(db, user, {"via": "setup"})
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
@@ -188,7 +189,9 @@ async def register(
     if invite is not None:
         invite.used_at = now
         invite.used_by_id = user.id
-    _audit_registered(db, user, "open" if invite is None else "invite")
+    _audit_registered(
+        db, user, {"via": "open"} if invite is None else {"via": "invite", "invite_id": invite.id}
+    )
     if github is not None:
         release_identity(response, services)
     await start_session(db, services, user, response)
@@ -196,15 +199,16 @@ async def register(
     return User.model_validate(user)
 
 
-def _audit_registered(db: Db, user: models.User, via: str) -> None:
-    """Log the account's creation: `via` the setup link, an Invite or open registration."""
+def _audit_registered(db: Db, user: models.User, how: dict[str, JsonValue]) -> None:
+    """Log the account's creation, `how` saying whether by the setup link, by an Invite
+    (and which) or by open registration."""
     audit.record(
         db,
         user.created_at,
         models.AuditAction.USER_REGISTERED,
         audit.of_user(user),
         actor=user,
-        details={"via": via, "role": user.role, "github": user.github_id is not None},
+        details={**how, "role": user.role, "github": user.github_id is not None},
     )
 
 
@@ -232,6 +236,13 @@ async def reset_password(
         )
     user.password_hash = hash_password(body.password)
     await db.delete(reset)
+    audit.record(
+        db,
+        services.clock.now(),
+        models.AuditAction.USER_PASSWORD_RESET_USED,
+        audit.of_user(user),
+        actor=user,
+    )
     await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()

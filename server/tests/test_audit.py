@@ -8,10 +8,11 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import PASSWORD, drawn_pairs, raw_worker, setup_test
+import httpx2
+
+from conftest import PASSWORD, PATCH_BENCH, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
-    import httpx2
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker
@@ -301,7 +302,13 @@ async def test_invites_and_joining_by_one_are_logged(instance: Instance) -> None
         ("invite.created", "ada", "approver"),
         ("user.registered", "ada", "ada"),
     ]
-    assert log["items"][0]["details"] == {"via": "invite", "role": "approver", "github": False}
+    invite_id = log["items"][1]["subject_id"]
+    assert log["items"][0]["details"] == {
+        "via": "invite",
+        "invite_id": int(invite_id),
+        "role": "approver",
+        "github": False,
+    }
     assert log["items"][-1]["details"] == {"via": "setup", "role": "admin", "github": False}
 
 
@@ -407,3 +414,70 @@ async def test_the_log_is_paged_and_filtered_by_actor_and_action(instance: Insta
         "total": 3,
         "items": [("invite.created", "bob", "member"), ("invite.created", "ada", "admin")],
     }
+
+
+async def test_a_long_test_label_is_cut_to_fit_rather_than_fail_the_change(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    dev, base = "d" * 250, "b" * 250
+    stub_engine.commit(bench=PATCH_BENCH + 1, message="Long", branch=dev)
+    stub_engine.commit(bench=PATCH_BENCH + 2, message="Long", branch=base)
+
+    test = await instance.create_test("stub", dev_ref=dev, base_ref=base)
+    paused = await instance.client.post(f"/api/v1/tests/{test['id']}/pause")
+
+    assert paused.status_code == HTTPStatus.OK, paused.text
+    labels = [entry["subject_label"] for entry in await _history(instance, test["id"])]
+    assert labels == [labels[0]] * 2
+    # The first 255 characters, which is all the column holds.
+    assert labels[0] == f"stub {dev} vs {base}"[:255]
+
+
+async def test_entries_are_listed_by_when_they_happened(instance: Instance) -> None:
+    """Two requests can take their time in one order and commit in the other."""
+    await instance.create_first_admin()
+    instance.clock.advance(timedelta(minutes=10))
+    await instance.client.post("/api/v1/invites", json={"role": "member"})
+    instance.clock.advance(timedelta(minutes=-5))
+    await instance.client.post("/api/v1/invites", json={"role": "approver"})
+
+    log = await _log(instance.client, subject_type="invite")
+
+    assert [entry["subject_label"] for entry in log["items"]] == ["member", "approver"]
+
+
+async def test_using_a_password_reset_link_is_logged(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.join("bob")
+    made = await instance.client.post("/api/v1/users/bob/password-reset")
+    token = httpx2.URL(made.json()["link"]).params["token"]
+    browser = await instance.browser()
+
+    used = await browser.post(
+        "/auth/password-reset", json={"token": token, "password": "a new password"}
+    )
+
+    assert used.status_code == HTTPStatus.OK, used.text
+    [entry] = (await _log(instance.client, action="user.password_reset_used"))["items"]
+    assert _subjects([entry]) == [("user.password_reset_used", "bob", "bob")]
+    assert "a new password" not in str(entry)
+
+
+async def test_linking_and_unlinking_github_is_logged(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.enable_github()
+    grace = await instance.join("grace")
+
+    await instance.github_link(grace, "gracehopper")
+    await grace.delete("/auth/github")
+
+    log = await _log(instance.client, subject_type="user", actor="grace")
+    assert _subjects(log["items"][:2]) == [
+        ("user.github_unlinked", "grace", "grace"),
+        ("user.github_linked", "grace", "grace"),
+    ]
+    assert [entry["details"] for entry in log["items"][:2]] == [
+        {"github": "gracehopper"},
+        {"github": "gracehopper"},
+    ]

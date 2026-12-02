@@ -634,6 +634,9 @@ class AuditAction(enum.StrEnum):
     USER_DEACTIVATED = "user.deactivated"
     USER_REACTIVATED = "user.reactivated"
     USER_PASSWORD_RESET_CREATED = "user.password_reset_created"  # noqa: S105  # an action, not a secret
+    USER_PASSWORD_RESET_USED = "user.password_reset_used"  # noqa: S105  # an action, not a secret
+    USER_GITHUB_LINKED = "user.github_linked"
+    USER_GITHUB_UNLINKED = "user.github_unlinked"
     INVITE_CREATED = "invite.created"
     INVITE_REVOKED = "invite.revoked"
     WORKER_TOKEN_CREATED = "worker_token.created"  # noqa: S105  # an action, not a secret
@@ -676,8 +679,9 @@ class AuditEntry(Base):
 
     __tablename__ = "audit_entries"
     __table_args__ = (
-        Index("ix_audit_entries_subject", "subject_type", "subject_id", "id"),
-        Index("ix_audit_entries_in_log", "id", postgresql_where=text("in_log")),
+        # Both lists read newest first: by when, then by ID for entries made at once.
+        Index("ix_audit_entries_subject", "subject_type", "subject_id", "at", "id"),
+        Index("ix_audit_entries_in_log", "at", "id", postgresql_where=text("in_log")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
