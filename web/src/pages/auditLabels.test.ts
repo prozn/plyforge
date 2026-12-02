@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import type { AuditEntry } from "@/api/generated/plyforge";
+import { actorLabel, entryDetail } from "./auditLabels";
+
+function entry(overrides: Partial<AuditEntry>): AuditEntry {
+  return {
+    id: 1,
+    at: "2026-01-01T12:00:00Z",
+    actor: "ada",
+    token_label: null,
+    action: "test.created",
+    subject_type: "test",
+    subject_id: "7",
+    subject_label: "stub patch vs main",
+    details: {},
+    ...overrides,
+  };
+}
+
+describe("entryDetail", () => {
+  it("gives each setting an edit changed, old and new", () => {
+    const edit = entry({
+      action: "test.edited",
+      details: {
+        priority: { from: 0, to: 5 },
+        throughput: { from: 100, to: 150 },
+      },
+    });
+
+    expect(entryDetail(edit)).toBe("Priority 0 → 5, throughput 100 → 150");
+  });
+
+  it("gives a verdict and the pairs it was reached on", () => {
+    const verdict = entry({
+      action: "test.verdict",
+      actor: null,
+      details: { verdict: "passed", pairs: 1234, llr: 2.95 },
+    });
+
+    expect(entryDetail(verdict)).toBe("Passed after 1,234 pairs");
+  });
+
+  it("names the worker Blocked and why, and how it was let back", () => {
+    const blocked = entry({
+      action: "test.worker_blocked",
+      details: { worker_id: "x", worker: "box-1", reason: "bench_mismatch" },
+    });
+    const restarted = entry({
+      action: "test.worker_unblocked",
+      details: { worker_id: "x", worker: "box-1", by: "restart" },
+    });
+    const retried = entry({
+      action: "test.worker_unblocked",
+      details: { worker_id: "x", worker: "box-1", by: "retry" },
+    });
+
+    expect(entryDetail(blocked)).toBe("box-1: bench mismatch");
+    expect(entryDetail(restarted)).toBe("box-1, when it restarted");
+    expect(entryDetail(retried)).toBe("box-1, by a retry");
+  });
+
+  it("marks a credential set without showing it", () => {
+    const settings = entry({
+      action: "instance.settings_changed",
+      subject_type: "instance",
+      details: {
+        open_registration: { from: false, to: true },
+        github_client_id: { from: null, to: "Iv1.abc" },
+        github_client_secret: "set",
+      },
+    });
+
+    expect(entryDetail(settings)).toBe(
+      "Open registration off → on, GitHub client ID none → Iv1.abc, GitHub client secret set",
+    );
+  });
+
+  it("says how an account joined and what its role became", () => {
+    const joined = entry({
+      action: "user.registered",
+      details: { via: "invite", role: "approver", github: true },
+    });
+    const pending = entry({
+      action: "user.registered",
+      details: { via: "open", role: "member", github: false },
+    });
+    const role = entry({
+      action: "user.role_changed",
+      details: { role: { from: "member", to: "admin" } },
+    });
+
+    expect(entryDetail(joined)).toBe("By Invite as Approver, with GitHub");
+    expect(entryDetail(pending)).toBe("Awaiting approval");
+    expect(entryDetail(role)).toBe("Role Member → Admin");
+  });
+
+  it("sums up a deleted test from its snapshot", () => {
+    const deleted = entry({
+      action: "test.deleted",
+      details: {
+        id: 7,
+        state: "finished",
+        verdict: "failed",
+        results: { games: 400, wins: 90, losses: 110, draws: 200 },
+      },
+    });
+    const queued = entry({ action: "test.deleted", details: { id: 8, state: "pending" } });
+
+    expect(entryDetail(deleted)).toBe("#7, finished, failed, 400 games");
+    expect(entryDetail(queued)).toBe("#8, queued");
+  });
+
+  it("lists a worker's pins before and after", () => {
+    const pins = entry({
+      action: "worker.pins_changed",
+      details: { engines: { from: [], to: ["stub"] } },
+    });
+
+    expect(entryDetail(pins)).toBe("Engine pins Any Engine → stub");
+  });
+
+  it("is empty for an entry that needs no detail", () => {
+    expect(entryDetail(entry({ action: "test.paused" }))).toBe("");
+  });
+});
+
+describe("actorLabel", () => {
+  it("names the instance when nobody did it, and the write token used", () => {
+    expect(actorLabel(entry({ actor: null }))).toBe("Instance");
+    expect(actorLabel(entry({ token_label: "ci" }))).toBe("ada (token ci)");
+  });
+});

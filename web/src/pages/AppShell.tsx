@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { signOut, signOutEverywhere } from "@/api/generated/plyforge";
+import { type Role, signOut, signOutEverywhere } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -13,7 +13,16 @@ const NAV = [
   { to: "/worker-tokens", label: "Worker tokens" },
 ] as const;
 
+const APPROVER_NAV = [{ to: "/audit", label: "Audit log" }] as const;
+
 const ADMIN_NAV = [{ to: "/people", label: "People" }] as const;
+
+/** The pages an account's role opens to it, beyond everyone's. */
+function navFor(role: Role) {
+  if (role === "admin") return [...NAV, ...APPROVER_NAV, ...ADMIN_NAV];
+  if (role === "approver") return [...NAV, ...APPROVER_NAV];
+  return NAV;
+}
 
 /** The frame around every signed-in page. */
 export function AppShell() {
@@ -69,7 +78,7 @@ export function AppShell() {
             Plyforge
           </Link>
           <nav className="hidden items-center gap-4 text-sm sm:flex">
-            <NavLinks admin={me.role === "admin"} />
+            <NavLinks role={me.role} />
           </nav>
           <div className="ml-auto hidden items-center gap-3 text-sm sm:flex">
             <Link
@@ -98,7 +107,7 @@ export function AppShell() {
         {menuOpen && (
           <div id="app-menu" className="border-t px-4 pt-2 pb-4 sm:hidden">
             <nav className="flex flex-col text-sm">
-              <NavLinks admin={me.role === "admin"} onNavigate={closeMenu} className="py-2" />
+              <NavLinks role={me.role} onNavigate={closeMenu} className="py-2" />
             </nav>
             <div className="mt-2 flex items-center gap-3 border-t pt-4 text-sm">
               <Link
@@ -122,15 +131,15 @@ export function AppShell() {
 }
 
 function NavLinks({
-  admin,
+  role,
   onNavigate,
   className,
 }: {
-  admin: boolean;
+  role: Role;
   onNavigate?: () => void;
   className?: string;
 }) {
-  return [...NAV, ...(admin ? ADMIN_NAV : [])].map(({ to, label }) => (
+  return navFor(role).map(({ to, label }) => (
     <Link
       key={to}
       to={to}

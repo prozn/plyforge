@@ -5,10 +5,19 @@ from http import HTTPStatus
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
+from pydantic import JsonValue
 from sqlalchemy import func, select
 
 from plyforge import models, pace
-from plyforge.api.deps import AdminUser, CurrentUser, Db, InstanceEvents, ServicesDep, SignedInUser
+from plyforge.api.deps import (
+    AdminAuditor,
+    AdminUser,
+    CurrentUser,
+    Db,
+    InstanceEvents,
+    ServicesDep,
+    SignedInUser,
+)
 from plyforge.api.schemas import (
     InstanceSettings,
     InstanceSettingsUpdate,
@@ -17,6 +26,7 @@ from plyforge.api.schemas import (
     TestEvent,
     User,
 )
+from plyforge.audit import CREDENTIAL_SET, INSTANCE
 from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Problem
 from plyforge.settings import Settings
@@ -58,10 +68,12 @@ async def get_instance_settings(_: AdminUser, db: Db, services: ServicesDep) -> 
 
 @router.patch("/instance/settings", tags=["instance"])
 async def update_instance_settings(
-    body: InstanceSettingsUpdate, _: AdminUser, db: Db, services: ServicesDep
+    body: InstanceSettingsUpdate, db: Db, services: ServicesDep, auditor: AdminAuditor
 ) -> InstanceSettings:
-    """Change the instance-wide switches given. Admins only."""
+    """Change the instance-wide switches given. Admins only. The audit log records each
+    change, and that the GitHub client secret was set, never its value."""
     settings = await db.get_one(models.InstanceSettings, 1, with_for_update=True)
+    before = _instance_settings(settings, services.settings)
     if body.open_registration is not None:
         settings.open_registration = body.open_registration
     if body.github_client_id is not None:
@@ -76,8 +88,22 @@ async def update_instance_settings(
             "github-app-missing",
             "GitHub sign-in needs the client ID and secret of an OAuth app at GitHub.",
         )
+    after = _instance_settings(settings, services.settings)
+    details: dict[str, JsonValue] = {
+        name: {"from": was, "to": now}
+        for name, was, now in [
+            ("open_registration", before.open_registration, after.open_registration),
+            ("github_sign_in", before.github_sign_in, after.github_sign_in),
+            ("github_client_id", before.github_client_id, after.github_client_id),
+        ]
+        if was != now
+    }
+    if body.github_client_secret is not None:
+        details["github_client_secret"] = CREDENTIAL_SET
+    if details:
+        auditor.record(models.AuditAction.INSTANCE_SETTINGS_CHANGED, INSTANCE, details=details)
     await db.commit()
-    return _instance_settings(settings, services.settings)
+    return after
 
 
 @router.get("/instance/totals", tags=["instance"])

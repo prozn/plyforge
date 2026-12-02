@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 
-from plyforge import fairness, models, pace, stats
+from plyforge import audit, fairness, models, pace, stats
 from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
@@ -44,6 +44,7 @@ from plyforge_protocol import (
 if TYPE_CHECKING:
     import uuid
 
+    from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.services import Services
@@ -91,8 +92,18 @@ async def say_hello(
         .returning(models.TestBlock.test_id)
     )
     test_ids = list(unblocked.all())
+    tests = await db.scalars(select(models.Test).where(models.Test.id.in_(test_ids)))
+    for test in tests:
+        audit.record_test_event(
+            db,
+            now,
+            models.AuditAction.TEST_WORKER_UNBLOCKED,
+            test,
+            {"worker_id": str(worker_id), "worker": hello.name, "by": "restart"},
+        )
     await reset_time_loss_counts(db, worker_id)
     worker = await db.get(models.Worker, worker_id)
+    new = worker is None
     if worker is None:
         worker = models.Worker(id=worker_id, created_at=now)
         db.add(worker)
@@ -101,6 +112,15 @@ async def say_hello(
     worker.version = hello.version
     worker.capabilities = hello.capabilities.model_dump(mode="json")
     worker.last_seen_at = now
+    if new:
+        audit.record(
+            db,
+            now,
+            models.AuditAction.WORKER_REGISTERED,
+            audit.of_worker(worker),
+            actor=await db.get_one(models.User, token.user_id),
+            details={"token": token.label},
+        )
     await db.commit()
     welcome = Welcome(
         server_version=SERVER_VERSION,
@@ -429,6 +449,19 @@ def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime
     test.finished_at = now
 
 
+def _record_end(
+    db: AsyncSession, test: models.Test, point: models.ResultsPoint, now: datetime
+) -> None:
+    """Note in the test's History that it ended by itself: by its verdict, or at its last
+    pair."""
+    details: dict[str, JsonValue] = {"pairs": sum(test.pentanomial)}
+    action = models.AuditAction.TEST_FINISHED
+    if test.verdict is not None:
+        action = models.AuditAction.TEST_VERDICT
+        details |= {"verdict": test.verdict, "llr": point.llr}
+    audit.record_test_event(db, now, action, test, details)
+
+
 async def _workers_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
@@ -508,12 +541,25 @@ def _bench_mismatch(
 
 
 async def _block(
-    db: AsyncSession, batch: models.Batch, block: models.TestBlock, now: datetime
+    db: AsyncSession,
+    worker: models.Worker,
+    batch: models.Batch,
+    block: models.TestBlock,
+    now: datetime,
 ) -> None:
-    """Block the Batch's worker from its test and end its lease, if it hasn't ended
-    already, so its pairs go back."""
+    """Block the Batch's worker from its test, noting it in the test's History, and end
+    its lease, if it hasn't ended already, so its pairs go back."""
     block.test_id, block.worker_id, block.created_at = batch.test_id, batch.worker_id, now
     await db.merge(block)
+    # Already locked and loaded by the caller, so this reads no row.
+    test = await db.get_one(models.Test, batch.test_id)
+    audit.record_test_event(
+        db,
+        now,
+        models.AuditAction.TEST_WORKER_BLOCKED,
+        test,
+        {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
+    )
     await _end_lease(db, batch, now)
 
 
@@ -552,7 +598,7 @@ async def record_bench(
             side=models.Side(report.failed),
             detail=report.error,
         )
-        await _block(db, batch, failed, now)
+        await _block(db, worker, batch, failed, now)
         return StopBatch()
     if not len(report.dev.nodes) == len(report.base.nodes) == batch.concurrency:
         raise Problem(
@@ -574,7 +620,7 @@ async def record_bench(
     if block is None and factor > settings.max_nps_factor:
         block = models.TestBlock(reason=models.BlockReason.TOO_SLOW, nps_factor=factor)
     if block is not None:
-        await _block(db, batch, block, now)
+        await _block(db, worker, batch, block, now)
         return StopBatch(nps_factor=factor)
     batch.lease_expires_at = now + LEASE
     _playing(test)
@@ -611,7 +657,7 @@ async def record_failure(
         detail=failure.error,
         log=failure.log,
     )
-    await _block(db, batch, block, now)
+    await _block(db, worker, batch, block, now)
     return StopBatch()
 
 
@@ -680,10 +726,12 @@ async def record_report(
         test.latest_point = point
         if test.state not in models.CLOSED_STATES:
             _finish_if_done(test, point, now)
+            if test.state == models.TestState.FINISHED:
+                _record_end(db, test, point, now)
     stop = test.state not in models.OPEN_STATES
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
-        await _block(db, batch, block, now)
+        await _block(db, worker, batch, block, now)
         stop = True
     elif test.state == models.TestState.PAUSED:
         # The unfinished pairs go back at once, for when the test resumes.

@@ -28,6 +28,166 @@
         "title": "AcceptedCompiler",
         "type": "object"
       },
+      "AuditAction": {
+        "description": "What an audit entry records. Stored as text, so a new action needs no migration.",
+        "enum": [
+          "test.created",
+          "test.paused",
+          "test.resumed",
+          "test.edited",
+          "test.finished",
+          "test.cancelled",
+          "test.deleted",
+          "test.verdict",
+          "test.worker_blocked",
+          "test.worker_unblocked",
+          "engine.created",
+          "instance.settings_changed",
+          "user.registered",
+          "user.approved",
+          "user.rejected",
+          "user.role_changed",
+          "user.deactivated",
+          "user.reactivated",
+          "user.password_reset_created",
+          "invite.created",
+          "invite.revoked",
+          "worker_token.created",
+          "worker.registered",
+          "worker.pins_changed"
+        ],
+        "title": "AuditAction",
+        "type": "string"
+      },
+      "AuditEntry": {
+        "description": "Who changed what, and when.\n\nThe subject is labelled as it was at the time: a test by its Engine and Revisions,\nan account by its username. `details` holds what changed, by action, and never a\nsecret's value.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AuditAction"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Details",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "subject_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Id"
+          },
+          "subject_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Label"
+          },
+          "subject_type": {
+            "$ref": "#/components/schemas/AuditSubject"
+          },
+          "token_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Label"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "token_label",
+          "action",
+          "subject_type",
+          "subject_id",
+          "subject_label",
+          "details"
+        ],
+        "title": "AuditEntry",
+        "type": "object"
+      },
+      "AuditPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AuditPage",
+        "type": "object"
+      },
+      "AuditSubject": {
+        "description": "The kind of thing an audit entry is about.",
+        "enum": [
+          "test",
+          "engine",
+          "instance",
+          "user",
+          "invite",
+          "worker_token",
+          "worker"
+        ],
+        "title": "AuditSubject",
+        "type": "string"
+      },
       "Block": {
         "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
         "properties": {
@@ -815,6 +975,7 @@
         "title": "InvitePreview",
         "type": "object"
       },
+      "JsonValue": {},
       "NewInvite": {
         "description": "An Invite just created. `link` is shown this once and never again.",
         "properties": {
@@ -2478,6 +2639,135 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "description": "Who changed what across the instance, newest first. Approvers and admins only.\nA test's own History (`/tests/{id}/audit`) also lists what its author and the\ninstance did to it.",
+        "operationId": "list_audit_entries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "$ref": "#/components/schemas/AuditAction"
+              },
+              "title": "Action",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditSubject"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Audit Entries",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
     "/api/v1/engines": {
       "get": {
         "operationId": "list_engines",
@@ -2832,7 +3122,7 @@
         ]
       },
       "patch": {
-        "description": "Change the instance-wide switches given. Admins only.",
+        "description": "Change the instance-wide switches given. Admins only. The audit log records each\nchange, and that the GitHub client secret was set, never its value.",
         "operationId": "update_instance_settings",
         "requestBody": {
           "content": {
@@ -3350,7 +3640,7 @@
     },
     "/api/v1/tests/{test_id}": {
       "delete": {
-        "description": "Delete a test in any state, with its Batches, results and Blocks. Its workers drop\ntheir Batches at their next report.",
+        "description": "Delete a test in any state, with its Batches, results, Blocks and History. Its\nworkers drop their Batches at their next report. The audit log keeps a snapshot of\nit.",
         "operationId": "delete_test",
         "parameters": [
           {
@@ -3500,6 +3790,82 @@
           }
         },
         "summary": "Update Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/audit": {
+      "get": {
+        "description": "The test's History, newest first: its creation, who paused, resumed, edited or\nended it, the workers Blocked from it and let back, and its verdict.",
+        "operationId": "list_test_audit_entries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Test Audit Entries",
         "tags": [
           "tests"
         ]

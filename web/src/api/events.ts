@@ -11,6 +11,7 @@ import {
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
+  getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
   getStreamEventsUrl,
   getStreamTestEventsUrl,
@@ -131,7 +132,7 @@ function withPoint(history: TestHistory, point: ResultsPoint): TestHistory {
 
 /**
  * Keeps the cached test and its history current while the stream is open, and its
- * workers table, which events don't carry, refetched as the test changes.
+ * workers table and History, which events don't carry, refetched as the test changes.
  */
 export function followTest(
   queryClient: QueryClient,
@@ -139,6 +140,7 @@ export function followTest(
   connect?: Connect,
 ): () => void {
   const workers = throttledRefetch(queryClient, getGetTestWorkersQueryKey(testId));
+  const entries = throttledRefetch(queryClient, getListTestAuditEntriesQueryKey(testId));
   const unsubscribe = subscribe(
     getStreamTestEventsUrl(testId),
     {
@@ -147,6 +149,7 @@ export function followTest(
         refetch(queryClient, getGetTestQueryKey(testId));
         refetch(queryClient, getGetTestHistoryQueryKey(testId));
         refetch(queryClient, getGetTestWorkersQueryKey(testId));
+        refetch(queryClient, getListTestAuditEntriesQueryKey(testId));
       },
       onEvent: (event) => {
         if (event.type === "test.deleted") {
@@ -156,6 +159,7 @@ export function followTest(
         }
         const { test, point } = event;
         workers.request();
+        entries.request();
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
         if (point) {
           patch<TestHistory>(
@@ -170,6 +174,7 @@ export function followTest(
   );
   return () => {
     workers.stop();
+    entries.stop();
     unsubscribe();
   };
 }

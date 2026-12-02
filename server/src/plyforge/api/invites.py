@@ -8,8 +8,9 @@ from sqlalchemy import func, select
 
 from plyforge import models
 from plyforge.accounts import new_link_token, public_link
-from plyforge.api.deps import AdminUser, Db, ServicesDep
+from plyforge.api.deps import AdminAuditor, AdminUser, Db, ServicesDep
 from plyforge.api.schemas import Invite, InviteCreate, InvitePage, NewInvite, PagingQuery
+from plyforge.audit import of_invite
 from plyforge.problems import RESPONSES, Problem
 
 router = APIRouter(prefix="/api/v1/invites", tags=["users"], responses=RESPONSES)
@@ -27,7 +28,7 @@ def _invite_view(invite: models.Invite) -> Invite:
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_invite(
-    body: InviteCreate, admin: AdminUser, db: Db, services: ServicesDep
+    body: InviteCreate, db: Db, services: ServicesDep, auditor: AdminAuditor
 ) -> NewInvite:
     """Create an Invite. Whoever opens its link joins with its role without waiting for
     approval, even while registration is closed. Its link is in this reply only."""
@@ -36,11 +37,17 @@ async def create_invite(
     invite = models.Invite(
         token_hash=token_hash,
         role=body.role,
-        created_by=admin,
+        created_by=auditor.actor,
         created_at=now,
         expires_at=now + timedelta(days=body.expires_in_days),
     )
     db.add(invite)
+    await db.flush()
+    auditor.record(
+        models.AuditAction.INVITE_CREATED,
+        of_invite(invite),
+        details={"role": invite.role, "expires_at": invite.expires_at.isoformat()},
+    )
     await db.commit()
     return NewInvite(
         **_invite_view(invite).model_dump(), link=public_link(services, "register", "invite", token)
@@ -68,7 +75,7 @@ async def list_invites(_: AdminUser, db: Db, paging: PagingQuery) -> InvitePage:
 
 
 @router.delete("/{invite_id}", status_code=HTTPStatus.NO_CONTENT)
-async def revoke_invite(invite_id: int, _: AdminUser, db: Db) -> None:
+async def revoke_invite(invite_id: int, db: Db, auditor: AdminAuditor) -> None:
     """Revoke an unused Invite, so its link stops working."""
     # Locked, so an Invite being used at this moment is either used or revoked.
     invite = await db.get(models.Invite, invite_id, with_for_update=True)
@@ -76,5 +83,6 @@ async def revoke_invite(invite_id: int, _: AdminUser, db: Db) -> None:
         raise Problem(
             HTTPStatus.NOT_FOUND, "invite-not-found", f"There is no unused Invite {invite_id}."
         )
+    auditor.record(models.AuditAction.INVITE_REVOKED, of_invite(invite))
     await db.delete(invite)
     await db.commit()

@@ -14,7 +14,7 @@ from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from plyforge import models
+from plyforge import audit, models
 from plyforge.accounts import named, usable_invite, usable_reset, username_taken
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
 from plyforge.api.github import github_disabled, identity_missing
@@ -67,6 +67,7 @@ async def complete_setup(
     db.add(user)
     state.setup_token_hash = None
     await db.flush()
+    _audit_registered(db, user, "setup")
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
@@ -187,11 +188,24 @@ async def register(
     if invite is not None:
         invite.used_at = now
         invite.used_by_id = user.id
+    _audit_registered(db, user, "open" if invite is None else "invite")
     if github is not None:
         release_identity(response, services)
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
+
+
+def _audit_registered(db: Db, user: models.User, via: str) -> None:
+    """Log the account's creation: `via` the setup link, an Invite or open registration."""
+    audit.record(
+        db,
+        user.created_at,
+        models.AuditAction.USER_REGISTERED,
+        audit.of_user(user),
+        actor=user,
+        details={"via": via, "role": user.role, "github": user.github_id is not None},
+    )
 
 
 def _github_linked_elsewhere(login: str) -> Problem:

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
@@ -13,6 +13,7 @@ import {
   useGetTest,
   useGetTestHistory,
   useGetTestWorkers,
+  useListTestAuditEntries,
 } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+import { AuditPager, AuditTable } from "./AuditEntries";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
@@ -134,7 +136,41 @@ export function TestReport() {
       <Panel title="Configuration">
         <Configuration test={test} />
       </Panel>
+
+      <History testId={test.id} />
     </div>
+  );
+}
+
+const HISTORY_PAGE = 25;
+
+/** Who did what to the test, and when. Collapsed until opened, and fetched only then. */
+function History({ testId }: { testId: number }) {
+  const [open, setOpen] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const page = useListTestAuditEntries(
+    testId,
+    { limit: HISTORY_PAGE, offset },
+    { query: { enabled: open, placeholderData: keepPreviousData } },
+  ).data;
+  return (
+    <details
+      className="group min-w-0 rounded-lg border"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      data-testid="test-history"
+    >
+      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 px-3 py-2 select-none group-open:border-b">
+        <h2 className="text-sm font-medium">History</h2>
+        <span className="text-muted-foreground text-xs">
+          Who did what to this test, newest first
+        </span>
+      </summary>
+      <div className="p-3">
+        <AuditTable entries={page?.items ?? []} />
+        <AuditPager page={page} size={HISTORY_PAGE} onOffset={setOffset} />
+      </div>
+    </details>
   );
 }
 

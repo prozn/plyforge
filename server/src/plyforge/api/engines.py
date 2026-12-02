@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from sqlalchemy import exists, func, select
 
 from plyforge import models
-from plyforge.api.deps import CurrentUser, Db, ServicesDep
+from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import (
     BuildProfile,
     Engine,
@@ -17,6 +17,7 @@ from plyforge.api.schemas import (
     ResolvedRevision,
     RevisionQueryParams,
 )
+from plyforge.audit import of_engine
 from plyforge.mirrors import MirrorError, repo_url_allowed
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
@@ -78,7 +79,7 @@ def engine_view(engine: models.Engine) -> Engine:
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_engine(
-    body: EngineCreate, user: CurrentUser, db: Db, services: ServicesDep
+    body: EngineCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Engine:
     """Register an Engine. The instance clones its repo as a bare mirror first."""
     if not repo_url_allowed(body.repo_url, allow_file=services.settings.allow_file_repos):
@@ -96,7 +97,7 @@ async def create_engine(
         repo_url=body.repo_url,
         default_base_ref=body.default_base_ref,
         reference_nps=body.reference_nps,
-        created_by=user,
+        created_by=auditor.actor,
         created_at=services.clock.now(),
         build_profiles=[
             models.BuildProfile(
@@ -120,8 +121,14 @@ async def create_engine(
             "repo-unreachable",
             f"The repository could not be cloned: {error}",
         ) from error
+    view = engine_view(engine)
+    auditor.record(
+        models.AuditAction.ENGINE_CREATED,
+        of_engine(engine),
+        details=view.model_dump(mode="json", exclude={"owners"}),
+    )
     await db.commit()
-    return engine_view(engine)
+    return view
 
 
 @router.get("")
