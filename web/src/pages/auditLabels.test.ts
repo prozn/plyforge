@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AuditEntry } from "@/api/generated/plyforge";
+import type { AuditEntry } from "@/api/generated/model";
 import { actorLabel, entryDetail } from "./auditLabels";
 
 function entry(overrides: Partial<AuditEntry>): AuditEntry {

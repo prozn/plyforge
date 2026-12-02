@@ -1,12 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useId } from "react";
-import {
-  getGetMeQueryKey,
-  type SignInRequest,
-  signIn,
-  useGetRegistration,
-} from "@/api/generated/plyforge";
+import { getGetMeQueryKey, signIn, useGetRegistration } from "@/api/generated";
+import type { SignInRequest } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

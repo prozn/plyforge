@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Block, TestWorker } from "@/api/generated/plyforge";
+import type { Block, TestWorker } from "@/api/generated/model";
 import { workerStatusLabel } from "./workerLabels";
 
 function worker(overrides: Partial<TestWorker>): TestWorker {

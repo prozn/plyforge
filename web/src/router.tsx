@@ -7,7 +7,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { ApiProblem } from "@/api/fetcher";
-import { getGetMeQueryOptions } from "@/api/generated/plyforge";
+import { getGetMeQueryOptions } from "@/api/generated";
 import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";

@@ -1,4 +1,4 @@
-import type { AuditEntry, AuditPage } from "@/api/generated/plyforge";
+import type { AuditEntry, AuditPage } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import {
   Table,

@@ -15,15 +15,17 @@ import {
   getGetTestWorkersQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
-  type InstanceTotals,
-  type ResultsPoint,
-  type Test,
-  type TestDeleted,
-  type TestHistory,
-  type TestPage,
-  type TestUpdated,
-  type TestWorkers,
-} from "./generated/plyforge";
+} from "./generated";
+import type {
+  InstanceTotals,
+  ResultsPoint,
+  Test,
+  TestDeleted,
+  TestHistory,
+  TestPage,
+  TestUpdated,
+  TestWorkers,
+} from "./generated/model";
 
 /** Stands in for the browser's EventSource; the test plays the server. */
 class FakeEventSource implements EventSourceLike {

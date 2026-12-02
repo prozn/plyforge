@@ -15,13 +15,15 @@ import {
   getListTestsQueryKey,
   getStreamEventsUrl,
   getStreamTestEventsUrl,
-  type ResultsPoint,
-  type Test,
-  type TestDeleted,
-  type TestHistory,
-  type TestPage,
-  type TestUpdated,
-} from "./generated/plyforge";
+} from "./generated";
+import type {
+  ResultsPoint,
+  Test,
+  TestDeleted,
+  TestHistory,
+  TestPage,
+  TestUpdated,
+} from "./generated/model";
 
 /** The part of the browser's EventSource that {@link subscribe} uses. */
 export interface EventSourceLike {

@@ -4,8 +4,8 @@ import {
   createWorkerToken,
   getListWorkerTokensQueryKey,
   useListWorkerTokens,
-  type WorkerTokenCreate,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { WorkerTokenCreate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

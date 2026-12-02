@@ -1,4 +1,4 @@
-import type { Eligibility } from "@/api/generated/plyforge";
+import type { Eligibility } from "@/api/generated/model";
 import { count } from "@/lib/format";
 
 /** How many active workers could play a test, warning when none could. */

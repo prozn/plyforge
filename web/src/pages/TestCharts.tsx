@@ -1,7 +1,7 @@
 // The test page's charts. Both update in place as live events patch the caches.
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
-import type { ResultsPoint } from "@/api/generated/plyforge";
+import type { ResultsPoint } from "@/api/generated/model";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
 import { eloSeries } from "./eloSeries";
 

@@ -4,7 +4,7 @@ import type {
   AuditSubject,
   BlockReason,
   Role,
-} from "@/api/generated/plyforge";
+} from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 

@@ -3,16 +3,18 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createTest,
+  useGetEligibility,
+  useGetEngine,
+  useListEngines,
+  useResolveRevision,
+} from "@/api/generated";
+import {
   EloModel,
   ScaleMethod,
   type SprtCreate,
   type TestCreate,
   TestType,
-  useGetEligibility,
-  useGetEngine,
-  useListEngines,
-  useResolveRevision,
-} from "@/api/generated/plyforge";
+} from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

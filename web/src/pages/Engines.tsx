@@ -1,14 +1,8 @@
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import {
-  createEngine,
-  type Engine,
-  type EngineCreate,
-  type EnginePage,
-  getListEnginesQueryKey,
-  useListEngines,
-} from "@/api/generated/plyforge";
+import { createEngine, getListEnginesQueryKey, useListEngines } from "@/api/generated";
+import type { Engine, EngineCreate, EnginePage } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

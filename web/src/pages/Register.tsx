@@ -3,12 +3,12 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   getGetMeQueryKey,
-  type RegisterRequest,
   register,
   useGetGithubIdentity,
   useGetRegistration,
   usePreviewInvite,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { RegisterRequest } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { NewPasswordFields, newPassword, UsernameField } from "./AccountFields";
 import { AuthCard, FormError } from "./AuthCard";

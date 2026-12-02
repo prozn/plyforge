@@ -1,4 +1,4 @@
-import type { Test } from "@/api/generated/plyforge";
+import type { Test } from "@/api/generated/model";
 import { count, percent } from "@/lib/format";
 import { formatDuration, VERDICT_LABELS } from "./testLabels";
 

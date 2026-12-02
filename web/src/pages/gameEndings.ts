@@ -1,4 +1,4 @@
-import type { GameEndings } from "@/api/generated/plyforge";
+import type { GameEndings } from "@/api/generated/model";
 import { count, share } from "@/lib/format";
 
 export interface GameEndingRow {

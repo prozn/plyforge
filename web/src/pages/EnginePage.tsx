@@ -5,11 +5,8 @@ import { ApiProblem } from "@/api/fetcher";
 import {
   addOwner,
   archiveEngine,
-  type BuildProfile,
   createBuildProfile,
   deleteBuildProfile,
-  type Engine,
-  type EngineUpdate,
   getGetEngineQueryKey,
   getListEnginesQueryKey,
   removeCredential,
@@ -22,7 +19,8 @@ import {
   updateEngine,
   useGetEngine,
   useListTests,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { BuildProfile, Engine, EngineUpdate } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

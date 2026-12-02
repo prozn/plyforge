@@ -1,11 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import {
-  getGetMeQueryKey,
-  type PasswordResetRequest,
-  resetPassword,
-} from "@/api/generated/plyforge";
+import { getGetMeQueryKey, resetPassword } from "@/api/generated";
+import type { PasswordResetRequest } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { NewPasswordFields, newPassword } from "./AccountFields";
 import { AuthCard, FormError } from "./AuthCard";

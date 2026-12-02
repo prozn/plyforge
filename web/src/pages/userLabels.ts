@@ -1,4 +1,4 @@
-import type { Role } from "@/api/generated/plyforge";
+import type { Role } from "@/api/generated/model";
 
 // Lowest first: each role may do all the one before it may.
 export const ROLES = ["member", "approver", "admin"] as const satisfies readonly Role[];

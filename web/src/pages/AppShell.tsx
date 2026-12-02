@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { type Role, signOut, signOutEverywhere } from "@/api/generated/plyforge";
+import { signOut, signOutEverywhere } from "@/api/generated";
+import type { Role } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

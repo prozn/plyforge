@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Test } from "@/api/generated/plyforge";
+import type { Test } from "@/api/generated/model";
 import {
   controlActions,
   eloLabel,

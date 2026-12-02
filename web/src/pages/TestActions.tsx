@@ -8,11 +8,9 @@ import {
   getGetTestQueryKey,
   pauseTest,
   resumeTest,
-  type Test,
-  type TestAction,
-  type TestUpdate,
   updateTest,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { Test, TestAction, TestUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
