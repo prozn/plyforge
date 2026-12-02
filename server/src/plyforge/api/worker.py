@@ -28,9 +28,11 @@ router = APIRouter(prefix="/worker", include_in_schema=False)
 
 
 async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: int) -> None:
-    """Tell the event streams that the Batch's test changed."""
-    batch = await db.get_one(models.Batch, batch_id)
-    await publish_test(db, services, batch.test_id)
+    """Tell the event streams that the Batch's test changed. A Batch deleted with its
+    test since the change committed has nothing to tell: the delete told them."""
+    batch = await db.get(models.Batch, batch_id)
+    if batch is not None:
+        await publish_test(db, services, batch.test_id)
 
 
 @router.post("/hello")

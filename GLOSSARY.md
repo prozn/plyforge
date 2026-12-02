@@ -104,6 +104,18 @@ _Avoid_: SSPA
 How an SPRT ended: passed when its log-likelihood ratio crossed the upper bound, failed when it crossed the lower; its results stay as they were at that moment.
 _Avoid_: Result, outcome (which mean the games)
 
+**Queued**:
+Of a test, waiting for a worker to take a Batch of it: newly created, or resumed after a pause. Stored as the `pending` state.
+_Avoid_: Waiting, pending (in the UI)
+
+**Paused**:
+Of a test, held by someone until resumed: its workers stop at their next report, keeping the pairs they reported, and it is offered no Batches. Resuming makes it Queued again.
+_Avoid_: Suspended, on hold
+
+**Cancelled**:
+Of a test, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing a test by hand, it marks the test as stopped short.
+_Avoid_: Aborted, killed
+
 **SPSA**:
 A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
 _Avoid_: SSPA, tune (as a noun for the run)

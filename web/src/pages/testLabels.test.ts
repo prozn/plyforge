@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
+import {
+  controlActions,
+  eloLabel,
+  formatDuration,
+  gamesLabel,
+  showsProgress,
+  stateLabel,
+} from "./testLabels";
 
 describe("formatDuration", () => {
   it.each([
@@ -58,5 +65,40 @@ describe("eloLabel", () => {
 
   it("is a dash before the first pair", () => {
     expect(eloLabel({ stats: null })).toBe("–");
+  });
+});
+
+describe("controlActions", () => {
+  it.each([
+    ["pending", ["pause", "edit", "finish", "cancel", "delete"]],
+    ["running", ["pause", "edit", "finish", "cancel", "delete"]],
+    ["paused", ["resume", "edit", "finish", "cancel", "delete"]],
+    ["finished", ["delete"]],
+    ["cancelled", ["delete"]],
+  ] as const)("offers a %s test %j", (state, actions) => {
+    expect(controlActions(state)).toEqual(actions);
+  });
+});
+
+describe("stateLabel", () => {
+  it.each([
+    [{ state: "pending", verdict: null }, "Queued"],
+    [{ state: "paused", verdict: null }, "Paused"],
+    [{ state: "cancelled", verdict: null }, "Cancelled"],
+    [{ state: "finished", verdict: null }, "Finished"],
+    [{ state: "finished", verdict: "passed" }, "Passed"],
+  ] as const)("labels %j %s", (test, label) => {
+    expect(stateLabel(test)).toBe(label);
+  });
+});
+
+describe("showsProgress", () => {
+  it.each([
+    ["pending", 0, false],
+    ["pending", 40, true], // resumed: back in the queue, with games played
+    ["running", 0, true],
+    ["finished", 200, true],
+  ] as const)("a %s test with %d games: %s", (state, games, shown) => {
+    expect(showsProgress({ state, results: { games } })).toBe(shown);
   });
 });

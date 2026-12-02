@@ -46,3 +46,53 @@ export function eloLabel(test: Pick<Test, "stats">): string {
   }
   return `${signed(stats.elo.value)} ± ${stats.elo.error.toFixed(1)}`;
 }
+
+export const VERDICT_LABELS: Record<NonNullable<Test["verdict"]>, string> = {
+  passed: "Passed",
+  failed: "Failed",
+};
+
+const STATE_LABELS: Record<Test["state"], string> = {
+  // Waiting for a worker: new, or resumed after a pause.
+  pending: "Queued",
+  running: "Running",
+  paused: "Paused",
+  finished: "Finished",
+  cancelled: "Cancelled",
+};
+
+/** The test's state, or an SPRT's verdict once it has one. */
+export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
+  return test.verdict ? VERDICT_LABELS[test.verdict] : STATE_LABELS[test.state];
+}
+
+/**
+ * Whether a dashboard row shows the test's progress and trend: once it has played,
+ * which a queued test has if it was resumed after a pause.
+ */
+export function showsProgress(test: {
+  state: Test["state"];
+  results: Pick<Test["results"], "games">;
+}): boolean {
+  return test.state !== "pending" || test.results.games > 0;
+}
+
+/** What can be done to a test from its page header. */
+export type ControlAction = "pause" | "resume" | "edit" | "finish" | "cancel" | "delete";
+
+/**
+ * The actions a test in `state` takes, in the order the header shows them. A pending,
+ * running or paused test is live; a finished or cancelled one can only be deleted.
+ */
+export function controlActions(state: Test["state"]): ControlAction[] {
+  switch (state) {
+    case "pending":
+    case "running":
+      return ["pause", "edit", "finish", "cancel", "delete"];
+    case "paused":
+      return ["resume", "edit", "finish", "cancel", "delete"];
+    case "finished":
+    case "cancelled":
+      return ["delete"];
+  }
+}

@@ -17,6 +17,7 @@ import {
   type InstanceTotals,
   type ResultsPoint,
   type Test,
+  type TestDeleted,
   type TestHistory,
   type TestPage,
   type TestUpdated,
@@ -106,6 +107,10 @@ function point(pairs: number, at: string): ResultsPoint {
 
 function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {
   return { type: "test.updated", test, point: latest };
+}
+
+function deleted(testId: number): TestDeleted {
+  return { type: "test.deleted", test_id: testId };
 }
 
 /**
@@ -336,6 +341,18 @@ describe("followTest", () => {
     }
   });
 
+  it("fetches a deleted test again, so the page learns it is gone", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getGetTestQueryKey(7), makeTest());
+    followTest(queryClient, 7, connect);
+
+    source().send(deleted(7));
+
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(getGetTestQueryKey(7))?.isInvalidated).toBe(true);
+    });
+  });
+
   it("leaves a history it never fetched to the refetch", () => {
     const queryClient = new QueryClient();
     followTest(queryClient, 7, connect);
@@ -362,6 +379,18 @@ describe("followInstance", () => {
 
     expect(queryClient.getQueryData(getListTestsQueryKey())).toEqual(page(other, later));
     expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
+  });
+
+  it("takes a deleted test off every cached page and refetches the list", () => {
+    const queryClient = new QueryClient();
+    const other = makeTest({ id: 8 });
+    queryClient.setQueryData(getListTestsQueryKey(), page(other, makeTest()));
+    followInstance(queryClient, connect);
+
+    source().send(deleted(7));
+
+    expect(queryClient.getQueryData<TestPage>(getListTestsQueryKey())?.items).toEqual([other]);
+    expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(true);
   });
 
   it("refetches the list for a new test", () => {

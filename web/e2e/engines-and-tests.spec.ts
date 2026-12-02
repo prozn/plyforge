@@ -22,10 +22,31 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await page.getByRole("button", { name: "Create test" }).click();
 
   await expect(page).toHaveURL(/\/tests\/\d+$/);
-  await expect(page.getByTestId("test-state")).toHaveText("Pending");
+  await expect(page.getByTestId("test-state")).toHaveText("Queued");
   await expect(page.getByTestId("dev-revision")).toHaveText(/^main \([0-9a-f]{8}\)$/);
   await expect(page.getByTestId("test-stats")).toContainText("Games: 0 of 100");
 
   await page.getByRole("link", { name: "Tests" }).click();
   await expect(page.getByRole("link", { name: /^#\d+$/ })).toBeVisible();
+
+  // The test page header controls the test.
+  await page.getByRole("link", { name: /^#\d+$/ }).click();
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  const testId = new URL(page.url()).pathname.split("/").at(-1);
+  const actions = page.getByTestId("test-actions");
+  await actions.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByTestId("test-state")).toHaveText("Paused");
+
+  await actions.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Throughput").fill("250");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("throughput")).toHaveText("250");
+
+  await actions.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByTestId("test-state")).toHaveText("Queued");
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await actions.getByRole("button", { name: "Delete" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: `#${testId}`, exact: true })).toHaveCount(0);
 });

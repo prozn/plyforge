@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from plyforge import models, pace
 from plyforge.api.deps import CurrentUser, Db, InstanceEvents, ServicesDep
-from plyforge.api.schemas import InstanceTotals, PagingQuery, TestUpdated, User, UserPage
+from plyforge.api.schemas import InstanceTotals, PagingQuery, TestEvent, User, UserPage
 from plyforge.problems import RESPONSES
 from plyforge.workers import LEASE
 
@@ -58,7 +58,7 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
     leased = select(models.Batch.test_id).where(models.Batch.lease_expires_at > now)
     tests = await db.scalars(
         select(models.Test).where(
-            models.Test.id.in_(leased), models.Test.state != models.TestState.FINISHED
+            models.Test.id.in_(leased), models.Test.state.not_in(models.CLOSED_STATES)
         )
     )
     by_id = {test.id: test for test in tests.all()}
@@ -76,7 +76,7 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
 
 
 @router.get("/events", tags=["events"], response_class=EventSourceResponse)
-async def stream_events(events: InstanceEvents) -> AsyncIterable[TestUpdated]:
+async def stream_events(events: InstanceEvents) -> AsyncIterable[TestEvent]:
     """Every test's changes as Server-Sent Events. Refetch what you show once the stream
     opens: events carry no IDs and are not replayed."""
     async for event in events:

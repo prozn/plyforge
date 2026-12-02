@@ -449,13 +449,20 @@ export interface TestResults {
   wins: number;
 }
 
+/**
+ * Where a test is in its life. Pending and running tests take new Batches; a paused
+ * one waits to be resumed. Finished and cancelled tests are closed: they take no more
+ * Batches, though reports already in flight still count.
+ */
 export type TestState = typeof TestState[keyof typeof TestState];
 
 
 export const TestState = {
   pending: 'pending',
   running: 'running',
+  paused: 'paused',
   finished: 'finished',
+  cancelled: 'cancelled',
 } as const;
 
 /**
@@ -571,6 +578,14 @@ export interface TestCreate {
 }
 
 /**
+ * A test was deleted, with its results.
+ */
+export interface TestDeleted {
+  test_id: number;
+  type: 'test.deleted';
+}
+
+/**
  * How the results grew, oldest first: a point each time finished pairs were added.
  */
 export interface TestHistory {
@@ -582,6 +597,15 @@ export interface TestPage {
   limit: number;
   offset: number;
   total: number;
+}
+
+/**
+ * The settings a live test may change; nothing else changes after creation. Each
+ * applies from the test's next Batch.
+ */
+export interface TestUpdate {
+  priority?: number | null;
+  throughput?: number | null;
 }
 
 /**
@@ -1774,6 +1798,84 @@ export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail,
       return useMutation(getCreateTestMutationOptions(options), queryClient);
     }
 
+export const getDeleteTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}`
+}
+
+/**
+ * Delete a test in any state, with its Batches, results and Blocks. Its workers drop
+ * their Batches at their next report.
+ * @summary Delete Test
+ */
+export const deleteTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteTestUrl(testId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteTestMutationKey = () => ['deleteTest'] as const;
+
+export const getDeleteTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTest>>, TError,DeleteTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteTest>>, TError,DeleteTestMutationVariables, TContext> => {
+
+const mutationKey = getDeleteTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteTest>>, DeleteTestMutationVariables> = (props) => {
+          const {testId} = props ?? {};
+
+          return  deleteTest(testId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteTestMutationResult = NonNullable<Awaited<ReturnType<typeof deleteTest>>>
+
+    export type DeleteTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type DeleteTestMutationVariables = {testId: number}
+
+    /**
+ * Delete a test in any state, with its Batches, results and Blocks. Its workers drop
+ * their Batches at their next report.
+ * @summary Delete Test
+ */
+export const useDeleteTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTest>>, TError,DeleteTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteTest>>,
+        TError,
+        DeleteTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteTestMutationOptions(options), queryClient);
+    }
+
 export const getGetTestUrl = (testId: number,) => {
 
 
@@ -1874,6 +1976,163 @@ export function useGetTest<TData = Awaited<ReturnType<typeof getTest>>, TError =
 
 
 
+
+export const getUpdateTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}`
+}
+
+/**
+ * Change a pending, running or paused test's priority or throughput. Running
+ * Batches carry on; the change applies from the test's next Batch.
+ * @summary Update Test
+ */
+export const updateTest = async (testId: number,
+    testUpdate: TestUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getUpdateTestUrl(testId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(testUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateTestMutationKey = () => ['updateTest'] as const;
+
+export const getUpdateTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTest>>, TError,UpdateTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateTest>>, TError,UpdateTestMutationVariables, TContext> => {
+
+const mutationKey = getUpdateTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTest>>, UpdateTestMutationVariables> = (props) => {
+          const {testId,data} = props ?? {};
+
+          return  updateTest(testId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTestMutationResult = NonNullable<Awaited<ReturnType<typeof updateTest>>>
+    export type UpdateTestMutationBody = TestUpdate
+    export type UpdateTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type UpdateTestMutationVariables = {testId: number;data: TestUpdate}
+
+    /**
+ * Change a pending, running or paused test's priority or throughput. Running
+ * Batches carry on; the change applies from the test's next Batch.
+ * @summary Update Test
+ */
+export const useUpdateTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTest>>, TError,UpdateTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateTest>>,
+        TError,
+        UpdateTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateTestMutationOptions(options), queryClient);
+    }
+
+export const getCancelTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/cancel`
+}
+
+/**
+ * Cancel a test: it ends without a verdict, as when finished, but is marked as
+ * stopped short. Reports already in flight still count.
+ * @summary Cancel Test
+ */
+export const cancelTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getCancelTestUrl(testId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelTestMutationKey = () => ['cancelTest'] as const;
+
+export const getCancelTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelTest>>, TError,CancelTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelTest>>, TError,CancelTestMutationVariables, TContext> => {
+
+const mutationKey = getCancelTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelTest>>, CancelTestMutationVariables> = (props) => {
+          const {testId} = props ?? {};
+
+          return  cancelTest(testId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelTestMutationResult = NonNullable<Awaited<ReturnType<typeof cancelTest>>>
+
+    export type CancelTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type CancelTestMutationVariables = {testId: number}
+
+    /**
+ * Cancel a test: it ends without a verdict, as when finished, but is marked as
+ * stopped short. Reports already in flight still count.
+ * @summary Cancel Test
+ */
+export const useCancelTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelTest>>, TError,CancelTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelTest>>,
+        TError,
+        CancelTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelTestMutationOptions(options), queryClient);
+    }
 
 export const getStreamTestEventsUrl = (testId: number,) => {
 
@@ -1994,6 +2253,84 @@ export function useStreamTestEvents<TData = Awaited<ReturnType<typeof streamTest
 
 
 
+export const getFinishTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/finish`
+}
+
+/**
+ * Finish a test now, without a verdict. Its workers stop at their next report.
+ * Unlike a verdict this freezes nothing: reports already in flight still count.
+ * @summary Finish Test
+ */
+export const finishTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getFinishTestUrl(testId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getFinishTestMutationKey = () => ['finishTest'] as const;
+
+export const getFinishTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishTest>>, TError,FinishTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof finishTest>>, TError,FinishTestMutationVariables, TContext> => {
+
+const mutationKey = getFinishTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof finishTest>>, FinishTestMutationVariables> = (props) => {
+          const {testId} = props ?? {};
+
+          return  finishTest(testId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FinishTestMutationResult = NonNullable<Awaited<ReturnType<typeof finishTest>>>
+
+    export type FinishTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type FinishTestMutationVariables = {testId: number}
+
+    /**
+ * Finish a test now, without a verdict. Its workers stop at their next report.
+ * Unlike a verdict this freezes nothing: reports already in flight still count.
+ * @summary Finish Test
+ */
+export const useFinishTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishTest>>, TError,FinishTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof finishTest>>,
+        TError,
+        FinishTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getFinishTestMutationOptions(options), queryClient);
+    }
+
 export const getGetTestHistoryUrl = (testId: number,) => {
 
 
@@ -2107,6 +2444,162 @@ export function useGetTestHistory<TData = Awaited<ReturnType<typeof getTestHisto
 
 
 
+
+export const getPauseTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/pause`
+}
+
+/**
+ * Pause a pending or running test. Its workers stop at their next report, keeping
+ * the pairs they reported; the rest go back to the test.
+ * @summary Pause Test
+ */
+export const pauseTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getPauseTestUrl(testId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPauseTestMutationKey = () => ['pauseTest'] as const;
+
+export const getPauseTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseTest>>, TError,PauseTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof pauseTest>>, TError,PauseTestMutationVariables, TContext> => {
+
+const mutationKey = getPauseTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pauseTest>>, PauseTestMutationVariables> = (props) => {
+          const {testId} = props ?? {};
+
+          return  pauseTest(testId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PauseTestMutationResult = NonNullable<Awaited<ReturnType<typeof pauseTest>>>
+
+    export type PauseTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type PauseTestMutationVariables = {testId: number}
+
+    /**
+ * Pause a pending or running test. Its workers stop at their next report, keeping
+ * the pairs they reported; the rest go back to the test.
+ * @summary Pause Test
+ */
+export const usePauseTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseTest>>, TError,PauseTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pauseTest>>,
+        TError,
+        PauseTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPauseTestMutationOptions(options), queryClient);
+    }
+
+export const getResumeTestUrl = (testId: number,) => {
+
+
+
+
+  return `/api/v1/tests/${testId}/resume`
+}
+
+/**
+ * Put a paused test back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new test is.
+ * @summary Resume Test
+ */
+export const resumeTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
+
+  return apiFetch<Test>(getResumeTestUrl(testId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getResumeTestMutationKey = () => ['resumeTest'] as const;
+
+export const getResumeTestMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeTest>>, TError,ResumeTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resumeTest>>, TError,ResumeTestMutationVariables, TContext> => {
+
+const mutationKey = getResumeTestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resumeTest>>, ResumeTestMutationVariables> = (props) => {
+          const {testId} = props ?? {};
+
+          return  resumeTest(testId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResumeTestMutationResult = NonNullable<Awaited<ReturnType<typeof resumeTest>>>
+
+    export type ResumeTestMutationError = ValidationProblemDetail | ProblemDetail
+    export type ResumeTestMutationVariables = {testId: number}
+
+    /**
+ * Put a paused test back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new test is.
+ * @summary Resume Test
+ */
+export const useResumeTest = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeTest>>, TError,ResumeTestMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resumeTest>>,
+        TError,
+        ResumeTestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResumeTestMutationOptions(options), queryClient);
+    }
 
 export const getGetTestWorkersUrl = (testId: number,) => {
 

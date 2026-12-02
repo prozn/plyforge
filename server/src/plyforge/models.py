@@ -185,9 +185,21 @@ class ScaleMethod(enum.StrEnum):
 
 
 class TestState(enum.StrEnum):
+    """Where a test is in its life. Pending and running tests take new Batches; a paused
+    one waits to be resumed. Finished and cancelled tests are closed: they take no more
+    Batches, though reports already in flight still count."""
+
     PENDING = "pending"
     RUNNING = "running"
+    PAUSED = "paused"
     FINISHED = "finished"
+    CANCELLED = "cancelled"
+
+
+# The states in which a test takes new Batches.
+OPEN_STATES = frozenset({TestState.PENDING, TestState.RUNNING})
+# The states in which a test has ended, by a verdict, its last pair or someone's action.
+CLOSED_STATES = frozenset({TestState.FINISHED, TestState.CANCELLED})
 
 
 class Verdict(enum.StrEnum):

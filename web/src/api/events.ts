@@ -16,6 +16,7 @@ import {
   getStreamTestEventsUrl,
   type ResultsPoint,
   type Test,
+  type TestDeleted,
   type TestHistory,
   type TestPage,
   type TestUpdated,
@@ -46,6 +47,25 @@ export function isTestUpdated(value: unknown): value is TestUpdated {
     "test" in value &&
     typeof value.test === "object"
   );
+}
+
+/** Whether a payload is a `test.deleted` event. */
+export function isTestDeleted(value: unknown): value is TestDeleted {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "test.deleted" &&
+    "test_id" in value &&
+    typeof value.test_id === "number"
+  );
+}
+
+/** What a test's stream, or the instance's, sends. */
+export type TestEvent = TestUpdated | TestDeleted;
+
+function isTestEvent(value: unknown): value is TestEvent {
+  return isTestUpdated(value) || isTestDeleted(value);
 }
 
 /**
@@ -122,13 +142,19 @@ export function followTest(
   const unsubscribe = subscribe(
     getStreamTestEventsUrl(testId),
     {
-      isEvent: isTestUpdated,
+      isEvent: isTestEvent,
       onOpen: () => {
         refetch(queryClient, getGetTestQueryKey(testId));
         refetch(queryClient, getGetTestHistoryQueryKey(testId));
         refetch(queryClient, getGetTestWorkersQueryKey(testId));
       },
-      onEvent: ({ test, point }) => {
+      onEvent: (event) => {
+        if (event.type === "test.deleted") {
+          // The refetch answers 404, which the page shows.
+          refetch(queryClient, getGetTestQueryKey(testId));
+          return;
+        }
+        const { test, point } = event;
         workers.request();
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
         if (point) {
@@ -187,13 +213,23 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
   const unsubscribe = subscribe(
     getStreamEventsUrl(),
     {
-      isEvent: isTestUpdated,
+      isEvent: isTestEvent,
       onOpen: () => {
         refetch(queryClient, lists);
         refetch(queryClient, getGetInstanceTotalsQueryKey());
       },
-      onEvent: ({ test }) => {
+      onEvent: (event) => {
         totals.request();
+        if (event.type === "test.deleted") {
+          queryClient.setQueriesData<TestPage>(
+            { queryKey: lists },
+            (page) =>
+              page && { ...page, items: page.items.filter((item) => item.id !== event.test_id) },
+          );
+          void queryClient.invalidateQueries({ queryKey: lists });
+          return;
+        }
+        const { test } = event;
         if (queryClient.isFetching({ queryKey: lists }) > 0) {
           refetch(queryClient, lists);
           return;
