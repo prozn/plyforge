@@ -77,22 +77,13 @@ async def test_resuming_puts_the_test_back_in_the_queue_with_its_unreported_pair
         resumed = await _act(instance, test_id, "resume")
         again = await worker.request_batch()
 
-    assert resumed["state"] == "running"
+    # Queued until a worker takes it, though it has played before.
+    assert resumed["state"] == "pending"
+    assert (await _test(instance, test_id))["state"] == "running"
     assert again is not None
     assert range(again["pair_start"], again["pair_start"] + again["pair_count"]) == range(
         12, batch["pair_start"] + batch["pair_count"]
     )
-
-
-async def test_a_queued_test_resumes_queued(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    test_id, _ = await setup_test(instance, stub_engine, games=200)
-
-    await _act(instance, test_id, "pause")
-    resumed = await _act(instance, test_id, "resume")
-
-    assert resumed["state"] == "pending"
 
 
 @pytest.mark.parametrize(("action", "state"), [("finish", "finished"), ("cancel", "cancelled")])
@@ -190,6 +181,34 @@ async def test_a_priority_raised_mid_batch_applies_from_the_next_batch(
     assert reply.json()["action"] == "continue"
     assert nxt is not None
     assert nxt["test_id"] == second
+
+
+async def test_a_throughput_raised_mid_batch_applies_from_the_next_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    older, token = await setup_test(instance, stub_engine, games=2000)
+    newer = (await instance.create_test("stub", dev_ref="patch", base_ref="main", games=2000))["id"]
+
+    async with (
+        raw_worker(instance, token, threads=THREADS) as first,
+        raw_worker(instance, token, threads=THREADS) as second,
+        raw_worker(instance, token, threads=THREADS) as third,
+    ):
+        on_older = await first.request_batch()
+        on_newer = await second.request_batch()
+        assert on_older is not None
+        assert on_newer is not None
+        # Tied at 4 threads each; a tie would go to the older test.
+        edited = await _edit(instance, newer, throughput=300)
+        reply = await second.report(on_newer["id"], **drawn_pairs("", 0))
+        nxt = await third.request_batch()
+
+    assert (on_older["test_id"], on_newer["test_id"]) == (older, newer)
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    assert reply.json()["action"] == "continue"
+    # (4 + 4) / 300 is under (4 + 4) / 100: the newer test is further from its share.
+    assert nxt is not None
+    assert nxt["test_id"] == newer
 
 
 async def test_a_paused_test_takes_edits_too(

@@ -3,8 +3,8 @@
 import math
 import secrets
 import uuid
-from collections.abc import AsyncIterable, Iterable
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, AsyncIterable, Iterable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from http import HTTPStatus
 
@@ -457,75 +457,69 @@ async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
 _LIVE_STATES = models.OPEN_STATES | {models.TestState.PAUSED}
 
 
-def _state_conflict(test: models.Test, action: str) -> Problem:
+def _state_conflict(test: models.Test, allowed: frozenset[models.TestState]) -> Problem:
+    needed = " or ".join(state.value for state in models.TestState if state in allowed)
     return Problem(
         HTTPStatus.CONFLICT,
         "test-state-conflict",
-        f"Test {test.id} is {test.state.value}, so it can't be {action}.",
+        f"Test {test.id} is {test.state.value}; only a {needed} test allows that.",
     )
 
 
-@dataclass(frozen=True)
-class _Transition:
-    """A control action: the states it applies in, the state it leaves the test in
-    (None for back to the queue) and how a refusal words it."""
-
-    allowed: frozenset[models.TestState]
-    to: models.TestState | None
-    done: str
-
-
-_PAUSE = _Transition(models.OPEN_STATES, models.TestState.PAUSED, "paused")
-_RESUME = _Transition(frozenset({models.TestState.PAUSED}), None, "resumed")
-_FINISH = _Transition(_LIVE_STATES, models.TestState.FINISHED, "finished")
-_CANCEL = _Transition(_LIVE_STATES, models.TestState.CANCELLED, "cancelled")
-
-
-async def _change_state(
-    db: AsyncSession, services: Services, test_id: int, transition: _Transition
-) -> Test:
-    """Apply the control action to the test, tell the event streams and return the
-    test. Workers learn of it at their next report. Back in the queue, a test is
-    running if it has had a Batch, else pending."""
+@asynccontextmanager
+async def _controlled(
+    db: AsyncSession, services: Services, test_id: int, allowed: frozenset[models.TestState]
+) -> AsyncGenerator[models.Test]:
+    """The test, locked, for a control action to change if it is in one of the
+    `allowed` states. Once the block ends the change is committed and the event streams
+    told; workers learn of it at their next report."""
     test = await _locked_test(db, test_id)
-    if test.state not in transition.allowed:
-        raise _state_conflict(test, transition.done)
-    state = transition.to
-    if state is None:
-        state = models.TestState.RUNNING if test.batches else models.TestState.PENDING
-    test.state = state
-    if state in models.CLOSED_STATES:
-        test.finished_at = services.clock.now()
+    if test.state not in allowed:
+        raise _state_conflict(test, allowed)
+    yield test
     await db.commit()
     await publish_test(db, services, test_id)
-    return await _test_view(db, services, test_id)
+
+
+def _end(test: models.Test, state: models.TestState, now: datetime) -> None:
+    test.state = state
+    test.finished_at = now
 
 
 @router.post("/{test_id}/pause")
 async def pause_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Pause a pending or running test. Its workers stop at their next report, keeping
     the pairs they reported; the rest go back to the test."""
-    return await _change_state(db, services, test_id, _PAUSE)
+    async with _controlled(db, services, test_id, models.OPEN_STATES) as test:
+        test.state = models.TestState.PAUSED
+    return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/resume")
 async def resume_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
-    """Put a paused test back in the queue, so workers are offered it again."""
-    return await _change_state(db, services, test_id, _RESUME)
+    """Put a paused test back in the queue, so workers are offered it again. It is
+    pending until a worker takes a Batch of it, as a new test is."""
+    async with _controlled(db, services, test_id, frozenset({models.TestState.PAUSED})) as test:
+        test.state = models.TestState.PENDING
+    return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/finish")
 async def finish_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Finish a test now, without a verdict. Its workers stop at their next report.
     Unlike a verdict this freezes nothing: reports already in flight still count."""
-    return await _change_state(db, services, test_id, _FINISH)
+    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+        _end(test, models.TestState.FINISHED, services.clock.now())
+    return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/cancel")
 async def cancel_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Cancel a test: it ends without a verdict, as when finished, but is marked as
     stopped short. Reports already in flight still count."""
-    return await _change_state(db, services, test_id, _CANCEL)
+    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+        _end(test, models.TestState.CANCELLED, services.clock.now())
+    return await _test_view(db, services, test_id)
 
 
 @router.patch("/{test_id}")
@@ -534,15 +528,11 @@ async def update_test(
 ) -> Test:
     """Change a pending, running or paused test's priority or throughput. Running
     Batches carry on; the change applies from the test's next Batch."""
-    test = await _locked_test(db, test_id)
-    if test.state not in _LIVE_STATES:
-        raise _state_conflict(test, "edited")
-    if body.priority is not None:
-        test.priority = body.priority
-    if body.throughput is not None:
-        test.throughput = body.throughput
-    await db.commit()
-    await publish_test(db, services, test_id)
+    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+        if body.priority is not None:
+            test.priority = body.priority
+        if body.throughput is not None:
+            test.throughput = body.throughput
     return await _test_view(db, services, test_id)
 
 

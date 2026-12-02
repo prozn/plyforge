@@ -16,7 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
 import { StateBadge, TYPE_LABELS } from "./TestReport";
-import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
+import { eloLabel, formatDuration, gamesLabel, showsProgress } from "./testLabels";
 
 const route = getRouteApi("/_app");
 
@@ -194,8 +194,7 @@ function TestTable({ tests }: { tests: Test[] }) {
 }
 
 function TestRow({ test }: { test: Test }) {
-  // Queued tests have played nothing to show progress for.
-  const showProgress = test.state !== "pending";
+  const showProgress = showsProgress(test);
   const games = gamesLabel(test);
   const sides = `${test.dev.ref} (${shortSha(test.dev.sha)}) vs ${test.base.ref} (${shortSha(test.base.sha)})`;
   return (

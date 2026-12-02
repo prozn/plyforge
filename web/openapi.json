@@ -3054,7 +3054,7 @@
     },
     "/api/v1/tests/{test_id}/resume": {
       "post": {
-        "description": "Put a paused test back in the queue, so workers are offered it again.",
+        "description": "Put a paused test back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new test is.",
         "operationId": "resume_test",
         "parameters": [
           {

@@ -671,14 +671,14 @@ async def record_report(
         test.latest_point = point
         if test.state not in models.CLOSED_STATES:
             _finish_if_done(test, point, now)
+    stop = test.state not in models.OPEN_STATES
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
         await _block(db, batch, block, now)
-        return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
-    if test.state == models.TestState.PAUSED:
+        stop = True
+    elif test.state == models.TestState.PAUSED:
         # The unfinished pairs go back at once, for when the test resumes.
         await _end_lease(db, batch, now)
-        return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
-    action = "continue" if test.state in models.OPEN_STATES else "stop"
-    await db.commit()
-    return ReportReply(action=action, lease_seconds=LEASE.total_seconds())
+    else:
+        await db.commit()
+    return ReportReply(action="stop" if stop else "continue", lease_seconds=LEASE.total_seconds())

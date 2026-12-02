@@ -53,7 +53,8 @@ export const VERDICT_LABELS: Record<NonNullable<Test["verdict"]>, string> = {
 };
 
 const STATE_LABELS: Record<Test["state"], string> = {
-  pending: "Pending",
+  // Waiting for a worker: new, or resumed after a pause.
+  pending: "Queued",
   running: "Running",
   paused: "Paused",
   finished: "Finished",
@@ -63,6 +64,17 @@ const STATE_LABELS: Record<Test["state"], string> = {
 /** The test's state, or an SPRT's verdict once it has one. */
 export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
   return test.verdict ? VERDICT_LABELS[test.verdict] : STATE_LABELS[test.state];
+}
+
+/**
+ * Whether a dashboard row shows the test's progress and trend: once it has played,
+ * which a queued test has if it was resumed after a pause.
+ */
+export function showsProgress(test: {
+  state: Test["state"];
+  results: Pick<Test["results"], "games">;
+}): boolean {
+  return test.state !== "pending" || test.results.games > 0;
 }
 
 /** What can be done to a test from its page header. */

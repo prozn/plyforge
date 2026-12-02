@@ -2532,7 +2532,8 @@ export const getResumeTestUrl = (testId: number,) => {
 }
 
 /**
- * Put a paused test back in the queue, so workers are offered it again.
+ * Put a paused test back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new test is.
  * @summary Resume Test
  */
 export const resumeTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
@@ -2585,7 +2586,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ResumeTestMutationVariables = {testId: number}
 
     /**
- * Put a paused test back in the queue, so workers are offered it again.
+ * Put a paused test back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new test is.
  * @summary Resume Test
  */
 export const useResumeTest = <TError = ValidationProblemDetail | ProblemDetail,

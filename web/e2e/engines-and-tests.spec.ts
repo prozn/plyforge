@@ -22,7 +22,7 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await page.getByRole("button", { name: "Create test" }).click();
 
   await expect(page).toHaveURL(/\/tests\/\d+$/);
-  await expect(page.getByTestId("test-state")).toHaveText("Pending");
+  await expect(page.getByTestId("test-state")).toHaveText("Queued");
   await expect(page.getByTestId("dev-revision")).toHaveText(/^main \([0-9a-f]{8}\)$/);
   await expect(page.getByTestId("test-stats")).toContainText("Games: 0 of 100");
 
@@ -43,7 +43,7 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await expect(page.getByTestId("throughput")).toHaveText("250");
 
   await actions.getByRole("button", { name: "Resume" }).click();
-  await expect(page.getByTestId("test-state")).toHaveText("Pending");
+  await expect(page.getByTestId("test-state")).toHaveText("Queued");
 
   page.once("dialog", (dialog) => dialog.accept());
   await actions.getByRole("button", { name: "Delete" }).click();
