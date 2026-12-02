@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from plyforge import models
-from plyforge.api.deps import CurrentUser, Db, ServicesDep
+from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.engines import find_engine
 from plyforge.api.schemas import (
     Eligibility,
@@ -16,6 +16,7 @@ from plyforge.api.schemas import (
     WorkerEligibility,
     WorkerPins,
 )
+from plyforge.audit import of_worker
 from plyforge.eligibility import Requirements, pins_of, unmet
 from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import LEASE
@@ -85,13 +86,19 @@ async def get_worker_pins(worker_id: uuid.UUID, _: CurrentUser, db: Db) -> Worke
 
 @router.put("/{worker_id}/pins")
 async def set_worker_pins(
-    worker_id: uuid.UUID, body: WorkerPins, user: CurrentUser, db: Db
+    worker_id: uuid.UUID, body: WorkerPins, db: Db, auditor: AdminAuditor
 ) -> WorkerPins:
     """Pin the worker to these Engines, replacing its pins, so it plays only their tests;
     none lets it play any test. Admins only. Applies from its next Batch."""
-    if user.role != models.Role.ADMIN:
-        raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may pin workers to Engines.")
     worker = await _find_worker(db, worker_id)
+    before = _pins_view(worker).engines
     worker.pinned_engines = [await find_engine(db, slug) for slug in dict.fromkeys(body.engines)]
+    after = _pins_view(worker)
+    if after.engines != before:
+        auditor.record(
+            models.AuditAction.WORKER_PINS_CHANGED,
+            of_worker(worker),
+            details={"engines": {"from": list(before), "to": list(after.engines)}},
+        )
     await db.commit()
-    return _pins_view(worker)
+    return after

@@ -10,6 +10,7 @@ import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated/plyforge";
 import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
+import { AuditLog } from "@/pages/AuditLog";
 import { AwaitingApproval } from "@/pages/AwaitingApproval";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
@@ -110,6 +111,15 @@ const peopleRoute = createRoute({
   component: People,
 });
 
+const auditRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/audit",
+  beforeLoad: ({ context }) => {
+    if (context.me.role === "member") throw redirect({ to: "/" });
+  },
+  component: AuditLog,
+});
+
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/account",
@@ -186,6 +196,7 @@ const routeTree = rootRoute.addChildren([
     workerTokensRoute,
     accountRoute,
     peopleRoute,
+    auditRoute,
   ]),
   awaitingApprovalRoute,
   signInRoute,

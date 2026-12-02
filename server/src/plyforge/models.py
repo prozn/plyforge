@@ -4,6 +4,7 @@ import enum
 import uuid
 from datetime import datetime
 
+from pydantic import JsonValue
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -609,3 +610,96 @@ class TestBlock(Base):
     time_forfeits: Mapped[int | None]
     games: Mapped[int | None]
     created_at: Mapped[datetime]
+
+
+class AuditAction(enum.StrEnum):
+    """What an audit entry records. Stored as text, so a new action needs no migration."""
+
+    TEST_CREATED = "test.created"
+    TEST_PAUSED = "test.paused"
+    TEST_RESUMED = "test.resumed"
+    TEST_EDITED = "test.edited"
+    TEST_FINISHED = "test.finished"
+    TEST_CANCELLED = "test.cancelled"
+    TEST_DELETED = "test.deleted"
+    TEST_VERDICT = "test.verdict"
+    TEST_WORKER_BLOCKED = "test.worker_blocked"
+    TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
+    ENGINE_CREATED = "engine.created"
+    INSTANCE_SETTINGS_CHANGED = "instance.settings_changed"
+    USER_REGISTERED = "user.registered"
+    USER_APPROVED = "user.approved"
+    USER_REJECTED = "user.rejected"
+    USER_ROLE_CHANGED = "user.role_changed"
+    USER_DEACTIVATED = "user.deactivated"
+    USER_REACTIVATED = "user.reactivated"
+    USER_PASSWORD_RESET_CREATED = "user.password_reset_created"  # noqa: S105  # an action, not a secret
+    USER_PASSWORD_RESET_USED = "user.password_reset_used"  # noqa: S105  # an action, not a secret
+    USER_GITHUB_LINKED = "user.github_linked"
+    USER_GITHUB_UNLINKED = "user.github_unlinked"
+    INVITE_CREATED = "invite.created"
+    INVITE_REVOKED = "invite.revoked"
+    WORKER_TOKEN_CREATED = "worker_token.created"  # noqa: S105  # an action, not a secret
+    WORKER_REGISTERED = "worker.registered"
+    WORKER_PINS_CHANGED = "worker.pins_changed"
+
+
+class AuditSubject(enum.StrEnum):
+    """The kind of thing an audit entry is about."""
+
+    TEST = "test"
+    ENGINE = "engine"
+    INSTANCE = "instance"
+    USER = "user"
+    INVITE = "invite"
+    WORKER_TOKEN = "worker_token"  # noqa: S105  # a kind of subject, not a secret
+    WORKER = "worker"
+
+
+def _text_enum(cls: type[enum.StrEnum]) -> Enum:
+    """A text column holding the enum's values, without a Postgres enum type, so values
+    can be added without a migration."""
+    return Enum(
+        cls,
+        native_enum=False,
+        create_constraint=False,
+        length=64,
+        values_callable=lambda members: [m.value for m in members],
+    )
+
+
+class AuditEntry(Base):
+    """Who changed what, and when.
+
+    The subject is kept by kind, ID and a label as it was at the time, with no foreign
+    key, so an entry outlives what it is about: a deleted test's entries stay in the
+    log. `in_log` says whether the instance-wide audit log shows it; entries only a
+    test's History shows, such as its own author pausing it or a verdict, leave it off.
+    """
+
+    __tablename__ = "audit_entries"
+    __table_args__ = (
+        # Both lists read newest first: by when, then by ID for entries made at once.
+        Index("ix_audit_entries_subject", "subject_type", "subject_id", "at", "id"),
+        Index("ix_audit_entries_in_log", "at", "id", postgresql_where=text("in_log")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime]
+    # Who did it; None for the instance itself, as when a worker is Blocked.
+    actor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    # Their username then, for an account since deleted, as a rejected one is.
+    actor_name: Mapped[str | None] = mapped_column(String(39))
+    # The label of the write token the change was made with, if any.
+    token_label: Mapped[str | None] = mapped_column(String(100))
+    action: Mapped[AuditAction] = mapped_column(_text_enum(AuditAction), index=True)
+    subject_type: Mapped[AuditSubject] = mapped_column(_text_enum(AuditSubject))
+    subject_id: Mapped[str | None] = mapped_column(String(64))
+    subject_label: Mapped[str | None] = mapped_column(String(255))
+    # What changed, by action, such as `{"from": 0, "to": 5}`. Never a secret's value.
+    details: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, server_default="{}")
+    in_log: Mapped[bool]
+
+    actor: Mapped[User | None] = relationship(lazy="selectin")

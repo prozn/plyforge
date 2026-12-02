@@ -68,6 +68,14 @@ _Avoid_: Maintainer, author
 A single-use link from an admin that lets one person join with a chosen role, without waiting for approval.
 _Avoid_: Invitation code, referral
 
+**Audit log**:
+The instance-wide record of who changed what and when, which approvers and admins read; it records a credential being set, never its value, and keeps a snapshot of each deleted test.
+_Avoid_: Activity feed, event log
+
+**History**:
+The collapsed section of a test's page listing that test's audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and its Verdict. It includes what the test's author and the instance did, which the audit log leaves out.
+_Avoid_: Timeline, changelog (and not the results history behind the charts)
+
 ### Engines
 
 **Engine**:

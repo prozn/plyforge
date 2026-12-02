@@ -1,0 +1,162 @@
+"""The audit log: who changed what across the instance, and each test's History.
+
+Changes people make through the API are recorded with an `Auditor`, which knows who
+made them and with which write token. Changes made outside a signed-in request (joining,
+a worker connecting) and those the instance makes itself, such as Blocking a worker or
+giving a verdict, use `record` or `record_test_event`. Either way the entry joins the change's
+transaction, so it is kept exactly when the change is.
+"""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from plyforge.models import AuditAction, AuditEntry, AuditSubject
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from pydantic import JsonValue
+    from sqlalchemy import ColumnElement
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from plyforge.clock import Clock
+    from plyforge.models import Engine, Invite, Test, User, Worker, WorkerToken
+
+
+# The longest label an entry keeps; a longer one, such as a test's with long refs, is cut.
+LABEL_LENGTH = 255
+
+
+@dataclass(frozen=True)
+class Subject:
+    """What an entry is about: its kind, its ID and how it was labelled at the time."""
+
+    type: AuditSubject
+    id: str | None = None
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.label is not None and len(self.label) > LABEL_LENGTH:
+            object.__setattr__(self, "label", self.label[:LABEL_LENGTH])
+
+
+def of_test(test: Test) -> Subject:
+    label = f"{test.dev_engine.slug} {test.dev_ref} vs {test.base_ref}"
+    return Subject(AuditSubject.TEST, str(test.id), label)
+
+
+def of_user(user: User) -> Subject:
+    return Subject(AuditSubject.USER, str(user.id), user.username)
+
+
+def of_engine(engine: Engine) -> Subject:
+    return Subject(AuditSubject.ENGINE, str(engine.id), engine.slug)
+
+
+def of_invite(invite: Invite) -> Subject:
+    return Subject(AuditSubject.INVITE, str(invite.id), invite.role.value)
+
+
+def of_worker_token(token: WorkerToken) -> Subject:
+    return Subject(AuditSubject.WORKER_TOKEN, str(token.id), token.label)
+
+
+def of_worker(worker: Worker) -> Subject:
+    return Subject(AuditSubject.WORKER, str(worker.id), worker.name)
+
+
+INSTANCE = Subject(AuditSubject.INSTANCE)
+
+# What an entry's details hold for a credential that was set or replaced: never its value.
+CREDENTIAL_SET = "set"
+
+
+def record(  # noqa: PLR0913  # one keyword per column an entry may set
+    db: AsyncSession,
+    at: datetime,
+    action: AuditAction,
+    subject: Subject,
+    *,
+    actor: User | None = None,
+    token_label: str | None = None,
+    details: dict[str, JsonValue] | None = None,
+    in_log: bool = True,
+) -> None:
+    """Add an entry to the session, to be committed with the change it records.
+
+    `actor` None means the instance did it. `in_log` False keeps the entry out of the
+    instance-wide log, for a test's History only."""
+    db.add(
+        AuditEntry(
+            at=at,
+            actor=actor,
+            actor_name=None if actor is None else actor.username,
+            token_label=token_label,
+            action=action,
+            subject_type=subject.type,
+            subject_id=subject.id,
+            subject_label=subject.label,
+            details=details or {},
+            in_log=in_log,
+        )
+    )
+
+
+def record_test_event(
+    db: AsyncSession,
+    at: datetime,
+    action: AuditAction,
+    test: Test,
+    details: dict[str, JsonValue],
+) -> None:
+    """Note in the test's History something the instance did to it by itself, such as
+    Blocking a worker or giving its verdict. The instance-wide log leaves these out."""
+    record(db, at, action, of_test(test), details=details, in_log=False)
+
+
+def history_of(test_id: int) -> list[ColumnElement[bool]]:
+    """The conditions on the entries of a test's History."""
+    return [AuditEntry.subject_type == AuditSubject.TEST, AuditEntry.subject_id == str(test_id)]
+
+
+@dataclass(frozen=True)
+class Auditor:
+    """Records the changes one API request makes: by its signed-in account, at the
+    instance's time, with the label of the write token it carries, if any."""
+
+    db: AsyncSession
+    clock: Clock
+    actor: User
+    token_label: str | None = None
+
+    def record(
+        self,
+        action: AuditAction,
+        subject: Subject,
+        *,
+        details: dict[str, JsonValue] | None = None,
+        in_log: bool = True,
+    ) -> None:
+        record(
+            self.db,
+            self.clock.now(),
+            action,
+            subject,
+            actor=self.actor,
+            token_label=self.token_label,
+            details=details,
+            in_log=in_log,
+        )
+
+    def test_change(
+        self,
+        action: AuditAction,
+        test: Test,
+        *,
+        details: dict[str, JsonValue] | None = None,
+        always_log: bool = False,
+    ) -> None:
+        """A change to a test, which its History shows. The instance-wide log shows it
+        too when someone other than its author made it, or with `always_log`."""
+        in_log = always_log or self.actor.id != test.author_id
+        self.record(action, of_test(test), details=details, in_log=in_log)

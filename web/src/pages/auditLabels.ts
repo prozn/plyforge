@@ -1,0 +1,170 @@
+import type {
+  AuditAction,
+  AuditEntry,
+  AuditSubject,
+  BlockReason,
+  Role,
+} from "@/api/generated/plyforge";
+import { count } from "@/lib/format";
+import { ROLE_LABELS, ROLES } from "./userLabels";
+
+/** What each entry records, as the audit log and a test's History name it. */
+export const ACTION_LABELS: Record<AuditAction, string> = {
+  "test.created": "Test created",
+  "test.paused": "Test paused",
+  "test.resumed": "Test resumed",
+  "test.edited": "Test edited",
+  "test.finished": "Test finished",
+  "test.cancelled": "Test cancelled",
+  "test.deleted": "Test deleted",
+  "test.verdict": "Verdict",
+  "test.worker_blocked": "Worker Blocked",
+  "test.worker_unblocked": "Worker let back",
+  "engine.created": "Engine registered",
+  "instance.settings_changed": "Settings changed",
+  "user.registered": "Account created",
+  "user.approved": "Account approved",
+  "user.rejected": "Account rejected",
+  "user.role_changed": "Role changed",
+  "user.deactivated": "Account deactivated",
+  "user.reactivated": "Account reactivated",
+  "user.password_reset_created": "Password-reset link made",
+  "user.password_reset_used": "Password reset",
+  "user.github_linked": "GitHub linked",
+  "user.github_unlinked": "GitHub unlinked",
+  "invite.created": "Invite created",
+  "invite.revoked": "Invite revoked",
+  "worker_token.created": "Worker token created",
+  "worker.registered": "Worker registered",
+  "worker.pins_changed": "Engine pins changed",
+};
+
+export const SUBJECT_LABELS: Record<AuditSubject, string> = {
+  test: "Tests",
+  engine: "Engines",
+  instance: "Settings",
+  user: "Accounts",
+  invite: "Invites",
+  worker_token: "Worker tokens",
+  worker: "Workers",
+};
+
+const BLOCK_REASONS: Record<BlockReason, string> = {
+  bench_mismatch: "bench mismatch",
+  bench_failed: "bench failed",
+  too_slow: "too slow",
+  build_failed: "build failed",
+  time_losses: "too many time losses",
+};
+
+// As they read mid-sentence; the first in a line is capitalised.
+const SETTING_LABELS: Record<string, string> = {
+  priority: "priority",
+  throughput: "throughput",
+  open_registration: "open registration",
+  github_sign_in: "GitHub sign-in",
+  github_client_id: "GitHub client ID",
+  github_client_secret: "GitHub client secret",
+  role: "role",
+  engines: "Engine pins",
+};
+
+/** Who made the change: an account, perhaps with a write token, or the instance. */
+export function actorLabel(entry: AuditEntry): string {
+  if (entry.actor === null) return "Instance";
+  return entry.token_label === null ? entry.actor : `${entry.actor} (token ${entry.token_label})`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+  if (value === null || value === undefined) return "none";
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "number") return count(value);
+  return String(value);
+}
+
+function roleLabel(value: unknown): string {
+  const role = ROLES.find((r: Role) => r === value);
+  return role ? ROLE_LABELS[role] : text(value);
+}
+
+function capitalised(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** A setting's value as people read it: a role by its name, pins as a list. */
+function settingValue(key: string, value: unknown): string {
+  if (key === "role") return roleLabel(value);
+  if (key === "engines") return pins(value);
+  return text(value);
+}
+
+/** Each changed setting, `Name old → new`, or `Name set` for a credential. */
+function changes(details: Record<string, unknown>): string {
+  const parts = Object.entries(details).map(([key, value]) => {
+    const name = SETTING_LABELS[key] ?? key;
+    if (!isRecord(value)) return `${name} ${text(value)}`;
+    return `${name} ${settingValue(key, value.from)} → ${settingValue(key, value.to)}`;
+  });
+  return capitalised(parts.join(", "));
+}
+
+function registered(details: Record<string, unknown>): string {
+  const github = details.github === true ? ", with GitHub" : "";
+  if (details.via === "setup") return `First admin${github}`;
+  if (details.via === "open") return `Awaiting approval${github}`;
+  return `By Invite as ${roleLabel(details.role)}${github}`;
+}
+
+function deleted(details: Record<string, unknown>): string {
+  // A pending test is Queued, as people read it.
+  const state = details.state === "pending" ? "queued" : text(details.state);
+  const parts = [`#${text(details.id)}`, state];
+  if (typeof details.verdict === "string") parts.push(details.verdict);
+  if (isRecord(details.results)) parts.push(`${text(details.results.games)} games`);
+  return parts.join(", ");
+}
+
+function pins(value: unknown): string {
+  return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
+}
+
+/** What an entry's details say, in a line; empty when the action says it all. */
+export function entryDetail(entry: AuditEntry): string {
+  const details: Record<string, unknown> = entry.details;
+  switch (entry.action) {
+    case "test.edited":
+    case "instance.settings_changed":
+    case "user.role_changed":
+    case "worker.pins_changed":
+      return changes(details);
+    case "test.verdict":
+      return `${capitalised(text(details.verdict))} after ${text(details.pairs)} pairs`;
+    case "test.finished":
+      return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
+    case "test.worker_blocked": {
+      const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
+      return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+    }
+    case "test.worker_unblocked":
+      return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
+    case "test.deleted":
+      return deleted(details);
+    case "user.registered":
+      return registered(details);
+    case "user.github_linked":
+    case "user.github_unlinked":
+      return `GitHub account ${text(details.github)}`;
+    case "invite.created":
+      return `As ${roleLabel(details.role)}`;
+    case "worker.registered":
+      return `With token ${text(details.token)}`;
+    case "engine.created":
+      return text(details.repo_url);
+    default:
+      return "";
+  }
+}

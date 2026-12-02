@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.api.schemas import TestEvent
+from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.models import Role, Test, User, UserStatus, Worker, WorkerToken
 from plyforge.permissions import has_role
@@ -83,6 +84,26 @@ async def get_current_user(user: SignedInUser) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+async def get_auditor(user: CurrentUser, db: Db, services: ServicesDep) -> Auditor:
+    """Records the signed-in member's changes in the audit log. Requests are signed in
+    by session only so far, so no write token's label goes with them."""
+    return Auditor(db, services.clock, user)
+
+
+CurrentAuditor = Annotated[Auditor, Depends(get_auditor)]
+
+
+async def get_approver(user: CurrentUser) -> User:
+    if not has_role(user, Role.APPROVER):
+        raise Problem(
+            HTTPStatus.FORBIDDEN, "approver-only", "Only approvers and admins may do that."
+        )
+    return user
+
+
+ApproverUser = Annotated[User, Depends(get_approver)]
+
+
 async def get_admin(user: CurrentUser) -> User:
     if not has_role(user, Role.ADMIN):
         raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may do that.")
@@ -90,6 +111,14 @@ async def get_admin(user: CurrentUser) -> User:
 
 
 AdminUser = Annotated[User, Depends(get_admin)]
+
+
+async def get_admin_auditor(user: AdminUser, db: Db, services: ServicesDep) -> Auditor:
+    """Records an admin's changes in the audit log, refusing anyone else."""
+    return Auditor(db, services.clock, user)
+
+
+AdminAuditor = Annotated[Auditor, Depends(get_admin_auditor)]
 
 
 async def get_stream_user(request: Request, response: Response, services: ServicesDep) -> User:

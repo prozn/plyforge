@@ -45,6 +45,88 @@ export interface AcceptedCompiler {
   min_version?: string | null;
 }
 
+/**
+ * What an audit entry records. Stored as text, so a new action needs no migration.
+ */
+export type AuditAction = typeof AuditAction[keyof typeof AuditAction];
+
+
+export const AuditAction = {
+  testcreated: 'test.created',
+  testpaused: 'test.paused',
+  testresumed: 'test.resumed',
+  testedited: 'test.edited',
+  testfinished: 'test.finished',
+  testcancelled: 'test.cancelled',
+  testdeleted: 'test.deleted',
+  testverdict: 'test.verdict',
+  testworker_blocked: 'test.worker_blocked',
+  testworker_unblocked: 'test.worker_unblocked',
+  enginecreated: 'engine.created',
+  instancesettings_changed: 'instance.settings_changed',
+  userregistered: 'user.registered',
+  userapproved: 'user.approved',
+  userrejected: 'user.rejected',
+  userrole_changed: 'user.role_changed',
+  userdeactivated: 'user.deactivated',
+  userreactivated: 'user.reactivated',
+  userpassword_reset_created: 'user.password_reset_created',
+  userpassword_reset_used: 'user.password_reset_used',
+  usergithub_linked: 'user.github_linked',
+  usergithub_unlinked: 'user.github_unlinked',
+  invitecreated: 'invite.created',
+  inviterevoked: 'invite.revoked',
+  worker_tokencreated: 'worker_token.created',
+  workerregistered: 'worker.registered',
+  workerpins_changed: 'worker.pins_changed',
+} as const;
+
+export interface JsonValue {}
+
+export type AuditEntryDetails = {[key: string]: JsonValue};
+
+/**
+ * The kind of thing an audit entry is about.
+ */
+export type AuditSubject = typeof AuditSubject[keyof typeof AuditSubject];
+
+
+export const AuditSubject = {
+  test: 'test',
+  engine: 'engine',
+  instance: 'instance',
+  user: 'user',
+  invite: 'invite',
+  worker_token: 'worker_token',
+  worker: 'worker',
+} as const;
+
+/**
+ * Who changed what, and when.
+ *
+ * The subject is labelled as it was at the time: a test by its Engine and Revisions,
+ * an account by its username. `details` holds what changed, by action, and never a
+ * secret's value.
+ */
+export interface AuditEntry {
+  action: AuditAction;
+  actor: string | null;
+  at: string;
+  details: AuditEntryDetails;
+  id: number;
+  subject_id: string | null;
+  subject_label: string | null;
+  subject_type: AuditSubject;
+  token_label: string | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 export type BlockReason = typeof BlockReason[keyof typeof BlockReason];
 
 
@@ -898,6 +980,20 @@ export interface WorkerTokenPage {
   total: number;
 }
 
+export type ListAuditEntriesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  action?: AuditAction[];
+  actor?: string | null;
+  subject_type?: AuditSubject | null;
+  subject_id?: string | null;
+};
+
 export type ListEnginesParams = {
   /**
    * @minimum 1
@@ -939,6 +1035,16 @@ export type ListTestsParams = {
   engine?: string | null;
   author?: string | null;
   verdict?: VerdictFilter | null;
+};
+
+export type ListTestAuditEntriesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListUsersParams = {
@@ -1015,6 +1121,145 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListAuditEntriesUrl = (params?: ListAuditEntriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["action"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/audit?${stringifiedParams}` : `/api/v1/audit`
+}
+
+/**
+ * Who changed what across the instance, newest first. Approvers and admins only.
+ * A test's own History (`/tests/{id}/audit`) also lists what its author and the
+ * instance did to it.
+ * @summary List Audit Entries
+ */
+export const listAuditEntries = async (params?: ListAuditEntriesParams, options?: Parameters<typeof apiFetch>[1]): Promise<AuditPage> => {
+
+  return apiFetch<AuditPage>(getListAuditEntriesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAuditEntriesQueryKey = (params?: ListAuditEntriesParams,) => {
+    return [
+    `/api/v1/audit`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAuditEntriesQueryOptions = <TData = Awaited<ReturnType<typeof listAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAuditEntriesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAuditEntries>>> = ({ signal }) => listAuditEntries(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAuditEntriesQueryResult = NonNullable<Awaited<ReturnType<typeof listAuditEntries>>>
+export type ListAuditEntriesQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * Who changed what across the instance, newest first. Approvers and admins only.
+ * A test's own History (`/tests/{id}/audit`) also lists what its author and the
+ * instance did to it.
+ * @summary List Audit Entries
+ */
+export function useListAuditEntries<TData = Awaited<ReturnType<typeof listAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListAuditEntriesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listAuditEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Who changed what across the instance, newest first. Approvers and admins only.
+ * A test's own History (`/tests/{id}/audit`) also lists what its author and the
+ * instance did to it.
+ * @summary List Audit Entries
+ */
+export function useListAuditEntries<TData = Awaited<ReturnType<typeof listAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listAuditEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Who changed what across the instance, newest first. Approvers and admins only.
+ * A test's own History (`/tests/{id}/audit`) also lists what its author and the
+ * instance did to it.
+ * @summary List Audit Entries
+ */
+export function useListAuditEntries<TData = Awaited<ReturnType<typeof listAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Who changed what across the instance, newest first. Approvers and admins only.
+ * A test's own History (`/tests/{id}/audit`) also lists what its author and the
+ * instance did to it.
+ * @summary List Audit Entries
+ */
+export function useListAuditEntries<TData = Awaited<ReturnType<typeof listAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAuditEntriesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getListEnginesUrl = (params?: ListEnginesParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -1677,7 +1922,8 @@ export const getUpdateInstanceSettingsUrl = () => {
 }
 
 /**
- * Change the instance-wide switches given. Admins only.
+ * Change the instance-wide switches given. Admins only. The audit log records each
+ * change, and that the GitHub client secret was set, never its value.
  * @summary Update Instance Settings
  */
 export const updateInstanceSettings = async (instanceSettingsUpdate: InstanceSettingsUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<InstanceSettings> => {
@@ -1730,7 +1976,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateInstanceSettingsMutationVariables = {data: InstanceSettingsUpdate}
 
     /**
- * Change the instance-wide switches given. Admins only.
+ * Change the instance-wide switches given. Admins only. The audit log records each
+ * change, and that the GitHub client secret was set, never its value.
  * @summary Update Instance Settings
  */
 export const useUpdateInstanceSettings = <TError = ValidationProblemDetail | ProblemDetail,
@@ -2564,8 +2811,9 @@ export const getDeleteTestUrl = (testId: number,) => {
 }
 
 /**
- * Delete a test in any state, with its Batches, results and Blocks. Its workers drop
- * their Batches at their next report.
+ * Delete a test in any state, with its Batches, results, Blocks and History. Its
+ * workers drop their Batches at their next report. The audit log keeps a snapshot of
+ * it.
  * @summary Delete Test
  */
 export const deleteTest = async (testId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -2618,8 +2866,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteTestMutationVariables = {testId: number}
 
     /**
- * Delete a test in any state, with its Batches, results and Blocks. Its workers drop
- * their Batches at their next report.
+ * Delete a test in any state, with its Batches, results, Blocks and History. Its
+ * workers drop their Batches at their next report. The audit log keeps a snapshot of
+ * it.
  * @summary Delete Test
  */
 export const useDeleteTest = <TError = ValidationProblemDetail | ProblemDetail,
@@ -2814,6 +3063,140 @@ export const useUpdateTest = <TError = ValidationProblemDetail | ProblemDetail,
       > => {
       return useMutation(getUpdateTestMutationOptions(options), queryClient);
     }
+
+export const getListTestAuditEntriesUrl = (testId: number,
+    params?: ListTestAuditEntriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tests/${testId}/audit?${stringifiedParams}` : `/api/v1/tests/${testId}/audit`
+}
+
+/**
+ * The test's History, newest first: its creation, who paused, resumed, edited or
+ * ended it, the workers Blocked from it and let back, and its verdict.
+ * @summary List Test Audit Entries
+ */
+export const listTestAuditEntries = async (testId: number,
+    params?: ListTestAuditEntriesParams, options?: Parameters<typeof apiFetch>[1]): Promise<AuditPage> => {
+
+  return apiFetch<AuditPage>(getListTestAuditEntriesUrl(testId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTestAuditEntriesQueryKey = (testId: number,
+    params?: ListTestAuditEntriesParams,) => {
+    return [
+    `/api/v1/tests/${testId}/audit`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListTestAuditEntriesQueryOptions = <TData = Awaited<ReturnType<typeof listTestAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(testId: number,
+    params?: ListTestAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListTestAuditEntriesQueryKey(testId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listTestAuditEntries>>> = ({ signal }) => listTestAuditEntries(testId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: testId !== null && testId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListTestAuditEntriesQueryResult = NonNullable<Awaited<ReturnType<typeof listTestAuditEntries>>>
+export type ListTestAuditEntriesQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The test's History, newest first: its creation, who paused, resumed, edited or
+ * ended it, the workers Blocked from it and let back, and its verdict.
+ * @summary List Test Audit Entries
+ */
+export function useListTestAuditEntries<TData = Awaited<ReturnType<typeof listTestAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    params: undefined |  ListTestAuditEntriesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTestAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listTestAuditEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's History, newest first: its creation, who paused, resumed, edited or
+ * ended it, the workers Blocked from it and let back, and its verdict.
+ * @summary List Test Audit Entries
+ */
+export function useListTestAuditEntries<TData = Awaited<ReturnType<typeof listTestAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    params?: ListTestAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTestAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listTestAuditEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's History, newest first: its creation, who paused, resumed, edited or
+ * ended it, the workers Blocked from it and let back, and its verdict.
+ * @summary List Test Audit Entries
+ */
+export function useListTestAuditEntries<TData = Awaited<ReturnType<typeof listTestAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    params?: ListTestAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The test's History, newest first: its creation, who paused, resumed, edited or
+ * ended it, the workers Blocked from it and let back, and its verdict.
+ * @summary List Test Audit Entries
+ */
+export function useListTestAuditEntries<TData = Awaited<ReturnType<typeof listTestAuditEntries>>, TError = ValidationProblemDetail | ProblemDetail>(
+ testId: number,
+    params?: ListTestAuditEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTestAuditEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListTestAuditEntriesQueryOptions(testId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCancelTestUrl = (testId: number,) => {
 

@@ -15,8 +15,9 @@ from plyforge.accounts import (
     new_link_token,
     public_link,
 )
-from plyforge.api.deps import AdminUser, CurrentUser, Db, ServicesDep
+from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import NewPasswordReset, User, UserFiltersQuery, UserPage, UserUpdate
+from plyforge.audit import Auditor, of_user
 from plyforge.permissions import has_role
 from plyforge.problems import RESPONSES, Problem
 
@@ -55,7 +56,7 @@ async def _find_user(db: Db, username: str) -> models.User:
 
 @router.patch("/{username}")
 async def update_user(
-    username: str, body: UserUpdate, _: AdminUser, db: Db, services: ServicesDep
+    username: str, body: UserUpdate, db: Db, services: ServicesDep, auditor: AdminAuditor
 ) -> User:
     """Change an account's role, approve it, deactivate it or reactivate it. Admins only;
     the instance always keeps at least one active admin."""
@@ -70,18 +71,42 @@ async def update_user(
             "last-admin",
             f"{user.username} is the only active admin. Make someone else an admin first.",
         )
+    role, status = user.role, user.status
     if body.role is not None:
         user.role = body.role
     if body.status == models.UserStatus.ACTIVE:
         user.status = models.UserStatus.ACTIVE
     elif body.status == models.UserStatus.DEACTIVATED and user.status != body.status:
         await deactivate(db, services, user)
+    _audit_update(auditor, user, role, status)
     await db.commit()
     return User.model_validate(user)
 
 
+def _audit_update(
+    auditor: Auditor, user: models.User, role: models.Role, status: models.UserStatus
+) -> None:
+    """Record how an update changed the account, which was `role` and `status` before."""
+    subject = of_user(user)
+    if user.status != status:
+        action = {
+            (models.UserStatus.PENDING, models.UserStatus.ACTIVE): models.AuditAction.USER_APPROVED,
+            (
+                models.UserStatus.DEACTIVATED,
+                models.UserStatus.ACTIVE,
+            ): models.AuditAction.USER_REACTIVATED,
+        }.get((status, user.status), models.AuditAction.USER_DEACTIVATED)
+        auditor.record(action, subject)
+    if user.role != role:
+        auditor.record(
+            models.AuditAction.USER_ROLE_CHANGED,
+            subject,
+            details={"role": {"from": role, "to": user.role}},
+        )
+
+
 @router.delete("/{username}", status_code=HTTPStatus.NO_CONTENT)
-async def reject_user(username: str, _: AdminUser, db: Db) -> None:
+async def reject_user(username: str, db: Db, auditor: AdminAuditor) -> None:
     """Reject a pending account, deleting it so the username can register again. Other
     accounts are deactivated, never deleted. Admins only."""
     user = await _find_user(db, username)
@@ -92,13 +117,14 @@ async def reject_user(username: str, _: AdminUser, db: Db) -> None:
             f"{user.username} isn't awaiting approval. Deactivate the account instead: "
             "accounts are never deleted.",
         )
+    auditor.record(models.AuditAction.USER_REJECTED, of_user(user))
     await db.delete(user)
     await db.commit()
 
 
 @router.post("/{username}/password-reset", status_code=HTTPStatus.CREATED)
 async def create_password_reset(
-    username: str, admin: AdminUser, db: Db, services: ServicesDep
+    username: str, db: Db, services: ServicesDep, auditor: AdminAuditor
 ) -> NewPasswordReset:
     """Make a one-time link that sets a new password for the account, replacing any
     earlier one. Setting it signs the account out everywhere. Admins only."""
@@ -115,11 +141,12 @@ async def create_password_reset(
     reset = models.PasswordReset(
         token_hash=token_hash,
         user_id=user.id,
-        created_by_id=admin.id,
+        created_by_id=auditor.actor.id,
         created_at=now,
         expires_at=now + RESET_LIFETIME,
     )
     db.add(reset)
+    auditor.record(models.AuditAction.USER_PASSWORD_RESET_CREATED, of_user(user))
     await db.commit()
     return NewPasswordReset(
         link=public_link(services, "reset-password", "token", token), expires_at=reset.expires_at

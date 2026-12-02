@@ -13,6 +13,7 @@ import {
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
+  getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
   type InstanceTotals,
   type ResultsPoint,
@@ -340,6 +341,25 @@ describe("followTest", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("refetches the test's History when the stream opens and as the test changes", async () => {
+    const queryClient = new QueryClient();
+    const key = getListTestAuditEntriesQueryKey(7);
+    const empty = { items: [], total: 0, limit: 50, offset: 0 };
+    queryClient.setQueryData(key, empty);
+    followTest(queryClient, 7, connect);
+
+    source().open();
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    });
+    queryClient.setQueryData(key, empty);
+    source().send(updated(makeTest()));
+
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    });
   });
 
   it("fetches a deleted test again, so the page learns it is gone", async () => {

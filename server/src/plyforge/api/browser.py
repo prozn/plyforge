@@ -11,10 +11,11 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
 from psycopg.errors import UniqueViolation
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from plyforge import models
+from plyforge import audit, models
 from plyforge.accounts import named, usable_invite, usable_reset, username_taken
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
 from plyforge.api.github import github_disabled, identity_missing
@@ -67,6 +68,7 @@ async def complete_setup(
     db.add(user)
     state.setup_token_hash = None
     await db.flush()
+    _audit_registered(db, user, {"via": "setup"})
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
@@ -187,11 +189,27 @@ async def register(
     if invite is not None:
         invite.used_at = now
         invite.used_by_id = user.id
+    _audit_registered(
+        db, user, {"via": "open"} if invite is None else {"via": "invite", "invite_id": invite.id}
+    )
     if github is not None:
         release_identity(response, services)
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
+
+
+def _audit_registered(db: Db, user: models.User, how: dict[str, JsonValue]) -> None:
+    """Log the account's creation, `how` saying whether by the setup link, by an Invite
+    (and which) or by open registration."""
+    audit.record(
+        db,
+        user.created_at,
+        models.AuditAction.USER_REGISTERED,
+        audit.of_user(user),
+        actor=user,
+        details={**how, "role": user.role, "github": user.github_id is not None},
+    )
 
 
 def _github_linked_elsewhere(login: str) -> Problem:
@@ -218,6 +236,13 @@ async def reset_password(
         )
     user.password_hash = hash_password(body.password)
     await db.delete(reset)
+    audit.record(
+        db,
+        services.clock.now(),
+        models.AuditAction.USER_PASSWORD_RESET_USED,
+        audit.of_user(user),
+        actor=user,
+    )
     await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()

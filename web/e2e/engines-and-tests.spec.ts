@@ -45,8 +45,23 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await actions.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByTestId("test-state")).toHaveText("Queued");
 
+  // History is collapsed until opened, and lists what was done to the test.
+  const history = page.getByTestId("test-history");
+  await history.getByText("History").click();
+  await expect(history.getByTestId("audit-entry")).toHaveText([
+    /Test resumed/,
+    /Test edited.*Throughput 100 → 250/,
+    /Test paused/,
+    /Test created/,
+  ]);
+
   page.once("dialog", (dialog) => dialog.accept());
   await actions.getByRole("button", { name: "Delete" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("link", { name: `#${testId}`, exact: true })).toHaveCount(0);
+
+  // The audit log keeps the deletion, with what the test was.
+  await page.getByRole("link", { name: "Audit log" }).click();
+  await page.getByLabel("What").selectOption("test.deleted");
+  await expect(page.getByTestId("audit-entry").first()).toContainText(`#${testId}, queued`);
 });

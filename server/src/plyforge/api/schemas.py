@@ -6,10 +6,12 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from plyforge.eligibility import Requirement
 from plyforge.models import (
+    AuditAction,
+    AuditSubject,
     BlockReason,
     Role,
     ScaleMethod,
@@ -753,3 +755,40 @@ class Eligibility(Model):
     active: int
     qualifying: int
     workers: list[WorkerEligibility]
+
+
+class AuditEntry(Model):
+    """Who changed what, and when.
+
+    The subject is labelled as it was at the time: a test by its Engine and Revisions,
+    an account by its username. `details` holds what changed, by action, and never a
+    secret's value."""
+
+    id: int
+    at: datetime
+    # Who did it; None when the instance did, as when it Blocks a worker.
+    actor: str | None
+    # The label of the write token the change was made with, if any.
+    token_label: str | None
+    action: AuditAction
+    subject_type: AuditSubject
+    subject_id: str | None
+    subject_label: str | None
+    details: dict[str, JsonValue]
+
+
+class AuditPage(Page[AuditEntry]):
+    pass
+
+
+class AuditFilters(Paging):
+    """One page of the audit log, newest first, keeping entries with any of `action`, by
+    the account called `actor`, about subjects of `subject_type` and `subject_id`."""
+
+    action: list[AuditAction] = []
+    actor: str | None = None
+    subject_type: AuditSubject | None = None
+    subject_id: Annotated[str, Field(max_length=64)] | None = None
+
+
+AuditFiltersQuery = Annotated[AuditFilters, Query()]

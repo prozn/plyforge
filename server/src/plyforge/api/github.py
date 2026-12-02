@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from plyforge import models
+from plyforge import audit, models
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
 from plyforge.api.schemas import GitHubAuthorization, GitHubIdentity
 from plyforge.auth import session_user, start_session
@@ -131,7 +131,7 @@ async def finish_github_sign_in(
         identity = await _identity(flow, returned, db, services)
         if flow.linking_user_id is not None:
             signed_in = await session_user(db, services, request, cookies)
-            await _link(flow.linking_user_id, signed_in, identity, db)
+            await _link(flow.linking_user_id, signed_in, identity, db, services)
             return _to("/account", cookies)
         return await _sign_in_or_register(flow, identity, cookies, db, services)
     except _Refused as refused:
@@ -167,7 +167,11 @@ async def _identity(flow: Flow, returned: Callback, db: Db, services: Services) 
 
 
 async def _link(
-    linking_user_id: int, signed_in: models.User | None, identity: Identity, db: Db
+    linking_user_id: int,
+    signed_in: models.User | None,
+    identity: Identity,
+    db: Db,
+    services: Services,
 ) -> None:
     """Link the GitHub account to the account that asked, if it is still the one
     `signed_in`."""
@@ -180,7 +184,17 @@ async def _link(
         raise _Refused("github-linked-elsewhere")
     if user.github_id is not None and user.github_id != identity.id:
         raise _Refused("github-already-linked")
+    linking = user.github_id is None
     user.github_id, user.github_login = identity.id, identity.login
+    if linking:
+        audit.record(
+            db,
+            services.clock.now(),
+            models.AuditAction.USER_GITHUB_LINKED,
+            audit.of_user(user),
+            actor=user,
+            details={"github": identity.login},
+        )
     try:
         await db.commit()
     except IntegrityError as error:
@@ -227,7 +241,7 @@ def identity_missing() -> Problem:
 
 
 @router.delete("", status_code=HTTPStatus.NO_CONTENT)
-async def unlink_github(user: SignedInUser, db: Db) -> None:
+async def unlink_github(user: SignedInUser, db: Db, services: ServicesDep) -> None:
     """Unlink the signed-in account's GitHub account, as long as it has a password to
     sign in with. Browser-only, like linking, as no API token may change how an account
     signs in."""
@@ -239,5 +253,13 @@ async def unlink_github(user: SignedInUser, db: Db) -> None:
             "last-sign-in-method",
             "GitHub is the only way you sign in. Set a password before you unlink it.",
         )
+    audit.record(
+        db,
+        services.clock.now(),
+        models.AuditAction.USER_GITHUB_UNLINKED,
+        audit.of_user(user),
+        actor=user,
+        details={"github": user.github_login},
+    )
     user.github_id = user.github_login = None
     await db.commit()
