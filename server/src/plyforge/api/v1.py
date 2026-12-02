@@ -1,6 +1,7 @@
 """The public, scriptable API. The SPA uses only this, apart from browser flows."""
 
 from collections.abc import AsyncIterable
+from http import HTTPStatus
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
@@ -12,10 +13,13 @@ from plyforge.api.schemas import (
     InstanceSettings,
     InstanceSettingsUpdate,
     InstanceTotals,
+    SignInMethods,
     TestEvent,
     User,
 )
-from plyforge.problems import RESPONSES
+from plyforge.github import callback_url
+from plyforge.problems import RESPONSES, Problem
+from plyforge.settings import Settings
 from plyforge.workers import LEASE
 
 GAMES_PER_PAIR = 2
@@ -29,22 +33,53 @@ async def get_me(user: SignedInUser) -> User:
     return User.model_validate(user)
 
 
+def _instance_settings(settings: models.InstanceSettings, config: Settings) -> InstanceSettings:
+    return InstanceSettings(
+        open_registration=settings.open_registration,
+        github_sign_in=settings.github_sign_in,
+        github_client_id=settings.github_client_id,
+        github_client_secret_set=settings.github_client_secret is not None,
+        github_callback_url=callback_url(config),
+    )
+
+
+@router.get("/me/sign-in-methods", tags=["users"])
+async def get_sign_in_methods(user: SignedInUser) -> SignInMethods:
+    """How the signed-in account signs in: with a password, with GitHub, or both."""
+    return SignInMethods(password=user.password_hash is not None, github=user.github_login)
+
+
 @router.get("/instance/settings", tags=["instance"])
-async def get_instance_settings(_: AdminUser, db: Db) -> InstanceSettings:
+async def get_instance_settings(_: AdminUser, db: Db, services: ServicesDep) -> InstanceSettings:
     """The instance-wide switches. Admins only."""
-    return InstanceSettings.model_validate(await db.get_one(models.InstanceSettings, 1))
+    settings = await db.get_one(models.InstanceSettings, 1)
+    return _instance_settings(settings, services.settings)
 
 
 @router.patch("/instance/settings", tags=["instance"])
 async def update_instance_settings(
-    body: InstanceSettingsUpdate, _: AdminUser, db: Db
+    body: InstanceSettingsUpdate, _: AdminUser, db: Db, services: ServicesDep
 ) -> InstanceSettings:
     """Change the instance-wide switches given. Admins only."""
     settings = await db.get_one(models.InstanceSettings, 1, with_for_update=True)
     if body.open_registration is not None:
         settings.open_registration = body.open_registration
+    if body.github_client_id is not None:
+        settings.github_client_id = body.github_client_id
+    if body.github_client_secret is not None:
+        settings.github_client_secret = body.github_client_secret
+    if body.github_sign_in is not None:
+        settings.github_sign_in = body.github_sign_in
+    if settings.github_sign_in and not (
+        settings.github_client_id and settings.github_client_secret
+    ):
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "github-app-missing",
+            "GitHub sign-in needs the client ID and secret of an OAuth app at GitHub.",
+        )
     await db.commit()
-    return InstanceSettings.model_validate(settings)
+    return _instance_settings(settings, services.settings)
 
 
 @router.get("/instance/totals", tags=["instance"])

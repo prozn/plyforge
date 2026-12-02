@@ -1,5 +1,5 @@
 """Browser-only flows: first-admin setup, joining, password sign-in, password resets
-and signing out.
+and signing out. Signing in with GitHub is in `plyforge.api.github`.
 
 They are part of the schema so the SPA gets typed calls, but they are not part of
 the scriptable API: they exist to set and clear the session cookie, and to show
@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from plyforge import models
 from plyforge.accounts import named, usable_invite, usable_reset, username_taken
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
+from plyforge.api.github import identity_missing
 from plyforge.api.schemas import (
     InvitePreview,
     PasswordResetRequest,
@@ -27,6 +28,8 @@ from plyforge.api.schemas import (
 )
 from plyforge.auth import end_all_sessions, end_session, start_session
 from plyforge.bootstrap import active_admin_exists
+from plyforge.github import OAuthApp
+from plyforge.github_flow import held_identity, release_identity
 from plyforge.models import Role, UserStatus
 from plyforge.problems import RESPONSES, Problem
 from plyforge.security import hash_password, keyed_hash, verify_password
@@ -100,9 +103,10 @@ async def sign_out_everywhere(
 
 @router.get("/registration")
 async def get_registration(db: Db) -> Registration:
-    """Whether people may register without an Invite."""
+    """Whether people may register without an Invite, and whether they may join and sign
+    in with GitHub."""
     settings = await db.get_one(models.InstanceSettings, 1)
-    return Registration(open=settings.open_registration)
+    return Registration(open=settings.open_registration, github=OAuthApp.of(settings) is not None)
 
 
 def _invite_invalid() -> Problem:
@@ -124,17 +128,33 @@ async def preview_invite(token: str, db: Db, services: ServicesDep) -> InvitePre
 
 @router.post("/register", status_code=HTTPStatus.CREATED)
 async def register(
-    body: RegisterRequest, response: Response, db: Db, services: ServicesDep
+    body: RegisterRequest, request: Request, response: Response, db: Db, services: ServicesDep
 ) -> User:
     """Create an account and sign it in. An Invite makes it active with the Invite's
     role; without one, while registration is open, it is a pending account until an
-    admin approves it as a member or with another role."""
+    admin approves it as a member or with another role. With `github`, the account
+    signs in with the GitHub account this browser just signed in with."""
+    settings = await db.get_one(models.InstanceSettings, 1)
+    github = None
+    if body.github:
+        if OAuthApp.of(settings) is None:
+            raise _github_disabled()
+        github = held_identity(request, services)
+        if github is None:
+            raise identity_missing()
+        if await db.scalar(select(models.User.id).where(models.User.github_id == github.id)):
+            raise Problem(
+                HTTPStatus.CONFLICT,
+                "github-linked-elsewhere",
+                f"The GitHub account {github.login} is linked to another account. "
+                "Sign in with it instead.",
+            )
     invite = None
     if body.invite is not None:
         invite = await usable_invite(db, services, body.invite, lock=True)
         if invite is None:
             raise _invite_invalid()
-    elif not (await db.get_one(models.InstanceSettings, 1)).open_registration:
+    elif not settings.open_registration:
         raise Problem(
             HTTPStatus.FORBIDDEN,
             "registration-closed",
@@ -148,7 +168,9 @@ async def register(
     now = services.clock.now()
     user = models.User(
         username=body.username,
-        password_hash=hash_password(body.password),
+        password_hash=None if body.password is None else hash_password(body.password),
+        github_id=None if github is None else github.id,
+        github_login=None if github is None else github.login,
         role=Role.MEMBER if invite is None else invite.role,
         status=UserStatus.PENDING if invite is None else UserStatus.ACTIVE,
         created_at=now,
@@ -162,9 +184,17 @@ async def register(
     if invite is not None:
         invite.used_at = now
         invite.used_by_id = user.id
+    if github is not None:
+        release_identity(response, services)
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
+
+
+def _github_disabled() -> Problem:
+    return Problem(
+        HTTPStatus.FORBIDDEN, "github-disabled", "This instance doesn't offer GitHub sign-in."
+    )
 
 
 @router.post("/password-reset")

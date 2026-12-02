@@ -9,6 +9,7 @@ from plyforge import problems, spa
 from plyforge.api import (
     browser,
     engines,
+    github,
     invites,
     tests,
     users,
@@ -21,6 +22,7 @@ from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
 from plyforge.db import Database, run_migrations, wait_for_database
+from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
 from plyforge.services import Services
 from plyforge.workers import extend_leases_after_downtime
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from fastapi.routing import APIRoute
+    from httpx2 import AsyncBaseTransport
 
     from plyforge.settings import Settings
 
@@ -46,13 +49,16 @@ def create_app(
     database: Database | None = None,
     clock: Clock | None = None,
     migrate: bool = True,
+    github_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """Build the app. Nothing touches the database until the app starts."""
+    """Build the app. Nothing touches the database until the app starts. GitHub is
+    reached over `github_transport`, the network by default."""
     services = Services(
         settings=settings,
         database=database or Database.connect(settings.database_url),
         clock=clock or SystemClock(),
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
+        github=GitHub(github_transport),
     )
 
     @asynccontextmanager
@@ -94,6 +100,7 @@ def create_app(
         return {"status": "ok"}
 
     app.include_router(browser.router)
+    app.include_router(github.router)
     app.include_router(v1.router)
     app.include_router(users.router)
     app.include_router(invites.router)

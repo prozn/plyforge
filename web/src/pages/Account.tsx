@@ -1,0 +1,87 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
+import {
+  getGetSignInMethodsQueryKey,
+  unlinkGithub,
+  useGetRegistration,
+  useGetSignInMethods,
+} from "@/api/generated/plyforge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormError } from "./AuthCard";
+import { PageHeader } from "./Field";
+import { GitHubButton, GitHubError } from "./GitHubButton";
+import { githubErrorMessage } from "./githubSignIn";
+
+const route = getRouteApi("/_app/account");
+
+/** The signed-in member's own settings. */
+export function Account() {
+  return (
+    <>
+      <PageHeader title="Account" />
+      <div className="grid max-w-xl gap-6">
+        <SignInMethods />
+      </div>
+    </>
+  );
+}
+
+/** How the account signs in. It keeps at least one way, so GitHub unlinks only beside a
+ * password. */
+function SignInMethods() {
+  const { github_error } = route.useSearch();
+  const methods = useGetSignInMethods().data;
+  const offersGitHub = useGetRegistration().data?.github ?? false;
+  const queryClient = useQueryClient();
+  const unlink = useMutation({
+    mutationFn: () => unlinkGithub(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetSignInMethodsQueryKey() }),
+  });
+  if (!methods) return null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Sign-in methods</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-4 text-sm">
+        <div className="flex items-center gap-4">
+          <div>
+            <p className="font-medium">Password</p>
+            <p className="text-muted-foreground">
+              {methods.password ? "Set" : "Not set. An admin can make you a password-reset link."}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-4">
+          <div>
+            <p className="font-medium">GitHub</p>
+            <p className="text-muted-foreground" data-testid="github-link">
+              {methods.github === null ? "Not linked" : `Linked as ${methods.github}`}
+            </p>
+          </div>
+          <div className="ml-auto">
+            {methods.github !== null ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!methods.password || unlink.isPending}
+                title={methods.password ? undefined : "Set a password before you unlink GitHub"}
+                onClick={() => unlink.mutate()}
+              >
+                Unlink
+              </Button>
+            ) : (
+              offersGitHub && <GitHubButton link>Link GitHub</GitHubButton>
+            )}
+          </div>
+        </div>
+        <GitHubError message={githubErrorMessage(github_error)} />
+        <FormError error={unlink.error} />
+      </CardContent>
+    </Card>
+  );
+}

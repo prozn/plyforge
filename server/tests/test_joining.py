@@ -52,7 +52,7 @@ async def _open_registration(instance: Instance) -> None:
         "/api/v1/instance/settings", json={"open_registration": True}
     )
     assert response.status_code == HTTPStatus.OK, response.text
-    assert response.json() == {"open_registration": True}
+    assert response.json()["open_registration"] is True
 
 
 async def test_an_invite_works_once(instance: Instance) -> None:
@@ -134,7 +134,7 @@ async def test_registration_is_closed_by_default(instance: Instance) -> None:
     registration = await browser.get("/auth/registration")
     _, response = await _register(instance, "grace")
 
-    assert registration.json() == {"open": False}
+    assert registration.json() == {"open": False, "github": False}
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "registration-closed"
 
@@ -148,7 +148,7 @@ async def test_closing_registration_again_refuses_new_accounts(instance: Instanc
     )
     _, response = await _register(instance, "grace")
 
-    assert closed.json() == {"open_registration": False}
+    assert closed.json()["open_registration"] is False
     assert (await instance.client.get("/api/v1/instance/settings")).json() == closed.json()
     assert response.json()["type"] == "registration-closed"
 
@@ -163,7 +163,7 @@ async def test_open_registration_makes_a_pending_account_that_can_only_wait(
     tests = await browser.get("/api/v1/tests")
 
     assert response.status_code == HTTPStatus.CREATED, response.text
-    assert (await browser.get("/auth/registration")).json() == {"open": True}
+    assert (await browser.get("/auth/registration")).json() == {"open": True, "github": False}
     assert await _me(browser) == {"username": "grace", "role": "member", "status": "pending"}
     assert tests.status_code == HTTPStatus.FORBIDDEN
     assert tests.json()["type"] == "awaiting-approval"

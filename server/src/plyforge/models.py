@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     Enum,
@@ -81,15 +82,30 @@ class InstanceSettings(Base):
     # Whether people may register without an Invite. Their accounts wait, pending, for
     # an admin's approval.
     open_registration: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Whether people may join and sign in with GitHub, through the OAuth app below.
+    github_sign_in: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    github_client_id: Mapped[str | None] = mapped_column(String(255))
+    # Write-only through the API.
+    github_client_secret: Mapped[str | None] = mapped_column(String(255))
 
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (Index("uq_users_username_lower", text("lower(username)"), unique=True),)
+    __table_args__ = (
+        Index("uq_users_username_lower", text("lower(username)"), unique=True),
+        # An account keeps at least one way to sign in.
+        CheckConstraint(
+            "password_hash IS NOT NULL OR github_id IS NOT NULL", name="sign_in_method"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(39))
     password_hash: Mapped[str | None] = mapped_column(String(255))
+    # The linked GitHub identity: its numeric ID, which never changes, and its login as
+    # of the last sign-in. One GitHub identity links to one account.
+    github_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    github_login: Mapped[str | None] = mapped_column(String(39))
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     status: Mapped[UserStatus] = mapped_column(_enum(UserStatus, "user_status"))
     created_at: Mapped[datetime]

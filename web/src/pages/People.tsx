@@ -97,6 +97,7 @@ export function People() {
         <aside className="grid content-start gap-6">
           <Invites />
           <Registration />
+          <GitHubSignIn />
         </aside>
       </div>
     </>
@@ -379,6 +380,100 @@ function Registration() {
           each new account before it can be used.
         </p>
         <FormError error={change.error} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The OAuth app GitHub sign-in uses. An admin registers it at GitHub with the callback
+ * URL shown, then turns sign-in on. The secret is write-only. */
+function GitHubSignIn() {
+  const settings = useGetInstanceSettings().data;
+  const queryClient = useQueryClient();
+  const enabledId = useId();
+  const change = useMutation({
+    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
+    },
+  });
+  if (!settings) return null;
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const secretInput = event.currentTarget.elements.namedItem("github_client_secret");
+    const form = new FormData(event.currentTarget);
+    const clientId = String(form.get("github_client_id")).trim();
+    const secret = String(form.get("github_client_secret"));
+    change.mutate(
+      { github_client_id: clientId || undefined, github_client_secret: secret || undefined },
+      {
+        onSuccess: () => {
+          if (secretInput instanceof HTMLInputElement) secretInput.value = "";
+        },
+      },
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>GitHub sign-in</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-4 text-sm">
+        <p className="text-muted-foreground text-xs">
+          Register an OAuth app at GitHub with this callback URL, then enter its client ID and
+          secret.
+        </p>
+        <pre className="bg-muted overflow-x-auto rounded p-3 font-mono text-xs">
+          {settings.github_callback_url}
+        </pre>
+        <form onSubmit={save} className="grid gap-3">
+          <Field label="Client ID">
+            {(id) => (
+              <Input
+                id={id}
+                name="github_client_id"
+                defaultValue={settings.github_client_id ?? ""}
+                autoComplete="off"
+              />
+            )}
+          </Field>
+          <Field label="Client secret">
+            {(id) => (
+              <Input
+                id={id}
+                name="github_client_secret"
+                type="password"
+                autoComplete="off"
+                placeholder={settings.github_client_secret_set ? "Saved; type to replace" : ""}
+              />
+            )}
+          </Field>
+          <Button type="submit" variant="outline" disabled={change.isPending}>
+            Save OAuth app
+          </Button>
+        </form>
+        <label htmlFor={enabledId} className="flex items-center gap-2">
+          <input
+            id={enabledId}
+            type="checkbox"
+            checked={settings.github_sign_in}
+            disabled={change.isPending}
+            onChange={(event) => change.mutate({ github_sign_in: event.target.checked })}
+          />
+          Allow GitHub sign-in
+        </label>
+        <p className="text-muted-foreground text-xs">
+          People may join and sign in with GitHub as well as a password. Turning it off leaves
+          accounts that sign in only with GitHub needing a password-reset link.
+        </p>
+        <FormError
+          error={change.error}
+          labels={{ github_client_id: "Client ID", github_client_secret: "Client secret" }}
+        />
       </CardContent>
     </Card>
   );
