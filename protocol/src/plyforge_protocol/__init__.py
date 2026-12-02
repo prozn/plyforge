@@ -20,7 +20,8 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    the pairs not yet reported finished go back to the test and further reports get
    `lease-expired`. Retry a report that got no answer: replaying it counts once.
    The reply says `stop` once the test is paused, finished or cancelled: stop
-   fastchess. The pairs reported so far count. A deleted test's Batches answer
+   fastchess. The pairs reported so far are kept, and count in the results unless an
+   SPRT verdict froze them first. A deleted test's Batches answer
    `batch-not-found`.
 
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`

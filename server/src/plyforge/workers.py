@@ -461,6 +461,13 @@ async def _leased_batch(
     return batch, test, now
 
 
+def _playing(test: models.Test) -> None:
+    """Mark the test running: a worker plays a Batch of it. A pending test with a live
+    Batch was paused and resumed before the worker heard of the pause."""
+    if test.state == models.TestState.PENDING:
+        test.state = models.TestState.RUNNING
+
+
 def _record_compilers(batch: models.Batch, compiled: Compiled) -> None:
     """Keep the compilers the worker built, or tried to build, each side with."""
     if compiled.dev_compiler is not None:
@@ -570,6 +577,7 @@ async def record_bench(
         await _block(db, batch, block, now)
         return StopBatch(nps_factor=factor)
     batch.lease_expires_at = now + LEASE
+    _playing(test)
     await db.commit()
     return PlayBatch(
         tc=scaled_time_control(test.tc, factor),
@@ -665,6 +673,7 @@ async def record_report(
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
+    _playing(test)
     # A frozen verdict leaves later pairs out; a manual finish or cancel doesn't.
     if test.verdict is None and sum(test.pentanomial) > pairs_before:
         point = results_point(test, now)

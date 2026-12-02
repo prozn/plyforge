@@ -10,7 +10,9 @@ from http import HTTPStatus
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
+from psycopg.errors import DeadlockDetected
 from sqlalchemy import ColumnElement, Select, delete, func, or_, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -121,8 +123,9 @@ SPRT_ETA_MIN_PAIRS = 100
 
 
 def _remaining_pairs(test: models.Test, test_stats: TestStats | None) -> float | None:
-    """The pairs the test still needs, if it can tell."""
-    if test.state in models.CLOSED_STATES:
+    """The pairs the test still needs, if it can tell. Unknown unless it is running:
+    a queued or paused test has no workers' pace to go by (ADR 0004)."""
+    if test.state != models.TestState.RUNNING:
         return None
     if test.type == models.TestType.FIXED_GAMES:
         return None if test.pairs is None else test.pairs - sum(test.reported_pentanomial)
@@ -457,12 +460,17 @@ async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
 _LIVE_STATES = models.OPEN_STATES | {models.TestState.PAUSED}
 
 
+def _state_word(state: models.TestState) -> str:
+    """The state as people read it: a pending test is Queued (GLOSSARY)."""
+    return "queued" if state == models.TestState.PENDING else state.value
+
+
 def _state_conflict(test: models.Test, allowed: frozenset[models.TestState]) -> Problem:
-    needed = " or ".join(state.value for state in models.TestState if state in allowed)
+    needed = " or ".join(_state_word(state) for state in models.TestState if state in allowed)
     return Problem(
         HTTPStatus.CONFLICT,
         "test-state-conflict",
-        f"Test {test.id} is {test.state.value}; only a {needed} test allows that.",
+        f"Test {test.id} is {_state_word(test.state)}; only a {needed} test allows that.",
     )
 
 
@@ -540,11 +548,34 @@ async def update_test(
 async def delete_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> None:
     """Delete a test in any state, with its Batches, results and Blocks. Its workers drop
     their Batches at their next report."""
+    for attempt in range(_DELETE_ATTEMPTS):
+        try:
+            await _delete(db, test_id)
+            break
+        except DBAPIError as error:
+            await db.rollback()
+            if attempt + 1 == _DELETE_ATTEMPTS or not isinstance(error.orig, DeadlockDetected):
+                raise
+    services.events.publish(test_id, TestDeleted(test_id=test_id))
+
+
+# A Batch handed out between locking the test's Batches and the test itself can still
+# meet a worker's call in the other order; Postgres aborts one side, and this retries.
+_DELETE_ATTEMPTS = 2
+
+
+async def _delete(db: AsyncSession, test_id: int) -> None:
+    # Worker calls lock a Batch, then its test, so take the locks in that order.
+    await db.execute(
+        select(models.Batch.id)
+        .where(models.Batch.test_id == test_id)
+        .order_by(models.Batch.id)
+        .with_for_update()
+    )
     await _locked_test(db, test_id)
     # Deleted by the database's cascades, which the ORM would otherwise try to unlink.
     await db.execute(delete(models.Test).where(models.Test.id == test_id))
     await db.commit()
-    services.events.publish(test_id, TestDeleted(test_id=test_id))
 
 
 def _block_of(block: models.TestBlock) -> Block:

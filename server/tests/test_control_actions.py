@@ -54,6 +54,8 @@ async def test_pausing_stops_the_worker_at_its_next_report_keeping_reported_pair
         nothing = await worker.request_batch()
 
     assert paused["state"] == "paused"
+    # No ETA while paused, though the worker hasn't heard yet (ADR 0004).
+    assert paused["eta_seconds"] is None
     assert reply.status_code == HTTPStatus.OK
     assert reply.json()["action"] == "stop"
     # The report that carried the stop counts; the Batch's lease ended with it.
@@ -83,6 +85,59 @@ async def test_resuming_puts_the_test_back_in_the_queue_with_its_unreported_pair
     assert again is not None
     assert range(again["pair_start"], again["pair_start"] + again["pair_count"]) == range(
         12, batch["pair_start"] + batch["pair_count"]
+    )
+
+
+async def test_resuming_before_the_worker_hears_of_the_pause_keeps_it_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        await _act(instance, test_id, "pause")
+        resumed = await _act(instance, test_id, "resume")
+        reply = await worker.report(batch["id"], **drawn_pairs("0-9", 10))
+
+    assert resumed["state"] == "pending"
+    assert reply.json()["action"] == "continue"
+    # A worker holds a live Batch of it again, so it is running, not queued.
+    assert (await _test(instance, test_id))["state"] == "running"
+
+
+async def test_resuming_before_the_worker_benches_keeps_it_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        await _act(instance, test_id, "pause")
+        await _act(instance, test_id, "resume")
+        reply = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={
+                "dev": {"nodes": [PATCH_BENCH] * THREADS, "nps": [1e6] * THREADS},
+                "base": {"nodes": [DEFAULT_BENCH] * THREADS, "nps": [1e6] * THREADS},
+            },
+        )
+
+    assert reply.json()["action"] == "play"
+    assert (await _test(instance, test_id))["state"] == "running"
+
+
+async def test_a_refusal_calls_a_pending_test_queued(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, _ = await setup_test(instance, stub_engine, games=200)
+
+    response = await instance.client.post(f"/api/v1/tests/{test_id}/resume")
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["detail"] == (
+        f"Test {test_id} is queued; only a paused test allows that."
     )
 
 
