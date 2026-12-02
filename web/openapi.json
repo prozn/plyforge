@@ -2971,7 +2971,7 @@
     },
     "/api/v1/api-tokens/{token_id}": {
       "delete": {
-        "description": "Revoke an API token, so it stops working at once. Its owner or an admin may.",
+        "description": "Revoke an API token, so it stops working at once and the event streams open with\nit end. Its owner or an admin may.",
         "operationId": "revoke_api_token",
         "parameters": [
           {

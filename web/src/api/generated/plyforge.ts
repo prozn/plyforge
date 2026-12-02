@@ -1412,7 +1412,8 @@ export const getRevokeApiTokenUrl = (tokenId: number,) => {
 }
 
 /**
- * Revoke an API token, so it stops working at once. Its owner or an admin may.
+ * Revoke an API token, so it stops working at once and the event streams open with
+ * it end. Its owner or an admin may.
  * @summary Revoke Api Token
  */
 export const revokeApiToken = async (tokenId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -1465,7 +1466,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RevokeApiTokenMutationVariables = {tokenId: number}
 
     /**
- * Revoke an API token, so it stops working at once. Its owner or an admin may.
+ * Revoke an API token, so it stops working at once and the event streams open with
+ * it end. Its owner or an admin may.
  * @summary Revoke Api Token
  */
 export const useRevokeApiToken = <TError = ValidationProblemDetail | ProblemDetail,

@@ -308,3 +308,28 @@ async def test_deactivating_an_account_ends_its_tokens_event_streams(
         await instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"})
 
         assert await stream.ended()
+
+
+async def test_last_used_is_kept_to_the_minute_rather_than_written_on_every_call(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    secret = (await _new_token(instance.client, scope="read"))["token"]
+
+    async def last_used() -> str:
+        [token] = (await instance.client.get("/api/v1/api-tokens")).json()["items"]
+        return token["last_used_at"]
+
+    async with _scripted(instance, secret) as script:
+        await script.get("/api/v1/me")
+        first = await last_used()
+        instance.clock.advance(timedelta(seconds=59))
+        await script.get("/api/v1/me")
+        within_a_minute = await last_used()
+        instance.clock.advance(timedelta(seconds=1))
+        await script.get("/api/v1/me")
+        a_minute_on = await last_used()
+
+    assert first == "2026-01-01T12:00:00Z"
+    assert within_a_minute == first
+    assert a_minute_on == "2026-01-01T12:01:00Z"

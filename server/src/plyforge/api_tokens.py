@@ -1,5 +1,6 @@
 """API tokens: the secrets members script the instance with on `/api/v1`."""
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -14,6 +15,9 @@ if TYPE_CHECKING:
 
 # Worker tokens are prefixed `plfw_`, so neither kind passes for the other.
 API_TOKEN_PREFIX = "plf_"  # noqa: S105  # a prefix, not a secret
+# A token's last use is written once this long has passed since the one recorded, so a
+# script calling every second doesn't write on every call.
+LAST_USED_PRECISION = timedelta(minutes=1)
 
 
 def new_api_token() -> str:
@@ -28,7 +32,7 @@ async def use_api_token(
     db: AsyncSession, services: Services, secret: str
 ) -> tuple[ApiToken, User] | None:
     """The live API token `secret` is and the account it acts for, recording that it
-    was used just now."""
+    was used just now, to the minute."""
     if not secret.startswith(API_TOKEN_PREFIX):
         return None
     row = (
@@ -50,6 +54,7 @@ async def use_api_token(
     now = services.clock.now()
     if token.expires_at is not None and token.expires_at <= now:
         return None
-    token.last_used_at = now
-    await db.commit()
+    if token.last_used_at is None or now - token.last_used_at >= LAST_USED_PRECISION:
+        token.last_used_at = now
+        await db.commit()
     return token, user
