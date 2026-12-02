@@ -72,7 +72,7 @@ def engine_view(engine: models.Engine) -> Engine:
         default_base_ref=engine.default_base_ref,
         reference_nps=engine.reference_nps,
         build_profiles=[BuildProfile.model_validate(p) for p in engine.build_profiles],
-        owners=[engine.created_by.username],
+        owners=[owner.username for owner in engine.owners],
     )
 
 

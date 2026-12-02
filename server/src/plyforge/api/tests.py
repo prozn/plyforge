@@ -20,6 +20,7 @@ from plyforge import models, pace, stats
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
 from plyforge.api.engines import commit_bench, find_engine, pinned_sha
 from plyforge.api.schemas import (
+    DEFAULT_PRIORITY,
     Block,
     BuildLog,
     Estimate,
@@ -292,10 +293,6 @@ async def _checked_bench(
     return bench
 
 
-# The priority a test gets unless an approver gives another.
-DEFAULT_PRIORITY = 0
-
-
 def _priority_forbidden() -> Problem:
     return Problem(
         HTTPStatus.FORBIDDEN, "priority-forbidden", "Only approvers may set a test's priority."
@@ -565,7 +562,7 @@ async def update_test(
     Batches carry on; the change applies from the test's next Batch. Only approvers
     may change the priority."""
     async with _controlled(db, services, user, test_id, models.TestAction.EDIT) as test:
-        if body.priority not in {None, test.priority} and not may_set_priority(user):
+        if body.priority is not None and not may_set_priority(user):
             raise _priority_forbidden()
         if body.priority is not None:
             test.priority = body.priority

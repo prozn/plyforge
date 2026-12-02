@@ -109,7 +109,7 @@ function useInvalidateUsers() {
 }
 
 function Pending() {
-  const pending = useListUsers({ status: ["pending"] }).data;
+  const pending = useListUsers({ status: ["pending"], limit: 200 }).data;
   const invalidate = useInvalidateUsers();
   const approve = useMutation({
     mutationFn: ({ username, role }: { username: string; role: User["role"] }) =>
@@ -257,7 +257,7 @@ function Accounts() {
 }
 
 function Invites() {
-  const invites = useListInvites().data;
+  const invites = useListInvites({ limit: 200 }).data;
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: getListInvitesQueryKey() });
   const create = useMutation({

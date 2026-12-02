@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate, useRouter } from "@tanstack/react-router";
-import { getGetMeQueryKey, signOut } from "@/api/generated/plyforge";
+import { getGetMeQueryOptions, signOut } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import { AuthCard } from "./AuthCard";
 
@@ -20,8 +20,9 @@ export function AwaitingApproval() {
     },
   });
 
+  // Fetched afresh: the route guard reads the cached account, which no page observes.
   async function checkAgain() {
-    await queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
+    await queryClient.fetchQuery({ ...getGetMeQueryOptions(), staleTime: 0 });
     await router.invalidate();
   }
 

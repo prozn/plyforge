@@ -107,14 +107,14 @@ async def test_an_approver_creates_a_test_with_a_priority(team: Team) -> None:
 async def test_a_member_edits_their_tests_throughput_but_not_its_priority(team: Team) -> None:
     test_id = await _create_test(team.bob)
 
-    priority = await team.bob.patch(f"/api/v1/tests/{test_id}", json={"priority": HIGH})
-    # Sending the priority it has changes nothing, so it is allowed.
-    throughput = await team.bob.patch(
-        f"/api/v1/tests/{test_id}", json={"priority": 0, "throughput": THROUGHPUT}
-    )
+    # Even the priority it has: members see priority read-only.
+    refused = [
+        await team.bob.patch(f"/api/v1/tests/{test_id}", json={"priority": priority})
+        for priority in (HIGH, 0)
+    ]
+    throughput = await team.bob.patch(f"/api/v1/tests/{test_id}", json={"throughput": THROUGHPUT})
 
-    assert priority.status_code == HTTPStatus.FORBIDDEN
-    assert priority.json()["type"] == "priority-forbidden"
+    assert {r.json()["type"] for r in refused} == {"priority-forbidden"}
     assert throughput.status_code == HTTPStatus.OK, throughput.text
     assert throughput.json()["throughput"] == THROUGHPUT
 
@@ -206,10 +206,30 @@ async def test_an_account_awaiting_approval_may_only_wait(instance: Instance, te
         await pending.get("/api/v1/tests"),
         await pending.get("/api/v1/engines"),
         await pending.get("/api/v1/users"),
+        await pending.get("/api/v1/workers/eligibility", params={"engine": "stub"}),
+        await pending.get("/api/v1/worker-tokens"),
         await pending.post("/api/v1/worker-tokens", json={"label": "home"}),
         await pending.post("/api/v1/tests", json=TEST),
     ]
 
+    test_id = await _create_test(team.bob)
+    async with (
+        instance.events("/api/v1/events", browser=pending) as every_test,
+        instance.events(f"/api/v1/tests/{test_id}/events", browser=pending) as one_test,
+    ):
+        streams = [every_test, one_test]
+
     assert {r.status_code for r in refused} == {HTTPStatus.FORBIDDEN}
     assert {r.json()["type"] for r in refused} == {"awaiting-approval"}
+    assert {s.status for s in streams} == {HTTPStatus.FORBIDDEN}
+    assert {s.problem()["type"] for s in streams} == {"awaiting-approval"}
     assert (await pending.get("/api/v1/me")).status_code == HTTPStatus.OK
+
+
+async def test_members_list_only_their_own_worker_tokens(team: Team) -> None:
+    await team.bob.post("/api/v1/worker-tokens", json={"label": "bob's box"})
+    await team.carol.post("/api/v1/worker-tokens", json={"label": "carol's box"})
+
+    for browser, label in ((team.bob, "bob's box"), (team.carol, "carol's box")):
+        listed = (await browser.get("/api/v1/worker-tokens")).json()["items"]
+        assert [token["label"] for token in listed] == [label]

@@ -70,7 +70,8 @@ async def list_invites(_: AdminUser, db: Db, paging: PagingQuery) -> InvitePage:
 @router.delete("/{invite_id}", status_code=HTTPStatus.NO_CONTENT)
 async def revoke_invite(invite_id: int, _: AdminUser, db: Db) -> None:
     """Revoke an unused Invite, so its link stops working."""
-    invite = await db.get(models.Invite, invite_id)
+    # Locked, so an Invite being used at this moment is either used or revoked.
+    invite = await db.get(models.Invite, invite_id, with_for_update=True)
     if invite is None or invite.used_at is not None:
         raise Problem(
             HTTPStatus.NOT_FOUND, "invite-not-found", f"There is no unused Invite {invite_id}."

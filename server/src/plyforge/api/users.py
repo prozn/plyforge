@@ -75,7 +75,7 @@ async def update_user(
     if body.status == models.UserStatus.ACTIVE:
         user.status = models.UserStatus.ACTIVE
     elif body.status == models.UserStatus.DEACTIVATED and user.status != body.status:
-        await deactivate(db, user, services.clock.now())
+        await deactivate(db, services, user)
     await db.commit()
     return User.model_validate(user)
 

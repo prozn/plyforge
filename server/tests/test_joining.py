@@ -139,6 +139,20 @@ async def test_registration_is_closed_by_default(instance: Instance) -> None:
     assert response.json()["type"] == "registration-closed"
 
 
+async def test_closing_registration_again_refuses_new_accounts(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await _open_registration(instance)
+
+    closed = await instance.client.patch(
+        "/api/v1/instance/settings", json={"open_registration": False}
+    )
+    _, response = await _register(instance, "grace")
+
+    assert closed.json() == {"open_registration": False}
+    assert (await instance.client.get("/api/v1/instance/settings")).json() == closed.json()
+    assert response.json()["type"] == "registration-closed"
+
+
 async def test_open_registration_makes_a_pending_account_that_can_only_wait(
     instance: Instance,
 ) -> None:

@@ -93,7 +93,7 @@ async def sign_out_everywhere(
     user: SignedInUser, request: Request, response: Response, db: Db, services: ServicesDep
 ) -> None:
     """End every session of the signed-in account, on every device."""
-    await end_all_sessions(db, user.id)
+    await end_all_sessions(db, services, user.id)
     await end_session(db, services, request, response)
     await db.commit()
 
@@ -183,7 +183,7 @@ async def reset_password(
         )
     user.password_hash = hash_password(body.password)
     await db.delete(reset)
-    await end_all_sessions(db, user.id)
+    await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)

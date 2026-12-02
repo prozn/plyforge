@@ -126,7 +126,7 @@ class Invite(Base):
 
 
 class PasswordReset(Base):
-    """A one-time link an admin made for a member to set a new password. Only a keyed
+    """A one-time link an admin made for an account to set a new password. Only a keyed
     hash of its token is stored. Using it deletes it."""
 
     __tablename__ = "password_resets"
@@ -160,9 +160,13 @@ class Engine(Base):
     created_by: Mapped[User] = relationship(lazy="selectin")
 
     @property
-    def owner_ids(self) -> frozenset[int]:
+    def owners(self) -> list[User]:
         """The members who may edit it: whoever registered it, until co-owners exist."""
-        return frozenset({self.created_by_id})
+        return [self.created_by]
+
+    @property
+    def owner_ids(self) -> frozenset[int]:
+        return frozenset(owner.id for owner in self.owners)
 
 
 # A Build profile accepts gcc, then clang, unless it says otherwise.

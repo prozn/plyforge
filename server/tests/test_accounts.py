@@ -26,6 +26,36 @@ async def test_signing_out_everywhere_ends_every_session(instance: Instance) -> 
     assert (await instance.client.get("/api/v1/me")).status_code == HTTPStatus.OK
 
 
+async def test_signing_out_everywhere_ends_open_event_streams(instance: Instance) -> None:
+    await instance.create_first_admin()
+    bob = await instance.join("bob")
+
+    async with instance.events("/api/v1/events", browser=bob) as stream:
+        await bob.post("/auth/sign-out-everywhere")
+
+        assert await stream.ended()
+
+
+async def test_deactivating_ends_the_accounts_open_event_streams(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    bob = await instance.join("bob")
+
+    async with (
+        instance.events("/api/v1/events", browser=bob) as every_test,
+        instance.events(f"/api/v1/tests/{test['id']}/events", browser=bob) as one_test,
+        instance.events("/api/v1/events") as admins,
+    ):
+        await instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"})
+        await instance.client.post(f"/api/v1/tests/{test['id']}/pause")
+
+        assert await every_test.ended()
+        assert await one_test.ended()
+        assert (await admins.next_event())["test"]["state"] == "paused"
+
+
 async def test_an_admin_changes_a_role(instance: Instance) -> None:
     await instance.create_first_admin()
     bob = await instance.join("bob")
@@ -80,17 +110,21 @@ async def test_deactivating_revokes_worker_tokens_but_tests_carry_on(
     assert batch["test_id"] == test.json()["id"]
 
 
-async def test_a_deactivated_account_can_be_reactivated(instance: Instance) -> None:
+async def test_a_reactivated_account_signs_in_without_its_revoked_tokens(
+    instance: Instance,
+) -> None:
     await instance.create_first_admin()
-    await instance.join("bob")
+    bob = await instance.join("bob")
+    await bob.post("/api/v1/worker-tokens", json={"label": "home"})
     await instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"})
 
     await instance.client.patch("/api/v1/users/bob", json={"status": "active"})
-    sign_in = await (await instance.browser()).post(
-        "/auth/sign-in", json={"username": "bob", "password": PASSWORD}
-    )
+    browser = await instance.browser()
+    sign_in = await browser.post("/auth/sign-in", json={"username": "bob", "password": PASSWORD})
+    tokens = await browser.get("/api/v1/worker-tokens")
 
     assert sign_in.status_code == HTTPStatus.OK
+    assert tokens.json()["items"] == []
 
 
 async def test_the_last_active_admin_cant_be_demoted_or_deactivated(instance: Instance) -> None:

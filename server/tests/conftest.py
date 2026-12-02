@@ -124,10 +124,15 @@ class Instance:
     stack: AsyncExitStack
 
     def events(
-        self, path: str, headers: dict[str, str] | None = None
+        self,
+        path: str,
+        headers: dict[str, str] | None = None,
+        browser: httpx2.AsyncClient | None = None,
     ) -> AbstractAsyncContextManager[EventStream]:
-        """Open an event stream as the browser would, with its session cookie."""
-        cookie = "; ".join(f"{name}={value}" for name, value in self.client.cookies.items())
+        """Open an event stream as a browser would, with its session cookie: the main
+        browser's, unless `browser` says otherwise."""
+        cookies = (browser or self.client).cookies
+        cookie = "; ".join(f"{name}={value}" for name, value in cookies.items())
         return event_stream(self.app, f"{self.url}{path}", {"Cookie": cookie, **(headers or {})})
 
     async def browser(self) -> httpx2.AsyncClient:
