@@ -28,6 +28,7 @@ from plyforge.api.schemas import (
     BuildProfile,
     BuildProfileCreate,
     BuildProfileUpdate,
+    BuildSettings,
     CredentialSet,
     Engine,
     EngineCreate,
@@ -314,19 +315,11 @@ async def create_engine(
         credential_set_at=None if body.credential is None else now,
         ownerships=[models.EngineOwner(user=auditor.actor)],
         forks=[],
-        build_profiles=[
-            models.BuildProfile(
-                name="default",
-                is_default=True,
-                build_dir=body.build_dir,
-                make_args=body.make_args,
-                check_bench=body.check_bench,
-                compilers=[c.model_dump(mode="json") for c in body.compilers],
-                cpu_flags=list(dict.fromkeys(body.cpu_flags)),
-                oses=list(dict.fromkeys(body.oses)),
-            )
-        ],
     )
+    # The body's `reference_nps` is the Engine's, which the default profile falls back to.
+    default = models.BuildProfile(name="default", is_default=True, reference_nps=None)
+    _apply_settings(default, body, BUILD_SETTINGS)
+    engine.build_profiles = [default]
     db.add(engine)
     await db.flush()
     await _sync(services, canonical(engine), "The repository", fresh=True)
@@ -608,6 +601,27 @@ def _profile_exists(engine: models.Engine, name: str) -> Problem:
     )
 
 
+# The settings of `BuildSettings`, which a Build profile stores as the API takes them,
+# apart from the forms `_apply_settings` gives them.
+BUILD_SETTINGS = ("build_dir", "make_args", "check_bench", "compilers", "cpu_flags", "oses")
+
+
+def _apply_settings(
+    profile: models.BuildProfile,
+    body: BuildSettings | BuildProfileUpdate,
+    fields: Iterable[str],
+) -> None:
+    """Copy `fields` of `body` onto `profile` in the forms it stores: compilers as JSON,
+    each CPU flag and operating system once."""
+    for field in fields:
+        value = getattr(body, field)
+        if field == "compilers":
+            value = [compiler.model_dump(mode="json") for compiler in value]
+        elif field in {"cpu_flags", "oses"}:
+            value = list(dict.fromkeys(value))
+        setattr(profile, field, value)
+
+
 async def _make_default(db: Db, engine: models.Engine, profile: models.BuildProfile) -> None:
     """Make `profile` the default, in place of the current one."""
     for other in engine.build_profiles:
@@ -626,17 +640,8 @@ async def create_build_profile(
     _check_editable(auditor.actor, engine)
     if any(p.name == body.name for p in engine.build_profiles):
         raise _profile_exists(engine, body.name)
-    profile = models.BuildProfile(
-        name=body.name,
-        is_default=False,
-        build_dir=body.build_dir,
-        make_args=body.make_args,
-        reference_nps=body.reference_nps,
-        check_bench=body.check_bench,
-        compilers=[c.model_dump(mode="json") for c in body.compilers],
-        cpu_flags=list(dict.fromkeys(body.cpu_flags)),
-        oses=list(dict.fromkeys(body.oses)),
-    )
+    profile = models.BuildProfile(name=body.name, is_default=False)
+    _apply_settings(profile, body, (*BUILD_SETTINGS, "reference_nps"))
     engine.build_profiles.append(profile)
     await db.flush()
     if body.is_default:
@@ -663,25 +668,15 @@ async def update_build_profile(
     _check_editable(auditor.actor, engine)
     profile = profile_named(engine, name)
     before = _profile_settings(profile)
-    given = body.model_fields_set
     if body.name is not None and body.name != profile.name:
         if any(p.name == body.name for p in engine.build_profiles):
             raise _profile_exists(engine, body.name)
         profile.name = body.name
-    if body.build_dir is not None:
-        profile.build_dir = body.build_dir
-    if body.make_args is not None:
-        profile.make_args = body.make_args
-    if "reference_nps" in given:
-        profile.reference_nps = body.reference_nps
-    if body.check_bench is not None:
-        profile.check_bench = body.check_bench
-    if body.compilers is not None:
-        profile.compilers = [c.model_dump(mode="json") for c in body.compilers]
-    if body.cpu_flags is not None:
-        profile.cpu_flags = list(dict.fromkeys(body.cpu_flags))
-    if body.oses is not None:
-        profile.oses = list(dict.fromkeys(body.oses))
+    # Those left out stay; a null Reference NPS, given, falls back to the Engine's.
+    given = [field for field in BUILD_SETTINGS if getattr(body, field) is not None]
+    if "reference_nps" in body.model_fields_set:
+        given.append("reference_nps")
+    _apply_settings(profile, body, given)
     if body.is_default and not profile.is_default:
         await _make_default(db, engine, profile)
     if changes := _changes(before, _profile_settings(profile)):

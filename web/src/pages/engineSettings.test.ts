@@ -11,6 +11,7 @@ import {
   profileNamed,
   referenceNps,
   requiresLabel,
+  startingEngine,
   testCountsLabel,
 } from "./engineSettings";
 
@@ -123,5 +124,42 @@ describe("needsConfirming", () => {
     expect(needsConfirming(problem("credential-unverified"))).toBe(true);
     expect(needsConfirming(problem("repo-unreachable"))).toBe(false);
     expect(needsConfirming(null)).toBe(false);
+  });
+});
+
+describe("startingEngine", () => {
+  const other: Engine = { ...ENGINE, slug: "other", name: "Other" };
+  const items = [other, ENGINE];
+
+  it("starts on the first Engine, or the one picked", () => {
+    expect(startingEngine(items, null, undefined, "missing").engine?.slug).toBe("other");
+    expect(startingEngine(items, "stub", "other", "missing").engine?.slug).toBe("stub");
+  });
+
+  it("starts on the linked Engine, under its new slug if it was renamed", () => {
+    expect(startingEngine(items, null, "stub", "loading")).toEqual({
+      engine: ENGINE,
+      notice: null,
+    });
+    expect(startingEngine(items, null, "old-stub", ENGINE)).toEqual({
+      engine: ENGINE,
+      notice: null,
+    });
+  });
+
+  it("waits while the link is looked up, rather than starting on another Engine", () => {
+    expect(startingEngine(items, null, "old-stub", "loading").engine).toBeUndefined();
+  });
+
+  it("says why it can't start on an archived or unknown Engine", () => {
+    const archived = { ...ENGINE, slug: "gone", name: "Gone", archived_at: "2026-01-01T12:00:00Z" };
+    expect(startingEngine(items, null, "gone", archived)).toEqual({
+      engine: other,
+      notice: "Gone is archived, so it takes no new tests. Pick another Engine below.",
+    });
+    expect(startingEngine(items, null, "nope", "missing")).toEqual({
+      engine: other,
+      notice: "No Engine is called nope. Pick one below.",
+    });
   });
 });

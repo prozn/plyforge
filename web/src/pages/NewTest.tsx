@@ -9,6 +9,7 @@ import {
   type TestCreate,
   TestType,
   useGetEligibility,
+  useGetEngine,
   useListEngines,
   useResolveRevision,
 } from "@/api/generated/plyforge";
@@ -19,7 +20,13 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { FormError } from "./AuthCard";
 import { benchNote } from "./benchLabels";
 import { eligibilitySummary } from "./eligibilityLabels";
-import { checksBench, profileNamed, SCALE_METHOD_LABELS } from "./engineSettings";
+import {
+  checksBench,
+  type LinkedEngine,
+  profileNamed,
+  SCALE_METHOD_LABELS,
+  startingEngine,
+} from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 
 // Fishtest's short time control bounds, in normalised Elo.
@@ -83,7 +90,8 @@ export function NewTest() {
   const engines = useListEngines({ limit: 200, archived: false });
   const navigate = useNavigate();
   const search = route.useSearch();
-  const [chosen, setChosen] = useState<string | null>(search.engine ?? null);
+  // The Engine picked in the form; until then, the one the link names, if any.
+  const [chosen, setChosen] = useState<string | null>(null);
   // Each side's Build profile by name; null is the Engine's default.
   const [devProfileName, setDevProfileName] = useState<string | null>(null);
   const [baseProfileName, setBaseProfileName] = useState<string | null>(null);
@@ -103,7 +111,16 @@ export function NewTest() {
     },
   });
   const items = engines.data?.items ?? [];
-  const engine = items.find((e) => e.slug === chosen) ?? items[0];
+  // A linked Engine missing from the list may have been renamed or archived.
+  const listed = items.some((e) => e.slug === search.engine);
+  const linked = useGetEngine(search.engine ?? "", {
+    query: {
+      enabled: engines.data !== undefined && search.engine !== undefined && !listed,
+      retry: false,
+    },
+  });
+  const lookup: LinkedEngine = linked.data ?? (linked.isError ? "missing" : "loading");
+  const { engine, notice } = startingEngine(items, chosen, search.engine, lookup);
   const baseRef = typedBaseRef ?? engine?.default_base_ref ?? "";
   const devProfile = engine && profileNamed(engine, devProfileName);
   const baseProfile = engine && profileNamed(engine, baseProfileName);
@@ -131,7 +148,7 @@ export function NewTest() {
     });
   }
 
-  if (engines.data && engine === undefined) {
+  if (engines.data && items.length === 0) {
     return (
       <>
         <PageHeader title="New test" />
@@ -146,9 +163,17 @@ export function NewTest() {
     );
   }
 
+  // Still looking up the Engine the link names.
+  if (engines.data && engine === undefined) return null;
+
   return (
     <>
       <PageHeader title="New test" />
+      {notice && (
+        <p className="mb-4 max-w-xl text-sm text-amber-600" role="status">
+          {notice}
+        </p>
+      )}
       <Card className="max-w-xl">
         <CardContent>
           <form onSubmit={submit} className="grid gap-4">

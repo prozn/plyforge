@@ -946,6 +946,7 @@
         "type": "object"
       },
       "EngineCreate": {
+        "description": "An Engine to register. Its build settings are its default Build profile's;\n`reference_nps` is the Engine's own, which that profile falls back to.",
         "properties": {
           "build_dir": {
             "default": ".",

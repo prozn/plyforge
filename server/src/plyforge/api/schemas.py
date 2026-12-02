@@ -3,7 +3,7 @@
 import enum
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -301,22 +301,31 @@ class BuildProfile(Model):
     oses: list[OperatingSystem]
 
 
-class BuildProfileCreate(Model):
-    name: ProfileName
+class BuildSettings(Model):
+    """How a Build profile builds and what it needs of a worker: where it runs `make`,
+    relative to the repository root, with which extra arguments, whether it checks each
+    side's bench against its commit, its compilers in order of preference, its required
+    CPU flags and the operating systems it allows (empty allows any)."""
+
     build_dir: BuildDir = "."
     make_args: MakeArgs = []
-    # Makes it the Engine's default profile in place of the current one.
-    is_default: bool = False
-    reference_nps: Nps | None = None
     check_bench: bool = True
     compilers: Compilers = Field(default_factory=_gcc_then_clang)
     cpu_flags: list[CpuFlag] = []
     oses: list[OperatingSystem] = []
 
     @model_validator(mode="after")
-    def _compilers_once(self) -> BuildProfileCreate:
+    def _compilers_once(self) -> Self:
         _each_compiler_once(self.compilers)
         return self
+
+
+class BuildProfileCreate(BuildSettings):
+    name: ProfileName
+    # Makes it the Engine's default profile in place of the current one.
+    is_default: bool = False
+    # None uses the Engine's.
+    reference_nps: Nps | None = None
 
 
 class BuildProfileUpdate(Model):
@@ -389,30 +398,18 @@ class EngineFilters(Paging):
 EngineFiltersQuery = Annotated[EngineFilters, Query()]
 
 
-class EngineCreate(Model):
+class EngineCreate(BuildSettings):
+    """An Engine to register. Its build settings are its default Build profile's;
+    `reference_nps` is the Engine's own, which that profile falls back to."""
+
     name: EngineName
     repo_url: RepoUrl
     default_base_ref: Ref = "main"
     reference_nps: Nps = 1_000_000
-    # The default Build profile: where it runs `make`, relative to the repository root,
-    # with which extra arguments, whether it checks each side's bench against its
-    # commit, its compilers in order of preference, its required CPU flags and the
-    # operating systems it allows (empty allows any).
-    build_dir: BuildDir = "."
-    make_args: MakeArgs = []
-    check_bench: bool = True
-    compilers: Compilers = Field(default_factory=_gcc_then_clang)
-    cpu_flags: list[CpuFlag] = []
-    oses: list[OperatingSystem] = []
     # A private repo's read credential. Setting one needs a session, not an API token,
     # and `confirm_unverified` unless it is verified read-only.
     credential: Credential | None = None
     confirm_unverified: bool = False
-
-    @model_validator(mode="after")
-    def _compilers_once(self) -> EngineCreate:
-        _each_compiler_once(self.compilers)
-        return self
 
 
 class EngineUpdate(Model):

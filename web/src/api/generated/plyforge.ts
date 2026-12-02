@@ -424,6 +424,10 @@ export interface Engine {
   tests: EngineTests;
 }
 
+/**
+ * An Engine to register. Its build settings are its default Build profile's;
+ * `reference_nps` is the Engine's own, which that profile falls back to.
+ */
 export interface EngineCreate {
   /**
      * @minLength 1

@@ -81,3 +81,35 @@ export const SCALE_METHOD_LABELS: Record<ScaleMethod, string> = {
 export function needsConfirming(error: Error | null): boolean {
   return error instanceof ApiProblem && error.type === "credential-unverified";
 }
+
+/** What the test form's Engine link resolved to: still loading, an Engine, or nothing. */
+export type LinkedEngine = "loading" | "missing" | Engine;
+
+/**
+ * The Engine the test form starts on, and a note when the Engine a link named can't be
+ * used. `chosen` is the one picked in the form; `linked` the slug in the link, which
+ * may be one the Engine was renamed from; `lookup` what that slug resolves to, after any
+ * rename. Undefined while the link is still being looked up.
+ */
+export function startingEngine(
+  items: Engine[],
+  chosen: string | null,
+  linked: string | undefined,
+  lookup: LinkedEngine,
+): { engine: Engine | undefined; notice: string | null } {
+  const bySlug = (slug: string) => items.find((engine) => engine.slug === slug);
+  if (chosen !== null) return { engine: bySlug(chosen) ?? items[0], notice: null };
+  if (linked === undefined) return { engine: items[0], notice: null };
+  const listed = bySlug(linked);
+  if (listed) return { engine: listed, notice: null };
+  if (lookup === "loading") return { engine: undefined, notice: null };
+  if (lookup === "missing") {
+    return { engine: items[0], notice: `No Engine is called ${linked}. Pick one below.` };
+  }
+  const renamed = bySlug(lookup.slug);
+  if (renamed) return { engine: renamed, notice: null };
+  return {
+    engine: items[0],
+    notice: `${lookup.name} is archived, so it takes no new tests. Pick another Engine below.`,
+  };
+}
