@@ -143,12 +143,7 @@ async def register(
         if github is None:
             raise identity_missing()
         if await db.scalar(select(models.User.id).where(models.User.github_id == github.id)):
-            raise Problem(
-                HTTPStatus.CONFLICT,
-                "github-linked-elsewhere",
-                f"The GitHub account {github.login} is linked to another account. "
-                "Sign in with it instead.",
-            )
+            raise _github_linked_elsewhere(github.login)
     invite = None
     if body.invite is not None:
         invite = await usable_invite(db, services, body.invite, lock=True)
@@ -179,7 +174,10 @@ async def register(
     try:
         await db.flush()
     except IntegrityError as error:
-        # Someone took the name between the check and the insert.
+        # Someone took the name, or linked the GitHub account, between the check and the
+        # insert.
+        if github is not None and "uq_users_github_id" in str(error.orig):
+            raise _github_linked_elsewhere(github.login) from error
         raise taken from error
     if invite is not None:
         invite.used_at = now
@@ -189,6 +187,14 @@ async def register(
     await start_session(db, services, user, response)
     await db.commit()
     return User.model_validate(user)
+
+
+def _github_linked_elsewhere(login: str) -> Problem:
+    return Problem(
+        HTTPStatus.CONFLICT,
+        "github-linked-elsewhere",
+        f"The GitHub account {login} is linked to another account. Sign in with it instead.",
+    )
 
 
 def _github_disabled() -> Problem:

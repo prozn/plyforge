@@ -119,7 +119,7 @@ class FakeGitHubError(Exception):
     """The instance used GitHub in a way the real one would refuse outright."""
 
 
-def _check(condition: bool, message: str) -> None:  # an assertion
+def _check(condition: bool, message: str) -> None:
     if not condition:
         raise FakeGitHubError(message)
 

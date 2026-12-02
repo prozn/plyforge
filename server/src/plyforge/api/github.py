@@ -9,10 +9,12 @@ to the problem's type.
 import hmac
 import logging
 from http import HTTPStatus
+from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -29,6 +31,11 @@ from plyforge.security import new_token
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth/github", tags=["browser"], responses=RESPONSES)
+
+
+def _back(*, link: bool) -> str:
+    """The SPA page a GitHub problem lands on: the Account page when linking."""
+    return "/account" if link else "/sign-in"
 
 
 def _to(path: str, cookies: Response, **params: str) -> RedirectResponse:
@@ -55,7 +62,7 @@ async def start_github_sign_in(
     cookies = Response()
     app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
     if app is None:
-        return _to("/account" if link else "/sign-in", cookies, github_error="github-disabled")
+        return _to(_back(link=link), cookies, github_error="github-disabled")
     if link and await session_user(db, services, request, cookies) is None:
         return _to("/sign-in", cookies, redirect="/account")
     state = new_token()
@@ -64,24 +71,35 @@ async def start_github_sign_in(
     return _to(authorize, cookies)
 
 
+class Callback(BaseModel):
+    """What GitHub sends the browser back with: a code, or an error such as
+    `access_denied`, and the `state` it was sent."""
+
+    code: str | None = None
+    state: str | None = None
+    error: str | None = None
+
+
+CallbackQuery = Annotated[Callback, Query()]
+
+
+def _same_state(sent: str, returned: str | None) -> bool:
+    return returned is not None and hmac.compare_digest(sent.encode(), returned.encode())
+
+
 @router.get("/callback", include_in_schema=False)
-async def finish_github_sign_in(  # noqa: PLR0911, PLR0913  # one outcome per return
-    request: Request,
-    db: Db,
-    services: ServicesDep,
-    *,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
+async def finish_github_sign_in(  # noqa: PLR0911  # one return per outcome of the flow
+    request: Request, db: Db, services: ServicesDep, returned: CallbackQuery
 ) -> RedirectResponse:
     """Where GitHub sends the browser back to, with a code that says who signed in."""
     cookies = Response()
     # The flow ends here whatever happens, so GitHub's state works once.
     flow = end_flow(request, cookies, services)
-    if flow is None or state is None or not hmac.compare_digest(flow.state, state):
+    if flow is None or not _same_state(flow.state, returned.state):
         return _to("/sign-in", cookies, github_error="github-state-invalid")
-    back = "/account" if flow.link else "/sign-in"
-    if error is not None or code is None:
+    back = _back(link=flow.link)
+    code = returned.code
+    if returned.error is not None or code is None:
         return _to(back, cookies, github_error="github-denied")
     app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
     if app is None:
@@ -144,7 +162,8 @@ def identity_missing() -> Problem:
 @router.delete("", status_code=HTTPStatus.NO_CONTENT)
 async def unlink_github(user: SignedInUser, db: Db) -> None:
     """Unlink the signed-in account's GitHub account, as long as it has a password to
-    sign in with."""
+    sign in with. Browser-only, like linking, as no API token may change how an account
+    signs in."""
     if user.github_id is None:
         return
     if user.password_hash is None:

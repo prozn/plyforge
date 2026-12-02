@@ -17,7 +17,7 @@ from plyforge.api.schemas import (
     TestEvent,
     User,
 )
-from plyforge.github import callback_url
+from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Problem
 from plyforge.settings import Settings
 from plyforge.workers import LEASE
@@ -70,9 +70,7 @@ async def update_instance_settings(
         settings.github_client_secret = body.github_client_secret
     if body.github_sign_in is not None:
         settings.github_sign_in = body.github_sign_in
-    if settings.github_sign_in and not (
-        settings.github_client_id and settings.github_client_secret
-    ):
+    if settings.github_sign_in and OAuthApp.of(settings) is None:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
             "github-app-missing",

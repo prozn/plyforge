@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
-from plyforge.security import seal, unseal
+from plyforge.security import keyed_hash, seal, unseal
 
 if TYPE_CHECKING:
     from fastapi import Request, Response
@@ -43,10 +43,16 @@ class PendingIdentity(BaseModel):
     expires_at: datetime
 
 
+def _key(services: Services) -> bytes:
+    """The key the cookies are sealed with, kept apart from the session secret's other
+    uses."""
+    return keyed_hash(services.session_secret, "github sign-in cookies")
+
+
 def _set(response: Response, services: Services, name: str, path: str, model: BaseModel) -> None:
     response.set_cookie(
         name,
-        seal(services.session_secret, model.model_dump_json().encode()),
+        seal(_key(services), model.model_dump_json().encode()),
         max_age=int(LIFETIME.total_seconds()),
         path=path,
         httponly=True,
@@ -59,7 +65,7 @@ def _get[M: (Flow, PendingIdentity)](
     request: Request, services: Services, name: str, model: type[M]
 ) -> M | None:
     value = request.cookies.get(name)
-    payload = None if value is None else unseal(services.session_secret, value)
+    payload = None if value is None else unseal(_key(services), value)
     if payload is None:
         return None
     try:

@@ -4548,7 +4548,8 @@ export const getUnlinkGithubUrl = () => {
 
 /**
  * Unlink the signed-in account's GitHub account, as long as it has a password to
- * sign in with.
+ * sign in with. Browser-only, like linking, as no API token may change how an account
+ * signs in.
  * @summary Unlink Github
  */
 export const unlinkGithub = async ( options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -4602,7 +4603,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * Unlink the signed-in account's GitHub account, as long as it has a password to
- * sign in with.
+ * sign in with. Browser-only, like linking, as no API token may change how an account
+ * signs in.
  * @summary Unlink Github
  */
 export const useUnlinkGithub = <TError = ValidationProblemDetail | ProblemDetail,

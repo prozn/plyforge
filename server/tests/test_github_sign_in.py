@@ -201,6 +201,17 @@ async def test_a_callback_started_in_another_browser_is_refused(instance: Instan
     assert (await victim.get("/api/v1/me")).status_code == HTTPStatus.UNAUTHORIZED
 
 
+async def test_a_callback_with_a_garbled_state_is_refused(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.enable_github()
+    browser = await instance.browser()
+    await _start(browser)
+
+    landed = await _landed(browser, "/auth/github/callback?code=abc&state=%C3%A9t%C3%A9")
+
+    assert landed == "/sign-in?github_error=github-state-invalid"
+
+
 async def test_a_callback_works_once(instance: Instance) -> None:
     await instance.create_first_admin()
     await instance.enable_github()

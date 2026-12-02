@@ -4594,7 +4594,7 @@
     },
     "/auth/github": {
       "delete": {
-        "description": "Unlink the signed-in account's GitHub account, as long as it has a password to\nsign in with.",
+        "description": "Unlink the signed-in account's GitHub account, as long as it has a password to\nsign in with. Browser-only, like linking, as no API token may change how an account\nsigns in.",
         "operationId": "unlink_github",
         "responses": {
           "204": {
