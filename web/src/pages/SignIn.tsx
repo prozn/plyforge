@@ -1,7 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, useRouter } from "@tanstack/react-router";
+import { getRouteApi, Link, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useId } from "react";
-import { getGetMeQueryKey, type SignInRequest, signIn } from "@/api/generated/plyforge";
+import {
+  getGetMeQueryKey,
+  type SignInRequest,
+  signIn,
+  useGetRegistration,
+} from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +20,7 @@ export function SignIn() {
   const queryClient = useQueryClient();
   const usernameId = useId();
   const passwordId = useId();
+  const registration = useGetRegistration().data;
   const mutation = useMutation({
     mutationFn: (body: SignInRequest) => signIn(body),
     onSuccess: async (me) => {
@@ -53,6 +59,18 @@ export function SignIn() {
         <Button type="submit" disabled={mutation.isPending}>
           Sign in
         </Button>
+        {registration?.open && (
+          <p className="text-muted-foreground text-center text-sm">
+            New here?{" "}
+            <Link
+              to="/register"
+              search={{}}
+              className="text-foreground underline underline-offset-2"
+            >
+              Create an account
+            </Link>
+          </p>
+        )}
       </form>
     </AuthCard>
   );

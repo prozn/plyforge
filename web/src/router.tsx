@@ -9,10 +9,14 @@ import {
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated/plyforge";
 import { AppShell } from "@/pages/AppShell";
+import { AwaitingApproval } from "@/pages/AwaitingApproval";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { Engines } from "@/pages/Engines";
 import { NewTest } from "@/pages/NewTest";
+import { People } from "@/pages/People";
+import { Register } from "@/pages/Register";
+import { ResetPassword } from "@/pages/ResetPassword";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { TestReport } from "@/pages/TestReport";
@@ -22,22 +26,39 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
 });
 
-/** Every page behind sign-in. Signed-out visitors go to the sign-in page. */
+/** The signed-in account. Signed-out visitors go to the sign-in page. */
+async function signedIn(queryClient: QueryClient, href: string) {
+  try {
+    return await queryClient.ensureQueryData(getGetMeQueryOptions());
+  } catch (error) {
+    if (error instanceof ApiProblem && error.status === 401) {
+      throw redirect({ to: "/sign-in", search: { redirect: href } });
+    }
+    throw error;
+  }
+}
+
+/** Every page behind sign-in. An account awaiting approval sees only that it waits. */
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "_app",
   beforeLoad: async ({ context, location }) => {
-    try {
-      const me = await context.queryClient.ensureQueryData(getGetMeQueryOptions());
-      return { me };
-    } catch (error) {
-      if (error instanceof ApiProblem && error.status === 401) {
-        throw redirect({ to: "/sign-in", search: { redirect: location.href } });
-      }
-      throw error;
-    }
+    const me = await signedIn(context.queryClient, location.href);
+    if (me.status === "pending") throw redirect({ to: "/awaiting-approval" });
+    return { me };
   },
   component: AppShell,
+});
+
+const awaitingApprovalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/awaiting-approval",
+  beforeLoad: async ({ context, location }) => {
+    const me = await signedIn(context.queryClient, location.href);
+    if (me.status !== "pending") throw redirect({ to: "/" });
+    return { me };
+  },
+  component: AwaitingApproval,
 });
 
 const dashboardRoute = createRoute({
@@ -78,6 +99,15 @@ const buildLogRoute = createRoute({
   component: BuildLog,
 });
 
+const peopleRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/people",
+  beforeLoad: ({ context }) => {
+    if (context.me.role !== "admin") throw redirect({ to: "/" });
+  },
+  component: People,
+});
+
 const workerTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/worker-tokens",
@@ -109,6 +139,24 @@ const setupRoute = createRoute({
   component: Setup,
 });
 
+const registerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/register",
+  validateSearch: (search: Record<string, unknown>): { invite?: string } => ({
+    invite: typeof search.invite === "string" ? search.invite : undefined,
+  }),
+  component: Register,
+});
+
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reset-password",
+  validateSearch: (search: Record<string, unknown>): { token: string } => ({
+    token: typeof search.token === "string" ? search.token : "",
+  }),
+  component: ResetPassword,
+});
+
 const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
@@ -117,9 +165,13 @@ const routeTree = rootRoute.addChildren([
     testRoute,
     buildLogRoute,
     workerTokensRoute,
+    peopleRoute,
   ]),
+  awaitingApprovalRoute,
   signInRoute,
   setupRoute,
+  registerRoute,
+  resetPasswordRoute,
 ]);
 
 export function makeRouter(queryClient: QueryClient) {

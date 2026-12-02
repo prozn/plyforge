@@ -78,6 +78,9 @@ class InstanceSettings(Base):
     # A worker whose NPS factor (Reference NPS over its bench speed) is above this is
     # too slow to play a test at its time control, and is refused that test.
     max_nps_factor: Mapped[float] = mapped_column(Float, default=3.0, server_default=text("3.0"))
+    # Whether people may register without an Invite. Their accounts wait, pending, for
+    # an admin's approval.
+    open_registration: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class User(Base):
@@ -104,6 +107,38 @@ class Session(Base):
     expires_at: Mapped[datetime]
 
 
+class Invite(Base):
+    """A single-use link an admin made for one person to join with a role. Only a keyed
+    hash of its token is stored. Revoking it deletes it; using it records who did."""
+
+    __tablename__ = "invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    role: Mapped[Role] = mapped_column(_enum(Role, "role"))
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+    used_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    created_by: Mapped[User] = relationship(foreign_keys=[created_by_id], lazy="selectin")
+
+
+class PasswordReset(Base):
+    """A one-time link an admin made for a member to set a new password. Only a keyed
+    hash of its token is stored. Using it deletes it."""
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+
+
 class Engine(Base):
     """A registered git repo. Its Revisions resolve against a bare mirror on `/data`."""
 
@@ -122,6 +157,12 @@ class Engine(Base):
     build_profiles: Mapped[list[BuildProfile]] = relationship(
         order_by="BuildProfile.id", lazy="selectin"
     )
+    created_by: Mapped[User] = relationship(lazy="selectin")
+
+    @property
+    def owner_ids(self) -> frozenset[int]:
+        """The members who may edit it: whoever registered it, until co-owners exist."""
+        return frozenset({self.created_by_id})
 
 
 # A Build profile accepts gcc, then clang, unless it says otherwise.
@@ -200,6 +241,34 @@ class TestState(enum.StrEnum):
 OPEN_STATES = frozenset({TestState.PENDING, TestState.RUNNING})
 # The states in which a test has ended, by a verdict, its last pair or someone's action.
 CLOSED_STATES = frozenset({TestState.FINISHED, TestState.CANCELLED})
+
+
+class TestAction(enum.StrEnum):
+    """What someone may do to a test from its page, if its state allows it and they may
+    control the test. `edit` changes its priority or throughput."""
+
+    PAUSE = "pause"
+    RESUME = "resume"
+    EDIT = "edit"
+    FINISH = "finish"
+    CANCEL = "cancel"
+    DELETE = "delete"
+
+
+# The actions each state allows, in the order the test page shows them. A live test
+# may be stopped and edited; an ended one only deleted.
+_LIVE_ACTIONS = (TestAction.EDIT, TestAction.FINISH, TestAction.CANCEL, TestAction.DELETE)
+ACTIONS: dict[TestState, tuple[TestAction, ...]] = {
+    TestState.PENDING: (TestAction.PAUSE, *_LIVE_ACTIONS),
+    TestState.RUNNING: (TestAction.PAUSE, *_LIVE_ACTIONS),
+    TestState.PAUSED: (TestAction.RESUME, *_LIVE_ACTIONS),
+    TestState.FINISHED: (TestAction.DELETE,),
+    TestState.CANCELLED: (TestAction.DELETE,),
+}
+
+
+def states_allowing(action: TestAction) -> frozenset[TestState]:
+    return frozenset(state for state, actions in ACTIONS.items() if action in actions)
 
 
 class Verdict(enum.StrEnum):
@@ -400,6 +469,9 @@ class WorkerToken(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime]
     last_used_at: Mapped[datetime | None]
+    # Set when it stops connecting workers, as when its member is deactivated. Kept,
+    # since its workers point to it.
+    revoked_at: Mapped[datetime | None]
 
 
 class Worker(Base):

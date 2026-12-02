@@ -7,8 +7,14 @@ from fastapi.sse import EventSourceResponse
 from sqlalchemy import func, select
 
 from plyforge import models, pace
-from plyforge.api.deps import CurrentUser, Db, InstanceEvents, ServicesDep
-from plyforge.api.schemas import InstanceTotals, PagingQuery, TestEvent, User, UserPage
+from plyforge.api.deps import AdminUser, CurrentUser, Db, InstanceEvents, ServicesDep, SignedInUser
+from plyforge.api.schemas import (
+    InstanceSettings,
+    InstanceSettingsUpdate,
+    InstanceTotals,
+    TestEvent,
+    User,
+)
 from plyforge.problems import RESPONSES
 from plyforge.workers import LEASE
 
@@ -18,26 +24,27 @@ router = APIRouter(prefix="/api/v1", responses=RESPONSES)
 
 
 @router.get("/me", tags=["users"])
-async def get_me(user: CurrentUser) -> User:
-    """The signed-in member."""
+async def get_me(user: SignedInUser) -> User:
+    """The signed-in account, which may be awaiting approval."""
     return User.model_validate(user)
 
 
-@router.get("/users", tags=["users"])
-async def list_users(_: CurrentUser, db: Db, paging: PagingQuery) -> UserPage:
-    total = await db.scalar(select(func.count()).select_from(models.User)) or 0
-    users = await db.scalars(
-        select(models.User)
-        .order_by(func.lower(models.User.username))
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return UserPage(
-        items=[User.model_validate(u) for u in users],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
-    )
+@router.get("/instance/settings", tags=["instance"])
+async def get_instance_settings(_: AdminUser, db: Db) -> InstanceSettings:
+    """The instance-wide switches. Admins only."""
+    return InstanceSettings.model_validate(await db.get_one(models.InstanceSettings, 1))
+
+
+@router.patch("/instance/settings", tags=["instance"])
+async def update_instance_settings(
+    body: InstanceSettingsUpdate, _: AdminUser, db: Db
+) -> InstanceSettings:
+    """Change the instance-wide switches given. Admins only."""
+    settings = await db.get_one(models.InstanceSettings, 1, with_for_update=True)
+    if body.open_registration is not None:
+        settings.open_registration = body.open_registration
+    await db.commit()
+    return InstanceSettings.model_validate(settings)
 
 
 @router.get("/instance/totals", tags=["instance"])

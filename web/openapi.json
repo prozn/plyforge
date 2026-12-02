@@ -330,6 +330,13 @@
             "title": "Name",
             "type": "string"
           },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
           "reference_nps": {
             "title": "Reference Nps",
             "type": "integer"
@@ -349,7 +356,8 @@
           "repo_url",
           "default_base_ref",
           "reference_nps",
-          "build_profiles"
+          "build_profiles",
+          "owners"
         ],
         "title": "Engine",
         "type": "object"
@@ -524,6 +532,37 @@
         "title": "GameEndings",
         "type": "object"
       },
+      "InstanceSettings": {
+        "properties": {
+          "open_registration": {
+            "title": "Open Registration",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open_registration"
+        ],
+        "title": "InstanceSettings",
+        "type": "object"
+      },
+      "InstanceSettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "open_registration": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Registration"
+          }
+        },
+        "title": "InstanceSettingsUpdate",
+        "type": "object"
+      },
       "InstanceTotals": {
         "description": "What the instance's workers are doing now.",
         "properties": {
@@ -582,6 +621,168 @@
         "title": "Interval",
         "type": "object"
       },
+      "Invite": {
+        "description": "An Invite nobody has used yet. It may have expired.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "created_by",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "Invite",
+        "type": "object"
+      },
+      "InviteCreate": {
+        "properties": {
+          "expires_in_days": {
+            "default": 7,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "default": "member"
+          }
+        },
+        "title": "InviteCreate",
+        "type": "object"
+      },
+      "InvitePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Invite"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "InvitePage",
+        "type": "object"
+      },
+      "InvitePreview": {
+        "description": "What an Invite's link offers, before someone joins with it.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "role",
+          "expires_at"
+        ],
+        "title": "InvitePreview",
+        "type": "object"
+      },
+      "NewInvite": {
+        "description": "An Invite just created. `link` is shown this once and never again.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "created_by",
+          "created_at",
+          "expires_at",
+          "link"
+        ],
+        "title": "NewInvite",
+        "type": "object"
+      },
+      "NewPasswordReset": {
+        "description": "A one-time link that sets a new password for the account. Pass it on: the\ninstance sends no email. It is in this reply only.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "expires_at"
+        ],
+        "title": "NewPasswordReset",
+        "type": "object"
+      },
       "NewWorkerToken": {
         "description": "A worker token just created. `token` is shown this once and never again.",
         "properties": {
@@ -634,6 +835,26 @@
         "title": "OperatingSystem",
         "type": "string"
       },
+      "PasswordResetRequest": {
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "minLength": 8,
+            "title": "Password",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "PasswordResetRequest",
+        "type": "object"
+      },
       "ProblemDetail": {
         "description": "An error, as RFC 9457 problem details. `type` names the kind of problem.",
         "properties": {
@@ -667,6 +888,55 @@
           "status"
         ],
         "title": "ProblemDetail",
+        "type": "object"
+      },
+      "RegisterRequest": {
+        "description": "Join with an Invite's token, which skips approval, or without one when\nregistration is open, to wait for an admin's approval.",
+        "properties": {
+          "invite": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 8,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 39,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "RegisterRequest",
+        "type": "object"
+      },
+      "Registration": {
+        "description": "Whether people may register without an Invite, and wait for approval.",
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "Registration",
         "type": "object"
       },
       "Requirement": {
@@ -1015,6 +1285,13 @@
       },
       "Test": {
         "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/TestAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "author": {
             "title": "Author",
             "type": "string"
@@ -1201,11 +1478,25 @@
           "workers",
           "build_failing",
           "eta_seconds",
+          "actions",
           "created_at",
           "finished_at"
         ],
         "title": "Test",
         "type": "object"
+      },
+      "TestAction": {
+        "description": "What someone may do to a test from its page, if its state allows it and they may\ncontrol the test. `edit` changes its priority or throughput.",
+        "enum": [
+          "pause",
+          "resume",
+          "edit",
+          "finish",
+          "cancel",
+          "delete"
+        ],
+        "title": "TestAction",
+        "type": "string"
       },
       "TestCreate": {
         "description": "A test between two Revisions of one Engine. A Fixed-games test plays `games`. An\nSPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.",
@@ -1776,6 +2067,39 @@
         "title": "UserStatus",
         "type": "string"
       },
+      "UserUpdate": {
+        "additionalProperties": false,
+        "description": "An admin's change to an account. Approving a pending account makes it active,\nwith `role` if given. Deactivating one signs it out everywhere and revokes its\nworker tokens; its running tests carry on.",
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "deactivated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "UserUpdate",
+        "type": "object"
+      },
       "ValidationIssue": {
         "properties": {
           "loc": {
@@ -2332,6 +2656,98 @@
         ]
       }
     },
+    "/api/v1/instance/settings": {
+      "get": {
+        "description": "The instance-wide switches. Admins only.",
+        "operationId": "get_instance_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Instance Settings",
+        "tags": [
+          "instance"
+        ]
+      },
+      "patch": {
+        "description": "Change the instance-wide switches given. Admins only.",
+        "operationId": "update_instance_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Instance Settings",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
     "/api/v1/instance/totals": {
       "get": {
         "description": "What the workers are doing now, for the dashboard's totals.",
@@ -2374,9 +2790,172 @@
         ]
       }
     },
+    "/api/v1/invites": {
+      "get": {
+        "description": "The Invites nobody has used, newest first, including expired ones.",
+        "operationId": "list_invites",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Invites",
+        "tags": [
+          "users"
+        ]
+      },
+      "post": {
+        "description": "Create an Invite. Whoever opens its link joins with its role without waiting for\napproval, even while registration is closed. Its link is in this reply only.",
+        "operationId": "create_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewInvite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Invite",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/invites/{invite_id}": {
+      "delete": {
+        "description": "Revoke an unused Invite, so its link stops working.",
+        "operationId": "revoke_invite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invite_id",
+            "required": true,
+            "schema": {
+              "title": "Invite Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Revoke Invite",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
-        "description": "The signed-in member.",
+        "description": "The signed-in account, which may be awaiting approval.",
         "operationId": "get_me",
         "responses": {
           "200": {
@@ -2543,7 +3122,7 @@
         ]
       },
       "post": {
-        "description": "Create a Fixed-games or SPRT test, pinning both Revisions to commits.",
+        "description": "Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only\napprovers may give a priority other than the default.",
         "operationId": "create_test",
         "requestBody": {
           "content": {
@@ -2689,7 +3268,7 @@
         ]
       },
       "patch": {
-        "description": "Change a pending, running or paused test's priority or throughput. Running\nBatches carry on; the change applies from the test's next Batch.",
+        "description": "Change a pending, running or paused test's priority or throughput. Running\nBatches carry on; the change applies from the test's next Batch. Only approvers\nmay change the priority.",
         "operationId": "update_test",
         "parameters": [
           {
@@ -3223,7 +3802,7 @@
     },
     "/api/v1/tests/{test_id}/workers/{worker_id}/retry": {
       "post": {
-        "description": "Clear a worker's Block on the test, so it may be given the test's Batches again.\nReturns the test's workers table.",
+        "description": "Clear a worker's Block on the test, so it may be given the test's Batches again.\nOpen to the test's author, an Owner of its Engines and approvers. Returns the test's\nworkers table.",
         "operationId": "retry_worker",
         "parameters": [
           {
@@ -3310,6 +3889,19 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "$ref": "#/components/schemas/UserStatus"
+              },
+              "title": "Status",
+              "type": "array"
+            }
           }
         ],
         "responses": {
@@ -3350,9 +3942,169 @@
         ]
       }
     },
+    "/api/v1/users/{username}": {
+      "delete": {
+        "description": "Reject a pending account, deleting it so the username can register again. Other\naccounts are deactivated, never deleted. Admins only.",
+        "operationId": "reject_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Reject User",
+        "tags": [
+          "users"
+        ]
+      },
+      "patch": {
+        "description": "Change an account's role, approve it, deactivate it or reactivate it. Admins only;\nthe instance always keeps at least one active admin.",
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/users/{username}/password-reset": {
+      "post": {
+        "description": "Make a one-time link that sets a new password for the account, replacing any\nearlier one. Setting it signs the account out everywhere. Admins only.",
+        "operationId": "create_password_reset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewPasswordReset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Password Reset",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/worker-tokens": {
       "get": {
-        "description": "The signed-in member's worker tokens.",
+        "description": "The signed-in member's worker tokens that still connect workers.",
         "operationId": "list_worker_tokens",
         "parameters": [
           {
@@ -3678,6 +4430,205 @@
         ]
       }
     },
+    "/auth/invites/{token}": {
+      "get": {
+        "description": "The role an Invite's link offers, if it is still valid.",
+        "operationId": "preview_invite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Preview Invite",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/password-reset": {
+      "post": {
+        "description": "Set a new password with an admin's one-time link. Every other session of the\naccount ends, and this browser is signed in.",
+        "operationId": "reset_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Reset Password",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole; without one, while registration is open, it is a pending account until an\nadmin approves it as a member or with another role.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/registration": {
+      "get": {
+        "description": "Whether people may register without an Invite.",
+        "operationId": "get_registration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Registration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Registration",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
     "/auth/setup": {
       "post": {
         "description": "Create the first admin with the one-time link printed on first start.",
@@ -3810,6 +4761,41 @@
           }
         },
         "summary": "Sign Out",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/sign-out-everywhere": {
+      "post": {
+        "description": "End every session of the signed-in account, on every device.",
+        "operationId": "sign_out_everywhere",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Sign Out Everywhere",
         "tags": [
           "browser"
         ]

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   cancelTest,
@@ -9,6 +9,7 @@ import {
   pauseTest,
   resumeTest,
   type Test,
+  type TestAction,
   type TestUpdate,
   updateTest,
 } from "@/api/generated/plyforge";
@@ -16,9 +17,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
 import { Field } from "./Field";
-import { type ControlAction, controlActions } from "./testLabels";
+import { controlActions, maySetPriority } from "./testLabels";
 
-type StateAction = Exclude<ControlAction, "edit" | "delete">;
+const route = getRouteApi("/_app");
+
+type StateAction = Exclude<TestAction, "edit" | "delete">;
 
 const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
   pause: pauseTest,
@@ -27,7 +30,7 @@ const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
   cancel: cancelTest,
 };
 
-const LABELS: Record<ControlAction, string> = {
+const LABELS: Record<TestAction, string> = {
   pause: "Pause",
   resume: "Resume",
   edit: "Edit",
@@ -37,17 +40,18 @@ const LABELS: Record<ControlAction, string> = {
 };
 
 // Asked before the actions that can't be undone.
-const CONFIRMATIONS: Partial<Record<ControlAction, string>> = {
+const CONFIRMATIONS: Partial<Record<TestAction, string>> = {
   finish: "Finish this test now, without a verdict? It can't be resumed.",
   cancel: "Cancel this test? It can't be resumed.",
   delete: "Delete this test and all its results? This can't be undone.",
 };
 
 /**
- * The test page header's actions. Workers learn of a change at their next report,
+ * The test page header's actions that the viewer may take. Workers learn of a change at their next report,
  * within about 30 seconds; the page's event stream shows the result.
  */
 export function TestActions({ test }: { test: Test }) {
+  const { me } = route.useRouteContext();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -68,7 +72,7 @@ export function TestActions({ test }: { test: Test }) {
   const busy = change.isPending || remove.isPending;
   const error = change.error ?? remove.error;
 
-  function run(action: ControlAction) {
+  function run(action: TestAction) {
     const question = CONFIRMATIONS[action];
     if (question && !window.confirm(question)) return;
     if (action === "edit") setEditing(!editing);
@@ -76,7 +80,8 @@ export function TestActions({ test }: { test: Test }) {
     else change.mutate(action);
   }
 
-  const actions = controlActions(test.state);
+  const actions = controlActions(test, me);
+  if (actions.length === 0) return null;
   return (
     <div className="w-full space-y-2">
       <div className="flex flex-wrap gap-2" data-testid="test-actions">
@@ -100,19 +105,29 @@ export function TestActions({ test }: { test: Test }) {
         </p>
       )}
       {editing && actions.includes("edit") && (
-        <SchedulingForm test={test} onDone={() => setEditing(false)} onSaved={show} />
+        <SchedulingForm
+          test={test}
+          priority={maySetPriority(me)}
+          onDone={() => setEditing(false)}
+          onSaved={show}
+        />
       )}
     </div>
   );
 }
 
-/** Priority and throughput, the settings a live test may change. */
+/**
+ * Priority and throughput, the settings a live test may change. Only approvers see
+ * priority, which members leave as it is.
+ */
 function SchedulingForm({
   test,
+  priority,
   onDone,
   onSaved,
 }: {
   test: Test;
+  priority: boolean;
   onDone: () => void;
   onSaved: (test: Test) => void;
 }) {
@@ -128,7 +143,7 @@ function SchedulingForm({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     save.mutate({
-      priority: Number(form.get("priority")),
+      ...(priority && { priority: Number(form.get("priority")) }),
       throughput: Number(form.get("throughput")),
     });
   }
@@ -139,21 +154,23 @@ function SchedulingForm({
       className="flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
-      <Field label="Priority" hint="Workers play only the highest priority they may">
-        {(id) => (
-          <Input
-            id={id}
-            name="priority"
-            type="number"
-            min={-1000}
-            max={1000}
-            step={1}
-            required
-            defaultValue={test.priority}
-            className="w-28"
-          />
-        )}
-      </Field>
+      {priority && (
+        <Field label="Priority" hint="Workers play only the highest priority they may">
+          {(id) => (
+            <Input
+              id={id}
+              name="priority"
+              type="number"
+              min={-1000}
+              max={1000}
+              step={1}
+              required
+              defaultValue={test.priority}
+              className="w-28"
+            />
+          )}
+        </Field>
+      )}
       <Field label="Throughput" hint="Share of threads within the priority, 100 by default">
         {(id) => (
           <Input

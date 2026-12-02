@@ -95,6 +95,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     workers: 0,
     build_failing: false,
     eta_seconds: null,
+    actions: [],
     created_at: "2026-01-01T12:00:00Z",
     finished_at: null,
     ...overrides,

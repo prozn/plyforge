@@ -31,7 +31,7 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Worker tokens" })).toBeHidden();
   await openMenu(page);
   await expect(page.getByText("Signed in as ada")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
 });
 
 // Each page and the list it loads, measured once the list is on the page.

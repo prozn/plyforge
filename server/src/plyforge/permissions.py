@@ -1,0 +1,27 @@
+"""Who may do what. Roles stack: an admin is an approver, and an approver a member."""
+
+from plyforge.models import Role, Test, User
+
+_RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
+
+
+def has_role(user: User, role: Role) -> bool:
+    """Whether the user's role is `role` or one above it."""
+    return _RANK[user.role] >= _RANK[role]
+
+
+def may_set_priority(user: User) -> bool:
+    """Priority is the approvers'; a member's tests keep the default."""
+    return has_role(user, Role.APPROVER)
+
+
+def may_control(user: User, test: Test) -> bool:
+    """Pause, resume, finish, cancel, edit or delete: the test's author, or an approver."""
+    return test.author_id == user.id or has_role(user, Role.APPROVER)
+
+
+def may_retry(user: User, test: Test) -> bool:
+    """Retry a worker Blocked from the test: whoever may control it, or an Owner of
+    either side's Engine, who knows whether its build is fixed."""
+    owners = test.dev_engine.owner_ids | test.base_engine.owner_ids
+    return may_control(user, test) or user.id in owners

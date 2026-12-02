@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { Test } from "@/api/generated/plyforge";
 import {
   controlActions,
   eloLabel,
   formatDuration,
   gamesLabel,
+  mayRetry,
+  maySetPriority,
   showsProgress,
   stateLabel,
 } from "./testLabels";
@@ -69,14 +72,44 @@ describe("eloLabel", () => {
 });
 
 describe("controlActions", () => {
+  const test: Pick<Test, "author" | "actions"> = {
+    author: "bob",
+    actions: ["pause", "edit", "delete"],
+  };
+
   it.each([
-    ["pending", ["pause", "edit", "finish", "cancel", "delete"]],
-    ["running", ["pause", "edit", "finish", "cancel", "delete"]],
-    ["paused", ["resume", "edit", "finish", "cancel", "delete"]],
-    ["finished", ["delete"]],
-    ["cancelled", ["delete"]],
-  ] as const)("offers a %s test %j", (state, actions) => {
-    expect(controlActions(state)).toEqual(actions);
+    ["the author", { username: "bob", role: "member" }],
+    ["an approver", { username: "vic", role: "approver" }],
+    ["an admin", { username: "ada", role: "admin" }],
+  ] as const)("offers %s every action the state allows", (_, viewer) => {
+    expect(controlActions(test, viewer)).toEqual(["pause", "edit", "delete"]);
+  });
+
+  it("offers another member nothing", () => {
+    expect(controlActions(test, { username: "carol", role: "member" })).toEqual([]);
+  });
+});
+
+describe("maySetPriority", () => {
+  it.each([
+    ["member", false],
+    ["approver", true],
+    ["admin", true],
+  ] as const)("lets a %s set priority: %s", (role, allowed) => {
+    expect(maySetPriority({ role })).toBe(allowed);
+  });
+});
+
+describe("mayRetry", () => {
+  const test = { author: "bob" };
+
+  it.each([
+    ["the author", { username: "bob", role: "member" }, true],
+    ["an Owner of the Engine", { username: "olga", role: "member" }, true],
+    ["an approver", { username: "vic", role: "approver" }, true],
+    ["another member", { username: "carol", role: "member" }, false],
+  ] as const)("lets %s retry: %s", (_, viewer, allowed) => {
+    expect(mayRetry(test, ["olga"], viewer)).toBe(allowed);
   });
 });
 

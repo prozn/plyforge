@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from conftest import Instance, StartInstance
 
 
-async def test_a_member_registers_an_engine_with_a_default_build_profile(
+async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_profile(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.create_first_admin()
@@ -39,6 +39,7 @@ async def test_a_member_registers_an_engine_with_a_default_build_profile(
                 "oses": [],
             }
         ],
+        "owners": ["ada"],
     }
     listed = await instance.client.get("/api/v1/engines")
     assert listed.json()["items"] == [engine]

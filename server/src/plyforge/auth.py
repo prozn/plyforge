@@ -58,10 +58,16 @@ async def end_session(
     response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=services.settings.https)
 
 
+async def end_all_sessions(db: AsyncSession, user_id: int) -> None:
+    """Sign the account out everywhere, as deactivating it or resetting its password does."""
+    await db.execute(delete(Session).where(Session.user_id == user_id))
+
+
 async def session_user(
     db: AsyncSession, services: Services, request: Request, response: Response
 ) -> User | None:
-    """The active member the session cookie signs in, renewing the session on use."""
+    """The account the session cookie signs in, renewing the session on use. It may be
+    pending approval; a deactivated account has no sessions."""
     token = request.cookies.get(COOKIE)
     if not token:
         return None
@@ -76,7 +82,7 @@ async def session_user(
     if row is None:
         return None
     session, user = row
-    if session.expires_at <= now or user.status != UserStatus.ACTIVE:
+    if session.expires_at <= now or user.status == UserStatus.DEACTIVATED:
         await db.delete(session)
         await db.commit()
         return None
