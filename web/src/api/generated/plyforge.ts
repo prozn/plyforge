@@ -151,6 +151,7 @@ export const Requirement = {
   os: 'os',
   threads: 'threads',
   syzygy: 'syzygy',
+  pins: 'pins',
 } as const;
 
 export interface UnmetRequirement {
@@ -502,6 +503,7 @@ export interface Test {
   games: number | null;
   id: number;
   llr_trend: number[] | null;
+  priority: number;
   reference_nps: number;
   results: TestResults;
   scale_method: ScaleMethod;
@@ -510,6 +512,7 @@ export interface Test {
   stats: TestStats | null;
   syzygy: number | null;
   tc: string;
+  throughput: number;
   type: TestType;
   verdict: Verdict | null;
   workers: number;
@@ -546,6 +549,11 @@ export interface TestCreate {
   dev_threads?: number;
   engine: string;
   games?: number | null;
+  /**
+     * @minimum -1000
+     * @maximum 1000
+     */
+  priority?: number;
   scale_method?: ScaleMethod;
   sprt?: SprtCreate | null;
   syzygy?: number | null;
@@ -554,6 +562,11 @@ export interface TestCreate {
      * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
      */
   tc: string;
+  /**
+     * @minimum 1
+     * @maximum 10000
+     */
+  throughput?: number;
   type?: TestType;
 }
 
@@ -664,6 +677,15 @@ export const VerdictFilter = {
   failed: 'failed',
   none: 'none',
 } as const;
+
+/**
+ * The Engines an admin pinned a worker to, by slug: it plays only their tests. Empty,
+ * it plays any test.
+ */
+export interface WorkerPins {
+  /** @maxItems 100 */
+  engines: string[];
+}
 
 export interface WorkerToken {
   created_at: string;
@@ -2832,6 +2854,199 @@ export function useGetEligibility<TData = Awaited<ReturnType<typeof getEligibili
 
 
 
+
+export const getGetWorkerPinsUrl = (workerId: string,) => {
+
+
+
+
+  return `/api/v1/workers/${workerId}/pins`
+}
+
+/**
+ * The Engines the worker is pinned to.
+ * @summary Get Worker Pins
+ */
+export const getWorkerPins = async (workerId: string, options?: Parameters<typeof apiFetch>[1]): Promise<WorkerPins> => {
+
+  return apiFetch<WorkerPins>(getGetWorkerPinsUrl(workerId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkerPinsQueryKey = (workerId: string,) => {
+    return [
+    `/api/v1/workers/${workerId}/pins`
+    ] as const;
+    }
+
+
+export const getGetWorkerPinsQueryOptions = <TData = Awaited<ReturnType<typeof getWorkerPins>>, TError = ValidationProblemDetail | ProblemDetail>(workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkerPinsQueryKey(workerId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkerPins>>> = ({ signal }) => getWorkerPins(workerId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workerId !== null && workerId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetWorkerPinsQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkerPins>>>
+export type GetWorkerPinsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The Engines the worker is pinned to.
+ * @summary Get Worker Pins
+ */
+export function useGetWorkerPins<TData = Awaited<ReturnType<typeof getWorkerPins>>, TError = ValidationProblemDetail | ProblemDetail>(
+ workerId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerPins>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerPins>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Engines the worker is pinned to.
+ * @summary Get Worker Pins
+ */
+export function useGetWorkerPins<TData = Awaited<ReturnType<typeof getWorkerPins>>, TError = ValidationProblemDetail | ProblemDetail>(
+ workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerPins>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerPins>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Engines the worker is pinned to.
+ * @summary Get Worker Pins
+ */
+export function useGetWorkerPins<TData = Awaited<ReturnType<typeof getWorkerPins>>, TError = ValidationProblemDetail | ProblemDetail>(
+ workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Engines the worker is pinned to.
+ * @summary Get Worker Pins
+ */
+export function useGetWorkerPins<TData = Awaited<ReturnType<typeof getWorkerPins>>, TError = ValidationProblemDetail | ProblemDetail>(
+ workerId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerPins>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetWorkerPinsQueryOptions(workerId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetWorkerPinsUrl = (workerId: string,) => {
+
+
+
+
+  return `/api/v1/workers/${workerId}/pins`
+}
+
+/**
+ * Pin the worker to these Engines, replacing its pins, so it plays only their tests;
+ * none lets it play any test. Admins only. Applies from its next Batch.
+ * @summary Set Worker Pins
+ */
+export const setWorkerPins = async (workerId: string,
+    workerPins: WorkerPins, options?: Parameters<typeof apiFetch>[1]): Promise<WorkerPins> => {
+
+  return apiFetch<WorkerPins>(getSetWorkerPinsUrl(workerId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workerPins)
+  }
+);}
+
+
+
+
+
+export const getSetWorkerPinsMutationKey = () => ['setWorkerPins'] as const;
+
+export const getSetWorkerPinsMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setWorkerPins>>, TError,SetWorkerPinsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setWorkerPins>>, TError,SetWorkerPinsMutationVariables, TContext> => {
+
+const mutationKey = getSetWorkerPinsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setWorkerPins>>, SetWorkerPinsMutationVariables> = (props) => {
+          const {workerId,data} = props ?? {};
+
+          return  setWorkerPins(workerId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetWorkerPinsMutationResult = NonNullable<Awaited<ReturnType<typeof setWorkerPins>>>
+    export type SetWorkerPinsMutationBody = WorkerPins
+    export type SetWorkerPinsMutationError = ValidationProblemDetail | ProblemDetail
+    export type SetWorkerPinsMutationVariables = {workerId: string;data: WorkerPins}
+
+    /**
+ * Pin the worker to these Engines, replacing its pins, so it plays only their tests;
+ * none lets it play any test. Admins only. Applies from its next Batch.
+ * @summary Set Worker Pins
+ */
+export const useSetWorkerPins = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setWorkerPins>>, TError,SetWorkerPinsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setWorkerPins>>,
+        TError,
+        SetWorkerPinsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetWorkerPinsMutationOptions(options), queryClient);
+    }
 
 export const getCompleteSetupUrl = () => {
 

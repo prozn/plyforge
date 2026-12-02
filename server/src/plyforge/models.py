@@ -206,6 +206,7 @@ class Test(Base):
     """
 
     __tablename__ = "tests"
+    __table_args__ = (CheckConstraint("throughput > 0", name="throughput_positive"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     type: Mapped[TestType] = mapped_column(_enum(TestType, "test_type"))
@@ -231,6 +232,11 @@ class Test(Base):
     base_threads: Mapped[int] = mapped_column(server_default=text("1"))
     # The pieces of Syzygy tables a worker needs to play the test; None for none.
     syzygy: Mapped[int | None]
+
+    # Scheduling: a worker is offered only the highest priority it may play, and the
+    # tests of that priority share the threads of their workers by throughput.
+    priority: Mapped[int] = mapped_column(server_default=text("0"))
+    throughput: Mapped[int] = mapped_column(server_default=text("100"))
 
     # The time control at Reference NPS, which each worker's NPS factor scales.
     tc: Mapped[str] = mapped_column(String(64))
@@ -396,6 +402,24 @@ class Worker(Base):
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
+
+    # The Engines an admin pinned it to, whose tests alone it plays; empty for any.
+    pinned_engines: Mapped[list[Engine]] = relationship(
+        secondary="worker_engine_pins", order_by="Engine.slug", lazy="selectin"
+    )
+
+
+class WorkerEnginePin(Base):
+    """An Engine an admin pinned a worker to."""
+
+    __tablename__ = "worker_engine_pins"
+
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workers.id", ondelete="CASCADE"), primary_key=True
+    )
+    engine_id: Mapped[int] = mapped_column(
+        ForeignKey("engines.id", ondelete="CASCADE"), primary_key=True
+    )
 
 
 class Batch(Base):

@@ -6,6 +6,7 @@ Syzygy tables the test needs. The test form counts the active workers that quali
 says, for each one that doesn't, which requirement it fails.
 """
 
+import uuid
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -245,6 +246,29 @@ async def test_the_form_counts_active_workers_that_qualify_and_says_why_others_d
     ]
     assert none.json()["qualifying"] == 0
     assert all("syzygy" in [u["requirement"] for u in w["unmet"]] for w in none.json()["workers"])
+
+
+async def test_the_form_says_which_workers_are_pinned_to_other_engines(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    await instance.register_engine(stub_engine.url, name="Other")
+    pinned_id = uuid.uuid4()
+
+    async with (
+        raw_worker(instance, token, 2, pinned_id, hello_body=hello(2, name="pinned")),
+        raw_worker(instance, token, 2, hello_body=hello(2, name="free")),
+    ):
+        response = await instance.client.put(
+            f"/api/v1/workers/{pinned_id}/pins", json={"engines": ["other"]}
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        stub = await instance.client.get("/api/v1/workers/eligibility", params={"engine": "stub"})
+        other = await instance.client.get("/api/v1/workers/eligibility", params={"engine": "other"})
+
+    unmet = {w["name"]: [u["detail"] for u in w["unmet"]] for w in stub.json()["workers"]}
+    assert unmet == {"free": [], "pinned": ["Pinned to other."]}
+    assert [w["unmet"] for w in other.json()["workers"]] == [[], []]
 
 
 async def test_the_compiler_each_side_was_built_with_is_recorded(

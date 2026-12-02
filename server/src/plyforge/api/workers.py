@@ -1,4 +1,7 @@
-"""Workers: which of them could play a test."""
+"""Workers: which of them could play a test, and the Engines they are pinned to."""
+
+import uuid
+from http import HTTPStatus
 
 from fastapi import APIRouter
 from sqlalchemy import select
@@ -11,9 +14,10 @@ from plyforge.api.schemas import (
     EligibilityQuery,
     UnmetRequirement,
     WorkerEligibility,
+    WorkerPins,
 )
-from plyforge.eligibility import Requirements, unmet
-from plyforge.problems import RESPONSES
+from plyforge.eligibility import Requirements, pins_of, unmet
+from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import LEASE
 from plyforge_protocol import Capabilities
 
@@ -30,7 +34,7 @@ async def get_eligibility(
     engine = await find_engine(db, query.engine)
     profile = next(p for p in engine.build_profiles if p.is_default)
     requirements = Requirements.build(
-        [profile], [query.dev_threads, query.base_threads], query.syzygy
+        [engine], [profile], [query.dev_threads, query.base_threads], query.syzygy
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)
@@ -50,7 +54,7 @@ async def get_eligibility(
                 threads=capabilities.threads,
                 unmet=[
                     UnmetRequirement(requirement=u.requirement, detail=u.detail)
-                    for u in unmet(capabilities, requirements)
+                    for u in unmet(capabilities, requirements, pins_of(worker))
                 ],
             )
         )
@@ -60,3 +64,34 @@ async def get_eligibility(
         qualifying=sum(not w.unmet for w in workers),
         workers=workers,
     )
+
+
+async def _find_worker(db: Db, worker_id: uuid.UUID) -> models.Worker:
+    worker = await db.get(models.Worker, worker_id)
+    if worker is None:
+        raise Problem(HTTPStatus.NOT_FOUND, "worker-not-found", f"There is no worker {worker_id}.")
+    return worker
+
+
+def _pins_view(worker: models.Worker) -> WorkerPins:
+    return WorkerPins(engines=sorted(pins_of(worker)))
+
+
+@router.get("/{worker_id}/pins")
+async def get_worker_pins(worker_id: uuid.UUID, _: CurrentUser, db: Db) -> WorkerPins:
+    """The Engines the worker is pinned to."""
+    return _pins_view(await _find_worker(db, worker_id))
+
+
+@router.put("/{worker_id}/pins")
+async def set_worker_pins(
+    worker_id: uuid.UUID, body: WorkerPins, user: CurrentUser, db: Db
+) -> WorkerPins:
+    """Pin the worker to these Engines, replacing its pins, so it plays only their tests;
+    none lets it play any test. Admins only. Applies from its next Batch."""
+    if user.role != models.Role.ADMIN:
+        raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may pin workers to Engines.")
+    worker = await _find_worker(db, worker_id)
+    worker.pinned_engines = [await find_engine(db, slug) for slug in dict.fromkeys(body.engines)]
+    await db.commit()
+    return _pins_view(worker)

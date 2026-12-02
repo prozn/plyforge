@@ -306,6 +306,10 @@ class Test(Model):
     base_threads: int
     # The pieces of Syzygy tables a worker needs; None for none.
     syzygy: int | None
+    # Workers play only the highest priority they may; tests of one priority share
+    # their workers' threads by throughput.
+    priority: int
+    throughput: int
     # Every game a Fixed-games test plays; the most an SPRT test may play, or None
     # when it plays until its verdict.
     games: int | None
@@ -483,6 +487,9 @@ class SprtCreate(Model):
 
 # The threads one engine searches with in each game.
 Threads = Annotated[int, Field(ge=1, le=1024)]
+Priority = Annotated[int, Field(ge=-1000, le=1000)]
+# Relative: a test with throughput 200 gets twice the threads of one with 100.
+Throughput = Annotated[int, Field(ge=1, le=10_000)]
 
 
 class TestCreate(Model):
@@ -505,6 +512,8 @@ class TestCreate(Model):
     # Syzygy tables of this many pieces a worker needs to play the test, which fastchess
     # adjudicates with.
     syzygy: SyzygyPieces | None = None
+    priority: Priority = 0
+    throughput: Throughput = 100
 
     @model_validator(mode="after")
     def _settings_match_type(self) -> TestCreate:
@@ -547,6 +556,13 @@ class EligibilityFilters(BaseModel):
 
 
 EligibilityQuery = Annotated[EligibilityFilters, Query()]
+
+
+class WorkerPins(Model):
+    """The Engines an admin pinned a worker to, by slug: it plays only their tests. Empty,
+    it plays any test."""
+
+    engines: Annotated[list[str], Field(max_length=100)]
 
 
 class UnmetRequirement(Model):

@@ -677,7 +677,8 @@
           "cpu_flags",
           "os",
           "threads",
-          "syzygy"
+          "syzygy",
+          "pins"
         ],
         "title": "Requirement",
         "type": "string"
@@ -1100,6 +1101,10 @@
             ],
             "title": "Llr Trend"
           },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
           "reference_nps": {
             "title": "Reference Nps",
             "type": "integer"
@@ -1148,6 +1153,10 @@
             "title": "Tc",
             "type": "string"
           },
+          "throughput": {
+            "title": "Throughput",
+            "type": "integer"
+          },
           "type": {
             "$ref": "#/components/schemas/TestType"
           },
@@ -1180,6 +1189,8 @@
           "dev_threads",
           "base_threads",
           "syzygy",
+          "priority",
+          "throughput",
           "games",
           "sprt",
           "verdict",
@@ -1271,6 +1282,13 @@
             ],
             "title": "Games"
           },
+          "priority": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Priority",
+            "type": "integer"
+          },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod",
             "default": "base"
@@ -1303,6 +1321,13 @@
             "pattern": "^(?:(\\d+)/)?(\\d+(?:\\.\\d+)?)(?:\\+(\\d+(?:\\.\\d+)?))?$",
             "title": "Tc",
             "type": "string"
+          },
+          "throughput": {
+            "default": 100,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Throughput",
+            "type": "integer"
           },
           "type": {
             "$ref": "#/components/schemas/TestType",
@@ -1826,6 +1851,24 @@
           "unmet"
         ],
         "title": "WorkerEligibility",
+        "type": "object"
+      },
+      "WorkerPins": {
+        "description": "The Engines an admin pinned a worker to, by slug: it plays only their tests. Empty,\nit plays any test.",
+        "properties": {
+          "engines": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Engines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engines"
+        ],
+        "title": "WorkerPins",
         "type": "object"
       },
       "WorkerToken": {
@@ -3109,6 +3152,122 @@
           }
         },
         "summary": "Get Eligibility",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}/pins": {
+      "get": {
+        "description": "The Engines the worker is pinned to.",
+        "operationId": "get_worker_pins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerPins"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Worker Pins",
+        "tags": [
+          "workers"
+        ]
+      },
+      "put": {
+        "description": "Pin the worker to these Engines, replacing its pins, so it plays only their tests;\nnone lets it play any test. Admins only. Applies from its next Batch.",
+        "operationId": "set_worker_pins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerPins"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerPins"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Set Worker Pins",
         "tags": [
           "workers"
         ]

@@ -35,6 +35,7 @@ class Requirement(enum.StrEnum):
     OS = "os"
     THREADS = "threads"
     SYZYGY = "syzygy"
+    PINS = "pins"
 
 
 @dataclass(frozen=True)
@@ -65,9 +66,11 @@ class ProfileNeeds:
 
 @dataclass(frozen=True)
 class Requirements:
-    """What a test needs of a worker: both sides' profiles, the threads one game takes and
-    the Syzygy tables it adjudicates with."""
+    """What a test needs of a worker: both sides' Engines, which a pinned worker must be
+    pinned to, both sides' profiles, the threads one game takes and the Syzygy tables it
+    adjudicates with."""
 
+    engines: frozenset[str]
     profiles: tuple[ProfileNeeds, ...]
     threads: int
     syzygy: SyzygyPieces | None
@@ -75,20 +78,32 @@ class Requirements:
     @classmethod
     def build(
         cls,
+        engines: Iterable[models.Engine],
         profiles: Iterable[models.BuildProfile],
         threads: Iterable[int],
         syzygy: SyzygyPieces | None,
     ) -> Requirements:
         needs = tuple(dict.fromkeys(ProfileNeeds.of(profile) for profile in profiles))
-        return cls(profiles=needs, threads=max(threads), syzygy=syzygy)
+        return cls(
+            engines=frozenset(engine.slug for engine in engines),
+            profiles=needs,
+            threads=max(threads),
+            syzygy=syzygy,
+        )
 
     @classmethod
     def of_test(cls, test: models.Test) -> Requirements:
         return cls.build(
+            [test.dev_engine, test.base_engine],
             [test.dev_profile, test.base_profile],
             [test.dev_threads, test.base_threads],
             test.syzygy,
         )
+
+
+def pins_of(worker: models.Worker) -> frozenset[str]:
+    """The slugs of the Engines an admin pinned the worker to; empty for none."""
+    return frozenset(engine.slug for engine in worker.pinned_engines)
 
 
 def _join_words(words: Sequence[str]) -> str:
@@ -135,9 +150,14 @@ def _flags_unmet(profile: ProfileNeeds, capabilities: Capabilities) -> Unmet | N
     return Unmet(Requirement.CPU_FLAGS, f"Lacks {_flags_text(lacking - seen_anywhere)}.")
 
 
-def unmet(capabilities: Capabilities, requirements: Requirements) -> list[Unmet]:
-    """Every requirement the worker fails; empty when it may play the test."""
+def unmet(
+    capabilities: Capabilities, requirements: Requirements, pins: frozenset[str]
+) -> list[Unmet]:
+    """Every requirement the worker, with its Capabilities and the Engines it is pinned
+    to (none for any), fails; empty when it may play the test."""
     failures: list[Unmet] = []
+    if pins and not requirements.engines <= pins:
+        failures.append(Unmet(Requirement.PINS, f"Pinned to {_join_words(sorted(pins))}."))
     missing = [tool for tool in BUILD_TOOLS if tool not in capabilities.tools]
     if missing:
         failures.append(Unmet(Requirement.TOOLS, f"Lacks {_join_words(missing)}."))
