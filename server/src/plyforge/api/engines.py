@@ -42,7 +42,7 @@ from plyforge.api.schemas import (
     RevisionQueryParams,
 )
 from plyforge.audit import CREDENTIAL_SET, of_engine
-from plyforge.credentials import verified_read_only
+from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
 from plyforge.permissions import may_edit_engine, may_reassign_owners
 from plyforge.problems import RESPONSES, Problem
@@ -76,7 +76,8 @@ def canonical(engine: models.Engine) -> Source:
 
 
 def fork_source(engine: models.Engine, fork: models.EngineFork) -> Source:
-    return Source(mirror_name(engine.id, fork.user_id), fork.url, engine.credential, fork)
+    credential = credential_for(engine, fork.url)
+    return Source(mirror_name(engine.id, fork.user_id), fork.url, credential, fork)
 
 
 def _unreachable(engine: models.Engine, source: Source, error: MirrorError) -> Problem:
@@ -194,15 +195,19 @@ async def _check_credential(
     )
 
 
-async def _clone(services: Services, source: Source, what: str) -> None:
-    """Clone `source` afresh, refusing what can't be cloned."""
+async def _sync(services: Services, source: Source, what: str, *, fresh: bool) -> None:
+    """Clone `source` afresh, or fetch it into its mirror, refusing what can't be read."""
+    mirrors = services.mirrors
     try:
-        await services.mirrors.create(source.mirror, source.url, source.credential)
+        if fresh:
+            await mirrors.create(source.mirror, source.url, source.credential)
+        else:
+            await mirrors.fetch(source.mirror, source.url, source.credential)
     except MirrorError as error:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
             "repo-unreachable",
-            f"{what} could not be cloned: {error}",
+            f"{what} could not be fetched: {error}",
         ) from error
 
 
@@ -324,7 +329,7 @@ async def create_engine(
     )
     db.add(engine)
     await db.flush()
-    await _clone(services, canonical(engine), "The repository")
+    await _sync(services, canonical(engine), "The repository", fresh=True)
     view = _view(engine, NO_TESTS)
     details = view.model_dump(
         mode="json", include={"slug", "name", "repo_url", "default_base_ref", "reference_nps"}
@@ -389,20 +394,19 @@ async def update_engine(
     auditor: CurrentAuditor,
 ) -> Engine:
     """Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
-    Owners and approvers may."""
+    Owners and approvers may. A repo on another host drops the read credential, which is
+    never sent to another host: set one for the new host afterwards."""
     _check_editable(auditor.actor, engine)
     before = _settings(engine)
     if body.repo_url is not None and body.repo_url != engine.repo_url:
         _check_repo_url(services, body.repo_url)
-        source = Source(mirror_name(engine.id), body.repo_url, engine.credential)
-        try:
-            await services.mirrors.fetch(source.mirror, source.url, source.credential)
-        except MirrorError as error:
-            raise Problem(
-                HTTPStatus.UNPROCESSABLE_CONTENT,
-                "repo-unreachable",
-                f"The repository could not be fetched: {error}",
-            ) from error
+        if same_origin(body.repo_url, engine.repo_url) or engine.credential is None:
+            source = Source(mirror_name(engine.id), body.repo_url, engine.credential)
+            await _sync(services, source, "The repository", fresh=False)
+        else:
+            engine.credential = None
+            engine.credential_set_at = None
+            auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
         engine.repo_url = body.repo_url
     if body.slug is not None and body.slug != engine.slug:
         await _rename(db, engine, body.slug)
@@ -469,14 +473,7 @@ async def set_credential(
         services, engine.repo_url, body.credential, confirmed=body.confirm_unverified
     )
     source = Source(mirror_name(engine.id), engine.repo_url, body.credential)
-    try:
-        await services.mirrors.fetch(source.mirror, source.url, source.credential)
-    except MirrorError as error:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "repo-unreachable",
-            f"The repository could not be fetched with this credential: {error}",
-        ) from error
+    await _sync(services, source, "The repository, with this credential,", fresh=False)
     engine.credential = body.credential
     engine.credential_set_at = services.clock.now()
     auditor.record(
@@ -517,7 +514,7 @@ async def set_fork(
         engine.forks.append(fork)
     previous = fork.url if fork.id is not None else None
     fork.url = body.url
-    await _clone(services, fork_source(engine, fork), "The fork")
+    await _sync(services, fork_source(engine, fork), "The fork", fresh=True)
     if previous != body.url:
         auditor.record(
             models.AuditAction.ENGINE_FORK_SET,

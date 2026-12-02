@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import audit, fairness, models, pace, stats
+from plyforge.credentials import credential_for
 from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
@@ -172,7 +173,7 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     return count
 
 
-def _build_spec(  # one argument per field a side records
+def _build_spec(
     engine: models.Engine,
     profile: models.BuildProfile,
     ref: str,
@@ -182,10 +183,11 @@ def _build_spec(  # one argument per field a side records
     """How to build one side: from the fork it was pinned in, or the Engine's repo, with
     the Engine's read credential for a private repo."""
     needs = ProfileNeeds.of(profile)
+    url = repo_url or engine.repo_url
     return BuildSpec(
         engine=engine.slug,
-        repo_url=repo_url or engine.repo_url,
-        credential=engine.credential,
+        repo_url=url,
+        credential=credential_for(engine, url),
         ref=ref,
         sha=sha,
         build_dir=profile.build_dir,

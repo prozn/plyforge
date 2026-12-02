@@ -2,7 +2,8 @@
 
 A credential is checked as read-only only where the host says what it may do: a
 GitHub classic or OAuth token, by the scopes GitHub lists for it. Anything else can't be
-verified, so people confirm it before it is saved.
+verified, so people confirm it before it is saved. A credential is only ever sent to its
+repo's own host.
 """
 
 from typing import TYPE_CHECKING
@@ -10,18 +11,43 @@ from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from plyforge.github import GitHub
+    from plyforge.models import Engine
 
 GITHUB_HOST = "github.com"
 # Scopes that grant no write access: GitHub's `read:` scopes, and reading emails.
 _READ_ONLY_SCOPES = frozenset({"user:email"})
 
 
-def _host(repo_url: str) -> str | None:
+def _origin(repo_url: str) -> tuple[str, str | None, int | None]:
+    """A repo URL's scheme, host and port."""
     if "://" in repo_url:
-        return urlsplit(repo_url).hostname
+        url = urlsplit(repo_url)
+        try:
+            port = url.port
+        except ValueError:
+            port = None
+        return url.scheme.lower(), url.hostname, port
     # An scp-like URL: `git@github.com:owner/repo.git`.
     user_host, _, _ = repo_url.partition(":")
-    return user_host.rpartition("@")[2].lower() or None
+    return "ssh", user_host.rpartition("@")[2].lower() or None, None
+
+
+def same_origin(url: str, other: str) -> bool:
+    """Whether two repo URLs are on the same scheme, host and port."""
+    return _origin(url) == _origin(other)
+
+
+def _host(repo_url: str) -> str | None:
+    return _origin(repo_url)[1]
+
+
+def credential_for(engine: Engine, url: str) -> str | None:
+    """The Engine's credential, to fetch `url` with: only where `url` is on its repo's own
+    scheme, host and port. A fork elsewhere, which any member may save, never receives it,
+    so it can't be sent to a server a member controls."""
+    if engine.credential is None or not same_origin(url, engine.repo_url):
+        return None
+    return engine.credential
 
 
 async def verified_read_only(github: GitHub, repo_url: str, credential: str) -> bool:

@@ -2070,7 +2070,8 @@ export const getUpdateEngineUrl = (slug: string,) => {
 
 /**
  * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
- * Owners and approvers may.
+ * Owners and approvers may. A repo on another host drops the read credential, which is
+ * never sent to another host: set one for the new host afterwards.
  * @summary Update Engine
  */
 export const updateEngine = async (slug: string,
@@ -2125,7 +2126,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
- * Owners and approvers may.
+ * Owners and approvers may. A repo on another host drops the read credential, which is
+ * never sent to another host: set one for the new host afterwards.
  * @summary Update Engine
  */
 export const useUpdateEngine = <TError = ValidationProblemDetail | ProblemDetail,

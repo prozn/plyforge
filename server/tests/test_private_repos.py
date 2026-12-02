@@ -248,3 +248,67 @@ async def test_api_tokens_cannot_set_a_credential(
     assert put.json()["type"] == "session-required"
     assert registered.status_code == HTTPStatus.FORBIDDEN
     assert registered.json()["type"] == "session-required"
+
+
+async def test_a_fork_on_another_host_never_receives_the_credential(
+    instance: Instance,
+    private_host: PrivateGitHost,
+    private_engine: StubEngineRepo,
+    tmp_path: Path,
+) -> None:
+    """Any member may save a fork, so a fork elsewhere could be a server they control."""
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+    bob = await instance.join("bob")
+    with PrivateGitHost(tmp_path / "elsewhere", token=TOKEN) as elsewhere:
+        StubEngineRepo.create(elsewhere.root / "fork.git")
+        refused = await bob.put(
+            "/api/v1/engines/stub/fork", json={"url": elsewhere.url("fork.git")}
+        )
+    public_fork = StubEngineRepo.create(tmp_path / "hosts" / "bob-fork.git")
+    public_fork.commit(bench=PATCH_BENCH, message="Bob's idea", branch="idea")
+    saved = await bob.put("/api/v1/engines/stub/fork", json={"url": public_fork.url})
+    created = await bob.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch(bench=False)
+
+    # Without the credential, the other host turns the fork away.
+    assert refused.json()["type"] == "repo-unreachable"
+    assert saved.status_code == HTTPStatus.OK, saved.text
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    assert batch is not None
+    assert (batch["dev"]["repo_url"], batch["dev"]["credential"]) == (public_fork.url, None)
+    assert batch["base"]["credential"] == TOKEN
+
+
+async def test_moving_the_repo_to_another_host_drops_the_credential(
+    instance: Instance,
+    private_host: PrivateGitHost,
+    private_engine: StubEngineRepo,
+    tmp_path: Path,
+) -> None:
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+    with PrivateGitHost(tmp_path / "elsewhere", token=TOKEN) as elsewhere:
+        StubEngineRepo.create(elsewhere.root / "moved.git")
+        moved = await instance.client.patch(
+            "/api/v1/engines/stub", json={"repo_url": elsewhere.url("moved.git")}
+        )
+        # The new host's requests carry no credential until one is set for it.
+        assert elsewhere.requests == []
+        reset = await instance.client.put(
+            "/api/v1/engines/stub/credential",
+            json={"credential": TOKEN, "confirm_unverified": True},
+        )
+
+    assert moved.status_code == HTTPStatus.OK, moved.text
+    assert moved.json()["credential_set_at"] is None
+    assert reset.status_code == HTTPStatus.OK, reset.text

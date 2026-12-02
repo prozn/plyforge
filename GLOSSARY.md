@@ -86,6 +86,18 @@ _Avoid_: Engine config, engine family
 One way of compiling an engine, such as a release or tuning build.
 _Avoid_: Build config, variant, preset
 
+**Fork**:
+A member's own copy of an Engine's repository, one per member and Engine; their Dev Revisions come from it when it has them.
+_Avoid_: Personal repo, mirror
+
+**Read credential**:
+The one token an Engine with a private repository is fetched with, by the instance and by workers building it; it is write-only, sent only to the repository's own host, and never shown.
+_Avoid_: Secret, deploy key, password
+
+**Archived**:
+Of an Engine, retired by its Owners: read-only apart from unarchiving, out of the test form, still shown on its old tests. Engines are archived, never deleted.
+_Avoid_: Deleted, disabled
+
 **Revision**:
 The exact commit one side of a test plays, given as a branch, tag or commit hash and pinned to one commit when the test is created.
 _Avoid_: Branch, version

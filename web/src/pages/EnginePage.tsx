@@ -230,7 +230,10 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
               />
             )}
           </Field>
-          <Field label="Repository URL" hint="The canonical URL, from any git host.">
+          <Field
+            label="Repository URL"
+            hint="The canonical URL, from any git host. Another host drops the read credential."
+          >
             {(id) => (
               <Input
                 id={id}

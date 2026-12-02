@@ -3850,7 +3850,7 @@
         ]
       },
       "patch": {
-        "description": "Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its\nOwners and approvers may.",
+        "description": "Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its\nOwners and approvers may. A repo on another host drops the read credential, which is\nnever sent to another host: set one for the new host afterwards.",
         "operationId": "update_engine",
         "parameters": [
           {
