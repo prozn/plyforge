@@ -11,7 +11,7 @@ import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker
+from conftest import drawn_pairs, hello, raw_worker
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -25,9 +25,7 @@ MANY_GAMES = 100_000
 async def setup(instance: Instance, stub_engine: StubEngineRepo) -> str:
     """Sign in the first admin and register the stub engine with a `patch` branch;
     returns a worker token."""
-    await instance.create_first_admin()
-    stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
-    await instance.register_engine(stub_engine.url)
+    await instance.register_stub_engine(stub_engine)
     return (await instance.new_worker_token())["token"]
 
 
@@ -67,13 +65,13 @@ async def finish(worker: RawWorker, batch: dict) -> None:
 async def test_the_highest_priority_wins(instance: Instance, stub_engine: StubEngineRepo) -> None:
     token = await setup(instance, stub_engine)
     await new_test(instance)
-    urgent = await new_test(instance, priority=1)
+    higher = await new_test(instance, priority=1)
     await new_test(instance, priority=-1)
 
     async with raw_worker(instance, token, 4) as worker:
-        assert await next_batch_test(worker) == urgent
+        assert await next_batch_test(worker) == higher
 
-    test = (await instance.client.get(f"/api/v1/tests/{urgent}")).json()
+    test = (await instance.client.get(f"/api/v1/tests/{higher}")).json()
     assert (test["priority"], test["throughput"]) == (1, 100)
 
 
@@ -82,11 +80,11 @@ async def test_a_priority_level_with_no_free_pairs_gives_way(
 ) -> None:
     token = await setup(instance, stub_engine)
     usual = await new_test(instance)
-    urgent = await new_test(instance, games=2, priority=1)
+    higher = await new_test(instance, games=2, priority=1)
 
     async with raw_worker(instance, token, 4) as first, raw_worker(instance, token, 4) as second:
-        assert await next_batch_test(first) == urgent
-        # The urgent test's only pair is leased, so the next worker plays the usual one.
+        assert await next_batch_test(first) == higher
+        # The higher test's only pair is leased, so the next worker plays the usual one.
         assert await next_batch_test(second) == usual
 
 
@@ -159,7 +157,7 @@ async def test_a_higher_priority_waits_for_the_running_batch(
         batch = await worker.request_batch()
         assert batch is not None
         assert batch["test_id"] == usual
-        urgent = await new_test(instance, priority=1)
+        higher = await new_test(instance, priority=1)
 
         start = batch["pair_start"]
         reply = await worker.report(batch["id"], **drawn_pairs(f"{start}", 1))
@@ -167,7 +165,7 @@ async def test_a_higher_priority_waits_for_the_running_batch(
         assert reply.json()["action"] == "continue"
 
         await finish(worker, batch)
-        assert await next_batch_test(worker) == urgent
+        assert await next_batch_test(worker) == higher
 
 
 async def pin(instance: Instance, worker_id: uuid.UUID, *engines: str) -> dict:
@@ -226,3 +224,46 @@ async def test_pins_name_known_workers_and_engines(
     assert unknown_engine.json()["type"].endswith("engine-not-found")
     assert unknown_worker.status_code == HTTPStatus.NOT_FOUND
     assert unknown_worker.json()["type"].endswith("worker-not-found")
+
+
+async def test_a_worker_leaves_its_test_for_a_starved_one(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await setup(instance, stub_engine)
+    first = await new_test(instance)
+    async with raw_worker(instance, token, 4) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        async with raw_worker(instance, token, 4) as partner:
+            assert await next_batch_test(partner) == first
+        third = await new_test(instance)
+        async with raw_worker(instance, token, 16, hello_body=hello(16)) as big:
+            assert await next_batch_test(big) == third
+        starved = await new_test(instance)
+        await finish(worker, batch)
+
+        # Staying would leave the first test at exactly fair, 0.08, but the new test's
+        # 0.04 is under three quarters of fair: the worker moves to it.
+        assert await next_batch_test(worker) == starved
+
+
+async def test_a_batch_a_worker_left_behind_no_longer_counts(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await setup(instance, stub_engine)
+    await instance.register_engine(stub_engine.url, name="Other")
+    first = await new_test(instance, engine="stub")
+    await new_test(instance, engine="other")
+    mover_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 16, mover_id, hello_body=hello(16)) as mover:
+        assert await next_batch_test(mover) == first
+        # Pinned elsewhere, it leaves its first Batch unfinished, and finishes a second.
+        await pin(instance, mover_id, "other")
+        batch = await mover.request_batch()
+        assert batch is not None
+        await finish(mover, batch)
+
+    async with raw_worker(instance, token, 4) as worker:
+        # No one plays either test now, so the tie goes to the older one.
+        assert await next_batch_test(worker) == first

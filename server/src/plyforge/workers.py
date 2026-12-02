@@ -8,6 +8,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import fairness, models, pace, stats
 from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, pins_of, unmet
@@ -42,7 +43,6 @@ from plyforge_protocol import (
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,6 +61,8 @@ IDLE_RETRY_SECONDS = 30.0
 _random = secrets.SystemRandom()
 # Pair numbers are Postgres integers: a test with no maximum ends here.
 _LAST_PAIR = 2**31 - 1
+# The advisory lock offers take turns under; any constant no other lock uses.
+_OFFER_LOCK = 0x504C59  # "PLY"
 # The states in which a test takes new Batches.
 _OPEN_STATES = (models.TestState.PENDING, models.TestState.RUNNING)
 
@@ -206,31 +208,37 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 
 
 async def _threads_playing(
-    db: AsyncSession, tests: Sequence[models.Test], worker: models.Worker, now: datetime
+    db: AsyncSession, worker: models.Worker, now: datetime
 ) -> dict[int, int]:
-    """The threads of the workers other than `worker` playing each test now. A worker
-    counts once, on the test of its newest Batch."""
-    newest: dict[uuid.UUID, models.Batch] = {}
-    for test in tests:
-        for batch in pace.playing(test.batches, now):
-            known = newest.get(batch.worker_id)
-            if batch.worker_id != worker.id and (known is None or batch.id > known.id):
-                newest[batch.worker_id] = batch
-    threads = dict.fromkeys((test.id for test in tests), 0)
-    if not newest:
-        return threads
-    others = await db.scalars(select(models.Worker).where(models.Worker.id.in_(newest)))
-    for other in others:
-        capabilities = Capabilities.model_validate(other.capabilities)
-        threads[newest[other.id].test_id] += capabilities.threads
+    """The threads of the workers other than `worker` playing each test now, by test ID.
+    A worker plays only its newest Batch, on any test, while its lease is live and it
+    has pairs to finish: an older Batch it left for a newer one doesn't count."""
+    # A worker holding a live lease has been seen within a lease period.
+    rows = await db.execute(
+        select(models.Batch, models.Worker)
+        .join(models.Worker, models.Worker.id == models.Batch.worker_id)
+        .where(models.Worker.id != worker.id, models.Worker.last_seen_at > now - LEASE)
+        .order_by(models.Batch.worker_id, models.Batch.id.desc())
+        .ext(distinct_on(models.Batch.worker_id))
+    )
+    threads: dict[int, int] = {}
+    for batch, other in rows:
+        if now < batch.lease_expires_at and pace.finished_pairs(batch) < batch.pair_count:
+            capabilities = Capabilities.model_validate(other.capabilities)
+            threads[batch.test_id] = threads.get(batch.test_id, 0) + capabilities.threads
     return threads
 
 
 async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
     """Lease the worker the lowest free pairs of the test the fairness rule picks among
     those with free pairs, leaving out the tests it is Blocked from and those it can't
-    play. Should another offer take that test's pairs first, the next test in the
-    rule's order is leased instead."""
+    play. Should a report finish that test first, the next test in the rule's order is
+    leased instead.
+
+    Offers take turns, so each ranks the tests with every earlier offer's lease in
+    place. Reports don't wait for offers; an offer waits for a report's lock on a test
+    rather than skip it, so a busy test never loses a worker to a lower priority."""
+    await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
     now = services.clock.now()
     worker.last_seen_at = now
     settings = await db.get_one(models.InstanceSettings, 1)
@@ -242,16 +250,14 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
             models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked)
         )
     )
-    open_tests = candidates.all()
     playable = {
         test.id: (test, requirements)
-        for test in open_tests
+        for test in candidates.all()
         if not unmet(capabilities, requirements := Requirements.of_test(test), pins)
         and first_free_pairs(test, now, 1) is not None
     }
     tests = [test for test, _ in playable.values()]
-    # Over every open test, so a worker that moved on counts on its newest test only.
-    threads = await _threads_playing(db, open_tests, worker, now)
+    threads = await _threads_playing(db, worker, now)
     current = await db.scalar(
         select(models.Batch.test_id)
         .where(models.Batch.worker_id == worker.id)
@@ -260,7 +266,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     )
     order = fairness.offer_order(
         (
-            fairness.Candidate(test.id, test.priority, test.throughput, threads[test.id])
+            fairness.Candidate(test.id, test.priority, test.throughput, threads.get(test.id, 0))
             for test in tests
         ),
         capabilities.threads,
@@ -268,12 +274,11 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     )
     for test_id in order:
         _, requirements = playable[test_id]
-        # Read again under the lock: a report may have finished the test, or another
-        # offer leased its pairs, since it was read.
+        # Read again under the lock: a report may have finished the test since it was read.
         test = await db.scalar(
             select(models.Test)
             .where(models.Test.id == test_id, models.Test.state.in_(_OPEN_STATES))
-            .with_for_update(skip_locked=True, of=models.Test)
+            .with_for_update(of=models.Test)
             .execution_options(populate_existing=True)
         )
         if test is None:
