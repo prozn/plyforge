@@ -125,6 +125,19 @@ describe("entryDetail", () => {
     expect(entryDetail(linked)).toBe("GitHub account gracehopper");
   });
 
+  it("gives an API token's scope and when it expires", () => {
+    const read = entry({
+      action: "api_token.created",
+      details: { scope: "read", expires_at: "2026-04-01T12:00:00Z" },
+    });
+    // The server sends `expires_at: null`, which the generated JsonValue can't hold at
+    // the top level; a missing expiry reads the same.
+    const write = entry({ action: "api_token.created", details: { scope: "write" } });
+
+    expect(entryDetail(read)).toBe("Read-only, expires 2026-04-01");
+    expect(entryDetail(write)).toBe("Read and write, never expires");
+  });
+
   it("is empty for an entry that needs no detail", () => {
     expect(entryDetail(entry({ action: "test.paused" }))).toBe("");
   });

@@ -28,6 +28,128 @@
         "title": "AcceptedCompiler",
         "type": "object"
       },
+      "ApiToken": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scope",
+          "created_at",
+          "expires_at",
+          "last_used_at"
+        ],
+        "title": "ApiToken",
+        "type": "object"
+      },
+      "ApiTokenCreate": {
+        "description": "A new API token. A read token may only GET; a write token may do all its member's\nrole allows at the time. It expires after `expires_in_days`, or never for None.",
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "enum": [
+                  30,
+                  90,
+                  365
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 90,
+            "title": "Expires In Days"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          }
+        },
+        "required": [
+          "label",
+          "scope"
+        ],
+        "title": "ApiTokenCreate",
+        "type": "object"
+      },
+      "ApiTokenPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApiToken"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ApiTokenPage",
+        "type": "object"
+      },
       "AuditAction": {
         "description": "What an audit entry records. Stored as text, so a new action needs no migration.",
         "enum": [
@@ -56,6 +178,8 @@
           "invite.created",
           "invite.revoked",
           "worker_token.created",
+          "api_token.created",
+          "api_token.revoked",
           "worker.registered",
           "worker.pins_changed"
         ],
@@ -186,6 +310,7 @@
           "user",
           "invite",
           "worker_token",
+          "api_token",
           "worker"
         ],
         "title": "AuditSubject",
@@ -979,6 +1104,66 @@
         "type": "object"
       },
       "JsonValue": {},
+      "NewApiToken": {
+        "description": "An API token just created. `token` is shown this once and never again.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scope",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "token"
+        ],
+        "title": "NewApiToken",
+        "type": "object"
+      },
       "NewInvite": {
         "description": "An Invite just created. `link` is shown this once and never again.",
         "properties": {
@@ -2287,6 +2472,15 @@
         "title": "TestWorkers",
         "type": "object"
       },
+      "TokenScope": {
+        "description": "What an API token may do: GET only, or all its member's current role allows.",
+        "enum": [
+          "read",
+          "write"
+        ],
+        "title": "TokenScope",
+        "type": "string"
+      },
       "UnmetRequirement": {
         "properties": {
           "detail": {
@@ -2367,7 +2561,7 @@
       },
       "UserUpdate": {
         "additionalProperties": false,
-        "description": "An admin's change to an account. Approving a pending account makes it active,\nwith `role` if given. Deactivating one signs it out everywhere and revokes its\nworker tokens; its running tests carry on.",
+        "description": "An admin's change to an account. Approving a pending account makes it active,\nwith `role` if given. Deactivating one signs it out everywhere and revokes its\nworker and API tokens; its running tests carry on.",
         "properties": {
           "role": {
             "anyOf": [
@@ -2642,6 +2836,185 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/api-tokens": {
+      "get": {
+        "description": "A member's API tokens that aren't revoked, expired ones included: the signed-in\nmember's own, or with `username` another member's, for admins to revoke.",
+        "operationId": "list_api_tokens",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Api Tokens",
+        "tags": [
+          "users"
+        ]
+      },
+      "post": {
+        "description": "Create an API token for the signed-in member. Its secret is in this reply only;\nthe instance keeps a hash.",
+        "operationId": "create_api_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewApiToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Api Token",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/api-tokens/{token_id}": {
+      "delete": {
+        "description": "Revoke an API token, so it stops working at once and the event streams open with\nit end. Its owner or an admin may.",
+        "operationId": "revoke_api_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Revoke Api Token",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/audit": {
       "get": {
         "description": "Who changed what across the instance, newest first. Approvers and admins only.\nA test's own History (`/tests/{id}/audit`) also lists what its author and the\ninstance did to it.",

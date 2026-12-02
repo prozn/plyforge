@@ -60,7 +60,7 @@ async def end_session(
     """Sign this browser out, ending the event streams it has open."""
     if key := session_key(services, request):
         await db.execute(delete(Session).where(Session.token_hash == key))
-        services.events.end_session(key)
+        services.events.end_streams_of(key)
     response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=services.settings.https)
 
 
@@ -71,7 +71,7 @@ async def end_all_sessions(db: AsyncSession, services: Services, user_id: int) -
         delete(Session).where(Session.user_id == user_id).returning(Session.token_hash)
     )
     for key in ended.all():
-        services.events.end_session(key)
+        services.events.end_streams_of(key)
 
 
 async def session_user(

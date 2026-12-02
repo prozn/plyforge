@@ -27,8 +27,9 @@ class Broker[E]:
         self._backlog = backlog
         # Each subscriber's stream, with the test it follows or None for every test.
         self._subscribers: dict[MemoryObjectSendStream[E], int | None] = {}
-        # The session each subscriber's stream was opened with, if any.
-        self._sessions: dict[MemoryObjectSendStream[E], bytes] = {}
+        # The key of the session or API token each subscriber's stream was opened with,
+        # if any.
+        self._credentials: dict[MemoryObjectSendStream[E], bytes] = {}
 
     def publish(self, test_id: int, event: E) -> None:
         for stream, follows in list(self._subscribers.items()):
@@ -41,25 +42,26 @@ class Broker[E]:
 
     @contextmanager
     def subscribe(
-        self, test_id: int | None = None, session: bytes | None = None
+        self, test_id: int | None = None, credential: bytes | None = None
     ) -> Generator[MemoryObjectReceiveStream[E]]:
         """The events of one test, or of every test when `test_id` is None, published
         from now until the block ends, the subscriber falls too far behind, or the
-        `session` it was opened with ends."""
+        session or API token whose key is `credential` ends."""
         send, receive = anyio.create_memory_object_stream[E](self._backlog)
         self._subscribers[send] = test_id
-        if session is not None:
-            self._sessions[send] = session
+        if credential is not None:
+            self._credentials[send] = credential
         try:
             yield receive
         finally:
             self._drop(send)
             receive.close()
 
-    def end_session(self, session: bytes) -> None:
-        """End the streams opened with a session that has just ended."""
-        for stream, opened_with in list(self._sessions.items()):
-            if opened_with == session:
+    def end_streams_of(self, credential: bytes) -> None:
+        """End the streams opened with a session that has just ended or an API token
+        just revoked, by its key."""
+        for stream, opened_with in list(self._credentials.items()):
+            if opened_with == credential:
                 self._drop(stream)
 
     def close(self) -> None:
@@ -69,5 +71,5 @@ class Broker[E]:
 
     def _drop(self, stream: MemoryObjectSendStream[E]) -> None:
         self._subscribers.pop(stream, None)
-        self._sessions.pop(stream, None)
+        self._credentials.pop(stream, None)
         stream.close()

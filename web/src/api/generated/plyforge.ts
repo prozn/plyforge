@@ -46,6 +46,56 @@ export interface AcceptedCompiler {
 }
 
 /**
+ * What an API token may do: GET only, or all its member's current role allows.
+ */
+export type TokenScope = typeof TokenScope[keyof typeof TokenScope];
+
+
+export const TokenScope = {
+  read: 'read',
+  write: 'write',
+} as const;
+
+export interface ApiToken {
+  created_at: string;
+  expires_at: string | null;
+  id: number;
+  label: string;
+  last_used_at: string | null;
+  scope: TokenScope;
+}
+
+export type ApiTokenCreateExpiresInDays = typeof ApiTokenCreateExpiresInDays[keyof typeof ApiTokenCreateExpiresInDays] | null;
+
+
+export const ApiTokenCreateExpiresInDays = {
+  NUMBER_30: 30,
+  NUMBER_90: 90,
+  NUMBER_365: 365,
+} as const;
+
+/**
+ * A new API token. A read token may only GET; a write token may do all its member's
+ * role allows at the time. It expires after `expires_in_days`, or never for None.
+ */
+export interface ApiTokenCreate {
+  expires_in_days?: ApiTokenCreateExpiresInDays;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  label: string;
+  scope: TokenScope;
+}
+
+export interface ApiTokenPage {
+  items: ApiToken[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+/**
  * What an audit entry records. Stored as text, so a new action needs no migration.
  */
 export type AuditAction = typeof AuditAction[keyof typeof AuditAction];
@@ -77,6 +127,8 @@ export const AuditAction = {
   invitecreated: 'invite.created',
   inviterevoked: 'invite.revoked',
   worker_tokencreated: 'worker_token.created',
+  api_tokencreated: 'api_token.created',
+  api_tokenrevoked: 'api_token.revoked',
   workerregistered: 'worker.registered',
   workerpins_changed: 'worker.pins_changed',
 } as const;
@@ -98,6 +150,7 @@ export const AuditSubject = {
   user: 'user',
   invite: 'invite',
   worker_token: 'worker_token',
+  api_token: 'api_token',
   worker: 'worker',
 } as const;
 
@@ -438,6 +491,19 @@ export interface InvitePage {
 export interface InvitePreview {
   expires_at: string;
   role: Role;
+}
+
+/**
+ * An API token just created. `token` is shown this once and never again.
+ */
+export interface NewApiToken {
+  created_at: string;
+  expires_at: string | null;
+  id: number;
+  label: string;
+  last_used_at: string | null;
+  scope: TokenScope;
+  token: string;
 }
 
 /**
@@ -916,7 +982,7 @@ export const UserUpdateStatus = {
 /**
  * An admin's change to an account. Approving a pending account makes it active,
  * with `role` if given. Deactivating one signs it out everywhere and revokes its
- * worker tokens; its running tests carry on.
+ * worker and API tokens; its running tests carry on.
  */
 export interface UserUpdate {
   role?: Role | null;
@@ -979,6 +1045,17 @@ export interface WorkerTokenPage {
   offset: number;
   total: number;
 }
+
+export type ListApiTokensParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  username?: string | null;
+};
 
 export type ListAuditEntriesParams = {
   /**
@@ -1121,6 +1198,288 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListApiTokensUrl = (params?: ListApiTokensParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/api-tokens?${stringifiedParams}` : `/api/v1/api-tokens`
+}
+
+/**
+ * A member's API tokens that aren't revoked, expired ones included: the signed-in
+ * member's own, or with `username` another member's, for admins to revoke.
+ * @summary List Api Tokens
+ */
+export const listApiTokens = async (params?: ListApiTokensParams, options?: Parameters<typeof apiFetch>[1]): Promise<ApiTokenPage> => {
+
+  return apiFetch<ApiTokenPage>(getListApiTokensUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListApiTokensQueryKey = (params?: ListApiTokensParams,) => {
+    return [
+    `/api/v1/api-tokens`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListApiTokensQueryOptions = <TData = Awaited<ReturnType<typeof listApiTokens>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListApiTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListApiTokensQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listApiTokens>>> = ({ signal }) => listApiTokens(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListApiTokensQueryResult = NonNullable<Awaited<ReturnType<typeof listApiTokens>>>
+export type ListApiTokensQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * A member's API tokens that aren't revoked, expired ones included: the signed-in
+ * member's own, or with `username` another member's, for admins to revoke.
+ * @summary List Api Tokens
+ */
+export function useListApiTokens<TData = Awaited<ReturnType<typeof listApiTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListApiTokensParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listApiTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listApiTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * A member's API tokens that aren't revoked, expired ones included: the signed-in
+ * member's own, or with `username` another member's, for admins to revoke.
+ * @summary List Api Tokens
+ */
+export function useListApiTokens<TData = Awaited<ReturnType<typeof listApiTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListApiTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listApiTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listApiTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * A member's API tokens that aren't revoked, expired ones included: the signed-in
+ * member's own, or with `username` another member's, for admins to revoke.
+ * @summary List Api Tokens
+ */
+export function useListApiTokens<TData = Awaited<ReturnType<typeof listApiTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListApiTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * A member's API tokens that aren't revoked, expired ones included: the signed-in
+ * member's own, or with `username` another member's, for admins to revoke.
+ * @summary List Api Tokens
+ */
+export function useListApiTokens<TData = Awaited<ReturnType<typeof listApiTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListApiTokensParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listApiTokens>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListApiTokensQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateApiTokenUrl = () => {
+
+
+
+
+  return `/api/v1/api-tokens`
+}
+
+/**
+ * Create an API token for the signed-in member. Its secret is in this reply only;
+ * the instance keeps a hash.
+ * @summary Create Api Token
+ */
+export const createApiToken = async (apiTokenCreate: ApiTokenCreate, options?: Parameters<typeof apiFetch>[1]): Promise<NewApiToken> => {
+
+  return apiFetch<NewApiToken>(getCreateApiTokenUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(apiTokenCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateApiTokenMutationKey = () => ['createApiToken'] as const;
+
+export const getCreateApiTokenMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createApiToken>>, TError,CreateApiTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createApiToken>>, TError,CreateApiTokenMutationVariables, TContext> => {
+
+const mutationKey = getCreateApiTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createApiToken>>, CreateApiTokenMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createApiToken(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateApiTokenMutationResult = NonNullable<Awaited<ReturnType<typeof createApiToken>>>
+    export type CreateApiTokenMutationBody = ApiTokenCreate
+    export type CreateApiTokenMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateApiTokenMutationVariables = {data: ApiTokenCreate}
+
+    /**
+ * Create an API token for the signed-in member. Its secret is in this reply only;
+ * the instance keeps a hash.
+ * @summary Create Api Token
+ */
+export const useCreateApiToken = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createApiToken>>, TError,CreateApiTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createApiToken>>,
+        TError,
+        CreateApiTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateApiTokenMutationOptions(options), queryClient);
+    }
+
+export const getRevokeApiTokenUrl = (tokenId: number,) => {
+
+
+
+
+  return `/api/v1/api-tokens/${tokenId}`
+}
+
+/**
+ * Revoke an API token, so it stops working at once and the event streams open with
+ * it end. Its owner or an admin may.
+ * @summary Revoke Api Token
+ */
+export const revokeApiToken = async (tokenId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRevokeApiTokenUrl(tokenId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRevokeApiTokenMutationKey = () => ['revokeApiToken'] as const;
+
+export const getRevokeApiTokenMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeApiToken>>, TError,RevokeApiTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof revokeApiToken>>, TError,RevokeApiTokenMutationVariables, TContext> => {
+
+const mutationKey = getRevokeApiTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revokeApiToken>>, RevokeApiTokenMutationVariables> = (props) => {
+          const {tokenId} = props ?? {};
+
+          return  revokeApiToken(tokenId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RevokeApiTokenMutationResult = NonNullable<Awaited<ReturnType<typeof revokeApiToken>>>
+
+    export type RevokeApiTokenMutationError = ValidationProblemDetail | ProblemDetail
+    export type RevokeApiTokenMutationVariables = {tokenId: number}
+
+    /**
+ * Revoke an API token, so it stops working at once and the event streams open with
+ * it end. Its owner or an admin may.
+ * @summary Revoke Api Token
+ */
+export const useRevokeApiToken = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeApiToken>>, TError,RevokeApiTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof revokeApiToken>>,
+        TError,
+        RevokeApiTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRevokeApiTokenMutationOptions(options), queryClient);
+    }
 
 export const getListAuditEntriesUrl = (params?: ListAuditEntriesParams,) => {
   const normalizedParams = new URLSearchParams();

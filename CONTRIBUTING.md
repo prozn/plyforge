@@ -120,8 +120,9 @@ count too.
 - The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
 - Record every change people make in the audit log (`plyforge.audit`). A route takes
   `CurrentAuditor`, or `AdminAuditor` for admins only, in place of the signed-in user,
-  and calls `auditor.record(action, subject, details=…)` before it commits, so the entry
-  commits with the change. Changes made outside a signed-in request, such as joining or
+  or `SessionAuditor` for what no API token may do: managing tokens, and setting a
+  password or an Engine credential. It calls `auditor.record(action, subject,
+  details=…)` before it commits, so the entry commits with the change. Changes made outside a signed-in request, such as joining or
   a worker connecting, call `audit.record` with their actor; what the instance does by
   itself to a test goes through `audit.record_test_event`. A new kind of change is a
   new `AuditAction`, which needs no migration, and a label in
