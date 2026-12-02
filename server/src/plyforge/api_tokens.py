@@ -24,10 +24,11 @@ def api_token_hash(services: Services, token: str) -> bytes:
     return keyed_hash(services.session_secret, token)
 
 
-async def token_user(
+async def use_api_token(
     db: AsyncSession, services: Services, secret: str
 ) -> tuple[ApiToken, User] | None:
-    """The live API token `secret` is and the account it acts for, noting its use."""
+    """The live API token `secret` is and the account it acts for, recording that it
+    was used just now."""
     if not secret.startswith(API_TOKEN_PREFIX):
         return None
     row = (

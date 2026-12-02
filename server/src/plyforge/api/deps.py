@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.api.schemas import TestEvent
-from plyforge.api_tokens import token_user
+from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
@@ -90,7 +90,7 @@ async def _authenticate(
             "token-not-accepted",
             f"API tokens work only on {API_PREFIX}. Sign in to continue.",
         )
-    found = await token_user(db, services, secret)
+    found = await use_api_token(db, services, secret)
     if found is None:
         raise Problem(
             HTTPStatus.UNAUTHORIZED,
