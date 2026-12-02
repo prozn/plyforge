@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
+import { ApiProblem } from "@/api/fetcher";
 import {
   getGetTestWorkersQueryKey,
   retryWorker,
@@ -26,17 +27,13 @@ import { cn } from "@/lib/utils";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
+import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
-import { copySummary, eloUnit, statsLines, VERDICT_LABELS } from "./testSummary";
+import { stateLabel } from "./testLabels";
+import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
-
-/** The test's state, or an SPRT's verdict once it has one. */
-export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
-  if (test.verdict) return VERDICT_LABELS[test.verdict];
-  return { pending: "Pending", running: "Running", finished: "Finished" }[test.state];
-}
 
 export const TYPE_LABELS: Record<Test["type"], string> = {
   fixed_games: "Fixed-games",
@@ -46,7 +43,9 @@ export const TYPE_LABELS: Record<Test["type"], string> = {
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",
   running: "bg-sky-500/15 text-sky-600",
+  paused: "bg-amber-500/15 text-amber-600",
   finished: "bg-violet-500/15 text-violet-500",
+  cancelled: "bg-muted text-muted-foreground line-through",
 };
 
 const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
@@ -60,8 +59,12 @@ export function TestReport() {
   useLiveTest(testId);
   // Refreshed each minute as well, since a lease running out sends no event but
   // changes the ETA.
-  const test = useGetTest(testId, { query: { refetchInterval: 60_000 } }).data;
+  const query = useGetTest(testId, { query: { refetchInterval: 60_000 } });
   const history = useGetTestHistory(testId).data;
+  const test = query.data;
+  if (query.error instanceof ApiProblem && query.error.status === 404) {
+    return <Gone testId={testId} />;
+  }
   if (!test) return null;
 
   return (
@@ -83,6 +86,7 @@ export function TestReport() {
             Build failing
           </span>
         )}
+        <TestActions test={test} />
       </header>
 
       <div className="grid gap-4 md:grid-cols-[1fr_300px]">
@@ -132,6 +136,19 @@ export function TestReport() {
   );
 }
 
+/** A test deleted, perhaps while the page was open, or one that never existed. */
+function Gone({ testId }: { testId: number }) {
+  return (
+    <section className="rounded-xl border border-dashed px-6 py-16 text-center">
+      <h1 className="text-lg font-semibold">Test #{testId} doesn't exist</h1>
+      <p className="text-muted-foreground mt-1 text-sm">It may have been deleted.</p>
+      <Link to="/" className="mt-4 inline-block text-sm underline underline-offset-4">
+        All tests
+      </Link>
+    </section>
+  );
+}
+
 export function StateBadge({ test }: { test: Test }) {
   return (
     <span
@@ -176,6 +193,8 @@ function Configuration({ test }: { test: Test }) {
     ["Reference NPS", test.reference_nps.toLocaleString()],
     ["Scaled by", SCALE_METHOD_LABELS[test.scale_method]],
     [test.sprt ? "Maximum games" : "Games", test.games?.toLocaleString() ?? "None"],
+    ["Priority", test.priority, "priority"],
+    ["Throughput", test.throughput, "throughput"],
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ["Author", test.author],
     ["Created", dateTime(test.created_at)],

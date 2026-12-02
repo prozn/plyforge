@@ -63,8 +63,6 @@ _random = secrets.SystemRandom()
 _LAST_PAIR = 2**31 - 1
 # The advisory lock offers take turns under; any constant no other lock uses.
 _OFFER_LOCK = 0x504C59  # "PLY"
-# The states in which a test takes new Batches.
-_OPEN_STATES = (models.TestState.PENDING, models.TestState.RUNNING)
 
 
 def new_worker_token() -> str:
@@ -247,7 +245,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
     candidates = await db.scalars(
         select(models.Test).where(
-            models.Test.state.in_(_OPEN_STATES), models.Test.id.not_in(blocked)
+            models.Test.state.in_(models.OPEN_STATES), models.Test.id.not_in(blocked)
         )
     )
     playable = {
@@ -277,7 +275,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
         # Read again under the lock: a report may have finished the test since it was read.
         test = await db.scalar(
             select(models.Test)
-            .where(models.Test.id == test_id, models.Test.state.in_(_OPEN_STATES))
+            .where(models.Test.id == test_id, models.Test.state.in_(models.OPEN_STATES))
             .with_for_update(of=models.Test)
             .execution_options(populate_existing=True)
         )
@@ -535,8 +533,9 @@ async def record_bench(
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     # Whatever the bench says, the worker built both engines to run it.
     batch.built = True
-    if test.state == models.TestState.FINISHED:
-        # Finished while the worker built or benched: nothing to play, nothing to Block.
+    if test.state not in models.OPEN_STATES:
+        # Paused or ended while the worker built or benched: nothing to play, nothing to
+        # Block.
         await _end_lease(db, batch, now)
         return StopBatch()
     _record_compilers(batch, report)
@@ -592,8 +591,9 @@ async def record_failure(
     A build may outlast the Batch's lease, so this needs no live lease: the worker is
     Blocked all the same, and never builds the same revision for the test again."""
     batch, test, now = await _workers_batch(db, services, worker, batch_id)
-    if test.state == models.TestState.FINISHED:
-        # Finished while the worker built or benched: nothing to play, nothing to Block.
+    if test.state in models.CLOSED_STATES:
+        # Ended while the worker built: nothing to play, nothing to Block. A paused test
+        # still Blocks it, so it isn't handed the same build once the test resumes.
         await _end_lease(db, batch, now)
         return StopBatch()
     _record_compilers(batch, failure)
@@ -635,11 +635,14 @@ async def record_report(
     """Replace the Batch's totals with the cumulative report and finish the test when done.
 
     A report that finishes no pair the Batch didn't already have finished (a replay,
-    or an older report arriving late) leaves the totals alone. A finished test still
-    stores its Batches' reports, but they no longer change its results, and the worker
-    is told to stop. So is a worker whose time forfeits now pass MAX_TIME_FORFEIT_SHARE
-    of at least MIN_TIME_FORFEIT_GAMES games on the test: its results count, but it is
-    Blocked from the test and the Batch's unfinished pairs go back to it at once.
+    or an older report arriving late) leaves the totals alone. A finished or cancelled
+    test still stores its Batches' reports, and the worker is told to stop. They count
+    in its results unless an SPRT verdict froze them. A paused test also tells the
+    worker to stop, and ends the Batch's lease so its unfinished pairs go back to the
+    test for when it resumes. A worker whose time forfeits now pass
+    MAX_TIME_FORFEIT_SHARE of at least MIN_TIME_FORFEIT_GAMES games on the test is told
+    to stop too: its results count, but it is Blocked from the test and the Batch's
+    unfinished pairs go back to it at once.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
@@ -662,14 +665,20 @@ async def record_report(
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
-    if test.state != models.TestState.FINISHED and sum(test.pentanomial) > pairs_before:
+    # A frozen verdict leaves later pairs out; a manual finish or cancel doesn't.
+    if test.verdict is None and sum(test.pentanomial) > pairs_before:
         point = results_point(test, now)
         test.latest_point = point
-        _finish_if_done(test, point, now)
+        if test.state not in models.CLOSED_STATES:
+            _finish_if_done(test, point, now)
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
         await _block(db, batch, block, now)
         return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
-    action = "stop" if test.state == models.TestState.FINISHED else "continue"
+    if test.state == models.TestState.PAUSED:
+        # The unfinished pairs go back at once, for when the test resumes.
+        await _end_lease(db, batch, now)
+        return ReportReply(action="stop", lease_seconds=LEASE.total_seconds())
+    action = "continue" if test.state in models.OPEN_STATES else "stop"
     await db.commit()
     return ReportReply(action=action, lease_seconds=LEASE.total_seconds())

@@ -459,6 +459,17 @@ class TestUpdated(Model):
     point: ResultsPoint | None
 
 
+class TestDeleted(Model):
+    """A test was deleted, with its results."""
+
+    type: Literal["test.deleted"] = "test.deleted"
+    test_id: int
+
+
+# What an event stream sends about a test.
+TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
+
+
 # Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
 # such extreme hypotheses in every model.
 ELO_BOUND_LIMIT = 200
@@ -522,6 +533,16 @@ class TestCreate(Model):
         if self.type == TestType.FIXED_GAMES and self.games is None:
             raise ValueError("A Fixed-games test needs a number of games.")
         return self
+
+
+class TestUpdate(Model):
+    """The settings a live test may change; nothing else changes after creation. Each
+    applies from the test's next Batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    priority: Priority | None = None
+    throughput: Throughput | None = None
 
 
 class WorkerToken(Model):

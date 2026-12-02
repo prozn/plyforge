@@ -20,8 +20,9 @@ import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
 
 const route = getRouteApi("/_app");
 
-// Running and queued tests are few, so they are shown in full, up to the API's page limit.
-const ACTIVE: ListTestsParams = { state: ["running", "pending"], limit: 200 };
+// Running, paused and queued tests are few, so they are shown in full, up to the API's
+// page limit.
+const ACTIVE: ListTestsParams = { state: ["running", "paused", "pending"], limit: 200 };
 const FINISHED_PAGE = 25;
 /** Where this browser keeps a member's "Mine" toggle. */
 const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
@@ -43,6 +44,7 @@ export function Dashboard() {
   const byAge = (a: Test, b: Test) => a.id - b.id;
   const sections: [string, Test[]][] = [
     ["Running", tests.filter((t) => t.state === "running").sort(byAge)],
+    ["Paused", tests.filter((t) => t.state === "paused").sort(byAge)],
     ["Queued", tests.filter((t) => t.state === "pending").sort(byAge)],
   ];
 
@@ -64,7 +66,7 @@ export function Dashboard() {
         )}
         {active.data.total > tests.length && (
           <p className="text-muted-foreground text-sm">
-            Showing {tests.length} of {active.data.total} running and queued tests.
+            Showing {tests.length} of {active.data.total} running, paused and queued tests.
           </p>
         )}
         <Section
@@ -345,7 +347,8 @@ function useFinishedTests() {
   const author = mine ? me.username : filter.author;
   const query = useListTests(
     {
-      state: ["finished"],
+      // Cancelled tests ended too, without a verdict.
+      state: ["finished", "cancelled"],
       limit: FINISHED_PAGE,
       offset,
       // Left out when unset: the client would send null as the text "null".

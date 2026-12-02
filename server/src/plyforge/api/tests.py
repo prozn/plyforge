@@ -4,12 +4,13 @@ import math
 import secrets
 import uuid
 from collections.abc import AsyncIterable, Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
-from sqlalchemy import ColumnElement, Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -29,12 +30,15 @@ from plyforge.api.schemas import (
     SprtStats,
     Test,
     TestCreate,
+    TestDeleted,
+    TestEvent,
     TestFilters,
     TestFiltersQuery,
     TestHistory,
     TestPage,
     TestResults,
     TestStats,
+    TestUpdate,
     TestUpdated,
     TestWorker,
     TestWorkers,
@@ -77,7 +81,7 @@ def sprt_stats_of(
         return None
     pentanomial = test.pentanomial
     eta = None
-    if test.state != models.TestState.FINISHED:
+    if test.state not in models.CLOSED_STATES:
         estimate = stats.eta(pentanomial, sprt, current_llr=point.llr)
         remaining = estimate.remaining_pairs
         if test.pairs is not None:  # it stops at its maximum, verdict or not
@@ -118,7 +122,7 @@ SPRT_ETA_MIN_PAIRS = 100
 
 def _remaining_pairs(test: models.Test, test_stats: TestStats | None) -> float | None:
     """The pairs the test still needs, if it can tell."""
-    if test.state == models.TestState.FINISHED:
+    if test.state in models.CLOSED_STATES:
         return None
     if test.type == models.TestType.FIXED_GAMES:
         return None if test.pairs is None else test.pairs - sum(test.reported_pentanomial)
@@ -245,7 +249,11 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         # The session may hold Batches it loaded before another request's report.
         .execution_options(populate_existing=True)
     )
-    test, author = rows.unique().one()
+    row = rows.unique().one_or_none()
+    if row is None:  # deleted since the change committed, and the streams told so
+        await db.commit()
+        return
+    test, author = row
     latest = test.latest_point
     services.events.publish(
         test_id,
@@ -365,7 +373,7 @@ def _matching(filters: TestFilters) -> list[ColumnElement[bool]]:
             VerdictFilter.FAILED: models.Verdict.FAILED,
             VerdictFilter.NONE: None,
         }[filters.verdict]
-        conditions.append(models.Test.state == models.TestState.FINISHED)
+        conditions.append(models.Test.state.in_(models.CLOSED_STATES))
         conditions.append(
             models.Test.verdict.is_(None) if verdict is None else models.Test.verdict == verdict
         )
@@ -396,14 +404,18 @@ async def list_tests(
     )
 
 
-@router.get("/{test_id}")
-async def get_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test:
     rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
     row = rows.unique().one_or_none()
     if row is None:
         raise test_not_found(test_id)
     test, author = row
     return view_of(test, author, services.clock.now(), await llr_trends(db, [test]))
+
+
+@router.get("/{test_id}")
+async def get_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+    return await _test_view(db, services, test_id)
 
 
 # Not paged, unlike lists: the Elo chart draws every point at once, and it is the
@@ -422,11 +434,127 @@ async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
 
 
 @router.get("/{test_id}/events", response_class=EventSourceResponse)
-async def stream_test_events(test_id: int, events: TestEvents) -> AsyncIterable[TestUpdated]:
+async def stream_test_events(test_id: int, events: TestEvents) -> AsyncIterable[TestEvent]:
     """One test's changes as Server-Sent Events. Refetch the test once the stream opens:
     events carry no IDs and are not replayed."""
     async for event in events:
         yield event
+
+
+async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
+    """The test, under the row lock that reports and offers take."""
+    test = await db.scalar(
+        select(models.Test)
+        .where(models.Test.id == test_id)
+        .with_for_update(of=models.Test)
+        .execution_options(populate_existing=True)
+    )
+    if test is None:
+        raise test_not_found(test_id)
+    return test
+
+
+_LIVE_STATES = models.OPEN_STATES | {models.TestState.PAUSED}
+
+
+def _state_conflict(test: models.Test, action: str) -> Problem:
+    return Problem(
+        HTTPStatus.CONFLICT,
+        "test-state-conflict",
+        f"Test {test.id} is {test.state.value}, so it can't be {action}.",
+    )
+
+
+@dataclass(frozen=True)
+class _Transition:
+    """A control action: the states it applies in, the state it leaves the test in
+    (None for back to the queue) and how a refusal words it."""
+
+    allowed: frozenset[models.TestState]
+    to: models.TestState | None
+    done: str
+
+
+_PAUSE = _Transition(models.OPEN_STATES, models.TestState.PAUSED, "paused")
+_RESUME = _Transition(frozenset({models.TestState.PAUSED}), None, "resumed")
+_FINISH = _Transition(_LIVE_STATES, models.TestState.FINISHED, "finished")
+_CANCEL = _Transition(_LIVE_STATES, models.TestState.CANCELLED, "cancelled")
+
+
+async def _change_state(
+    db: AsyncSession, services: Services, test_id: int, transition: _Transition
+) -> Test:
+    """Apply the control action to the test, tell the event streams and return the
+    test. Workers learn of it at their next report. Back in the queue, a test is
+    running if it has had a Batch, else pending."""
+    test = await _locked_test(db, test_id)
+    if test.state not in transition.allowed:
+        raise _state_conflict(test, transition.done)
+    state = transition.to
+    if state is None:
+        state = models.TestState.RUNNING if test.batches else models.TestState.PENDING
+    test.state = state
+    if state in models.CLOSED_STATES:
+        test.finished_at = services.clock.now()
+    await db.commit()
+    await publish_test(db, services, test_id)
+    return await _test_view(db, services, test_id)
+
+
+@router.post("/{test_id}/pause")
+async def pause_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+    """Pause a pending or running test. Its workers stop at their next report, keeping
+    the pairs they reported; the rest go back to the test."""
+    return await _change_state(db, services, test_id, _PAUSE)
+
+
+@router.post("/{test_id}/resume")
+async def resume_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+    """Put a paused test back in the queue, so workers are offered it again."""
+    return await _change_state(db, services, test_id, _RESUME)
+
+
+@router.post("/{test_id}/finish")
+async def finish_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+    """Finish a test now, without a verdict. Its workers stop at their next report.
+    Unlike a verdict this freezes nothing: reports already in flight still count."""
+    return await _change_state(db, services, test_id, _FINISH)
+
+
+@router.post("/{test_id}/cancel")
+async def cancel_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+    """Cancel a test: it ends without a verdict, as when finished, but is marked as
+    stopped short. Reports already in flight still count."""
+    return await _change_state(db, services, test_id, _CANCEL)
+
+
+@router.patch("/{test_id}")
+async def update_test(
+    test_id: int, body: TestUpdate, _: CurrentUser, db: Db, services: ServicesDep
+) -> Test:
+    """Change a pending, running or paused test's priority or throughput. Running
+    Batches carry on; the change applies from the test's next Batch."""
+    test = await _locked_test(db, test_id)
+    if test.state not in _LIVE_STATES:
+        raise _state_conflict(test, "edited")
+    if body.priority is not None:
+        test.priority = body.priority
+    if body.throughput is not None:
+        test.throughput = body.throughput
+    await db.commit()
+    await publish_test(db, services, test_id)
+    return await _test_view(db, services, test_id)
+
+
+@router.delete("/{test_id}", status_code=HTTPStatus.NO_CONTENT)
+async def delete_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> None:
+    """Delete a test in any state, with its Batches, results and Blocks. Its workers drop
+    their Batches at their next report."""
+    await _locked_test(db, test_id)
+    # Deleted by the database's cascades, which the ORM would otherwise try to unlink.
+    await db.execute(delete(models.Test).where(models.Test.id == test_id))
+    await db.commit()
+    services.events.publish(test_id, TestDeleted(test_id=test_id))
 
 
 def _block_of(block: models.TestBlock) -> Block:

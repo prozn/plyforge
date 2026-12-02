@@ -1,6 +1,6 @@
 import type { Test } from "@/api/generated/plyforge";
 import { count, percent } from "@/lib/format";
-import { formatDuration } from "./testLabels";
+import { formatDuration, VERDICT_LABELS } from "./testLabels";
 
 // Tests don't set Threads or Hash yet, so engines play with their own defaults.
 // Per-side UCI options replace these when they land.
@@ -26,11 +26,6 @@ function llrLine(settings: SprtSettings, stats: SprtStats, brackets: [string, st
 function unbiasedElo(stats: SprtStats): string {
   return `Elo: ${stats.elo.toFixed(2)} [${stats.elo_low.toFixed(2)}, ${stats.elo_high.toFixed(2)}]`;
 }
-
-export const VERDICT_LABELS: Record<NonNullable<Test["verdict"]>, string> = {
-  passed: "Passed",
-  failed: "Failed",
-};
 
 /** The test page's monospace stats block, one line per entry. */
 export function statsLines(test: Test): string[] {

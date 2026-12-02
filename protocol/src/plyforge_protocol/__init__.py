@@ -8,7 +8,7 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
-   `StopBatch` because it is now Blocked from the test or the test has finished.
+   `StopBatch` because it is now Blocked from the test or the test is paused or ended.
    If building an engine fails instead, `POST /worker/batch/{id}/failure` with a
    `BuildFailure` holding the end of the build log; the reply is a `StopBatch`. The
    worker is Blocked from the test, and never retries the build on its own. This call
@@ -19,6 +19,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    Every report extends the Batch's lease by `lease_seconds`. Once a lease runs out,
    the pairs not yet reported finished go back to the test and further reports get
    `lease-expired`. Retry a report that got no answer: replaying it counts once.
+   The reply says `stop` once the test is paused, finished or cancelled: stop
+   fastchess. The pairs reported so far count. A deleted test's Batches answer
+   `batch-not-found`.
 
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`
 and `PROTOCOL_VERSION_HEADER` headers. Errors are RFC 9457 problem details whose

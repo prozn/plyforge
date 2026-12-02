@@ -1343,6 +1343,27 @@
         "title": "TestCreate",
         "type": "object"
       },
+      "TestDeleted": {
+        "description": "A test was deleted, with its results.",
+        "properties": {
+          "test_id": {
+            "title": "Test Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "test.deleted",
+            "default": "test.deleted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "test_id"
+        ],
+        "title": "TestDeleted",
+        "type": "object"
+      },
       "TestHistory": {
         "description": "How the results grew, oldest first: a point each time finished pairs were added.",
         "properties": {
@@ -1429,10 +1450,13 @@
         "type": "object"
       },
       "TestState": {
+        "description": "Where a test is in its life. Pending and running tests take new Batches; a paused\none waits to be resumed. Finished and cancelled tests are closed: they take no more\nBatches, though reports already in flight still count.",
         "enum": [
           "pending",
           "running",
-          "finished"
+          "paused",
+          "finished",
+          "cancelled"
         ],
         "title": "TestState",
         "type": "string"
@@ -1482,6 +1506,40 @@
         ],
         "title": "TestType",
         "type": "string"
+      },
+      "TestUpdate": {
+        "additionalProperties": false,
+        "description": "The settings a live test may change; nothing else changes after creation. Each\napplies from the test's next Batch.",
+        "properties": {
+          "priority": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "throughput": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throughput"
+          }
+        },
+        "title": "TestUpdate",
+        "type": "object"
       },
       "TestUpdated": {
         "description": "A test changed. `point` is its latest history point, None before any pair finishes,\nso a repeated event adds nothing to a chart that already has it.",
@@ -2208,7 +2266,22 @@
                     "data": {
                       "contentMediaType": "application/json",
                       "contentSchema": {
-                        "$ref": "#/components/schemas/TestUpdated"
+                        "discriminator": {
+                          "mapping": {
+                            "test.deleted": "#/components/schemas/TestDeleted",
+                            "test.updated": "#/components/schemas/TestUpdated"
+                          },
+                          "propertyName": "type"
+                        },
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/TestUpdated"
+                          },
+                          {
+                            "$ref": "#/components/schemas/TestDeleted"
+                          }
+                        ],
+                        "title": "Streamitem Stream Events"
                       },
                       "type": "string"
                     },
@@ -2521,6 +2594,50 @@
       }
     },
     "/api/v1/tests/{test_id}": {
+      "delete": {
+        "description": "Delete a test in any state, with its Batches, results and Blocks. Its workers drop\ntheir Batches at their next report.",
+        "operationId": "delete_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Test",
+        "tags": [
+          "tests"
+        ]
+      },
       "get": {
         "operationId": "get_test",
         "parameters": [
@@ -2570,6 +2687,120 @@
         "tags": [
           "tests"
         ]
+      },
+      "patch": {
+        "description": "Change a pending, running or paused test's priority or throughput. Running\nBatches carry on; the change applies from the test's next Batch.",
+        "operationId": "update_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/cancel": {
+      "post": {
+        "description": "Cancel a test: it ends without a verdict, as when finished, but is marked as\nstopped short. Reports already in flight still count.",
+        "operationId": "cancel_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Cancel Test",
+        "tags": [
+          "tests"
+        ]
       }
     },
     "/api/v1/tests/{test_id}/events": {
@@ -2596,7 +2827,22 @@
                     "data": {
                       "contentMediaType": "application/json",
                       "contentSchema": {
-                        "$ref": "#/components/schemas/TestUpdated"
+                        "discriminator": {
+                          "mapping": {
+                            "test.deleted": "#/components/schemas/TestDeleted",
+                            "test.updated": "#/components/schemas/TestUpdated"
+                          },
+                          "propertyName": "type"
+                        },
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/TestUpdated"
+                          },
+                          {
+                            "$ref": "#/components/schemas/TestDeleted"
+                          }
+                        ],
+                        "title": "Streamitem Stream Test Events"
                       },
                       "type": "string"
                     },
@@ -2642,6 +2888,59 @@
           }
         },
         "summary": "Stream Test Events",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/finish": {
+      "post": {
+        "description": "Finish a test now, without a verdict. Its workers stop at their next report.\nUnlike a verdict this freezes nothing: reports already in flight still count.",
+        "operationId": "finish_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Finish Test",
         "tags": [
           "tests"
         ]
@@ -2695,6 +2994,112 @@
           }
         },
         "summary": "Get Test History",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/pause": {
+      "post": {
+        "description": "Pause a pending or running test. Its workers stop at their next report, keeping\nthe pairs they reported; the rest go back to the test.",
+        "operationId": "pause_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Pause Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/resume": {
+      "post": {
+        "description": "Put a paused test back in the queue, so workers are offered it again.",
+        "operationId": "resume_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Test"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Resume Test",
         "tags": [
           "tests"
         ]

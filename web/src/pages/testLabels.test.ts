@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eloLabel, formatDuration, gamesLabel } from "./testLabels";
+import { controlActions, eloLabel, formatDuration, gamesLabel, stateLabel } from "./testLabels";
 
 describe("formatDuration", () => {
   it.each([
@@ -58,5 +58,28 @@ describe("eloLabel", () => {
 
   it("is a dash before the first pair", () => {
     expect(eloLabel({ stats: null })).toBe("–");
+  });
+});
+
+describe("controlActions", () => {
+  it.each([
+    ["pending", ["pause", "edit", "finish", "cancel", "delete"]],
+    ["running", ["pause", "edit", "finish", "cancel", "delete"]],
+    ["paused", ["resume", "edit", "finish", "cancel", "delete"]],
+    ["finished", ["delete"]],
+    ["cancelled", ["delete"]],
+  ] as const)("offers a %s test %j", (state, actions) => {
+    expect(controlActions(state)).toEqual(actions);
+  });
+});
+
+describe("stateLabel", () => {
+  it.each([
+    [{ state: "paused", verdict: null }, "Paused"],
+    [{ state: "cancelled", verdict: null }, "Cancelled"],
+    [{ state: "finished", verdict: null }, "Finished"],
+    [{ state: "finished", verdict: "passed" }, "Passed"],
+  ] as const)("labels %j %s", (test, label) => {
+    expect(stateLabel(test)).toBe(label);
   });
 });

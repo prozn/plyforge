@@ -10,7 +10,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge.api.schemas import TestUpdated
+from plyforge.api.schemas import TestEvent
 from plyforge.auth import session_user
 from plyforge.models import Test, User, Worker, WorkerToken
 from plyforge.problems import Problem
@@ -80,7 +80,7 @@ def test_not_found(test_id: int) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
 
 
-type Events = ObjectReceiveStream[TestUpdated]
+type Events = ObjectReceiveStream[TestEvent]
 
 
 async def subscribe_to_instance(_: StreamUser, services: ServicesDep) -> AsyncIterator[Events]:
