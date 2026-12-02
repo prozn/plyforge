@@ -1,6 +1,6 @@
 """Who may do what. Roles stack: an admin is an approver, and an approver a member."""
 
-from plyforge.models import Role, Test, User
+from plyforge.models import Engine, Role, Test, User
 
 _RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
 
@@ -25,3 +25,14 @@ def may_retry(user: User, test: Test) -> bool:
     either side's Engine, who knows whether its build is fixed."""
     owners = test.dev_engine.owner_ids | test.base_engine.owner_ids
     return may_control(user, test) or user.id in owners
+
+
+def may_edit_engine(user: User, engine: Engine) -> bool:
+    """Edit the Engine, its Build profiles and credential, add co-owners, archive it:
+    its Owners, or an approver."""
+    return user.id in engine.owner_ids or has_role(user, Role.APPROVER)
+
+
+def may_reassign_owners(user: User) -> bool:
+    """Remove any Owner of an Engine: approvers. An Owner may remove only themselves."""
+    return has_role(user, Role.APPROVER)

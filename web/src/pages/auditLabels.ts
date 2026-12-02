@@ -21,6 +21,18 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_blocked": "Worker Blocked",
   "test.worker_unblocked": "Worker let back",
   "engine.created": "Engine registered",
+  "engine.edited": "Engine edited",
+  "engine.archived": "Engine archived",
+  "engine.unarchived": "Engine unarchived",
+  "engine.credential_set": "Read credential set",
+  "engine.credential_removed": "Read credential removed",
+  "engine.fork_set": "Fork saved",
+  "engine.fork_removed": "Fork removed",
+  "engine.owner_added": "Owner added",
+  "engine.owner_removed": "Owner removed",
+  "build_profile.created": "Build profile added",
+  "build_profile.edited": "Build profile edited",
+  "build_profile.deleted": "Build profile deleted",
   "instance.settings_changed": "Settings changed",
   "user.registered": "Account created",
   "user.approved": "Account approved",
@@ -70,6 +82,21 @@ const SETTING_LABELS: Record<string, string> = {
   github_client_secret: "GitHub client secret",
   role: "role",
   engines: "Engine pins",
+  name: "name",
+  slug: "slug",
+  repo_url: "repository",
+  default_base_ref: "default Base ref",
+  reference_nps: "Reference NPS",
+  build_dir: "build directory",
+  make_args: "make arguments",
+  check_bench: "bench check",
+  compilers: "compilers",
+  cpu_flags: "CPU flags",
+  oses: "operating systems",
+  is_default: "default",
+  default_profile: "default profile",
+  credential: "credential",
+  fork: "fork",
 };
 
 /** Who made the change: an account, perhaps with a write token, or the instance. */
@@ -98,11 +125,26 @@ function capitalised(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-/** A setting's value as people read it: a role by its name, pins as a list. */
+/** A setting's value as people read it: a role by its name, pins and lists as lists. */
 function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
+  if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
+  if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);
+}
+
+function compilerText(value: unknown): string {
+  if (!isRecord(value)) return text(value);
+  return value.min_version
+    ? `${text(value.compiler)} ${text(value.min_version)}+`
+    : text(value.compiler);
+}
+
+/** A Build profile's changes, after the profile's name. */
+function profileChanges(details: Record<string, unknown>): string {
+  const { profile, ...rest } = details;
+  return `${text(profile)}: ${changes(rest)}`;
 }
 
 /** Each changed setting, `Name old → new`, or `Name set` for a credential. */
@@ -178,6 +220,18 @@ export function entryDetail(entry: AuditEntry): string {
       return `With token ${text(details.token)}`;
     case "engine.created":
       return text(details.repo_url);
+    case "engine.edited":
+    case "engine.fork_set":
+    case "engine.fork_removed":
+      return changes(details);
+    case "engine.owner_added":
+    case "engine.owner_removed":
+      return text(details.owner);
+    case "build_profile.created":
+    case "build_profile.deleted":
+      return text(details.name ?? details.profile);
+    case "build_profile.edited":
+      return profileChanges(details);
     default:
       return "";
   }

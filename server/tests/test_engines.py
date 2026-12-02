@@ -3,10 +3,15 @@
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from stub_engine import StubEngineRepo
+
+from conftest import raw_worker
+
+# The Reference NPS of the stub engine's tuning profile.
+TUNE_NPS = 750_000
+
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartInstance
 
@@ -28,6 +33,7 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
             {
                 "name": "default",
                 "build_dir": "src",
+                "make_args": [],
                 "is_default": True,
                 "reference_nps": None,
                 "check_bench": True,
@@ -40,6 +46,10 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
             }
         ],
         "owners": ["ada"],
+        "forks": [],
+        "credential_set_at": None,
+        "archived_at": None,
+        "tests": {"running": 0, "queued": 0, "total": 0, "last_created_at": None},
     }
     listed = await instance.client.get("/api/v1/engines")
     assert listed.json()["items"] == [engine]
@@ -156,3 +166,382 @@ async def test_the_build_directory_stays_inside_the_repo(
             json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": build_dir},
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, build_dir
+
+
+async def test_a_rust_engine_registers_with_its_compilers_flags_and_operating_systems(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+
+    response = await instance.client.post(
+        "/api/v1/engines",
+        json={
+            "name": "Rusty",
+            "repo_url": stub_engine.url,
+            "compilers": [{"compiler": "rust", "min_version": "1.80"}],
+            "cpu_flags": ["avx2", "bmi2"],
+            "oses": ["linux"],
+            "make_args": ["PGO=off"],
+        },
+    )
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    profile = response.json()["build_profiles"][0]
+    assert profile["compilers"] == [{"compiler": "rust", "min_version": "1.80"}]
+    assert profile["cpu_flags"] == ["avx2", "bmi2"]
+    assert profile["oses"] == ["linux"]
+    assert profile["make_args"] == ["PGO=off"]
+
+
+async def test_make_args_are_variables_the_worker_does_not_set_itself(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+
+    for make_args in (["-f", "/etc/passwd"], ["EXE=other"], ["CC=tcc"], ["A=b\nc"]):
+        response = await instance.client.post(
+            "/api/v1/engines",
+            json={"name": "Stub", "repo_url": stub_engine.url, "make_args": make_args},
+        )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, make_args
+
+
+async def test_a_renamed_engine_redirects_from_its_old_slug(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    renamed = await instance.client.patch("/api/v1/engines/stub", json={"slug": "stubby"})
+
+    assert renamed.status_code == HTTPStatus.OK, renamed.text
+    assert renamed.json()["slug"] == "stubby"
+    old = await instance.client.get("/api/v1/engines/stub/revision", params={"ref": "main"})
+    assert old.status_code == HTTPStatus.PERMANENT_REDIRECT
+    assert old.headers["location"] == "/api/v1/engines/stubby/revision?ref=main"
+    followed = await instance.client.get("/api/v1/engines/stub", follow_redirects=True)
+    assert followed.json()["slug"] == "stubby"
+    # Tests may still name it by its old slug, and nothing else may take that slug.
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    assert test["engine"] == "stubby"
+    listed = await instance.client.get("/api/v1/tests", params={"engine": "stub"})
+    assert [t["id"] for t in listed.json()["items"]] == [test["id"]]
+    taken = await instance.client.post(
+        "/api/v1/engines", json={"name": "Stub", "repo_url": stub_engine.url}
+    )
+    assert taken.status_code == HTTPStatus.CONFLICT
+    assert taken.json()["type"] == "engine-exists"
+
+
+async def test_an_engine_can_be_renamed_back_to_an_old_slug(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.patch("/api/v1/engines/stub", json={"slug": "stubby"})
+
+    back = await instance.client.patch("/api/v1/engines/stubby", json={"slug": "stub"})
+
+    assert back.status_code == HTTPStatus.OK, back.text
+    old = await instance.client.get("/api/v1/engines/stubby")
+    assert old.status_code == HTTPStatus.PERMANENT_REDIRECT
+    assert old.headers["location"] == "/api/v1/engines/stub"
+
+
+async def test_owners_edit_the_engine_and_the_audit_log_records_what_changed(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    moved = stub_engine.path.with_name("moved.git")
+    stub_engine.path.rename(moved)
+
+    response = await instance.client.patch(
+        "/api/v1/engines/stub",
+        json={
+            "name": "Stub Two",
+            "repo_url": moved.as_uri(),
+            "default_base_ref": "patch",
+            "reference_nps": 2_000_000,
+        },
+    )
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    engine = response.json()
+    assert (engine["name"], engine["repo_url"]) == ("Stub Two", moved.as_uri())
+    assert (engine["default_base_ref"], engine["reference_nps"]) == ("patch", 2_000_000)
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    entry = (await instance.client.get("/api/v1/audit")).json()["items"][0]
+    assert entry["action"] == "engine.edited"
+    assert entry["details"]["reference_nps"] == {"from": 1_000_000, "to": 2_000_000}
+    assert entry["details"]["name"] == {"from": "Stub", "to": "Stub Two"}
+
+
+async def test_only_owners_and_approvers_edit_an_engine(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    carol = await instance.join("carol", role="approver")
+
+    by_member = await bob.patch("/api/v1/engines/stub", json={"reference_nps": 5})
+    by_approver = await carol.patch("/api/v1/engines/stub", json={"reference_nps": 5})
+
+    assert by_member.status_code == HTTPStatus.FORBIDDEN
+    assert by_member.json()["type"] == "engine-forbidden"
+    assert by_approver.status_code == HTTPStatus.OK, by_approver.text
+
+
+async def test_owners_add_co_owners_who_may_edit_and_approvers_reassign_owners(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    carol = await instance.join("carol", role="approver")
+    dave = await instance.join("dave")
+
+    added = await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+    assert added.json()["owners"] == ["ada", "bob"]
+    edited = await bob.patch("/api/v1/engines/stub", json={"default_base_ref": "patch"})
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    # A co-owner may step down but not remove another Owner; an approver may.
+    removing_ada = await bob.delete("/api/v1/engines/stub/owners/ada")
+    assert removing_ada.status_code == HTTPStatus.FORBIDDEN
+    assert (
+        await dave.post("/api/v1/engines/stub/owners", json={"username": "dave"})
+    ).status_code == (HTTPStatus.FORBIDDEN)
+    reassigned = await carol.delete("/api/v1/engines/stub/owners/ada")
+    assert reassigned.json()["owners"] == ["bob"]
+    last = await bob.delete("/api/v1/engines/stub/owners/bob")
+    assert last.status_code == HTTPStatus.CONFLICT
+    assert last.json()["type"] == "last-owner"
+    actions = [e["action"] for e in (await carol.get("/api/v1/audit")).json()["items"]]
+    assert actions[:3] == ["engine.owner_removed", "engine.edited", "engine.owner_added"]
+
+
+async def test_an_archived_engine_is_read_only_and_takes_no_tests_until_unarchived(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.register_engine(stub_engine.url, name="Other")
+
+    archived = await instance.client.post("/api/v1/engines/stub/archive")
+
+    assert archived.json()["archived_at"] == "2026-01-01T12:00:00Z"
+    edit = await instance.client.patch("/api/v1/engines/stub", json={"reference_nps": 5})
+    assert edit.status_code == HTTPStatus.CONFLICT
+    assert edit.json()["type"] == "engine-archived"
+    test = await instance.client.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+    assert test.json()["type"] == "engine-archived"
+    live = await instance.client.get("/api/v1/engines", params={"archived": False})
+    assert [e["slug"] for e in live.json()["items"]] == ["other"]
+    gone = await instance.client.get("/api/v1/engines", params={"archived": True})
+    assert [e["slug"] for e in gone.json()["items"]] == ["stub"]
+    assert (await instance.client.get("/api/v1/engines")).json()["total"] == 2  # noqa: PLR2004  # both Engines
+    unarchived = await instance.client.post("/api/v1/engines/stub/unarchive")
+    assert unarchived.json()["archived_at"] is None
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+
+
+async def test_the_engines_list_counts_each_engines_tests(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    first = await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    await instance.client.post(f"/api/v1/tests/{first['id']}/cancel")
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+
+    engine = (await instance.client.get("/api/v1/engines")).json()["items"][0]
+
+    assert engine["tests"] == {
+        "running": 0,
+        "queued": 1,
+        "total": 2,
+        "last_created_at": "2026-01-01T12:00:00Z",
+    }
+
+
+async def test_a_members_dev_revisions_come_from_their_fork(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    fork = StubEngineRepo.create(tmp_path / "hosts" / "bob-fork.git")
+    fork_sha = fork.commit(bench=2222222, message="Bob's idea", branch="idea")
+
+    saved = await bob.put("/api/v1/engines/stub/fork", json={"url": fork.url})
+
+    assert saved.status_code == HTTPStatus.OK, saved.text
+    assert saved.json()["forks"] == [{"username": "bob", "url": fork.url}]
+    resolved = await bob.get("/api/v1/engines/stub/revision", params={"ref": "idea", "fork": True})
+    assert resolved.json() == {"ref": "idea", "sha": fork_sha, "bench": 2222222, "from_fork": True}
+    created = await bob.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    assert created.json()["dev"]["sha"] == fork_sha
+    # The Base, and other members' Dev Revisions, still come from the Engine's repo.
+    assert created.json()["base"]["sha"] == stub_engine.sha("main")
+    theirs = await instance.client.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+    assert theirs.json()["type"] == "revision-not-found"
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch(bench=False)
+    assert batch is not None
+    assert (batch["dev"]["repo_url"], batch["base"]["repo_url"]) == (fork.url, stub_engine.url)
+
+
+async def test_a_dev_revision_missing_from_the_fork_comes_from_the_engines_repo(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    fork = StubEngineRepo.create(tmp_path / "hosts" / "ada-fork.git", bench=3333333)
+    await instance.client.put("/api/v1/engines/stub/fork", json={"url": fork.url})
+
+    resolved = await instance.client.get(
+        "/api/v1/engines/stub/revision", params={"ref": "patch", "fork": True}
+    )
+
+    assert resolved.json()["from_fork"] is False
+    assert resolved.json()["sha"] == stub_engine.sha("patch")
+    removed = await instance.client.delete("/api/v1/engines/stub/fork")
+    assert removed.json()["forks"] == []
+
+
+async def test_build_profiles_are_added_edited_made_default_and_deleted(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    added = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={
+            "name": "tune",
+            "build_dir": "src",
+            "make_args": ["TUNE=1"],
+            "reference_nps": 500_000,
+        },
+    )
+    assert added.status_code == HTTPStatus.CREATED, added.text
+    assert [p["name"] for p in added.json()["build_profiles"]] == ["default", "tune"]
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/tune",
+        json={"reference_nps": None, "check_bench": False, "is_default": True},
+    )
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    tune = edited.json()["build_profiles"][1]
+    assert (tune["reference_nps"], tune["check_bench"], tune["is_default"]) == (None, False, True)
+    assert edited.json()["build_profiles"][0]["is_default"] is False
+    default = await instance.client.delete("/api/v1/engines/stub/profiles/tune")
+    assert default.json()["type"] == "build-profile-default"
+    deleted = await instance.client.delete("/api/v1/engines/stub/profiles/default")
+    assert deleted.status_code == HTTPStatus.OK, deleted.text
+    assert [p["name"] for p in deleted.json()["build_profiles"]] == ["tune"]
+    entry = (await instance.client.get("/api/v1/audit")).json()["items"][1]
+    assert entry["action"] == "build_profile.edited"
+    assert entry["details"]["reference_nps"] == {"from": 500_000, "to": None}
+    assert entry["details"]["default_profile"] == {"from": "default", "to": "tune"}
+    assert "is_default" not in entry["details"]
+
+
+async def test_a_build_profile_tests_were_built_with_stays(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    await instance.client.post(
+        "/api/v1/tests",
+        json={
+            "engine": "stub",
+            "dev_ref": "patch",
+            "base_ref": "main",
+            "dev_profile": "tune",
+            "tc": "10+0.1",
+            "games": 2,
+        },
+    )
+
+    response = await instance.client.delete("/api/v1/engines/stub/profiles/tune")
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["type"] == "build-profile-in-use"
+
+
+async def test_each_side_builds_with_its_chosen_profile(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Dev's profile gives the test its Reference NPS; each side's profile says whether
+    its bench is checked against its commit and how it is built."""
+    await instance.register_stub_engine(stub_engine)
+    unbenched = stub_engine.commit(
+        bench=999, message="No bench line", branch="wip", bench_line=False
+    )
+    await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={
+            "name": "tune",
+            "build_dir": "src",
+            "make_args": ["TUNE=1"],
+            "reference_nps": TUNE_NPS,
+            "check_bench": False,
+        },
+    )
+
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            "engine": "stub",
+            "dev_ref": "wip",
+            "base_ref": "main",
+            "dev_profile": "tune",
+            "tc": "10+0.1",
+            "games": 2,
+        },
+    )
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    test = response.json()
+    assert test["dev"] == {"ref": "wip", "sha": unbenched, "bench": None}
+    assert test["reference_nps"] == TUNE_NPS
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch(bench=False)
+    assert batch is not None
+    assert (batch["dev"]["make_args"], batch["base"]["make_args"]) == (["TUNE=1"], [])
+
+
+async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Every setting is snapshotted when a test is created: later edits to its Build
+    profile or repo change only the tests created after them."""
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"make_args": ["A=1"]}
+    )
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    moved = stub_engine.path.with_name("moved.git")
+    stub_engine.path.rename(moved)
+    stub_engine.path.symlink_to(moved)  # the old URL still serves the commits
+
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default",
+        json={"build_dir": ".", "make_args": ["A=2"], "oses": ["windows"]},
+    )
+    repointed = await instance.client.patch(
+        "/api/v1/engines/stub", json={"repo_url": moved.as_uri()}
+    )
+
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    assert repointed.status_code == HTTPStatus.OK, repointed.text
+    token = (await instance.new_worker_token())["token"]
+    # A Linux worker still qualifies, though the profile now allows only Windows.
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch(bench=False)
+    assert batch is not None
+    assert (batch["dev"]["build_dir"], batch["dev"]["make_args"]) == ("src", ["A=1"])
+    assert batch["dev"]["repo_url"] == stub_engine.url

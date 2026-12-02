@@ -14,6 +14,7 @@ import { AuditLog } from "@/pages/AuditLog";
 import { AwaitingApproval } from "@/pages/AwaitingApproval";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
+import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
 import { githubErrorParam } from "@/pages/githubSignIn";
 import { NewTest } from "@/pages/NewTest";
@@ -76,9 +77,19 @@ const enginesRoute = createRoute({
   component: Engines,
 });
 
+const engineRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/engines/$slug",
+  component: EnginePage,
+});
+
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tests/new",
+  // The Engine to start with, as the Engine page's New test link passes it.
+  validateSearch: (search: Record<string, unknown>): { engine?: string } => ({
+    engine: typeof search.engine === "string" ? search.engine : undefined,
+  }),
   component: NewTest,
 });
 
@@ -190,6 +201,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
     enginesRoute,
+    engineRoute,
     newTestRoute,
     testRoute,
     buildLogRoute,

@@ -7,8 +7,8 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from plyforge import models
-from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep
-from plyforge.api.engines import find_engine
+from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep, find_engine
+from plyforge.api.engines import profile_named
 from plyforge.api.schemas import (
     Eligibility,
     EligibilityQuery,
@@ -17,6 +17,7 @@ from plyforge.api.schemas import (
     WorkerPins,
 )
 from plyforge.audit import of_worker
+from plyforge.builds import BuildSnapshot
 from plyforge.eligibility import Requirements, pins_of, unmet
 from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import LEASE
@@ -33,9 +34,12 @@ async def get_eligibility(
     """Which active workers could play a test of the Engine with these settings, and the
     requirements each of the others fails."""
     engine = await find_engine(db, query.engine)
-    profile = next(p for p in engine.build_profiles if p.is_default)
+    builds = [
+        BuildSnapshot.of(profile_named(engine, query.dev_profile)),
+        BuildSnapshot.of(profile_named(engine, query.base_profile)),
+    ]
     requirements = Requirements.build(
-        [engine], [profile], [query.dev_threads, query.base_threads], query.syzygy
+        [engine], builds, [query.dev_threads, query.base_threads], query.syzygy
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)

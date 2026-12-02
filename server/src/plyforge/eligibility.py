@@ -5,6 +5,7 @@ import enum
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from plyforge.builds import BuildSnapshot
 from plyforge_protocol import (
     AcceptedCompiler,
     Capabilities,
@@ -56,12 +57,8 @@ class ProfileNeeds:
     oses: frozenset[OperatingSystem]
 
     @classmethod
-    def of(cls, profile: models.BuildProfile) -> ProfileNeeds:
-        return cls(
-            compilers=tuple(AcceptedCompiler.model_validate(c) for c in profile.compilers),
-            cpu_flags=frozenset(CpuFlag(flag) for flag in profile.cpu_flags),
-            oses=frozenset(OperatingSystem(os) for os in profile.oses),
-        )
+    def of(cls, build: BuildSnapshot) -> ProfileNeeds:
+        return cls(compilers=build.compilers, cpu_flags=build.cpu_flags, oses=build.oses)
 
 
 @dataclass(frozen=True)
@@ -79,11 +76,11 @@ class Requirements:
     def build(
         cls,
         engines: Iterable[models.Engine],
-        profiles: Iterable[models.BuildProfile],
+        builds: Iterable[BuildSnapshot],
         threads: Iterable[int],
         syzygy: SyzygyPieces | None,
     ) -> Requirements:
-        needs = tuple(dict.fromkeys(ProfileNeeds.of(profile) for profile in profiles))
+        needs = tuple(dict.fromkeys(ProfileNeeds.of(build) for build in builds))
         return cls(
             engines=frozenset(engine.slug for engine in engines),
             profiles=needs,
@@ -95,7 +92,7 @@ class Requirements:
     def of_test(cls, test: models.Test) -> Requirements:
         return cls.build(
             [test.dev_engine, test.base_engine],
-            [test.dev_profile, test.base_profile],
+            [BuildSnapshot.stored(test.dev_build), BuildSnapshot.stored(test.base_build)],
             [test.dev_threads, test.base_threads],
             test.syzygy,
         )

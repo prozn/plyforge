@@ -1,5 +1,8 @@
 """A fake GitHub OAuth provider: the authorize page, the token exchange and `/user`.
 
+It also issues classic personal access tokens with chosen scopes, which `/user` lists
+in `X-OAuth-Scopes` as GitHub does; a fine-grained token gets no such header.
+
 The instance reaches it over an `httpx2.MockTransport`, as it would reach github.com.
 A test plays the person at GitHub's authorize page with `authorize` or `deny`: each
 takes the URL the instance redirected the browser to and returns the URL GitHub would
@@ -43,6 +46,8 @@ class FakeGitHub:
     _ids: itertools.count = field(default_factory=lambda: itertools.count(1001))
     _codes: dict[str, _Grant] = field(default_factory=dict)
     _tokens: dict[str, str] = field(default_factory=dict)
+    # Personal access tokens, with their scopes; None for a fine-grained token.
+    _personal: dict[str, list[str] | None] = field(default_factory=dict)
 
     @property
     def transport(self) -> httpx2.MockTransport:
@@ -53,6 +58,18 @@ class FakeGitHub:
         if login not in self.accounts:
             self.accounts[login] = next(self._ids)
         return self.accounts[login]
+
+    def classic_token(self, *scopes: str) -> str:
+        """A classic personal access token of the account `octo`, with `scopes`."""
+        token = f"ghp_{secrets.token_hex(10)}"
+        self._personal[token] = list(scopes)
+        return token
+
+    def fine_grained_token(self) -> str:
+        """A fine-grained personal access token, whose permissions GitHub doesn't list."""
+        token = f"github_pat_{secrets.token_hex(10)}"
+        self._personal[token] = None
+        return token
 
     def rename(self, login: str, new_login: str) -> None:
         """Change an account's login, as GitHub lets people do; its ID stays."""
@@ -123,6 +140,11 @@ class FakeGitHub:
 
     def _user(self, request: httpx2.Request) -> httpx2.Response:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() == "bearer" and token in self._personal:
+            scopes = self._personal[token]
+            headers = {} if scopes is None else {"X-OAuth-Scopes": ", ".join(scopes)}
+            body = {"login": "octo", "id": self.account("octo"), "name": None, "type": "User"}
+            return httpx2.Response(200, content=json.dumps(body), headers=headers)
         login = self._tokens.get(token) if scheme.lower() == "bearer" else None
         if login is None or login not in self.accounts:
             return httpx2.Response(401, json={"message": "Bad credentials"})

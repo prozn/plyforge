@@ -337,3 +337,25 @@ async def test_a_failed_bench_records_the_compilers_it_built_with(
 
     table = (await instance.client.get(f"/api/v1/tests/{batch['test_id']}/workers")).json()
     assert table["workers"][0]["compiler"] == "gcc 15.2.0"
+
+
+async def test_the_form_counts_workers_against_the_chosen_build_profiles(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    response = await instance.client.post(
+        "/api/v1/engines/stub/profiles", json={"name": "mac", "oses": ["macos"]}
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+
+    async with raw_worker(instance, token, 2):
+        default = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub"}
+        )
+        mac = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub", "base_profile": "mac"}
+        )
+
+    assert default.json()["qualifying"] == 1
+    assert mac.json()["qualifying"] == 0
+    assert [u["requirement"] for u in mac.json()["workers"][0]["unmet"]] == ["os"]

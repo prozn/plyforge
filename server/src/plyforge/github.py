@@ -8,6 +8,7 @@ https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth
 """
 
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
@@ -114,6 +115,28 @@ class GitHub:
         client = self._client(app, redirect_uri)
         url, state = client.create_authorization_url(AUTHORIZE_URL, code_verifier=code_verifier)
         return Authorization(url=url, state=state, code_verifier=code_verifier)
+
+    async def token_scopes(self, token: str) -> frozenset[str] | None:
+        """The OAuth scopes of a classic token or OAuth token, which GitHub lists in
+        `X-OAuth-Scopes`; None if GitHub doesn't list any, as for a fine-grained token,
+        or can't be asked."""
+        try:
+            async with httpx2.AsyncClient(
+                transport=self._transport, timeout=TIMEOUT_SECONDS
+            ) as client:
+                response = await client.get(
+                    USER_URL,
+                    headers={
+                        "Accept": "application/vnd.github+json",
+                        "Authorization": f"Bearer {token}",
+                    },
+                )
+        except httpx2.HTTPError:
+            return None
+        listed = response.headers.get("x-oauth-scopes")
+        if response.status_code != HTTPStatus.OK or listed is None:
+            return None
+        return frozenset(scope.strip() for scope in listed.split(",") if scope.strip())
 
     async def identity(self, app: OAuthApp, redirect_uri: str, returned: Returned) -> Identity:
         """Who signed in, from what GitHub sent the browser back with, given the sign-in

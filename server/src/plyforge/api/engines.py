@@ -1,71 +1,240 @@
-"""Engines: registering a git repo and its default Build profile."""
+"""Engines: their repos, forks and read credentials, Build profiles, Owners and archiving.
+
+An Engine is found by its slug or by any slug it was renamed from; a route reached by
+an old slug answers with a permanent redirect to the same route under the new one.
+"""
 
 import re
+from dataclasses import dataclass
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
-from sqlalchemy import exists, func, select
+from pydantic import JsonValue
+from sqlalchemy import exists, func, or_, select
 
 from plyforge import models
-from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
+from plyforge.api.deps import (
+    ENGINES_PREFIX,
+    CurrentAuditor,
+    CurrentCaller,
+    CurrentUser,
+    Db,
+    PathEngine,
+    ServicesDep,
+    SessionAuditor,
+    require_session,
+)
 from plyforge.api.schemas import (
     BuildProfile,
+    BuildProfileCreate,
+    BuildProfileUpdate,
+    BuildSettings,
+    CredentialSet,
     Engine,
     EngineCreate,
+    EngineFiltersQuery,
     EnginePage,
-    PagingQuery,
+    EngineTests,
+    EngineUpdate,
+    Fork,
+    ForkSet,
+    OwnerAdd,
     ResolvedRevision,
     RevisionQueryParams,
 )
-from plyforge.audit import of_engine
-from plyforge.mirrors import MirrorError, repo_url_allowed
+from plyforge.audit import CREDENTIAL_SET, of_engine
+from plyforge.credentials import credential_for, same_origin, verified_read_only
+from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
+from plyforge.permissions import may_edit_engine, may_reassign_owners
 from plyforge.problems import RESPONSES, Problem
-from plyforge.services import Services
 
-router = APIRouter(prefix="/api/v1/engines", tags=["engines"], responses=RESPONSES)
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from plyforge.audit import Auditor
+    from plyforge.services import Services
+
+router = APIRouter(prefix=ENGINES_PREFIX, tags=["engines"], responses=RESPONSES)
 
 
 def slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-async def find_engine(db: Db, slug: str) -> models.Engine:
-    engine = await db.scalar(select(models.Engine).where(models.Engine.slug == slug))
-    if engine is None:
-        raise Problem(HTTPStatus.NOT_FOUND, "engine-not-found", f"No Engine is called {slug}.")
-    return engine
+@dataclass(frozen=True)
+class Source:
+    """Where one side of a test fetches its commits: the Engine's repo or a fork."""
+
+    mirror: str
+    url: str
+    credential: str | None
+    # None for the Engine's own repo.
+    fork: models.EngineFork | None = None
 
 
-async def pinned_sha(services: Services, engine: models.Engine, ref: str) -> str:
+def canonical(engine: models.Engine) -> Source:
+    return Source(mirror_name(engine.id), engine.repo_url, credential_for(engine, engine.repo_url))
+
+
+def fork_source(engine: models.Engine, fork: models.EngineFork) -> Source:
+    credential = credential_for(engine, fork.url)
+    return Source(mirror_name(engine.id, fork.user_id), fork.url, credential, fork)
+
+
+def _unreachable(engine: models.Engine, source: Source, error: MirrorError) -> Problem:
+    whose = f"{source.fork.user.username}'s fork of" if source.fork else "the repository of"
+    return Problem(
+        HTTPStatus.BAD_GATEWAY,
+        "repo-unreachable",
+        f"{whose[0].upper()}{whose[1:]} {engine.name} could not be fetched: {error}",
+    )
+
+
+async def _resolve(
+    services: Services, engine: models.Engine, source: Source, ref: str
+) -> str | None:
     try:
-        sha = await services.mirrors.resolve(engine.id, ref)
+        return await services.mirrors.resolve(source.mirror, source.url, ref, source.credential)
     except MirrorError as error:
+        raise _unreachable(engine, source, error) from error
+
+
+async def pin_revision(
+    services: Services, engine: models.Engine, ref: str, fork_of: models.User | None = None
+) -> tuple[str, Source]:
+    """Pin `ref` to the commit it names now, and say where it came from: the fork of
+    `fork_of`, if they saved one that has it, else the Engine's repo."""
+    fork = None if fork_of is None else engine.fork_of(fork_of.id)
+    if fork is not None:
+        source = fork_source(engine, fork)
+        if (sha := await _resolve(services, engine, source, ref)) is not None:
+            return sha, source
+    source = canonical(engine)
+    if (sha := await _resolve(services, engine, source, ref)) is not None:
+        return sha, source
+    raise Problem(
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        "revision-not-found",
+        f"{engine.name} has no branch, tag or commit called {ref}.",
+    )
+
+
+async def commit_bench(
+    services: Services, engine: models.Engine, source: Source, sha: str
+) -> int | None:
+    try:
+        return await services.mirrors.commit_bench(source.mirror, sha)
+    except MirrorError as error:
+        raise _unreachable(engine, source, error) from error
+
+
+def profile_named(engine: models.Engine, name: str | None) -> models.BuildProfile:
+    """The Engine's Build profile called `name`, or its default one for None."""
+    for profile in engine.build_profiles:
+        if profile.name == name or (name is None and profile.is_default):
+            return profile
+    raise Problem(
+        HTTPStatus.NOT_FOUND,
+        "build-profile-not-found",
+        f"{engine.name} has no Build profile called {name}.",
+    )
+
+
+def _forget_credential(engine: models.Engine) -> None:
+    engine.credential = None
+    engine.credential_set_at = None
+    engine.credential_repo_url = None
+
+
+def refuse_archived(engine: models.Engine) -> None:
+    if engine.archived_at is not None:
         raise Problem(
-            HTTPStatus.BAD_GATEWAY,
-            "repo-unreachable",
-            f"The repository of {engine.name} could not be fetched: {error}",
-        ) from error
-    if sha is None:
+            HTTPStatus.CONFLICT,
+            "engine-archived",
+            f"{engine.name} is archived. Unarchive it first.",
+        )
+
+
+def _check_editor(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` is one of the Engine's Owners, or an approver."""
+    if not may_edit_engine(user, engine):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "engine-forbidden",
+            f"Only {engine.name}'s Owners and approvers may change it.",
+        )
+
+
+def _check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` may edit the Engine and it isn't archived: every change but
+    unarchiving it."""
+    _check_editor(user, engine)
+    refuse_archived(engine)
+
+
+def _check_repo_url(services: Services, url: str) -> None:
+    if not repo_url_allowed(url, allow_file=services.settings.allow_file_repos):
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
-            "revision-not-found",
-            f"{engine.name} has no branch, tag or commit called {ref}.",
+            "repo-url-not-allowed",
+            "Use an https, http, ssh or git URL for the repository.",
         )
-    return sha
 
 
-async def commit_bench(services: Services, engine: models.Engine, sha: str) -> int | None:
+async def _check_credential(
+    services: Services, repo_url: str, credential: str, *, confirmed: bool
+) -> None:
+    if confirmed or await verified_read_only(services.github, repo_url, credential):
+        return
+    raise Problem(
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        "credential-unverified",
+        "This credential could not be verified as read-only, and workers receive it with "
+        "their Batches. Confirm to save it anyway.",
+    )
+
+
+async def _sync(services: Services, source: Source, what: str, *, fresh: bool) -> None:
+    """Clone `source` afresh, or fetch it into its mirror, refusing what can't be read."""
+    mirrors = services.mirrors
     try:
-        return await services.mirrors.commit_bench(engine.id, sha)
+        if fresh:
+            await mirrors.create(source.mirror, source.url, source.credential)
+        else:
+            await mirrors.fetch(source.mirror, source.url, source.credential)
     except MirrorError as error:
         raise Problem(
-            HTTPStatus.BAD_GATEWAY,
+            HTTPStatus.UNPROCESSABLE_CONTENT,
             "repo-unreachable",
-            f"The repository of {engine.name} could not be read: {error}",
+            f"{what} could not be fetched: {error}",
         ) from error
 
 
-def engine_view(engine: models.Engine) -> Engine:
+async def _test_counts(db: Db, engine_ids: Iterable[int]) -> dict[int, EngineTests]:
+    """How many tests each Engine has on its Dev side, by state, and its newest one."""
+    test = models.Test
+    rows = await db.execute(
+        select(
+            test.dev_engine_id,
+            func.count().filter(test.state == models.TestState.RUNNING),
+            func.count().filter(test.state == models.TestState.PENDING),
+            func.count(),
+            func.max(test.created_at),
+        )
+        .where(test.dev_engine_id.in_(list(engine_ids)))
+        .group_by(test.dev_engine_id)
+    )
+    return {
+        engine_id: EngineTests(running=running, queued=queued, total=total, last_created_at=last)
+        for engine_id, running, queued, total, last in rows
+    }
+
+
+NO_TESTS = EngineTests(running=0, queued=0, total=0, last_created_at=None)
+
+
+def _view(engine: models.Engine, tests: EngineTests) -> Engine:
     return Engine(
         slug=engine.slug,
         name=engine.name,
@@ -74,23 +243,66 @@ def engine_view(engine: models.Engine) -> Engine:
         reference_nps=engine.reference_nps,
         build_profiles=[BuildProfile.model_validate(p) for p in engine.build_profiles],
         owners=[owner.username for owner in engine.owners],
+        forks=[Fork(username=f.user.username, url=f.url) for f in engine.forks],
+        credential_set_at=engine.credential_set_at,
+        archived_at=engine.archived_at,
+        tests=tests,
     )
+
+
+async def engine_view(db: Db, engine: models.Engine) -> Engine:
+    counts = await _test_counts(db, [engine.id])
+    return _view(engine, counts.get(engine.id, NO_TESTS))
+
+
+def _settings(engine: models.Engine) -> dict[str, JsonValue]:
+    return {
+        "name": engine.name,
+        "slug": engine.slug,
+        "repo_url": engine.repo_url,
+        "default_base_ref": engine.default_base_ref,
+        "reference_nps": engine.reference_nps,
+    }
+
+
+def _profile_settings(profile: models.BuildProfile) -> dict[str, JsonValue]:
+    return BuildProfile.model_validate(profile).model_dump(mode="json")
+
+
+def _changes(before: dict[str, JsonValue], after: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    return {
+        key: {"from": before[key], "to": value}
+        for key, value in after.items()
+        if before.get(key) != value
+    }
+
+
+async def _commit_view(db: Db, engine: models.Engine) -> Engine:
+    await db.commit()
+    await db.refresh(engine)
+    return await engine_view(db, engine)
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_engine(
-    body: EngineCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
+    body: EngineCreate,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+    caller: CurrentCaller,
 ) -> Engine:
-    """Register an Engine. The instance clones its repo as a bare mirror first."""
-    if not repo_url_allowed(body.repo_url, allow_file=services.settings.allow_file_repos):
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "repo-url-not-allowed",
-            "Use an https, http, ssh or git URL for the repository.",
+    """Register an Engine, with its registering member as its first Owner. The instance
+    clones its repo as a bare mirror first, with the read credential of a private repo."""
+    _check_repo_url(services, body.repo_url)
+    # Registering takes a write token, but setting a credential needs a session.
+    if body.credential is not None:
+        require_session(caller)
+        await _check_credential(
+            services, body.repo_url, body.credential, confirmed=body.confirm_unverified
         )
     slug = slugify(body.name)
-    if await db.scalar(select(exists().where(models.Engine.slug == slug))):
-        raise Problem(HTTPStatus.CONFLICT, "engine-exists", f"An Engine called {slug} exists.")
+    await _check_slug_free(db, slug)
+    now = services.clock.now()
     engine = models.Engine(
         slug=slug,
         name=body.name,
@@ -98,67 +310,447 @@ async def create_engine(
         default_base_ref=body.default_base_ref,
         reference_nps=body.reference_nps,
         created_by=auditor.actor,
-        created_at=services.clock.now(),
-        build_profiles=[
-            models.BuildProfile(
-                name="default",
-                is_default=True,
-                build_dir=body.build_dir,
-                check_bench=body.check_bench,
-                compilers=[c.model_dump(mode="json") for c in body.compilers],
-                cpu_flags=list(dict.fromkeys(body.cpu_flags)),
-                oses=list(dict.fromkeys(body.oses)),
-            )
-        ],
+        created_at=now,
+        credential=body.credential,
+        credential_set_at=None if body.credential is None else now,
+        credential_repo_url=None if body.credential is None else body.repo_url,
+        ownerships=[models.EngineOwner(user=auditor.actor)],
+        forks=[],
     )
+    # The body's `reference_nps` is the Engine's, which the default profile falls back to.
+    default = models.BuildProfile(name="default", is_default=True, reference_nps=None)
+    _apply_settings(default, body, BUILD_SETTINGS)
+    engine.build_profiles = [default]
     db.add(engine)
     await db.flush()
-    try:
-        await services.mirrors.create(engine.id, body.repo_url)
-    except MirrorError as error:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "repo-unreachable",
-            f"The repository could not be cloned: {error}",
-        ) from error
-    view = engine_view(engine)
-    auditor.record(
-        models.AuditAction.ENGINE_CREATED,
-        of_engine(engine),
-        details=view.model_dump(mode="json", exclude={"owners"}),
+    await _sync(services, canonical(engine), "The repository", fresh=True)
+    view = _view(engine, NO_TESTS)
+    details = view.model_dump(
+        mode="json", include={"slug", "name", "repo_url", "default_base_ref", "reference_nps"}
     )
+    details["build_profiles"] = [_profile_settings(p) for p in engine.build_profiles]
+    if body.credential is not None:
+        details["credential"] = CREDENTIAL_SET
+    auditor.record(models.AuditAction.ENGINE_CREATED, of_engine(engine), details=details)
     await db.commit()
     return view
 
 
-@router.get("")
-async def list_engines(_: CurrentUser, db: Db, paging: PagingQuery) -> EnginePage:
-    total = await db.scalar(select(func.count()).select_from(models.Engine)) or 0
-    engines = await db.scalars(
-        select(models.Engine)
-        .order_by(func.lower(models.Engine.name))
-        .limit(paging.limit)
-        .offset(paging.offset)
+async def _check_slug_free(db: Db, slug: str, engine: models.Engine | None = None) -> None:
+    """Refuse a slug another Engine has, now or from before a rename."""
+    other = -1 if engine is None else engine.id
+    current = select(models.Engine.id).where(models.Engine.slug == slug, models.Engine.id != other)
+    former = select(models.EngineSlug.slug).where(
+        models.EngineSlug.slug == slug, models.EngineSlug.engine_id != other
     )
+    taken = await db.scalar(select(or_(current.exists(), former.exists())))
+    if taken:
+        raise Problem(HTTPStatus.CONFLICT, "engine-exists", f"An Engine called {slug} exists.")
+
+
+@router.get("")
+async def list_engines(_: CurrentUser, db: Db, filters: EngineFiltersQuery) -> EnginePage:
+    """Engines by name. The test form lists only those not archived."""
+    conditions = []
+    if filters.archived is not None:
+        archived = models.Engine.archived_at.is_not(None)
+        conditions.append(archived if filters.archived else ~archived)
+    total = await db.scalar(select(func.count()).select_from(models.Engine).where(*conditions))
+    engines = list(
+        await db.scalars(
+            select(models.Engine)
+            .where(*conditions)
+            .order_by(func.lower(models.Engine.name))
+            .limit(filters.limit)
+            .offset(filters.offset)
+        )
+    )
+    counts = await _test_counts(db, [e.id for e in engines])
     return EnginePage(
-        items=[engine_view(e) for e in engines],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
+        items=[_view(e, counts.get(e.id, NO_TESTS)) for e in engines],
+        total=total or 0,
+        limit=filters.limit,
+        offset=filters.offset,
     )
 
 
 @router.get("/{slug}")
-async def get_engine(slug: str, _: CurrentUser, db: Db) -> Engine:
-    return engine_view(await find_engine(db, slug))
+async def get_engine(engine: PathEngine, _: CurrentUser, db: Db) -> Engine:
+    return await engine_view(db, engine)
+
+
+@router.patch("/{slug}")
+async def update_engine(
+    engine: PathEngine,
+    body: EngineUpdate,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+) -> Engine:
+    """Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
+    Owners and approvers may. A repo on another host drops the read credential, which is
+    never sent to another host: set one for the new host afterwards."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    before = _settings(engine)
+    if body.repo_url is not None and body.repo_url != engine.repo_url:
+        _check_repo_url(services, body.repo_url)
+        if same_origin(body.repo_url, engine.repo_url) or engine.credential is None:
+            credential = credential_for(engine, body.repo_url)
+            source = Source(mirror_name(engine.id), body.repo_url, credential)
+            await _sync(services, source, "The repository", fresh=False)
+        else:
+            _forget_credential(engine)
+            auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
+        engine.repo_url = body.repo_url
+    if body.slug is not None and body.slug != engine.slug:
+        await _rename(db, engine, body.slug)
+    for field in ("name", "default_base_ref", "reference_nps"):
+        if (value := getattr(body, field)) is not None:
+            setattr(engine, field, value)
+    if changes := _changes(before, _settings(engine)):
+        auditor.record(models.AuditAction.ENGINE_EDITED, of_engine(engine), details=changes)
+    return await _commit_view(db, engine)
+
+
+async def _rename(db: Db, engine: models.Engine, slug: str) -> None:
+    """Give the Engine a new slug, keeping the old one leading to it."""
+    await _check_slug_free(db, slug, engine)
+    reused = await db.get(models.EngineSlug, slug)
+    if reused is not None:
+        await db.delete(reused)
+    db.add(models.EngineSlug(slug=engine.slug, engine_id=engine.id))
+    engine.slug = slug
+
+
+async def _set_archived(
+    engine: models.Engine, db: Db, services: Services, auditor: Auditor, *, archive: bool
+) -> Engine:
+    _check_editor(auditor.actor, engine)
+    if (engine.archived_at is not None) != archive:
+        engine.archived_at = services.clock.now() if archive else None
+        action = (
+            models.AuditAction.ENGINE_ARCHIVED if archive else models.AuditAction.ENGINE_UNARCHIVED
+        )
+        auditor.record(action, of_engine(engine))
+    return await _commit_view(db, engine)
+
+
+@router.post("/{slug}/archive")
+async def archive_engine(
+    engine: PathEngine, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> Engine:
+    """Archive an Engine: it leaves the test form and becomes read-only, while its tests
+    keep pointing at it. Engines are never deleted."""
+    return await _set_archived(engine, db, services, auditor, archive=True)
+
+
+@router.post("/{slug}/unarchive")
+async def unarchive_engine(
+    engine: PathEngine, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> Engine:
+    return await _set_archived(engine, db, services, auditor, archive=False)
+
+
+@router.put("/{slug}/credential")
+async def set_credential(
+    engine: PathEngine,
+    body: CredentialSet,
+    db: Db,
+    services: ServicesDep,
+    auditor: SessionAuditor,
+) -> Engine:
+    """Set or replace a private repo's read credential, which workers receive with their
+    Batches. It must be verified read-only, or confirmed. The instance fetches the repo
+    with it first. It can never be read back, and no API token may set it."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    await _check_credential(
+        services, engine.repo_url, body.credential, confirmed=body.confirm_unverified
+    )
+    source = Source(mirror_name(engine.id), engine.repo_url, body.credential)
+    await _sync(services, source, "The repository, with this credential,", fresh=False)
+    engine.credential = body.credential
+    engine.credential_set_at = services.clock.now()
+    # The URL it was checked and fetched against; a move committed meanwhile can't
+    # carry it to another host.
+    engine.credential_repo_url = source.url
+    auditor.record(
+        models.AuditAction.ENGINE_CREDENTIAL_SET,
+        of_engine(engine),
+        details={"credential": CREDENTIAL_SET},
+    )
+    return await _commit_view(db, engine)
+
+
+@router.delete("/{slug}/credential")
+async def remove_credential(engine: PathEngine, db: Db, auditor: SessionAuditor) -> Engine:
+    """Forget the read credential, as for a repo that became public."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    if engine.credential is not None:
+        _forget_credential(engine)
+        auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
+    return await _commit_view(db, engine)
+
+
+@router.put("/{slug}/fork")
+async def set_fork(
+    engine: PathEngine,
+    body: ForkSet,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+) -> Engine:
+    """Save the signed-in member's fork of the Engine's repo, which their Dev Revisions
+    then come from. Any member may save one per Engine."""
+    refuse_archived(engine)
+    _check_repo_url(services, body.url)
+    user = auditor.actor
+    fork = engine.fork_of(user.id)
+    if fork is None:
+        fork = models.EngineFork(user=user, user_id=user.id, url=body.url)
+        engine.forks.append(fork)
+    previous = fork.url if fork.id is not None else None
+    fork.url = body.url
+    await _sync(services, fork_source(engine, fork), "The fork", fresh=True)
+    if previous != body.url:
+        auditor.record(
+            models.AuditAction.ENGINE_FORK_SET,
+            of_engine(engine),
+            details={"fork": {"from": previous, "to": body.url}},
+        )
+    return await _commit_view(db, engine)
+
+
+@router.delete("/{slug}/fork")
+async def remove_fork(
+    engine: PathEngine, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> Engine:
+    """Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo."""
+    refuse_archived(engine)
+    fork = engine.fork_of(auditor.actor.id)
+    if fork is not None:
+        engine.forks.remove(fork)
+        await services.mirrors.remove(mirror_name(engine.id, auditor.actor.id))
+        auditor.record(
+            models.AuditAction.ENGINE_FORK_REMOVED,
+            of_engine(engine),
+            details={"fork": {"from": fork.url, "to": None}},
+        )
+    return await _commit_view(db, engine)
+
+
+@router.post("/{slug}/owners")
+async def add_owner(engine: PathEngine, body: OwnerAdd, db: Db, auditor: CurrentAuditor) -> Engine:
+    """Make a member a co-owner. The Engine's Owners and approvers may."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    user = await db.scalar(
+        select(models.User).where(func.lower(models.User.username) == body.username.lower())
+    )
+    if user is None or user.status != models.UserStatus.ACTIVE:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "user-not-found",
+            f"No active member is called {body.username}.",
+        )
+    if user.id not in engine.owner_ids:
+        engine.ownerships.append(models.EngineOwner(user=user, user_id=user.id))
+        auditor.record(
+            models.AuditAction.ENGINE_OWNER_ADDED,
+            of_engine(engine),
+            details={"owner": user.username},
+        )
+    return await _commit_view(db, engine)
+
+
+@router.delete("/{slug}/owners/{username}")
+async def remove_owner(
+    engine: PathEngine, username: str, db: Db, auditor: CurrentAuditor
+) -> Engine:
+    """Stop a member owning the Engine. An Owner may step down; approvers may remove
+    anyone. The Engine keeps at least one Owner."""
+    refuse_archived(engine)
+    ownership = next(
+        (o for o in engine.ownerships if o.user.username.lower() == username.lower()), None
+    )
+    if ownership is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "owner-not-found", f"{username} doesn't own {engine.name}."
+        )
+    if ownership.user_id != auditor.actor.id and not may_reassign_owners(auditor.actor):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "engine-forbidden",
+            "Only approvers may remove another Owner.",
+        )
+    if len(engine.ownerships) == 1:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "last-owner",
+            f"{engine.name} needs an Owner. Add another before removing {username}.",
+        )
+    engine.ownerships.remove(ownership)
+    auditor.record(
+        models.AuditAction.ENGINE_OWNER_REMOVED,
+        of_engine(engine),
+        details={"owner": ownership.user.username},
+    )
+    return await _commit_view(db, engine)
+
+
+def _profile_exists(engine: models.Engine, name: str) -> Problem:
+    return Problem(
+        HTTPStatus.CONFLICT,
+        "build-profile-exists",
+        f"{engine.name} already has a Build profile called {name}.",
+    )
+
+
+# The settings of `BuildSettings`, which a Build profile stores as the API takes them,
+# apart from the forms `_apply_settings` gives them.
+BUILD_SETTINGS = ("build_dir", "make_args", "check_bench", "compilers", "cpu_flags", "oses")
+
+
+def _apply_settings(
+    profile: models.BuildProfile,
+    body: BuildSettings | BuildProfileUpdate,
+    fields: Iterable[str],
+) -> None:
+    """Copy `fields` of `body` onto `profile` in the forms it stores: compilers as JSON,
+    each CPU flag and operating system once."""
+    for field in fields:
+        value = getattr(body, field)
+        if field == "compilers":
+            value = [compiler.model_dump(mode="json") for compiler in value]
+        elif field in {"cpu_flags", "oses"}:
+            value = list(dict.fromkeys(value))
+        setattr(profile, field, value)
+
+
+async def _make_default(
+    db: Db, engine: models.Engine, profile: models.BuildProfile
+) -> dict[str, JsonValue]:
+    """Make `profile` the default, in place of the current one; returns the change, for
+    the audit log, from the old default's name to the new one's."""
+    previous = None
+    for other in engine.build_profiles:
+        if other is not profile and other.is_default:
+            other.is_default = False
+            previous = other.name
+    # The old default must lose its flag before the new one gains it.
+    await db.flush()
+    profile.is_default = True
+    return {"default_profile": {"from": previous, "to": profile.name}}
+
+
+@router.post("/{slug}/profiles", status_code=HTTPStatus.CREATED)
+async def create_build_profile(
+    engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
+) -> Engine:
+    """Add a Build profile, such as a tuning build. The Engine's Owners and approvers may."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    if any(p.name == body.name for p in engine.build_profiles):
+        raise _profile_exists(engine, body.name)
+    profile = models.BuildProfile(name=body.name, is_default=False)
+    _apply_settings(profile, body, (*BUILD_SETTINGS, "reference_nps"))
+    engine.build_profiles.append(profile)
+    await db.flush()
+    moved = await _make_default(db, engine, profile) if body.is_default else {}
+    auditor.record(
+        models.AuditAction.BUILD_PROFILE_CREATED,
+        of_engine(engine),
+        details={**_profile_settings(profile), **moved},
+    )
+    return await _commit_view(db, engine)
+
+
+@router.patch("/{slug}/profiles/{name}")
+async def update_build_profile(
+    engine: PathEngine,
+    name: str,
+    body: BuildProfileUpdate,
+    db: Db,
+    auditor: CurrentAuditor,
+) -> Engine:
+    """Change a Build profile. Tests already created keep building as they did when
+    they were created; the change applies to tests created from now on."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    profile = profile_named(engine, name)
+    before = _profile_settings(profile)
+    if body.name is not None and body.name != profile.name:
+        if any(p.name == body.name for p in engine.build_profiles):
+            raise _profile_exists(engine, body.name)
+        profile.name = body.name
+    # Those left out stay; a null Reference NPS, given, falls back to the Engine's.
+    given = [field for field in BUILD_SETTINGS if getattr(body, field) is not None]
+    if "reference_nps" in body.model_fields_set:
+        given.append("reference_nps")
+    _apply_settings(profile, body, given)
+    moved = {}
+    if body.is_default and not profile.is_default:
+        moved = await _make_default(db, engine, profile)
+    changes = _changes(before, _profile_settings(profile))
+    # A moved default reads as which profile it moved from, not this one's flag.
+    changes.pop("is_default", None)
+    if changes or moved:
+        auditor.record(
+            models.AuditAction.BUILD_PROFILE_EDITED,
+            of_engine(engine),
+            details={"profile": before["name"], **changes, **moved},
+        )
+    return await _commit_view(db, engine)
+
+
+@router.delete("/{slug}/profiles/{name}")
+async def delete_build_profile(
+    engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor
+) -> Engine:
+    """Delete a Build profile no test uses. The default profile stays."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    profile = profile_named(engine, name)
+    if profile.is_default:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "build-profile-default",
+            f"{name} is {engine.name}'s default Build profile. Make another the default first.",
+        )
+    used = await db.scalar(
+        select(
+            exists().where(
+                or_(
+                    models.Test.dev_profile_id == profile.id,
+                    models.Test.base_profile_id == profile.id,
+                )
+            )
+        )
+    )
+    if used:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "build-profile-in-use",
+            f"Tests were built with {name}, so it stays.",
+        )
+    engine.build_profiles.remove(profile)
+    auditor.record(
+        models.AuditAction.BUILD_PROFILE_DELETED,
+        of_engine(engine),
+        details={"profile": name},
+    )
+    return await _commit_view(db, engine)
 
 
 @router.get("/{slug}/revision")
 async def resolve_revision(
-    slug: str, query: RevisionQueryParams, _: CurrentUser, db: Db, services: ServicesDep
+    engine: PathEngine,
+    query: RevisionQueryParams,
+    user: CurrentUser,
+    db: Db,
+    services: ServicesDep,
 ) -> ResolvedRevision:
     """Pin a branch, tag or commit to the commit it names now, with that commit's bench,
-    as a test created now would."""
-    engine = await find_engine(db, slug)
-    sha = await pinned_sha(services, engine, query.ref)
-    return ResolvedRevision(ref=query.ref, sha=sha, bench=await commit_bench(services, engine, sha))
+    as a test created now would: as one of the caller's Dev Revisions with `fork`."""
+    sha, source = await pin_revision(services, engine, query.ref, user if query.fork else None)
+    return ResolvedRevision(
+        ref=query.ref,
+        sha=sha,
+        bench=await commit_bench(services, engine, source, sha),
+        from_fork=source.fork is not None,
+    )

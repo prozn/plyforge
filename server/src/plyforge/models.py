@@ -168,7 +168,9 @@ class PasswordReset(Base):
 
 
 class Engine(Base):
-    """A registered git repo. Its Revisions resolve against a bare mirror on `/data`."""
+    """A registered git repo. Its Revisions resolve against a bare mirror on `/data`.
+
+    Engines are archived, never deleted: old tests keep pointing at them."""
 
     __tablename__ = "engines"
 
@@ -181,20 +183,74 @@ class Engine(Base):
     reference_nps: Mapped[int] = mapped_column(server_default=text("1000000"))
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
+    archived_at: Mapped[datetime | None]
+    # The read credential of a private repo, which the instance fetches with and sends
+    # to workers with their Batches. The API never returns it.
+    credential: Mapped[str | None] = mapped_column(Text)
+    credential_set_at: Mapped[datetime | None]
+    # The repo URL the credential was set for. It is only ever sent to that URL's
+    # scheme, host and port, even if the repo moves while it is being set.
+    credential_repo_url: Mapped[str | None] = mapped_column(String(2048))
 
     build_profiles: Mapped[list[BuildProfile]] = relationship(
-        order_by="BuildProfile.id", lazy="selectin"
+        order_by="BuildProfile.id", lazy="selectin", cascade="all, delete-orphan"
     )
     created_by: Mapped[User] = relationship(lazy="selectin")
+    # In the order they became Owners: whoever registered it first.
+    ownerships: Mapped[list[EngineOwner]] = relationship(
+        order_by="EngineOwner.id", lazy="selectin", cascade="all, delete-orphan"
+    )
+    forks: Mapped[list[EngineFork]] = relationship(
+        order_by="EngineFork.id", lazy="selectin", cascade="all, delete-orphan"
+    )
 
     @property
     def owners(self) -> list[User]:
-        """The members who may edit it: whoever registered it, until co-owners exist."""
-        return [self.created_by]
+        """The members who may edit it, in the order they became Owners."""
+        return [ownership.user for ownership in self.ownerships]
 
     @property
     def owner_ids(self) -> frozenset[int]:
-        return frozenset(owner.id for owner in self.owners)
+        return frozenset(ownership.user_id for ownership in self.ownerships)
+
+    def fork_of(self, user_id: int) -> EngineFork | None:
+        return next((fork for fork in self.forks if fork.user_id == user_id), None)
+
+
+class EngineSlug(Base):
+    """A slug an Engine was renamed from, which still leads to it."""
+
+    __tablename__ = "engine_slugs"
+
+    slug: Mapped[str] = mapped_column(String(64), primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"), index=True)
+
+
+class EngineOwner(Base):
+    """A member who may edit an Engine."""
+
+    __tablename__ = "engine_owners"
+    __table_args__ = (UniqueConstraint("engine_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+
+    user: Mapped[User] = relationship(lazy="selectin")
+
+
+class EngineFork(Base):
+    """A member's fork of an Engine's repo, which their Dev Revisions come from."""
+
+    __tablename__ = "engine_forks"
+    __table_args__ = (UniqueConstraint("engine_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(String(2048))
+
+    user: Mapped[User] = relationship(lazy="selectin")
 
 
 # A Build profile accepts gcc, then clang, unless it says otherwise.
@@ -224,6 +280,8 @@ class BuildProfile(Base):
     is_default: Mapped[bool]
     # Where `make` runs, relative to the repository root.
     build_dir: Mapped[str] = mapped_column(String(255))
+    # Extra `NAME=value` arguments to `make`, such as `TUNE=1`.
+    make_args: Mapped[list[str]] = mapped_column(ARRAY(String(256)), server_default="{}")
     # The speed time controls are scaled to; None uses the Engine's.
     reference_nps: Mapped[int | None]
     # Whether a test needs each side's bench up front, typed or read from the commit's
@@ -336,6 +394,14 @@ class Test(Base):
     base_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
     base_ref: Mapped[str] = mapped_column(String(255))
     base_sha: Mapped[str] = mapped_column(String(40))
+    # Snapshots taken when the test was created, so later edits to the Engine or its
+    # Build profiles never change how a test builds: where each side's commit is
+    # fetched from (the author's fork or the Engine's repo), and how it builds, as a
+    # `BuildSnapshot`.
+    dev_repo_url: Mapped[str] = mapped_column(String(2048))
+    base_repo_url: Mapped[str] = mapped_column(String(2048))
+    dev_build: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    base_build: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
     # The node count each side's `bench` must give. None until the first worker reports
     # one, for a side whose Build profile doesn't check the bench against the commit.
     dev_bench: Mapped[int | None]
@@ -652,6 +718,18 @@ class AuditAction(enum.StrEnum):
     TEST_WORKER_BLOCKED = "test.worker_blocked"
     TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
     ENGINE_CREATED = "engine.created"
+    ENGINE_EDITED = "engine.edited"
+    ENGINE_ARCHIVED = "engine.archived"
+    ENGINE_UNARCHIVED = "engine.unarchived"
+    ENGINE_CREDENTIAL_SET = "engine.credential_set"
+    ENGINE_CREDENTIAL_REMOVED = "engine.credential_removed"
+    ENGINE_FORK_SET = "engine.fork_set"
+    ENGINE_FORK_REMOVED = "engine.fork_removed"
+    ENGINE_OWNER_ADDED = "engine.owner_added"
+    ENGINE_OWNER_REMOVED = "engine.owner_removed"
+    BUILD_PROFILE_CREATED = "build_profile.created"
+    BUILD_PROFILE_EDITED = "build_profile.edited"
+    BUILD_PROFILE_DELETED = "build_profile.deleted"
     INSTANCE_SETTINGS_CHANGED = "instance.settings_changed"
     USER_REGISTERED = "user.registered"
     USER_APPROVED = "user.approved"
