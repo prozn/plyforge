@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createEngine,
   type Engine,
   type EngineCreate,
+  type EnginePage,
   getListEnginesQueryKey,
   useListEngines,
 } from "@/api/generated/plyforge";
@@ -26,14 +27,20 @@ import { needsConfirming, testCountsLabel } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import { NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
 
+const PAGE_SIZE = 50;
+
 /** The Engines list, with archived Engines behind "Show archived", and registering one. */
 export function Engines() {
-  const engines = useListEngines({ limit: 200 });
   const [showArchived, setShowArchived] = useState(false);
+  const [offset, setOffset] = useState(0);
   const [registering, setRegistering] = useState(false);
-  const items = engines.data?.items ?? [];
-  const archived = items.filter((engine) => engine.archived_at !== null);
-  const shown = showArchived ? items : items.filter((engine) => engine.archived_at === null);
+  // Without "Show archived", only the Engines not archived; with it, every Engine.
+  const engines = useListEngines(
+    { limit: PAGE_SIZE, offset, archived: showArchived ? undefined : false },
+    { query: { placeholderData: keepPreviousData } },
+  );
+  const archivedCount = useListEngines({ limit: 1, archived: true }).data?.total ?? 0;
+  const shown = engines.data?.items ?? [];
 
   return (
     <>
@@ -43,7 +50,7 @@ export function Engines() {
         </Button>
       </PageHeader>
       {registering && <RegisterEngine />}
-      {engines.data && items.length === 0 && (
+      {engines.data && engines.data.total === 0 && archivedCount === 0 && (
         <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
       )}
       {shown.length > 0 && (
@@ -68,12 +75,56 @@ export function Engines() {
           </Table>
         </div>
       )}
-      {archived.length > 0 && (
-        <Button variant="ghost" size="sm" onClick={() => setShowArchived(!showArchived)}>
-          {showArchived ? "Hide archived" : `Show archived (${archived.length})`}
+      <EnginePager page={engines.data} onOffset={setOffset} />
+      {archivedCount > 0 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setShowArchived(!showArchived);
+            setOffset(0);
+          }}
+        >
+          {showArchived ? "Hide archived" : `Show archived (${archivedCount})`}
         </Button>
       )}
     </>
+  );
+}
+
+/** Previous and Next buttons, once the Engines don't fit on one page. */
+function EnginePager({
+  page,
+  onOffset,
+}: {
+  page: EnginePage | undefined;
+  onOffset: (offset: number) => void;
+}) {
+  if (!page || page.total <= PAGE_SIZE) return null;
+  const { offset } = page;
+  const last = Math.min(offset + PAGE_SIZE, page.total);
+  return (
+    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
+      <span className="text-muted-foreground tabular-nums">
+        {offset + 1}–{last} of {page.total}
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={offset === 0}
+        onClick={() => onOffset(Math.max(0, offset - PAGE_SIZE))}
+      >
+        Previous
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={last >= page.total}
+        onClick={() => onOffset(offset + PAGE_SIZE)}
+      >
+        Next
+      </Button>
+    </div>
   );
 }
 

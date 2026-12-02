@@ -188,6 +188,9 @@ class Engine(Base):
     # to workers with their Batches. The API never returns it.
     credential: Mapped[str | None] = mapped_column(Text)
     credential_set_at: Mapped[datetime | None]
+    # The repo URL the credential was set for. It is only ever sent to that URL's
+    # scheme, host and port, even if the repo moves while it is being set.
+    credential_repo_url: Mapped[str | None] = mapped_column(String(2048))
 
     build_profiles: Mapped[list[BuildProfile]] = relationship(
         order_by="BuildProfile.id", lazy="selectin", cascade="all, delete-orphan"
@@ -391,10 +394,14 @@ class Test(Base):
     base_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
     base_ref: Mapped[str] = mapped_column(String(255))
     base_sha: Mapped[str] = mapped_column(String(40))
-    # Where each side's commit is fetched from: the author's fork, or None for the
-    # Engine's own repo.
-    dev_repo_url: Mapped[str | None] = mapped_column(String(2048))
-    base_repo_url: Mapped[str | None] = mapped_column(String(2048))
+    # Snapshots taken when the test was created, so later edits to the Engine or its
+    # Build profiles never change how a test builds: where each side's commit is
+    # fetched from (the author's fork or the Engine's repo), and how it builds, as a
+    # `BuildSnapshot`.
+    dev_repo_url: Mapped[str] = mapped_column(String(2048))
+    base_repo_url: Mapped[str] = mapped_column(String(2048))
+    dev_build: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    base_build: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
     # The node count each side's `bench` must give. None until the first worker reports
     # one, for a side whose Build profile doesn't check the bench against the commit.
     dev_bench: Mapped[int | None]

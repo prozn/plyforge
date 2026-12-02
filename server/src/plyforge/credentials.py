@@ -42,10 +42,12 @@ def _host(repo_url: str) -> str | None:
 
 
 def credential_for(engine: Engine, url: str) -> str | None:
-    """The Engine's credential, to fetch `url` with: only where `url` is on its repo's own
-    scheme, host and port. A fork elsewhere, which any member may save, never receives it,
-    so it can't be sent to a server a member controls."""
-    if engine.credential is None or not same_origin(url, engine.repo_url):
+    """The Engine's credential, to fetch `url` with: only where `url` is on the scheme,
+    host and port of the repo URL the credential was set for. A fork elsewhere, which any
+    member may save, never receives it, so it can't be sent to a server a member
+    controls; nor does a repo moved to another host, even while the credential is set."""
+    set_for = engine.credential_repo_url
+    if engine.credential is None or set_for is None or not same_origin(url, set_for):
         return None
     return engine.credential
 

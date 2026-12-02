@@ -1,0 +1,48 @@
+"""How one side of a test builds, as its Build profile said when the test was created.
+
+A test keeps this snapshot, so editing a Build profile later changes only the tests
+created after the edit.
+"""
+
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict, JsonValue
+
+from plyforge_protocol import AcceptedCompiler, CpuFlag, OperatingSystem
+
+if TYPE_CHECKING:
+    from plyforge import models
+
+
+class BuildSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    # Where `make` runs, relative to the repository root, and its extra arguments.
+    build_dir: str
+    make_args: tuple[str, ...]
+    # Accepted in order of preference; a worker builds with the first it has.
+    compilers: tuple[AcceptedCompiler, ...]
+    cpu_flags: frozenset[CpuFlag]
+    # Empty allows any.
+    oses: frozenset[OperatingSystem]
+
+    @classmethod
+    def of(cls, profile: models.BuildProfile) -> BuildSnapshot:
+        """The profile's build settings as they are now."""
+        return cls.model_validate(
+            {
+                "build_dir": profile.build_dir,
+                "make_args": profile.make_args,
+                "compilers": profile.compilers,
+                "cpu_flags": profile.cpu_flags,
+                "oses": profile.oses,
+            }
+        )
+
+    @classmethod
+    def stored(cls, value: dict[str, JsonValue]) -> BuildSnapshot:
+        """A snapshot as a test stores it."""
+        return cls.model_validate(value)
+
+    def to_stored(self) -> dict[str, JsonValue]:
+        return self.model_dump(mode="json")

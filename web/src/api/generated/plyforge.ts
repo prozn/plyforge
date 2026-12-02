@@ -2857,9 +2857,8 @@ export const getUpdateBuildProfileUrl = (slug: string,
 }
 
 /**
- * Change a Build profile. Tests already created keep building as they were set up,
- * apart from the compilers, CPU flags and operating systems, which apply to Batches
- * from now on.
+ * Change a Build profile. Tests already created keep building as they did when
+ * they were created; the change applies to tests created from now on.
  * @summary Update Build Profile
  */
 export const updateBuildProfile = async (slug: string,
@@ -2914,9 +2913,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateBuildProfileMutationVariables = {slug: string;name: string;data: BuildProfileUpdate}
 
     /**
- * Change a Build profile. Tests already created keep building as they were set up,
- * apart from the compilers, CPU flags and operating systems, which apply to Batches
- * from now on.
+ * Change a Build profile. Tests already created keep building as they did when
+ * they were created; the change applies to tests created from now on.
  * @summary Update Build Profile
  */
 export const useUpdateBuildProfile = <TError = ValidationProblemDetail | ProblemDetail,

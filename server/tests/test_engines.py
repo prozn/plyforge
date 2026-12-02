@@ -444,6 +444,8 @@ async def test_build_profiles_are_added_edited_made_default_and_deleted(
     entry = (await instance.client.get("/api/v1/audit")).json()["items"][1]
     assert entry["action"] == "build_profile.edited"
     assert entry["details"]["reference_nps"] == {"from": 500_000, "to": None}
+    assert entry["details"]["default_profile"] == {"from": "default", "to": "tune"}
+    assert "is_default" not in entry["details"]
 
 
 async def test_a_build_profile_tests_were_built_with_stays(
@@ -510,3 +512,36 @@ async def test_each_side_builds_with_its_chosen_profile(
         batch = await worker.request_batch(bench=False)
     assert batch is not None
     assert (batch["dev"]["make_args"], batch["base"]["make_args"]) == (["TUNE=1"], [])
+
+
+async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Every setting is snapshotted when a test is created: later edits to its Build
+    profile or repo change only the tests created after them."""
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"make_args": ["A=1"]}
+    )
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    moved = stub_engine.path.with_name("moved.git")
+    stub_engine.path.rename(moved)
+    stub_engine.path.symlink_to(moved)  # the old URL still serves the commits
+
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default",
+        json={"build_dir": ".", "make_args": ["A=2"], "oses": ["windows"]},
+    )
+    repointed = await instance.client.patch(
+        "/api/v1/engines/stub", json={"repo_url": moved.as_uri()}
+    )
+
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    assert repointed.status_code == HTTPStatus.OK, repointed.text
+    token = (await instance.new_worker_token())["token"]
+    # A Linux worker still qualifies, though the profile now allows only Windows.
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch(bench=False)
+    assert batch is not None
+    assert (batch["dev"]["build_dir"], batch["dev"]["make_args"]) == ("src", ["A=1"])
+    assert batch["dev"]["repo_url"] == stub_engine.url

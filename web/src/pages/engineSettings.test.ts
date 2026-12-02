@@ -147,6 +147,11 @@ describe("startingEngine", () => {
     });
   });
 
+  it("starts on a linked Engine beyond the list's first page", () => {
+    const later: Engine = { ...ENGINE, slug: "later", name: "Later" };
+    expect(startingEngine(items, null, "later", later)).toEqual({ engine: later, notice: null });
+  });
+
   it("waits while the link is looked up, rather than starting on another Engine", () => {
     expect(startingEngine(items, null, "old-stub", "loading").engine).toBeUndefined();
   });

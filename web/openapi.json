@@ -4443,7 +4443,7 @@
         ]
       },
       "patch": {
-        "description": "Change a Build profile. Tests already created keep building as they were set up,\napart from the compilers, CPU flags and operating systems, which apply to Batches\nfrom now on.",
+        "description": "Change a Build profile. Tests already created keep building as they did when\nthey were created; the change applies to tests created from now on.",
         "operationId": "update_build_profile",
         "parameters": [
           {

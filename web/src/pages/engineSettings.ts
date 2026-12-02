@@ -87,7 +87,7 @@ export type LinkedEngine = "loading" | "missing" | Engine;
 
 /**
  * The Engine the test form starts on, and a note when the Engine a link named can't be
- * used. `chosen` is the one picked in the form; `linked` the slug in the link, which
+ * used. It may be one beyond the form's list, which holds only the first page. `chosen` is the one picked in the form; `linked` the slug in the link, which
  * may be one the Engine was renamed from; `lookup` what that slug resolves to, after any
  * rename. Undefined while the link is still being looked up.
  */
@@ -106,8 +106,10 @@ export function startingEngine(
   if (lookup === "missing") {
     return { engine: items[0], notice: `No Engine is called ${linked}. Pick one below.` };
   }
-  const renamed = bySlug(lookup.slug);
-  if (renamed) return { engine: renamed, notice: null };
+  if (lookup.archived_at === null) {
+    // Renamed, or beyond the list's first page: start on it all the same.
+    return { engine: bySlug(lookup.slug) ?? lookup, notice: null };
+  }
   return {
     engine: items[0],
     notice: `${lookup.name} is archived, so it takes no new tests. Pick another Engine below.`,

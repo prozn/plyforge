@@ -94,6 +94,7 @@ const SETTING_LABELS: Record<string, string> = {
   cpu_flags: "CPU flags",
   oses: "operating systems",
   is_default: "default",
+  default_profile: "default profile",
   credential: "credential",
   fork: "fork",
 };

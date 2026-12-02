@@ -154,15 +154,20 @@ async def get_auditor(
 CurrentAuditor = Annotated[Auditor, Depends(get_auditor)]
 
 
-async def get_session_auditor(auditor: CurrentAuditor, caller: CurrentCaller) -> Auditor:
-    """Records the changes of a member signed in by session, refusing API tokens: no
-    token may make or revoke tokens, or a leaked one could make itself more."""
+def require_session(caller: Caller) -> None:
+    """Refuse a request made with an API token: no token may make or revoke tokens, or
+    set a password or an Engine credential, or a leaked one could do more harm."""
     if caller.token is not None:
         raise Problem(
             HTTPStatus.FORBIDDEN,
             "session-required",
             "API tokens can't do that. Sign in to the web UI instead.",
         )
+
+
+async def get_session_auditor(auditor: CurrentAuditor, caller: CurrentCaller) -> Auditor:
+    """Records the changes of a member signed in by session, refusing API tokens."""
+    require_session(caller)
     return auditor
 
 

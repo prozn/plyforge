@@ -72,15 +72,18 @@ class Mirrors:
         await anyio.to_thread.run_sync(lambda: shutil.rmtree(path, ignore_errors=True))
 
     async def fetch(self, name: str, url: str, credential: str | None = None) -> None:
-        """Bring the mirror up to date with `url`, cloning it if there is none yet."""
+        """Bring the mirror up to date with `url`, cloning it if there is none yet.
+
+        It fetches `url` itself rather than a configured remote, in one git command, so
+        a concurrent request can't point the fetch, and `credential`, somewhere else."""
         path = self._path(name)
         if not await anyio.Path(path).exists():
             await self.create(name, url, credential)
             return
-        await self._git("--git-dir", str(path), "remote", "set-url", "origin", "--", url)
         await self._git(
-            "--git-dir", str(path), "fetch", "--prune", "--quiet", "origin", credential=credential
-        )
+            "--git-dir", str(path), "fetch", "--prune", "--quiet", "--", url, "+refs/*:refs/*",
+            credential=credential,
+        )  # fmt: skip  # one git argument per item reads better than ruff's wrap
 
     async def resolve(
         self, name: str, url: str, ref: str, credential: str | None = None

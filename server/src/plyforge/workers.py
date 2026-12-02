@@ -11,8 +11,9 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import audit, fairness, models, pace, stats
+from plyforge.builds import BuildSnapshot
 from plyforge.credentials import credential_for
-from plyforge.eligibility import ProfileNeeds, Requirements, concurrency, pins_of, unmet
+from plyforge.eligibility import Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
 from plyforge.time_control import planned_pair_seconds, scaled_time_control
@@ -173,27 +174,22 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     return count
 
 
-def _build_spec(
-    engine: models.Engine,
-    profile: models.BuildProfile,
-    ref: str,
-    sha: str,
-    repo_url: str | None,
-) -> BuildSpec:
-    """How to build one side: from the fork it was pinned in, or the Engine's repo, with
-    the Engine's read credential for a private repo."""
-    needs = ProfileNeeds.of(profile)
-    url = repo_url or engine.repo_url
+def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> BuildSpec:
+    """How to build one side of a test, as it was set up when the test was created, with
+    the Engine's read credential where the side's repo is on the credential's host."""
+    dev = side == models.Side.DEV
+    build = BuildSnapshot.stored(test.dev_build if dev else test.base_build)
+    url = test.dev_repo_url if dev else test.base_repo_url
     return BuildSpec(
         engine=engine.slug,
         repo_url=url,
         credential=credential_for(engine, url),
-        ref=ref,
-        sha=sha,
-        build_dir=profile.build_dir,
-        make_args=profile.make_args,
-        compilers=list(needs.compilers),
-        cpu_flags=in_list_order(needs.cpu_flags),
+        ref=test.dev_ref if dev else test.base_ref,
+        sha=test.dev_sha if dev else test.base_sha,
+        build_dir=build.build_dir,
+        make_args=list(build.make_args),
+        compilers=list(build.compilers),
+        cpu_flags=in_list_order(build.cpu_flags),
     )
 
 
@@ -350,12 +346,8 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         base_threads=test.base_threads,
         syzygy=test.syzygy,
         tc=test.tc,
-        dev=_build_spec(
-            test.dev_engine, test.dev_profile, test.dev_ref, test.dev_sha, test.dev_repo_url
-        ),
-        base=_build_spec(
-            test.base_engine, test.base_profile, test.base_ref, test.base_sha, test.base_repo_url
-        ),
+        dev=_build_spec(test.dev_engine, models.Side.DEV, test),
+        base=_build_spec(test.base_engine, models.Side.BASE, test),
         lease_seconds=LEASE.total_seconds(),
     )
     await db.commit()

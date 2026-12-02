@@ -91,13 +91,29 @@ def upgrade() -> None:
     op.add_column(
         "engines", sa.Column("credential_set_at", sa.DateTime(timezone=True), nullable=True)
     )
-    op.add_column("tests", sa.Column("dev_repo_url", sa.String(length=2048), nullable=True))
-    op.add_column("tests", sa.Column("base_repo_url", sa.String(length=2048), nullable=True))
+    op.add_column(
+        "engines", sa.Column("credential_repo_url", sa.String(length=2048), nullable=True)
+    )
     # Whoever registered an Engine is its first Owner.
     op.execute(
         "INSERT INTO engine_owners (engine_id, user_id) SELECT id, created_by_id FROM engines"
     )
-    # ### end Alembic commands ###
+    # Each test snapshots where each side is fetched from and how it builds, from its
+    # Engine and Build profile as they are now.
+    for side in ("dev", "base"):
+        op.add_column("tests", sa.Column(f"{side}_repo_url", sa.String(length=2048)))
+        op.add_column("tests", sa.Column(f"{side}_build", postgresql.JSONB()))
+        op.execute(
+            f"UPDATE tests SET {side}_repo_url = engines.repo_url, "  # noqa: S608  # side is a fixed literal
+            f"{side}_build = jsonb_build_object("
+            "'build_dir', p.build_dir, 'make_args', to_jsonb(p.make_args), "
+            "'compilers', p.compilers, 'cpu_flags', to_jsonb(p.cpu_flags), "
+            "'oses', to_jsonb(p.oses)) "
+            f"FROM engines, build_profiles AS p WHERE engines.id = tests.{side}_engine_id "
+            f"AND p.id = tests.{side}_profile_id"
+        )
+        op.alter_column("tests", f"{side}_repo_url", nullable=False)
+        op.alter_column("tests", f"{side}_build", nullable=False)
 
 
 def downgrade() -> None:

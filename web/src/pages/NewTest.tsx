@@ -120,7 +120,10 @@ export function NewTest() {
     },
   });
   const lookup: LinkedEngine = linked.data ?? (linked.isError ? "missing" : "loading");
-  const { engine, notice } = startingEngine(items, chosen, search.engine, lookup);
+  // The picker holds the first page of Engines, plus a linked one beyond it.
+  const extra = linked.data && !linked.data.archived_at && !listed ? [linked.data] : [];
+  const pickable = items.some((e) => e.slug === linked.data?.slug) ? items : [...extra, ...items];
+  const { engine, notice } = startingEngine(pickable, chosen, search.engine, lookup);
   const baseRef = typedBaseRef ?? engine?.default_base_ref ?? "";
   const devProfile = engine && profileNamed(engine, devProfileName);
   const baseProfile = engine && profileNamed(engine, baseProfileName);
@@ -203,7 +206,7 @@ export function NewTest() {
                     setBaseProfileName(null);
                   }}
                 >
-                  {items.map((e) => (
+                  {pickable.map((e) => (
                     <option key={e.slug} value={e.slug}>
                       {e.name}
                     </option>

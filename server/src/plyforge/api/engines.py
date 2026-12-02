@@ -23,6 +23,7 @@ from plyforge.api.deps import (
     PathEngine,
     ServicesDep,
     SessionAuditor,
+    require_session,
 )
 from plyforge.api.schemas import (
     BuildProfile,
@@ -73,7 +74,7 @@ class Source:
 
 
 def canonical(engine: models.Engine) -> Source:
-    return Source(mirror_name(engine.id), engine.repo_url, engine.credential)
+    return Source(mirror_name(engine.id), engine.repo_url, credential_for(engine, engine.repo_url))
 
 
 def fork_source(engine: models.Engine, fork: models.EngineFork) -> Source:
@@ -140,6 +141,12 @@ def profile_named(engine: models.Engine, name: str | None) -> models.BuildProfil
     )
 
 
+def _forget_credential(engine: models.Engine) -> None:
+    engine.credential = None
+    engine.credential_set_at = None
+    engine.credential_repo_url = None
+
+
 def refuse_archived(engine: models.Engine) -> None:
     if engine.archived_at is not None:
         raise Problem(
@@ -149,7 +156,8 @@ def refuse_archived(engine: models.Engine) -> None:
         )
 
 
-def _check_may_edit(user: models.User, engine: models.Engine) -> None:
+def _check_editor(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` is one of the Engine's Owners, or an approver."""
     if not may_edit_engine(user, engine):
         raise Problem(
             HTTPStatus.FORBIDDEN,
@@ -158,9 +166,10 @@ def _check_may_edit(user: models.User, engine: models.Engine) -> None:
         )
 
 
-def _check_editable(user: models.User, engine: models.Engine) -> None:
-    """Refuse unless `user` may edit the Engine, and it isn't archived."""
-    _check_may_edit(user, engine)
+def _check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` may edit the Engine and it isn't archived: every change but
+    unarchiving it."""
+    _check_editor(user, engine)
     refuse_archived(engine)
 
 
@@ -170,16 +179,6 @@ def _check_repo_url(services: Services, url: str) -> None:
             HTTPStatus.UNPROCESSABLE_CONTENT,
             "repo-url-not-allowed",
             "Use an https, http, ssh or git URL for the repository.",
-        )
-
-
-def _no_token(caller: CurrentCaller) -> None:
-    """Setting a credential needs a session, as SessionAuditor would demand."""
-    if caller.token is not None:
-        raise Problem(
-            HTTPStatus.FORBIDDEN,
-            "session-required",
-            "API tokens can't set a credential. Sign in to the web UI instead.",
         )
 
 
@@ -295,8 +294,9 @@ async def create_engine(
     """Register an Engine, with its registering member as its first Owner. The instance
     clones its repo as a bare mirror first, with the read credential of a private repo."""
     _check_repo_url(services, body.repo_url)
+    # Registering takes a write token, but setting a credential needs a session.
     if body.credential is not None:
-        _no_token(caller)
+        require_session(caller)
         await _check_credential(
             services, body.repo_url, body.credential, confirmed=body.confirm_unverified
         )
@@ -313,6 +313,7 @@ async def create_engine(
         created_at=now,
         credential=body.credential,
         credential_set_at=None if body.credential is None else now,
+        credential_repo_url=None if body.credential is None else body.repo_url,
         ownerships=[models.EngineOwner(user=auditor.actor)],
         forks=[],
     )
@@ -389,16 +390,16 @@ async def update_engine(
     """Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
     Owners and approvers may. A repo on another host drops the read credential, which is
     never sent to another host: set one for the new host afterwards."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     before = _settings(engine)
     if body.repo_url is not None and body.repo_url != engine.repo_url:
         _check_repo_url(services, body.repo_url)
         if same_origin(body.repo_url, engine.repo_url) or engine.credential is None:
-            source = Source(mirror_name(engine.id), body.repo_url, engine.credential)
+            credential = credential_for(engine, body.repo_url)
+            source = Source(mirror_name(engine.id), body.repo_url, credential)
             await _sync(services, source, "The repository", fresh=False)
         else:
-            engine.credential = None
-            engine.credential_set_at = None
+            _forget_credential(engine)
             auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
         engine.repo_url = body.repo_url
     if body.slug is not None and body.slug != engine.slug:
@@ -424,7 +425,7 @@ async def _rename(db: Db, engine: models.Engine, slug: str) -> None:
 async def _set_archived(
     engine: models.Engine, db: Db, services: Services, auditor: Auditor, *, archive: bool
 ) -> Engine:
-    _check_may_edit(auditor.actor, engine)
+    _check_editor(auditor.actor, engine)
     if (engine.archived_at is not None) != archive:
         engine.archived_at = services.clock.now() if archive else None
         action = (
@@ -461,7 +462,7 @@ async def set_credential(
     """Set or replace a private repo's read credential, which workers receive with their
     Batches. It must be verified read-only, or confirmed. The instance fetches the repo
     with it first. It can never be read back, and no API token may set it."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     await _check_credential(
         services, engine.repo_url, body.credential, confirmed=body.confirm_unverified
     )
@@ -469,6 +470,9 @@ async def set_credential(
     await _sync(services, source, "The repository, with this credential,", fresh=False)
     engine.credential = body.credential
     engine.credential_set_at = services.clock.now()
+    # The URL it was checked and fetched against; a move committed meanwhile can't
+    # carry it to another host.
+    engine.credential_repo_url = source.url
     auditor.record(
         models.AuditAction.ENGINE_CREDENTIAL_SET,
         of_engine(engine),
@@ -480,10 +484,9 @@ async def set_credential(
 @router.delete("/{slug}/credential")
 async def remove_credential(engine: PathEngine, db: Db, auditor: SessionAuditor) -> Engine:
     """Forget the read credential, as for a repo that became public."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     if engine.credential is not None:
-        engine.credential = None
-        engine.credential_set_at = None
+        _forget_credential(engine)
         auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
     return await _commit_view(db, engine)
 
@@ -538,7 +541,7 @@ async def remove_fork(
 @router.post("/{slug}/owners")
 async def add_owner(engine: PathEngine, body: OwnerAdd, db: Db, auditor: CurrentAuditor) -> Engine:
     """Make a member a co-owner. The Engine's Owners and approvers may."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     user = await db.scalar(
         select(models.User).where(func.lower(models.User.username) == body.username.lower())
     )
@@ -622,14 +625,20 @@ def _apply_settings(
         setattr(profile, field, value)
 
 
-async def _make_default(db: Db, engine: models.Engine, profile: models.BuildProfile) -> None:
-    """Make `profile` the default, in place of the current one."""
+async def _make_default(
+    db: Db, engine: models.Engine, profile: models.BuildProfile
+) -> dict[str, JsonValue]:
+    """Make `profile` the default, in place of the current one; returns the change, for
+    the audit log, from the old default's name to the new one's."""
+    previous = None
     for other in engine.build_profiles:
         if other is not profile and other.is_default:
             other.is_default = False
+            previous = other.name
     # The old default must lose its flag before the new one gains it.
     await db.flush()
     profile.is_default = True
+    return {"default_profile": {"from": previous, "to": profile.name}}
 
 
 @router.post("/{slug}/profiles", status_code=HTTPStatus.CREATED)
@@ -637,19 +646,18 @@ async def create_build_profile(
     engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
 ) -> Engine:
     """Add a Build profile, such as a tuning build. The Engine's Owners and approvers may."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     if any(p.name == body.name for p in engine.build_profiles):
         raise _profile_exists(engine, body.name)
     profile = models.BuildProfile(name=body.name, is_default=False)
     _apply_settings(profile, body, (*BUILD_SETTINGS, "reference_nps"))
     engine.build_profiles.append(profile)
     await db.flush()
-    if body.is_default:
-        await _make_default(db, engine, profile)
+    moved = await _make_default(db, engine, profile) if body.is_default else {}
     auditor.record(
         models.AuditAction.BUILD_PROFILE_CREATED,
         of_engine(engine),
-        details=_profile_settings(profile),
+        details={**_profile_settings(profile), **moved},
     )
     return await _commit_view(db, engine)
 
@@ -662,10 +670,9 @@ async def update_build_profile(
     db: Db,
     auditor: CurrentAuditor,
 ) -> Engine:
-    """Change a Build profile. Tests already created keep building as they were set up,
-    apart from the compilers, CPU flags and operating systems, which apply to Batches
-    from now on."""
-    _check_editable(auditor.actor, engine)
+    """Change a Build profile. Tests already created keep building as they did when
+    they were created; the change applies to tests created from now on."""
+    _check_editor_of_live_engine(auditor.actor, engine)
     profile = profile_named(engine, name)
     before = _profile_settings(profile)
     if body.name is not None and body.name != profile.name:
@@ -677,13 +684,17 @@ async def update_build_profile(
     if "reference_nps" in body.model_fields_set:
         given.append("reference_nps")
     _apply_settings(profile, body, given)
+    moved = {}
     if body.is_default and not profile.is_default:
-        await _make_default(db, engine, profile)
-    if changes := _changes(before, _profile_settings(profile)):
+        moved = await _make_default(db, engine, profile)
+    changes = _changes(before, _profile_settings(profile))
+    # A moved default reads as which profile it moved from, not this one's flag.
+    changes.pop("is_default", None)
+    if changes or moved:
         auditor.record(
             models.AuditAction.BUILD_PROFILE_EDITED,
             of_engine(engine),
-            details={"profile": before["name"], **changes},
+            details={"profile": before["name"], **changes, **moved},
         )
     return await _commit_view(db, engine)
 
@@ -693,7 +704,7 @@ async def delete_build_profile(
     engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor
 ) -> Engine:
     """Delete a Build profile no test uses. The default profile stays."""
-    _check_editable(auditor.actor, engine)
+    _check_editor_of_live_engine(auditor.actor, engine)
     profile = profile_named(engine, name)
     if profile.is_default:
         raise Problem(

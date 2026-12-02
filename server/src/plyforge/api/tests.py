@@ -67,6 +67,7 @@ from plyforge.api.schemas import (
     VerdictFilter,
 )
 from plyforge.audit import Auditor, history_of, of_test
+from plyforge.builds import BuildSnapshot
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_priority
 from plyforge.problems import RESPONSES, Problem
@@ -350,13 +351,15 @@ async def create_test(
         dev_profile=dev_profile,
         dev_ref=body.dev_ref,
         dev_sha=dev_sha,
-        dev_repo_url=None if dev_source.fork is None else dev_source.url,
+        dev_repo_url=dev_source.url,
+        dev_build=BuildSnapshot.of(dev_profile).to_stored(),
         dev_bench=dev_bench,
         base_engine=engine,
         base_profile=base_profile,
         base_ref=body.base_ref,
         base_sha=base_sha,
-        base_repo_url=None if base_source.fork is None else base_source.url,
+        base_repo_url=base_source.url,
+        base_build=BuildSnapshot.of(base_profile).to_stored(),
         base_bench=base_bench,
         dev_threads=body.dev_threads,
         base_threads=body.base_threads,
