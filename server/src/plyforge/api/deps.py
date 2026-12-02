@@ -197,17 +197,23 @@ async def get_admin_auditor(
 AdminAuditor = Annotated[Auditor, Depends(get_admin_auditor)]
 
 
-async def get_stream_user(request: Request, response: Response, services: ServicesDep) -> User:
-    """The signed-in member, checked in a session of its own.
+async def get_stream_credential(
+    request: Request, response: Response, services: ServicesDep
+) -> bytes | None:
+    """Checks the signed-in member in a session of its own, and gives the key of the
+    session or API token they signed in with, so the stream ends when it does.
 
     An event stream stays open for hours, and the request-scoped session would hold a
     database connection all that time.
     """
     async with services.database.session() as db:
-        return _approved((await _authenticate(request, response, db, services)).user)
+        caller = await _authenticate(request, response, db, services)
+    _approved(caller.user)
+    # A bearer request never signs in by cookie, so its token is its only credential.
+    return session_key(services, request) if caller.token is None else caller.token.token_hash
 
 
-StreamUser = Annotated[User, Depends(get_stream_user)]
+StreamCredential = Annotated[bytes | None, Depends(get_stream_credential)]
 
 
 def test_not_found(test_id: int) -> Problem:
@@ -218,11 +224,11 @@ type Events = ObjectReceiveStream[TestEvent]
 
 
 async def subscribe_to_instance(
-    request: Request, _: StreamUser, services: ServicesDep
+    credential: StreamCredential, services: ServicesDep
 ) -> AsyncIterator[Events]:
-    """Every test's events, from before the response starts until it ends or its session
-    does."""
-    with services.events.subscribe(session=session_key(services, request)) as events:
+    """Every test's events, from before the response starts until it ends or the session
+    or API token it was opened with does."""
+    with services.events.subscribe(credential=credential) as events:
         yield events
 
 
@@ -230,14 +236,15 @@ InstanceEvents = Annotated[Events, Depends(subscribe_to_instance)]
 
 
 async def subscribe_to_test(
-    test_id: int, request: Request, _: StreamUser, services: ServicesDep
+    test_id: int, credential: StreamCredential, services: ServicesDep
 ) -> AsyncIterator[Events]:
     """One test's events, from before the response starts, so the browser's refetch
-    once the stream opens misses nothing, until it ends or its session does."""
+    once the stream opens misses nothing, until it ends or the session or API token it
+    was opened with does."""
     async with services.database.session() as db:
         if await db.get(Test, test_id) is None:
             raise test_not_found(test_id)
-    with services.events.subscribe(test_id, session_key(services, request)) as events:
+    with services.events.subscribe(test_id, credential) as events:
         yield events
 
 

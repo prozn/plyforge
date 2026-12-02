@@ -15,6 +15,9 @@ import pytest
 from conftest import HELLO, worker_client
 
 if TYPE_CHECKING:
+    from contextlib import AbstractAsyncContextManager
+
+    from sse_client import EventStream
     from stub_engine import StubEngineRepo
 
     from conftest import Instance
@@ -260,3 +263,48 @@ async def test_deactivating_an_account_revokes_its_tokens_for_good(instance: Ins
 
     assert me.status_code == HTTPStatus.UNAUTHORIZED
     assert listed.json()["items"] == []
+
+
+def _events_with(
+    instance: Instance, path: str, secret: str, browser: httpx2.AsyncClient
+) -> AbstractAsyncContextManager[EventStream]:
+    """An event stream a script opens with an API token, with no session cookie."""
+    return instance.events(path, headers={"Authorization": f"Bearer {secret}"}, browser=browser)
+
+
+async def test_revoking_a_token_ends_the_event_streams_open_with_it(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    test_id = (await instance.create_test("stub", dev_ref="patch", base_ref="main"))["id"]
+    revoked = await _new_token(instance.client, scope="read")
+    kept = (await _new_token(instance.client, scope="read", label="other"))["token"]
+    signed_out = await instance.browser()
+
+    async with (
+        _events_with(instance, "/api/v1/events", revoked["token"], signed_out) as every_test,
+        _events_with(
+            instance, f"/api/v1/tests/{test_id}/events", revoked["token"], signed_out
+        ) as one_test,
+        _events_with(instance, "/api/v1/events", kept, signed_out) as other_token,
+    ):
+        await instance.client.delete(f"/api/v1/api-tokens/{revoked['id']}")
+        await instance.client.post(f"/api/v1/tests/{test_id}/pause")
+
+        assert await every_test.ended()
+        assert await one_test.ended()
+        assert (await other_token.next_event())["test"]["state"] == "paused"
+
+
+async def test_deactivating_an_account_ends_its_tokens_event_streams(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    bob = await instance.join("bob")
+    secret = (await _new_token(bob, scope="read"))["token"]
+    signed_out = await instance.browser()
+
+    async with _events_with(instance, "/api/v1/events", secret, signed_out) as stream:
+        await instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"})
+
+        assert await stream.ended()

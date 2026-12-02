@@ -93,8 +93,11 @@ async def deactivate(db: AsyncSession, services: Services, user: User) -> None:
         .where(WorkerToken.user_id == user.id, WorkerToken.revoked_at.is_(None))
         .values(revoked_at=now)
     )
-    await db.execute(
+    revoked = await db.scalars(
         update(ApiToken)
         .where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
         .values(revoked_at=now)
+        .returning(ApiToken.token_hash)
     )
+    for key in revoked.all():
+        services.events.end_streams_of(key)

@@ -86,7 +86,8 @@ async def list_api_tokens(user: CurrentUser, db: Db, filters: ApiTokenFiltersQue
 async def revoke_api_token(
     token_id: int, db: Db, services: ServicesDep, auditor: SessionAuditor
 ) -> None:
-    """Revoke an API token, so it stops working at once. Its owner or an admin may."""
+    """Revoke an API token, so it stops working at once and the event streams open with
+    it end. Its owner or an admin may."""
     token = await db.get(models.ApiToken, token_id, with_for_update=True)
     mine = token is not None and token.user_id == auditor.actor.id
     if (
@@ -100,3 +101,4 @@ async def revoke_api_token(
     token.revoked_at = services.clock.now()
     auditor.record(models.AuditAction.API_TOKEN_REVOKED, of_api_token(token))
     await db.commit()
+    services.events.end_streams_of(token.token_hash)
