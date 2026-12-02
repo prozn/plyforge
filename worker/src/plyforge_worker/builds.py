@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
-from plyforge_protocol import log_tail
+from plyforge_protocol import credential_env, log_tail
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -31,12 +31,14 @@ class BuildError(Exception):
         self.log = log
 
 
-async def _run(command: list[str], cwd: Path | None = None) -> bytes:
-    """Run `command` and return its output. Raises BuildError if it can't be started,
-    such as when `cwd` doesn't exist, or exits with an error."""
+async def _run(command: list[str], cwd: Path | None = None, credential: str | None = None) -> bytes:
+    """Run `command` and return its output, git sending `credential` to the repo's host.
+    Raises BuildError if it can't be started, such as when `cwd` doesn't exist, or exits
+    with an error."""
+    env = {**os.environ, **_GIT_ENV, **credential_env(credential)}
     try:
         result = await anyio.run_process(
-            command, cwd=cwd, env={**os.environ, **_GIT_ENV}, check=False, stderr=subprocess.STDOUT
+            command, cwd=cwd, env=env, check=False, stderr=subprocess.STDOUT
         )
     except OSError as error:
         raise BuildError(f"{command[0]} {command[1]} could not start: {error}", "") from error
@@ -56,14 +58,20 @@ async def _mirror(spec: BuildSpec, repos: Path) -> Path:
     mirror = repos / f"{_digest(spec.repo_url)}.git"
     if not mirror.exists():
         await anyio.Path(repos).mkdir(parents=True, exist_ok=True)
-        await _run(["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(mirror)])
+        await _run(
+            ["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(mirror)],
+            credential=spec.credential,
+        )
     else:
         try:
             await _run(
                 ["git", "--git-dir", str(mirror), "cat-file", "-e", f"{spec.sha}^{{commit}}"]
             )
         except BuildError:
-            await _run(["git", "--git-dir", str(mirror), "fetch", "--prune", "--quiet", "origin"])
+            await _run(
+                ["git", "--git-dir", str(mirror), "fetch", "--prune", "--quiet", "origin"],
+                credential=spec.credential,
+            )
     return mirror
 
 
@@ -71,10 +79,10 @@ async def build_engine(
     spec: BuildSpec, home: Path, compiler: str, make_vars: Mapping[str, str]
 ) -> Path:
     """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
-    `make_vars` go to make, such as `CC` and `CXX`. A binary built before by the same
-    compiler is reused."""
+    `make_vars` go to make, such as `CC` and `CXX`, after the Build profile's own make
+    arguments. A binary built before by the same compiler is reused."""
     exe = f"{spec.engine}-{spec.sha[:12]}"
-    variables = [f"{name}={value}" for name, value in make_vars.items()]
+    variables = [*spec.make_args, *(f"{name}={value}" for name, value in make_vars.items())]
     key = "\0".join([spec.build_dir, compiler, *variables])
     target = home / "builds" / f"{exe}-{_digest(key)}"
     binary = target / spec.build_dir / exe

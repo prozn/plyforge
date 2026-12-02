@@ -259,6 +259,7 @@ async def test_a_revision_lookup_gives_the_commit_and_its_bench(
         "ref": "patch",
         "sha": stub_engine.sha("patch"),
         "bench": PATCH_BENCH,
+        "from_fork": False,
     }
 
 

@@ -164,6 +164,18 @@
           "test.worker_blocked",
           "test.worker_unblocked",
           "engine.created",
+          "engine.edited",
+          "engine.archived",
+          "engine.unarchived",
+          "engine.credential_set",
+          "engine.credential_removed",
+          "engine.fork_set",
+          "engine.fork_removed",
+          "engine.owner_added",
+          "engine.owner_removed",
+          "build_profile.created",
+          "build_profile.edited",
+          "build_profile.deleted",
           "instance.settings_changed",
           "user.registered",
           "user.approved",
@@ -494,6 +506,13 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "make_args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Make Args",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -520,6 +539,7 @@
         "required": [
           "name",
           "build_dir",
+          "make_args",
           "is_default",
           "reference_nps",
           "check_bench",
@@ -528,6 +548,222 @@
           "oses"
         ],
         "title": "BuildProfile",
+        "type": "object"
+      },
+      "BuildProfileCreate": {
+        "properties": {
+          "build_dir": {
+            "default": ".",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[\\w./-]+$",
+            "title": "Build Dir",
+            "type": "string"
+          },
+          "check_bench": {
+            "default": true,
+            "title": "Check Bench",
+            "type": "boolean"
+          },
+          "compilers": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptedCompiler"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Compilers",
+            "type": "array"
+          },
+          "cpu_flags": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CpuFlag"
+            },
+            "title": "Cpu Flags",
+            "type": "array"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "make_args": {
+            "default": [],
+            "items": {
+              "maxLength": 256,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*=[^\\x00\\r\\n]*$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Make Args",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[\\w.-]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "oses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OperatingSystem"
+            },
+            "title": "Oses",
+            "type": "array"
+          },
+          "reference_nps": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Nps"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "BuildProfileCreate",
+        "type": "object"
+      },
+      "BuildProfileUpdate": {
+        "additionalProperties": false,
+        "description": "The settings to change; those left out stay. `reference_nps` null falls back to the\nEngine's. `is_default` true makes it the default; to move the default, make another\nprofile the default.",
+        "properties": {
+          "build_dir": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[\\w./-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Dir"
+          },
+          "check_bench": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Bench"
+          },
+          "compilers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AcceptedCompiler"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compilers"
+          },
+          "cpu_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CpuFlag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Flags"
+          },
+          "is_default": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Default"
+          },
+          "make_args": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 256,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*=[^\\x00\\r\\n]*$",
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Args"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "oses": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OperatingSystem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oses"
+          },
+          "reference_nps": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Nps"
+          }
+        },
+        "title": "BuildProfileUpdate",
         "type": "object"
       },
       "Compiler": {
@@ -566,6 +802,27 @@
         "title": "CpuFlag",
         "type": "string"
       },
+      "CredentialSet": {
+        "properties": {
+          "confirm_unverified": {
+            "default": false,
+            "title": "Confirm Unverified",
+            "type": "boolean"
+          },
+          "credential": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^\\S+$",
+            "title": "Credential",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "title": "CredentialSet",
+        "type": "object"
+      },
       "Eligibility": {
         "description": "How many active workers, heard from within a lease period, could play a test.\nWorkers that qualify come first, then by name.",
         "properties": {
@@ -603,6 +860,18 @@
       },
       "Engine": {
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "build_profiles": {
             "items": {
               "$ref": "#/components/schemas/BuildProfile"
@@ -610,9 +879,28 @@
             "title": "Build Profiles",
             "type": "array"
           },
+          "credential_set_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Set At"
+          },
           "default_base_ref": {
             "title": "Default Base Ref",
             "type": "string"
+          },
+          "forks": {
+            "items": {
+              "$ref": "#/components/schemas/Fork"
+            },
+            "title": "Forks",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -636,6 +924,9 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "tests": {
+            "$ref": "#/components/schemas/EngineTests"
           }
         },
         "required": [
@@ -645,7 +936,11 @@
           "default_base_ref",
           "reference_nps",
           "build_profiles",
-          "owners"
+          "owners",
+          "forks",
+          "credential_set_at",
+          "archived_at",
+          "tests"
         ],
         "title": "Engine",
         "type": "object"
@@ -674,6 +969,11 @@
             "title": "Compilers",
             "type": "array"
           },
+          "confirm_unverified": {
+            "default": false,
+            "title": "Confirm Unverified",
+            "type": "boolean"
+          },
           "cpu_flags": {
             "default": [],
             "items": {
@@ -682,6 +982,20 @@
             "title": "Cpu Flags",
             "type": "array"
           },
+          "credential": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential"
+          },
           "default_base_ref": {
             "default": "main",
             "maxLength": 255,
@@ -689,6 +1003,17 @@
             "pattern": "^[^\\s-]\\S*$",
             "title": "Default Base Ref",
             "type": "string"
+          },
+          "make_args": {
+            "default": [],
+            "items": {
+              "maxLength": 256,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*=[^\\x00\\r\\n]*$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Make Args",
+            "type": "array"
           },
           "name": {
             "maxLength": 64,
@@ -757,6 +1082,119 @@
         "title": "EnginePage",
         "type": "object"
       },
+      "EngineTests": {
+        "description": "How many tests have the Engine on their Dev side.",
+        "properties": {
+          "last_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Created At"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "queued",
+          "total",
+          "last_created_at"
+        ],
+        "title": "EngineTests",
+        "type": "object"
+      },
+      "EngineUpdate": {
+        "additionalProperties": false,
+        "description": "The settings to change; those left out stay. A new slug leaves the old one leading\nto the Engine. A new repo URL is cloned before it is saved.",
+        "properties": {
+          "default_base_ref": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[^\\s-]\\S*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Base Ref"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9]",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reference_nps": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Nps"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "title": "EngineUpdate",
+        "type": "object"
+      },
       "Estimate": {
         "description": "A value \u00b1 the half-width of its 95% confidence interval.",
         "properties": {
@@ -774,6 +1212,40 @@
           "error"
         ],
         "title": "Estimate",
+        "type": "object"
+      },
+      "Fork": {
+        "description": "A member's fork, which their Dev Revisions come from.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "url"
+        ],
+        "title": "Fork",
+        "type": "object"
+      },
+      "ForkSet": {
+        "properties": {
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "ForkSet",
         "type": "object"
       },
       "GameEndings": {
@@ -1276,6 +1748,22 @@
         "title": "OperatingSystem",
         "type": "string"
       },
+      "OwnerAdd": {
+        "properties": {
+          "username": {
+            "maxLength": 39,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "title": "OwnerAdd",
+        "type": "object"
+      },
       "PasswordResetRequest": {
         "properties": {
           "password": {
@@ -1424,6 +1912,10 @@
             ],
             "title": "Bench"
           },
+          "from_fork": {
+            "title": "From Fork",
+            "type": "boolean"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -1436,7 +1928,8 @@
         "required": [
           "ref",
           "sha",
-          "bench"
+          "bench",
+          "from_fork"
         ],
         "title": "ResolvedRevision",
         "type": "object"
@@ -1982,7 +2475,7 @@
         "type": "string"
       },
       "TestCreate": {
-        "description": "A test between two Revisions of one Engine. A Fixed-games test plays `games`. An\nSPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.",
+        "description": "A test between two Revisions of one Engine. A Fixed-games test plays `games`. An\nSPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.\nThe Dev Revision comes from the author's fork, if they saved one and it has the\nRevision. Each side builds with its Build profile, by name: the default one unless\ngiven.",
         "properties": {
           "base_bench": {
             "anyOf": [
@@ -1996,6 +2489,20 @@
               }
             ],
             "title": "Base Bench"
+          },
+          "base_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Profile"
           },
           "base_ref": {
             "maxLength": 255,
@@ -2023,6 +2530,20 @@
               }
             ],
             "title": "Dev Bench"
+          },
+          "dev_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Profile"
           },
           "dev_ref": {
             "maxLength": 255,
@@ -3146,6 +3667,7 @@
     },
     "/api/v1/engines": {
       "get": {
+        "description": "Engines by name. The test form lists only those not archived.",
         "operationId": "list_engines",
         "parameters": [
           {
@@ -3169,6 +3691,22 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Archived"
             }
           }
         ],
@@ -3210,7 +3748,7 @@
         ]
       },
       "post": {
-        "description": "Register an Engine. The instance clones its repo as a bare mirror first.",
+        "description": "Register an Engine, with its registering member as its first Owner. The instance\nclones its repo as a bare mirror first, with the read credential of a private repo.",
         "operationId": "create_engine",
         "requestBody": {
           "content": {
@@ -3310,11 +3848,673 @@
         "tags": [
           "engines"
         ]
+      },
+      "patch": {
+        "description": "Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its\nOwners and approvers may.",
+        "operationId": "update_engine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Engine",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/archive": {
+      "post": {
+        "description": "Archive an Engine: it leaves the test form and becomes read-only, while its tests\nkeep pointing at it. Engines are never deleted.",
+        "operationId": "archive_engine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Archive Engine",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/credential": {
+      "delete": {
+        "description": "Forget the read credential, as for a repo that became public.",
+        "operationId": "remove_credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Remove Credential",
+        "tags": [
+          "engines"
+        ]
+      },
+      "put": {
+        "description": "Set or replace a private repo's read credential, which workers receive with their\nBatches. It must be verified read-only, or confirmed. The instance fetches the repo\nwith it first. It can never be read back, and no API token may set it.",
+        "operationId": "set_credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Set Credential",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/fork": {
+      "delete": {
+        "description": "Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo.",
+        "operationId": "remove_fork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Remove Fork",
+        "tags": [
+          "engines"
+        ]
+      },
+      "put": {
+        "description": "Save the signed-in member's fork of the Engine's repo, which their Dev Revisions\nthen come from. Any member may save one per Engine.",
+        "operationId": "set_fork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Set Fork",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/owners": {
+      "post": {
+        "description": "Make a member a co-owner. The Engine's Owners and approvers may.",
+        "operationId": "add_owner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Add Owner",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/owners/{username}": {
+      "delete": {
+        "description": "Stop a member owning the Engine. An Owner may step down; approvers may remove\nanyone. The Engine keeps at least one Owner.",
+        "operationId": "remove_owner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Remove Owner",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/profiles": {
+      "post": {
+        "description": "Add a Build profile, such as a tuning build. The Engine's Owners and approvers may.",
+        "operationId": "create_build_profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Build Profile",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/profiles/{name}": {
+      "delete": {
+        "description": "Delete a Build profile no test uses. The default profile stays.",
+        "operationId": "delete_build_profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Build Profile",
+        "tags": [
+          "engines"
+        ]
+      },
+      "patch": {
+        "description": "Change a Build profile. Tests already created keep building as they were set up,\napart from the compilers, CPU flags and operating systems, which apply to Batches\nfrom now on.",
+        "operationId": "update_build_profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Build Profile",
+        "tags": [
+          "engines"
+        ]
       }
     },
     "/api/v1/engines/{slug}/revision": {
       "get": {
-        "description": "Pin a branch, tag or commit to the commit it names now, with that commit's bench,\nas a test created now would.",
+        "description": "Pin a branch, tag or commit to the commit it names now, with that commit's bench,\nas a test created now would: as one of the caller's Dev Revisions with `fork`.",
         "operationId": "resolve_revision",
         "parameters": [
           {
@@ -3336,6 +4536,16 @@
               "pattern": "^[^\\s-]\\S*$",
               "title": "Ref",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fork",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Fork",
+              "type": "boolean"
             }
           }
         ],
@@ -3372,6 +4582,58 @@
           }
         },
         "summary": "Resolve Revision",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/unarchive": {
+      "post": {
+        "operationId": "unarchive_engine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Unarchive Engine",
         "tags": [
           "engines"
         ]
@@ -5149,6 +6411,38 @@
             "schema": {
               "title": "Engine",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dev_profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dev Profile"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base Profile"
             }
           },
           {

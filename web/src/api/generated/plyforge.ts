@@ -113,6 +113,18 @@ export const AuditAction = {
   testworker_blocked: 'test.worker_blocked',
   testworker_unblocked: 'test.worker_unblocked',
   enginecreated: 'engine.created',
+  engineedited: 'engine.edited',
+  enginearchived: 'engine.archived',
+  engineunarchived: 'engine.unarchived',
+  enginecredential_set: 'engine.credential_set',
+  enginecredential_removed: 'engine.credential_removed',
+  enginefork_set: 'engine.fork_set',
+  enginefork_removed: 'engine.fork_removed',
+  engineowner_added: 'engine.owner_added',
+  engineowner_removed: 'engine.owner_removed',
+  build_profilecreated: 'build_profile.created',
+  build_profileedited: 'build_profile.edited',
+  build_profiledeleted: 'build_profile.deleted',
   instancesettings_changed: 'instance.settings_changed',
   userregistered: 'user.registered',
   userapproved: 'user.approved',
@@ -268,9 +280,68 @@ export interface BuildProfile {
   compilers: AcceptedCompiler[];
   cpu_flags: CpuFlag[];
   is_default: boolean;
+  make_args: string[];
   name: string;
   oses: OperatingSystem[];
   reference_nps: number | null;
+}
+
+export interface BuildProfileCreate {
+  /**
+     * @minLength 1
+     * @maxLength 255
+     * @pattern ^[\w./-]+$
+     */
+  build_dir?: string;
+  check_bench?: boolean;
+  /**
+     * @minItems 1
+     * @maxItems 8
+     */
+  compilers?: AcceptedCompiler[];
+  cpu_flags?: CpuFlag[];
+  is_default?: boolean;
+  /**
+     * @maxItems 16
+     * @items.maxLength 256
+     * @items.pattern ^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$
+     */
+  make_args?: string[];
+  /**
+     * @minLength 1
+     * @maxLength 64
+     * @pattern ^[\w.-]+$
+     */
+  name: string;
+  oses?: OperatingSystem[];
+  reference_nps?: number | null;
+}
+
+/**
+ * The settings to change; those left out stay. `reference_nps` null falls back to the
+ * Engine's. `is_default` true makes it the default; to move the default, make another
+ * profile the default.
+ */
+export interface BuildProfileUpdate {
+  build_dir?: string | null;
+  check_bench?: boolean | null;
+  compilers?: AcceptedCompiler[] | null;
+  cpu_flags?: CpuFlag[] | null;
+  is_default?: true | null;
+  make_args?: string[] | null;
+  name?: string | null;
+  oses?: OperatingSystem[] | null;
+  reference_nps?: number | null;
+}
+
+export interface CredentialSet {
+  confirm_unverified?: boolean;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     * @pattern ^\S+$
+     */
+  credential: string;
 }
 
 /**
@@ -321,14 +392,36 @@ export const EloModel = {
   normalized: 'normalized',
 } as const;
 
+/**
+ * A member's fork, which their Dev Revisions come from.
+ */
+export interface Fork {
+  url: string;
+  username: string;
+}
+
+/**
+ * How many tests have the Engine on their Dev side.
+ */
+export interface EngineTests {
+  last_created_at: string | null;
+  queued: number;
+  running: number;
+  total: number;
+}
+
 export interface Engine {
+  archived_at: string | null;
   build_profiles: BuildProfile[];
+  credential_set_at: string | null;
   default_base_ref: string;
+  forks: Fork[];
   name: string;
   owners: string[];
   reference_nps: number;
   repo_url: string;
   slug: string;
+  tests: EngineTests;
 }
 
 export interface EngineCreate {
@@ -344,13 +437,21 @@ export interface EngineCreate {
      * @maxItems 8
      */
   compilers?: AcceptedCompiler[];
+  confirm_unverified?: boolean;
   cpu_flags?: CpuFlag[];
+  credential?: string | null;
   /**
      * @minLength 1
      * @maxLength 255
      * @pattern ^[^\s-]\S*$
      */
   default_base_ref?: string;
+  /**
+     * @maxItems 16
+     * @items.maxLength 256
+     * @items.pattern ^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$
+     */
+  make_args?: string[];
   /**
      * @minLength 1
      * @maxLength 64
@@ -378,11 +479,31 @@ export interface EnginePage {
 }
 
 /**
+ * The settings to change; those left out stay. A new slug leaves the old one leading
+ * to the Engine. A new repo URL is cloned before it is saved.
+ */
+export interface EngineUpdate {
+  default_base_ref?: string | null;
+  name?: string | null;
+  reference_nps?: number | null;
+  repo_url?: string | null;
+  slug?: string | null;
+}
+
+/**
  * A value ± the half-width of its 95% confidence interval.
  */
 export interface Estimate {
   error: number;
   value: number;
+}
+
+export interface ForkSet {
+  /**
+     * @minLength 1
+     * @maxLength 2048
+     */
+  url: string;
 }
 
 /**
@@ -538,6 +659,15 @@ export interface NewWorkerToken {
   token: string;
 }
 
+export interface OwnerAdd {
+  /**
+     * @minLength 1
+     * @maxLength 39
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9_-]*$
+     */
+  username: string;
+}
+
 export interface PasswordResetRequest {
   /**
      * @minLength 8
@@ -590,6 +720,7 @@ export interface Registration {
  */
 export interface ResolvedRevision {
   bench: number | null;
+  from_fork: boolean;
   ref: string;
   sha: string;
 }
@@ -823,9 +954,13 @@ export interface Test {
 /**
  * A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
  * SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
+ * The Dev Revision comes from the author's fork, if they saved one and it has the
+ * Revision. Each side builds with its Build profile, by name: the default one unless
+ * given.
  */
 export interface TestCreate {
   base_bench?: number | null;
+  base_profile?: string | null;
   /**
      * @minLength 1
      * @maxLength 255
@@ -838,6 +973,7 @@ export interface TestCreate {
      */
   base_threads?: number;
   dev_bench?: number | null;
+  dev_profile?: string | null;
   /**
      * @minLength 1
      * @maxLength 255
@@ -1079,6 +1215,7 @@ export type ListEnginesParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+  archived?: boolean | null;
 };
 
 export type ResolveRevisionParams = {
@@ -1088,6 +1225,7 @@ export type ResolveRevisionParams = {
    * @pattern ^[^\s-]\S*$
    */
   ref: string;
+  fork?: boolean;
 };
 
 export type ListInvitesParams = {
@@ -1147,6 +1285,8 @@ export type ListWorkerTokensParams = {
 
 export type GetEligibilityParams = {
   engine: string;
+  dev_profile?: string | null;
+  base_profile?: string | null;
   /**
    * @minimum 1
    * @maximum 1024
@@ -1636,6 +1776,7 @@ export const getListEnginesUrl = (params?: ListEnginesParams,) => {
 }
 
 /**
+ * Engines by name. The test form lists only those not archived.
  * @summary List Engines
  */
 export const listEngines = async (params?: ListEnginesParams, options?: Parameters<typeof apiFetch>[1]): Promise<EnginePage> => {
@@ -1682,7 +1823,10 @@ export type ListEnginesQueryResult = NonNullable<Awaited<ReturnType<typeof listE
 export type ListEnginesQueryError = ValidationProblemDetail | ProblemDetail
 
 
-/** @summary List Engines */
+/**
+ * Engines by name. The test form lists only those not archived.
+ * @summary List Engines
+ */
 export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
  params: undefined |  ListEnginesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -1693,7 +1837,10 @@ export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, 
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary List Engines */
+/**
+ * Engines by name. The test form lists only those not archived.
+ * @summary List Engines
+ */
 export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
  params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -1704,12 +1851,18 @@ export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, 
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary List Engines */
+/**
+ * Engines by name. The test form lists only those not archived.
+ * @summary List Engines
+ */
 export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
  params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary List Engines */
+/**
+ * Engines by name. The test form lists only those not archived.
+ * @summary List Engines
+ */
 export function useListEngines<TData = Awaited<ReturnType<typeof listEngines>>, TError = ValidationProblemDetail | ProblemDetail>(
  params?: ListEnginesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEngines>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -1737,7 +1890,8 @@ export const getCreateEngineUrl = () => {
 }
 
 /**
- * Register an Engine. The instance clones its repo as a bare mirror first.
+ * Register an Engine, with its registering member as its first Owner. The instance
+ * clones its repo as a bare mirror first, with the read credential of a private repo.
  * @summary Create Engine
  */
 export const createEngine = async (engineCreate: EngineCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
@@ -1790,7 +1944,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateEngineMutationVariables = {data: EngineCreate}
 
     /**
- * Register an Engine. The instance clones its repo as a bare mirror first.
+ * Register an Engine, with its registering member as its first Owner. The instance
+ * clones its repo as a bare mirror first, with the read credential of a private repo.
  * @summary Create Engine
  */
 export const useCreateEngine = <TError = ValidationProblemDetail | ProblemDetail,
@@ -1905,6 +2060,870 @@ export function useGetEngine<TData = Awaited<ReturnType<typeof getEngine>>, TErr
 
 
 
+export const getUpdateEngineUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}`
+}
+
+/**
+ * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
+ * Owners and approvers may.
+ * @summary Update Engine
+ */
+export const updateEngine = async (slug: string,
+    engineUpdate: EngineUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getUpdateEngineUrl(slug),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(engineUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateEngineMutationKey = () => ['updateEngine'] as const;
+
+export const getUpdateEngineMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateEngine>>, TError,UpdateEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateEngine>>, TError,UpdateEngineMutationVariables, TContext> => {
+
+const mutationKey = getUpdateEngineMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateEngine>>, UpdateEngineMutationVariables> = (props) => {
+          const {slug,data} = props ?? {};
+
+          return  updateEngine(slug,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateEngineMutationResult = NonNullable<Awaited<ReturnType<typeof updateEngine>>>
+    export type UpdateEngineMutationBody = EngineUpdate
+    export type UpdateEngineMutationError = ValidationProblemDetail | ProblemDetail
+    export type UpdateEngineMutationVariables = {slug: string;data: EngineUpdate}
+
+    /**
+ * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
+ * Owners and approvers may.
+ * @summary Update Engine
+ */
+export const useUpdateEngine = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateEngine>>, TError,UpdateEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateEngine>>,
+        TError,
+        UpdateEngineMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateEngineMutationOptions(options), queryClient);
+    }
+
+export const getArchiveEngineUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/archive`
+}
+
+/**
+ * Archive an Engine: it leaves the test form and becomes read-only, while its tests
+ * keep pointing at it. Engines are never deleted.
+ * @summary Archive Engine
+ */
+export const archiveEngine = async (slug: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getArchiveEngineUrl(slug),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getArchiveEngineMutationKey = () => ['archiveEngine'] as const;
+
+export const getArchiveEngineMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof archiveEngine>>, TError,ArchiveEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof archiveEngine>>, TError,ArchiveEngineMutationVariables, TContext> => {
+
+const mutationKey = getArchiveEngineMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof archiveEngine>>, ArchiveEngineMutationVariables> = (props) => {
+          const {slug} = props ?? {};
+
+          return  archiveEngine(slug,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ArchiveEngineMutationResult = NonNullable<Awaited<ReturnType<typeof archiveEngine>>>
+
+    export type ArchiveEngineMutationError = ValidationProblemDetail | ProblemDetail
+    export type ArchiveEngineMutationVariables = {slug: string}
+
+    /**
+ * Archive an Engine: it leaves the test form and becomes read-only, while its tests
+ * keep pointing at it. Engines are never deleted.
+ * @summary Archive Engine
+ */
+export const useArchiveEngine = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof archiveEngine>>, TError,ArchiveEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof archiveEngine>>,
+        TError,
+        ArchiveEngineMutationVariables,
+        TContext
+      > => {
+      return useMutation(getArchiveEngineMutationOptions(options), queryClient);
+    }
+
+export const getRemoveCredentialUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/credential`
+}
+
+/**
+ * Forget the read credential, as for a repo that became public.
+ * @summary Remove Credential
+ */
+export const removeCredential = async (slug: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getRemoveCredentialUrl(slug),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveCredentialMutationKey = () => ['removeCredential'] as const;
+
+export const getRemoveCredentialMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeCredential>>, TError,RemoveCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeCredential>>, TError,RemoveCredentialMutationVariables, TContext> => {
+
+const mutationKey = getRemoveCredentialMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeCredential>>, RemoveCredentialMutationVariables> = (props) => {
+          const {slug} = props ?? {};
+
+          return  removeCredential(slug,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof removeCredential>>>
+
+    export type RemoveCredentialMutationError = ValidationProblemDetail | ProblemDetail
+    export type RemoveCredentialMutationVariables = {slug: string}
+
+    /**
+ * Forget the read credential, as for a repo that became public.
+ * @summary Remove Credential
+ */
+export const useRemoveCredential = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeCredential>>, TError,RemoveCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeCredential>>,
+        TError,
+        RemoveCredentialMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveCredentialMutationOptions(options), queryClient);
+    }
+
+export const getSetCredentialUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/credential`
+}
+
+/**
+ * Set or replace a private repo's read credential, which workers receive with their
+ * Batches. It must be verified read-only, or confirmed. The instance fetches the repo
+ * with it first. It can never be read back, and no API token may set it.
+ * @summary Set Credential
+ */
+export const setCredential = async (slug: string,
+    credentialSet: CredentialSet, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getSetCredentialUrl(slug),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(credentialSet)
+  }
+);}
+
+
+
+
+
+export const getSetCredentialMutationKey = () => ['setCredential'] as const;
+
+export const getSetCredentialMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCredential>>, TError,SetCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setCredential>>, TError,SetCredentialMutationVariables, TContext> => {
+
+const mutationKey = getSetCredentialMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setCredential>>, SetCredentialMutationVariables> = (props) => {
+          const {slug,data} = props ?? {};
+
+          return  setCredential(slug,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof setCredential>>>
+    export type SetCredentialMutationBody = CredentialSet
+    export type SetCredentialMutationError = ValidationProblemDetail | ProblemDetail
+    export type SetCredentialMutationVariables = {slug: string;data: CredentialSet}
+
+    /**
+ * Set or replace a private repo's read credential, which workers receive with their
+ * Batches. It must be verified read-only, or confirmed. The instance fetches the repo
+ * with it first. It can never be read back, and no API token may set it.
+ * @summary Set Credential
+ */
+export const useSetCredential = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCredential>>, TError,SetCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setCredential>>,
+        TError,
+        SetCredentialMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetCredentialMutationOptions(options), queryClient);
+    }
+
+export const getRemoveForkUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/fork`
+}
+
+/**
+ * Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo.
+ * @summary Remove Fork
+ */
+export const removeFork = async (slug: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getRemoveForkUrl(slug),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveForkMutationKey = () => ['removeFork'] as const;
+
+export const getRemoveForkMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeFork>>, TError,RemoveForkMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeFork>>, TError,RemoveForkMutationVariables, TContext> => {
+
+const mutationKey = getRemoveForkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeFork>>, RemoveForkMutationVariables> = (props) => {
+          const {slug} = props ?? {};
+
+          return  removeFork(slug,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveForkMutationResult = NonNullable<Awaited<ReturnType<typeof removeFork>>>
+
+    export type RemoveForkMutationError = ValidationProblemDetail | ProblemDetail
+    export type RemoveForkMutationVariables = {slug: string}
+
+    /**
+ * Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo.
+ * @summary Remove Fork
+ */
+export const useRemoveFork = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeFork>>, TError,RemoveForkMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeFork>>,
+        TError,
+        RemoveForkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveForkMutationOptions(options), queryClient);
+    }
+
+export const getSetForkUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/fork`
+}
+
+/**
+ * Save the signed-in member's fork of the Engine's repo, which their Dev Revisions
+ * then come from. Any member may save one per Engine.
+ * @summary Set Fork
+ */
+export const setFork = async (slug: string,
+    forkSet: ForkSet, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getSetForkUrl(slug),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(forkSet)
+  }
+);}
+
+
+
+
+
+export const getSetForkMutationKey = () => ['setFork'] as const;
+
+export const getSetForkMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setFork>>, TError,SetForkMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setFork>>, TError,SetForkMutationVariables, TContext> => {
+
+const mutationKey = getSetForkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setFork>>, SetForkMutationVariables> = (props) => {
+          const {slug,data} = props ?? {};
+
+          return  setFork(slug,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetForkMutationResult = NonNullable<Awaited<ReturnType<typeof setFork>>>
+    export type SetForkMutationBody = ForkSet
+    export type SetForkMutationError = ValidationProblemDetail | ProblemDetail
+    export type SetForkMutationVariables = {slug: string;data: ForkSet}
+
+    /**
+ * Save the signed-in member's fork of the Engine's repo, which their Dev Revisions
+ * then come from. Any member may save one per Engine.
+ * @summary Set Fork
+ */
+export const useSetFork = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setFork>>, TError,SetForkMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setFork>>,
+        TError,
+        SetForkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetForkMutationOptions(options), queryClient);
+    }
+
+export const getAddOwnerUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/owners`
+}
+
+/**
+ * Make a member a co-owner. The Engine's Owners and approvers may.
+ * @summary Add Owner
+ */
+export const addOwner = async (slug: string,
+    ownerAdd: OwnerAdd, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getAddOwnerUrl(slug),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(ownerAdd)
+  }
+);}
+
+
+
+
+
+export const getAddOwnerMutationKey = () => ['addOwner'] as const;
+
+export const getAddOwnerMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addOwner>>, TError,AddOwnerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addOwner>>, TError,AddOwnerMutationVariables, TContext> => {
+
+const mutationKey = getAddOwnerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addOwner>>, AddOwnerMutationVariables> = (props) => {
+          const {slug,data} = props ?? {};
+
+          return  addOwner(slug,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddOwnerMutationResult = NonNullable<Awaited<ReturnType<typeof addOwner>>>
+    export type AddOwnerMutationBody = OwnerAdd
+    export type AddOwnerMutationError = ValidationProblemDetail | ProblemDetail
+    export type AddOwnerMutationVariables = {slug: string;data: OwnerAdd}
+
+    /**
+ * Make a member a co-owner. The Engine's Owners and approvers may.
+ * @summary Add Owner
+ */
+export const useAddOwner = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addOwner>>, TError,AddOwnerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addOwner>>,
+        TError,
+        AddOwnerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddOwnerMutationOptions(options), queryClient);
+    }
+
+export const getRemoveOwnerUrl = (slug: string,
+    username: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/owners/${username}`
+}
+
+/**
+ * Stop a member owning the Engine. An Owner may step down; approvers may remove
+ * anyone. The Engine keeps at least one Owner.
+ * @summary Remove Owner
+ */
+export const removeOwner = async (slug: string,
+    username: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getRemoveOwnerUrl(slug,username),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveOwnerMutationKey = () => ['removeOwner'] as const;
+
+export const getRemoveOwnerMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeOwner>>, TError,RemoveOwnerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeOwner>>, TError,RemoveOwnerMutationVariables, TContext> => {
+
+const mutationKey = getRemoveOwnerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeOwner>>, RemoveOwnerMutationVariables> = (props) => {
+          const {slug,username} = props ?? {};
+
+          return  removeOwner(slug,username,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveOwnerMutationResult = NonNullable<Awaited<ReturnType<typeof removeOwner>>>
+
+    export type RemoveOwnerMutationError = ValidationProblemDetail | ProblemDetail
+    export type RemoveOwnerMutationVariables = {slug: string;username: string}
+
+    /**
+ * Stop a member owning the Engine. An Owner may step down; approvers may remove
+ * anyone. The Engine keeps at least one Owner.
+ * @summary Remove Owner
+ */
+export const useRemoveOwner = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeOwner>>, TError,RemoveOwnerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeOwner>>,
+        TError,
+        RemoveOwnerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveOwnerMutationOptions(options), queryClient);
+    }
+
+export const getCreateBuildProfileUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/profiles`
+}
+
+/**
+ * Add a Build profile, such as a tuning build. The Engine's Owners and approvers may.
+ * @summary Create Build Profile
+ */
+export const createBuildProfile = async (slug: string,
+    buildProfileCreate: BuildProfileCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getCreateBuildProfileUrl(slug),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(buildProfileCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateBuildProfileMutationKey = () => ['createBuildProfile'] as const;
+
+export const getCreateBuildProfileMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBuildProfile>>, TError,CreateBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBuildProfile>>, TError,CreateBuildProfileMutationVariables, TContext> => {
+
+const mutationKey = getCreateBuildProfileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBuildProfile>>, CreateBuildProfileMutationVariables> = (props) => {
+          const {slug,data} = props ?? {};
+
+          return  createBuildProfile(slug,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBuildProfileMutationResult = NonNullable<Awaited<ReturnType<typeof createBuildProfile>>>
+    export type CreateBuildProfileMutationBody = BuildProfileCreate
+    export type CreateBuildProfileMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateBuildProfileMutationVariables = {slug: string;data: BuildProfileCreate}
+
+    /**
+ * Add a Build profile, such as a tuning build. The Engine's Owners and approvers may.
+ * @summary Create Build Profile
+ */
+export const useCreateBuildProfile = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBuildProfile>>, TError,CreateBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBuildProfile>>,
+        TError,
+        CreateBuildProfileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateBuildProfileMutationOptions(options), queryClient);
+    }
+
+export const getDeleteBuildProfileUrl = (slug: string,
+    name: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/profiles/${name}`
+}
+
+/**
+ * Delete a Build profile no test uses. The default profile stays.
+ * @summary Delete Build Profile
+ */
+export const deleteBuildProfile = async (slug: string,
+    name: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getDeleteBuildProfileUrl(slug,name),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteBuildProfileMutationKey = () => ['deleteBuildProfile'] as const;
+
+export const getDeleteBuildProfileMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteBuildProfile>>, TError,DeleteBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteBuildProfile>>, TError,DeleteBuildProfileMutationVariables, TContext> => {
+
+const mutationKey = getDeleteBuildProfileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteBuildProfile>>, DeleteBuildProfileMutationVariables> = (props) => {
+          const {slug,name} = props ?? {};
+
+          return  deleteBuildProfile(slug,name,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteBuildProfileMutationResult = NonNullable<Awaited<ReturnType<typeof deleteBuildProfile>>>
+
+    export type DeleteBuildProfileMutationError = ValidationProblemDetail | ProblemDetail
+    export type DeleteBuildProfileMutationVariables = {slug: string;name: string}
+
+    /**
+ * Delete a Build profile no test uses. The default profile stays.
+ * @summary Delete Build Profile
+ */
+export const useDeleteBuildProfile = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteBuildProfile>>, TError,DeleteBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteBuildProfile>>,
+        TError,
+        DeleteBuildProfileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteBuildProfileMutationOptions(options), queryClient);
+    }
+
+export const getUpdateBuildProfileUrl = (slug: string,
+    name: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/profiles/${name}`
+}
+
+/**
+ * Change a Build profile. Tests already created keep building as they were set up,
+ * apart from the compilers, CPU flags and operating systems, which apply to Batches
+ * from now on.
+ * @summary Update Build Profile
+ */
+export const updateBuildProfile = async (slug: string,
+    name: string,
+    buildProfileUpdate: BuildProfileUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getUpdateBuildProfileUrl(slug,name),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(buildProfileUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateBuildProfileMutationKey = () => ['updateBuildProfile'] as const;
+
+export const getUpdateBuildProfileMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBuildProfile>>, TError,UpdateBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateBuildProfile>>, TError,UpdateBuildProfileMutationVariables, TContext> => {
+
+const mutationKey = getUpdateBuildProfileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateBuildProfile>>, UpdateBuildProfileMutationVariables> = (props) => {
+          const {slug,name,data} = props ?? {};
+
+          return  updateBuildProfile(slug,name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateBuildProfileMutationResult = NonNullable<Awaited<ReturnType<typeof updateBuildProfile>>>
+    export type UpdateBuildProfileMutationBody = BuildProfileUpdate
+    export type UpdateBuildProfileMutationError = ValidationProblemDetail | ProblemDetail
+    export type UpdateBuildProfileMutationVariables = {slug: string;name: string;data: BuildProfileUpdate}
+
+    /**
+ * Change a Build profile. Tests already created keep building as they were set up,
+ * apart from the compilers, CPU flags and operating systems, which apply to Batches
+ * from now on.
+ * @summary Update Build Profile
+ */
+export const useUpdateBuildProfile = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBuildProfile>>, TError,UpdateBuildProfileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateBuildProfile>>,
+        TError,
+        UpdateBuildProfileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateBuildProfileMutationOptions(options), queryClient);
+    }
+
 export const getResolveRevisionUrl = (slug: string,
     params: ResolveRevisionParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -1923,7 +2942,7 @@ export const getResolveRevisionUrl = (slug: string,
 
 /**
  * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
- * as a test created now would.
+ * as a test created now would: as one of the caller's Dev Revisions with `fork`.
  * @summary Resolve Revision
  */
 export const resolveRevision = async (slug: string,
@@ -1975,7 +2994,7 @@ export type ResolveRevisionQueryError = ValidationProblemDetail | ProblemDetail
 
 /**
  * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
- * as a test created now would.
+ * as a test created now would: as one of the caller's Dev Revisions with `fork`.
  * @summary Resolve Revision
  */
 export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -1991,7 +3010,7 @@ export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevi
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
  * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
- * as a test created now would.
+ * as a test created now would: as one of the caller's Dev Revisions with `fork`.
  * @summary Resolve Revision
  */
 export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2007,7 +3026,7 @@ export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevi
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
  * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
- * as a test created now would.
+ * as a test created now would: as one of the caller's Dev Revisions with `fork`.
  * @summary Resolve Revision
  */
 export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2017,7 +3036,7 @@ export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevi
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
  * Pin a branch, tag or commit to the commit it names now, with that commit's bench,
- * as a test created now would.
+ * as a test created now would: as one of the caller's Dev Revisions with `fork`.
  * @summary Resolve Revision
  */
 export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevision>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -2038,6 +3057,78 @@ export function useResolveRevision<TData = Awaited<ReturnType<typeof resolveRevi
 
 
 
+
+export const getUnarchiveEngineUrl = (slug: string,) => {
+
+
+
+
+  return `/api/v1/engines/${slug}/unarchive`
+}
+
+/**
+ * @summary Unarchive Engine
+ */
+export const unarchiveEngine = async (slug: string, options?: Parameters<typeof apiFetch>[1]): Promise<Engine> => {
+
+  return apiFetch<Engine>(getUnarchiveEngineUrl(slug),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getUnarchiveEngineMutationKey = () => ['unarchiveEngine'] as const;
+
+export const getUnarchiveEngineMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unarchiveEngine>>, TError,UnarchiveEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof unarchiveEngine>>, TError,UnarchiveEngineMutationVariables, TContext> => {
+
+const mutationKey = getUnarchiveEngineMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unarchiveEngine>>, UnarchiveEngineMutationVariables> = (props) => {
+          const {slug} = props ?? {};
+
+          return  unarchiveEngine(slug,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnarchiveEngineMutationResult = NonNullable<Awaited<ReturnType<typeof unarchiveEngine>>>
+
+    export type UnarchiveEngineMutationError = ValidationProblemDetail | ProblemDetail
+    export type UnarchiveEngineMutationVariables = {slug: string}
+
+    /** @summary Unarchive Engine */
+export const useUnarchiveEngine = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unarchiveEngine>>, TError,UnarchiveEngineMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof unarchiveEngine>>,
+        TError,
+        UnarchiveEngineMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUnarchiveEngineMutationOptions(options), queryClient);
+    }
 
 export const getStreamEventsUrl = () => {
 

@@ -18,6 +18,8 @@ from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
 from plyforge.models import (
     ApiToken,
+    Engine,
+    EngineSlug,
     Role,
     Test,
     TokenScope,
@@ -214,6 +216,47 @@ async def get_stream_credential(
 
 
 StreamCredential = Annotated[bytes | None, Depends(get_stream_credential)]
+
+
+ENGINES_PREFIX = "/api/v1/engines"
+
+
+def _not_found(slug: str) -> Problem:
+    return Problem(HTTPStatus.NOT_FOUND, "engine-not-found", f"No Engine is called {slug}.")
+
+
+async def find_engine(db: Db, slug: str) -> Engine:
+    """The Engine called `slug` now, or once before it was renamed."""
+    engine = await db.scalar(select(Engine).where(Engine.slug == slug))
+    if engine is None:
+        engine = await db.scalar(
+            select(Engine)
+            .join(EngineSlug, EngineSlug.engine_id == Engine.id)
+            .where(EngineSlug.slug == slug)
+        )
+    if engine is None:
+        raise _not_found(slug)
+    return engine
+
+
+async def get_path_engine(db: Db, request: Request, slug: str) -> Engine:
+    """The Engine a route's path names. Under a slug it was renamed from, the route
+    redirects to the same path under its slug now."""
+    engine = await find_engine(db, slug)
+    if engine.slug != slug:
+        prefix = f"{ENGINES_PREFIX}/{slug}"
+        path = f"{ENGINES_PREFIX}/{engine.slug}{request.url.path.removeprefix(prefix)}"
+        location = f"{path}?{request.url.query}" if request.url.query else path
+        raise Problem(
+            HTTPStatus.PERMANENT_REDIRECT,
+            "engine-moved",
+            f"{slug} is now called {engine.slug}.",
+            headers={"Location": location},
+        )
+    return engine
+
+
+PathEngine = Annotated[Engine, Depends(get_path_engine)]
 
 
 def test_not_found(test_id: int) -> Problem:

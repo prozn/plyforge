@@ -1,0 +1,250 @@
+"""Private repos: an Engine's read credential, which the instance fetches with and
+workers build with, and which never leaves the instance any other way."""
+
+import uuid
+from datetime import timedelta
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+import pytest
+from private_git_host import PrivateGitHost
+from stub_engine import StubEngineRepo
+
+from conftest import PATCH_BENCH, raw_worker
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from conftest import Instance, StartWorker
+
+# Marked here, not only by conftest, so anyio keeps the parametrized cases.
+pytestmark = pytest.mark.anyio
+
+GAMES = 12
+TOKEN = "glpat-private-read"  # noqa: S105  # the fake host's token
+
+
+@pytest.fixture
+def private_host(tmp_path: Path) -> Iterator[PrivateGitHost]:
+    with PrivateGitHost(tmp_path / "private", token=TOKEN) as host:
+        yield host
+
+
+@pytest.fixture
+def private_engine(private_host: PrivateGitHost) -> StubEngineRepo:
+    """The stub engine, with a `patch` branch, in a repo only the token can read."""
+    repo = StubEngineRepo.create(private_host.root / "stub-engine.git")
+    repo.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
+    return repo
+
+
+async def _register(instance: Instance, url: str, **body: object) -> dict:
+    response = await instance.client.post(
+        "/api/v1/engines", json={"name": "Stub", "repo_url": url, "build_dir": "src", **body}
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    return response.json()
+
+
+async def test_a_private_engine_is_built_and_played_with_its_read_credential(
+    instance: Instance,
+    private_host: PrivateGitHost,
+    private_engine: StubEngineRepo,
+    start_worker: StartWorker,
+) -> None:
+    await instance.create_first_admin()
+    url = private_host.url("stub-engine.git")
+
+    engine = await _register(instance, url, credential=TOKEN, confirm_unverified=True)
+
+    assert engine["credential_set_at"] == "2026-01-01T12:00:00Z"
+    assert TOKEN not in str(engine)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=GAMES)
+    assert test["dev"]["sha"] == private_engine.sha("patch")
+    token = (await instance.new_worker_token())["token"]
+    async with start_worker(token, threads=2) as worker:
+        assert await worker.work_once() is None  # built both sides, played a Batch
+    played = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
+    assert played["state"] == "finished"
+    assert played["results"]["games"] == GAMES
+
+
+async def test_a_private_repo_cannot_be_registered_without_its_credential(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    url = private_host.url("stub-engine.git")
+
+    without = await instance.client.post("/api/v1/engines", json={"name": "Stub", "repo_url": url})
+    wrong = await instance.client.post(
+        "/api/v1/engines",
+        json={"name": "Stub", "repo_url": url, "credential": "nope", "confirm_unverified": True},
+    )
+
+    assert without.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert without.json()["type"] == "repo-unreachable"
+    assert wrong.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert wrong.json()["type"] == "repo-unreachable"
+
+
+async def test_workers_receive_the_credential_with_their_batch(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, threads=2, worker_id=uuid.uuid4()) as worker:
+        batch = await worker.request_batch(bench=False)
+
+    assert batch is not None
+    assert batch["dev"]["credential"] == TOKEN
+    assert batch["base"]["credential"] == TOKEN
+
+
+async def test_a_credential_needs_confirming_unless_it_is_verified_read_only(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    url = private_host.url("stub-engine.git")
+
+    unconfirmed = await instance.client.post(
+        "/api/v1/engines", json={"name": "Stub", "repo_url": url, "credential": TOKEN}
+    )
+
+    assert unconfirmed.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert unconfirmed.json()["type"] == "credential-unverified"
+    assert (await instance.client.get("/api/v1/engines")).json()["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("scopes", "verified"),
+    [
+        ((), True),
+        (("read:org", "read:user"), True),
+        (("repo",), False),
+        (("public_repo", "read:org"), False),
+    ],
+)
+async def test_github_classic_tokens_are_verified_read_only_by_their_scopes(
+    instance: Instance, scopes: tuple[str, ...], verified: bool
+) -> None:
+    """A verified token goes on to the clone, which this offline test can't reach."""
+    await instance.create_first_admin()
+    token = instance.github.classic_token(*scopes)
+
+    response = await instance.client.post(
+        "/api/v1/engines",
+        json={
+            "name": "Stub",
+            "repo_url": "https://github.com/octo/private-engine.invalid",
+            "credential": token,
+        },
+    )
+
+    expected = "repo-unreachable" if verified else "credential-unverified"
+    assert response.json()["type"] == expected
+
+
+async def test_fine_grained_github_tokens_cannot_be_verified(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    response = await instance.client.post(
+        "/api/v1/engines",
+        json={
+            "name": "Stub",
+            "repo_url": "https://github.com/octo/private-engine.invalid",
+            "credential": instance.github.fine_grained_token(),
+        },
+    )
+
+    assert response.json()["type"] == "credential-unverified"
+
+
+async def test_an_owner_sets_and_replaces_the_credential_without_ever_reading_it(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    url = private_host.url("stub-engine.git")
+    await _register(instance, url, credential=TOKEN, confirm_unverified=True)
+    private_host.token = "rotated-token"  # noqa: S105  # the fake host's new token
+    instance.clock.advance(timedelta(days=1))
+
+    stale = await instance.client.post(
+        "/api/v1/tests",
+        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+    )
+    replaced = await instance.client.put(
+        "/api/v1/engines/stub/credential",
+        json={"credential": "rotated-token", "confirm_unverified": True},
+    )
+
+    assert stale.json()["type"] == "repo-unreachable"
+    assert replaced.status_code == HTTPStatus.OK, replaced.text
+    assert replaced.json()["credential_set_at"] == "2026-01-02T12:00:00Z"
+    assert "rotated-token" not in replaced.text
+    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    audit = (await instance.client.get("/api/v1/audit")).json()["items"]
+    credential_entries = [e for e in audit if e["action"] == "engine.credential_set"]
+    assert [e["details"] for e in credential_entries] == [{"credential": "set"}]
+    assert "rotated-token" not in str(audit)
+    assert TOKEN not in str(audit)
+
+
+async def test_a_credential_that_cannot_read_the_repo_is_refused(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+
+    response = await instance.client.put(
+        "/api/v1/engines/stub/credential",
+        json={"credential": "wrong-token", "confirm_unverified": True},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert response.json()["type"] == "repo-unreachable"
+    assert (await instance.client.get("/api/v1/engines/stub")).json()[
+        "credential_set_at"
+    ] == "2026-01-01T12:00:00Z"
+
+
+async def test_api_tokens_cannot_set_a_credential(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+    created = await instance.client.post(
+        "/api/v1/api-tokens", json={"label": "script", "scope": "write"}
+    )
+    headers = {"Authorization": f"Bearer {created.json()['token']}"}
+    script = await instance.browser()
+
+    put = await script.put(
+        "/api/v1/engines/stub/credential",
+        json={"credential": TOKEN, "confirm_unverified": True},
+        headers=headers,
+    )
+    registered = await script.post(
+        "/api/v1/engines",
+        json={
+            "name": "Other",
+            "repo_url": private_host.url("stub-engine.git"),
+            "credential": TOKEN,
+            "confirm_unverified": True,
+        },
+        headers=headers,
+    )
+
+    assert put.status_code == HTTPStatus.FORBIDDEN
+    assert put.json()["type"] == "session-required"
+    assert registered.status_code == HTTPStatus.FORBIDDEN
+    assert registered.json()["type"] == "session-required"

@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type FormEvent, useState } from "react";
 import {
   createEngine,
+  type Engine,
   type EngineCreate,
   getListEnginesQueryKey,
   useListEngines,
@@ -9,7 +11,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -19,140 +20,181 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
-import { defaultProfile, referenceNps } from "./engineSettings";
+import { CredentialFields } from "./CredentialFields";
+import { EngineBadges } from "./EngineBadges";
+import { needsConfirming, testCountsLabel } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
+import { NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
 
-/** The Engines list, with the form that registers a new one. */
+/** The Engines list, with archived Engines behind "Show archived", and registering one. */
 export function Engines() {
-  const engines = useListEngines();
-  const queryClient = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: (body: EngineCreate) => createEngine(body),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
-    },
-  });
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    mutation.mutate(
-      {
-        name: String(form.get("name")),
-        repo_url: String(form.get("repo_url")),
-        default_base_ref: String(form.get("default_base_ref")),
-        build_dir: String(form.get("build_dir")),
-        reference_nps: Number(form.get("reference_nps")),
-        check_bench: form.get("check_bench") === "on",
-      },
-      { onSuccess: () => formElement.reset() },
-    );
-  }
+  const engines = useListEngines({ limit: 200 });
+  const [showArchived, setShowArchived] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const items = engines.data?.items ?? [];
+  const archived = items.filter((engine) => engine.archived_at !== null);
+  const shown = showArchived ? items : items.filter((engine) => engine.archived_at === null);
 
   return (
     <>
-      <PageHeader title="Engines" />
-      <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
-        <section>
-          {engines.data?.items.length === 0 && (
-            <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
-          )}
-          {engines.data && engines.data.items.length > 0 && (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Repository</TableHead>
-                  <TableHead>Base</TableHead>
-                  <TableHead>Build directory</TableHead>
-                  <TableHead className="text-right">Reference NPS</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {engines.data.items.map((engine) => (
-                  <TableRow key={engine.slug}>
-                    <TableCell className="font-medium">{engine.name}</TableCell>
-                    <TableCell className="font-mono text-xs break-all">{engine.repo_url}</TableCell>
-                    <TableCell className="font-mono text-xs">{engine.default_base_ref}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {defaultProfile(engine)?.build_dir}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {referenceNps(engine).toLocaleString()}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </section>
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2>Register an Engine</h2>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={submit} className="grid gap-4">
-              <Field label="Name">
-                {(id) => <Input id={id} name="name" required maxLength={64} />}
-              </Field>
-              <Field label="Repository URL" hint="Any git URL the instance can clone.">
-                {(id) => (
-                  <Input
-                    id={id}
-                    name="repo_url"
-                    required
-                    placeholder="https://github.com/you/engine"
-                  />
-                )}
-              </Field>
-              <Field label="Default Base ref">
-                {(id) => <Input id={id} name="default_base_ref" required defaultValue="main" />}
-              </Field>
-              <Field label="Build directory" hint="Where make runs, relative to the repository.">
-                {(id) => <Input id={id} name="build_dir" required defaultValue="." />}
-              </Field>
-              <Field
-                label="Reference NPS"
-                hint="The bench speed time controls are scaled to, per game slot."
-              >
-                {(id) => (
-                  <Input
-                    id={id}
-                    name="reference_nps"
-                    type="number"
-                    required
-                    min={1}
-                    defaultValue={1_000_000}
-                  />
-                )}
-              </Field>
-              <div className="flex items-start gap-2">
-                <input
-                  id="check-bench"
-                  name="check_bench"
-                  type="checkbox"
-                  defaultChecked
-                  className="mt-0.5 size-4"
-                />
-                <div className="grid gap-1">
-                  <Label htmlFor="check-bench">Check bench against the commit</Label>
-                  <p className="text-muted-foreground text-xs">
-                    Tests then need each side's bench, typed or from its commit's Bench: line. Off,
-                    the first bench a worker reports is the one expected.
-                  </p>
-                </div>
-              </div>
-              <FormError error={mutation.error} />
-              <Button type="submit" disabled={mutation.isPending}>
-                {mutation.isPending ? "Cloning…" : "Register Engine"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+      <PageHeader title="Engines">
+        <Button onClick={() => setRegistering(!registering)} variant="outline">
+          {registering ? "Close" : "Register Engine"}
+        </Button>
+      </PageHeader>
+      {registering && <RegisterEngine />}
+      {engines.data && items.length === 0 && (
+        <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
+      )}
+      {shown.length > 0 && (
+        <div className="overflow-x-auto">
+          <Table className="min-w-[48rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Engine</TableHead>
+                <TableHead>Repository</TableHead>
+                <TableHead>Owners</TableHead>
+                <TableHead>Build profiles</TableHead>
+                <TableHead>Tests</TableHead>
+                <TableHead>Last test</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((engine) => (
+                <EngineRow key={engine.slug} engine={engine} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {archived.length > 0 && (
+        <Button variant="ghost" size="sm" onClick={() => setShowArchived(!showArchived)}>
+          {showArchived ? "Hide archived" : `Show archived (${archived.length})`}
+        </Button>
+      )}
     </>
+  );
+}
+
+function EngineRow({ engine }: { engine: Engine }) {
+  return (
+    <TableRow className={engine.archived_at === null ? undefined : "opacity-60"}>
+      <TableCell className="font-medium">
+        <Link to="/engines/$slug" params={{ slug: engine.slug }} className="hover:underline">
+          {engine.name}
+        </Link>
+      </TableCell>
+      <TableCell className="font-mono text-xs break-all">
+        {engine.repo_url}
+        {engine.credential_set_at !== null && (
+          <span title="Private repo, read with a credential" role="img" aria-label="Private">
+            {" "}
+            🔒
+          </span>
+        )}
+      </TableCell>
+      <TableCell>{engine.owners.join(", ")}</TableCell>
+      <TableCell className="text-muted-foreground">
+        {engine.build_profiles.map((p) => p.name).join(", ")}
+      </TableCell>
+      <TableCell className="tabular-nums">{testCountsLabel(engine.tests)}</TableCell>
+      <TableCell className="text-muted-foreground">
+        {engine.tests.last_created_at?.slice(0, 10) ?? "–"}
+      </TableCell>
+      <TableCell>
+        <EngineBadges engine={engine} />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** Registering an Engine: its repo, default Base ref, Reference NPS and default profile. */
+function RegisterEngine() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [profile, setProfile] = useState(NEW_PROFILE);
+  const [credential, setCredential] = useState("");
+  const mutation = useMutation({
+    mutationFn: (body: EngineCreate) => createEngine(body),
+    onSuccess: async (engine) => {
+      await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
+      await navigate({ to: "/engines/$slug", params: { slug: engine.slug } });
+    },
+  });
+  const confirming = needsConfirming(mutation.error);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const { reference_nps: _profileNps, ...build } = profileBody(profile);
+    mutation.mutate({
+      name: String(form.get("name")),
+      repo_url: String(form.get("repo_url")),
+      default_base_ref: String(form.get("default_base_ref")),
+      reference_nps: Number(form.get("reference_nps")),
+      ...build,
+      credential: credential || null,
+      confirm_unverified: confirming,
+    });
+  }
+
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle>
+          <h2>Register an Engine</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Name">
+              {(id) => <Input id={id} name="name" required maxLength={64} />}
+            </Field>
+            <Field label="Repository URL" hint="Any git URL the instance can clone.">
+              {(id) => (
+                <Input
+                  id={id}
+                  name="repo_url"
+                  required
+                  placeholder="https://github.com/you/engine"
+                />
+              )}
+            </Field>
+            <Field label="Default Base ref">
+              {(id) => <Input id={id} name="default_base_ref" required defaultValue="main" />}
+            </Field>
+            <Field
+              label="Reference NPS"
+              hint="The bench speed time controls are scaled to, per game slot."
+            >
+              {(id) => (
+                <Input
+                  id={id}
+                  name="reference_nps"
+                  type="number"
+                  required
+                  min={1}
+                  defaultValue={1_000_000}
+                />
+              )}
+            </Field>
+          </div>
+          <CredentialFields
+            value={credential}
+            onChange={setCredential}
+            confirming={confirming}
+            hint="Only for a private repo. Leave blank for a public one."
+          />
+          <h3 className="text-sm font-semibold">Default Build profile</h3>
+          <ProfileFields draft={profile} onChange={setProfile} referenceNps={false} />
+          {!confirming && <FormError error={mutation.error} />}
+          <Button type="submit" disabled={mutation.isPending}>
+            {mutation.isPending ? "Cloning…" : confirming ? "Register anyway" : "Register Engine"}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

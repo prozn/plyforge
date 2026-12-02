@@ -18,6 +18,41 @@ function entry(overrides: Partial<AuditEntry>): AuditEntry {
 }
 
 describe("entryDetail", () => {
+  it("names what an Engine edit changed", () => {
+    const edit = entry({
+      action: "engine.edited",
+      subject_type: "engine",
+      details: {
+        slug: { from: "stub", to: "stubby" },
+        reference_nps: { from: 1000000, to: 2000000 },
+      },
+    });
+
+    expect(entryDetail(edit)).toBe("Slug stub → stubby, Reference NPS 1,000,000 → 2,000,000");
+  });
+
+  it("names the Build profile an edit changed, with its compilers and flags", () => {
+    const edit = entry({
+      action: "build_profile.edited",
+      subject_type: "engine",
+      details: {
+        profile: "tune",
+        compilers: {
+          from: [{ compiler: "gcc", min_version: null }],
+          to: [
+            { compiler: "clang", min_version: "15" },
+            { compiler: "gcc", min_version: null },
+          ],
+        },
+        cpu_flags: { from: [], to: ["avx2", "bmi2"] },
+      },
+    });
+
+    expect(entryDetail(edit)).toBe(
+      "tune: Compilers gcc → clang 15+ then gcc, CPU flags none → avx2 bmi2",
+    );
+  });
+
   it("gives each setting an edit changed, old and new", () => {
     const edit = entry({
       action: "test.edited",

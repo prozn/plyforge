@@ -27,10 +27,12 @@ from plyforge.stats import EloModel
 from plyforge.time_control import TIME_CONTROL, checked_time_control
 from plyforge_protocol import (
     MAX_BENCH,
+    MAX_MAKE_ARGS,
     AcceptedCompiler,
     BuildDir,
     Compiler,
     CpuFlag,
+    MakeArg,
     OperatingSystem,
     SyzygyPieces,
 )
@@ -260,9 +262,30 @@ Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
 Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 
 
+ProfileName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")]
+EngineName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"[A-Za-z0-9]")]
+Slug = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
+RepoUrl = Annotated[str, Field(min_length=1, max_length=2048)]
+MakeArgs = Annotated[list[MakeArg], Field(max_length=MAX_MAKE_ARGS)]
+Compilers = Annotated[list[AcceptedCompiler], Field(min_length=1, max_length=8)]
+# A read credential: a token git sends as a basic-auth password.
+Credential = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^\S+$")]
+
+
+def _each_compiler_once(compilers: list[AcceptedCompiler] | None) -> None:
+    if compilers is not None and len({c.compiler for c in compilers}) != len(compilers):
+        raise ValueError("Name each compiler once.")
+
+
+def _gcc_then_clang() -> list[AcceptedCompiler]:
+    return [AcceptedCompiler(compiler=Compiler.GCC), AcceptedCompiler(compiler=Compiler.CLANG)]
+
+
 class BuildProfile(Model):
     name: str
     build_dir: str
+    # Extra `NAME=value` arguments to `make`.
+    make_args: list[str]
     is_default: bool
     # None uses the Engine's.
     reference_nps: int | None
@@ -278,6 +301,63 @@ class BuildProfile(Model):
     oses: list[OperatingSystem]
 
 
+class BuildProfileCreate(Model):
+    name: ProfileName
+    build_dir: BuildDir = "."
+    make_args: MakeArgs = []
+    # Makes it the Engine's default profile in place of the current one.
+    is_default: bool = False
+    reference_nps: Nps | None = None
+    check_bench: bool = True
+    compilers: Compilers = Field(default_factory=_gcc_then_clang)
+    cpu_flags: list[CpuFlag] = []
+    oses: list[OperatingSystem] = []
+
+    @model_validator(mode="after")
+    def _compilers_once(self) -> BuildProfileCreate:
+        _each_compiler_once(self.compilers)
+        return self
+
+
+class BuildProfileUpdate(Model):
+    """The settings to change; those left out stay. `reference_nps` null falls back to the
+    Engine's. `is_default` true makes it the default; to move the default, make another
+    profile the default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: ProfileName | None = None
+    build_dir: BuildDir | None = None
+    make_args: MakeArgs | None = None
+    is_default: Literal[True] | None = None
+    reference_nps: Nps | None = None
+    check_bench: bool | None = None
+    compilers: Compilers | None = None
+    cpu_flags: list[CpuFlag] | None = None
+    oses: list[OperatingSystem] | None = None
+
+    @model_validator(mode="after")
+    def _compilers_once(self) -> BuildProfileUpdate:
+        _each_compiler_once(self.compilers)
+        return self
+
+
+class Fork(Model):
+    """A member's fork, which their Dev Revisions come from."""
+
+    username: str
+    url: str
+
+
+class EngineTests(Model):
+    """How many tests have the Engine on their Dev side."""
+
+    running: int
+    queued: int
+    total: int
+    last_created_at: datetime | None
+
+
 class Engine(Model):
     slug: str
     name: str
@@ -286,39 +366,80 @@ class Engine(Model):
     # The speed time controls are scaled to, unless a Build profile sets its own.
     reference_nps: int
     build_profiles: list[BuildProfile]
-    # The members who may edit it, by username.
+    # The members who may edit it, by username, whoever registered it first.
     owners: list[str]
+    forks: list[Fork]
+    # When its repo's read credential was last set; None for a public repo. The
+    # credential itself is never shown.
+    credential_set_at: datetime | None
+    # Archived Engines are read-only, apart from unarchiving, and take no new tests.
+    archived_at: datetime | None
+    tests: EngineTests
 
 
 class EnginePage(Page[Engine]):
     pass
 
 
+class EngineFilters(Paging):
+    # True lists only archived Engines, false only the others; left out lists both.
+    archived: bool | None = None
+
+
+EngineFiltersQuery = Annotated[EngineFilters, Query()]
+
+
 class EngineCreate(Model):
-    name: Annotated[str, Field(min_length=1, max_length=64, pattern=r"[A-Za-z0-9]")]
-    repo_url: Annotated[str, Field(min_length=1, max_length=2048)]
+    name: EngineName
+    repo_url: RepoUrl
     default_base_ref: Ref = "main"
-    # Where the default Build profile runs `make`, relative to the repository root.
-    build_dir: BuildDir = "."
     reference_nps: Nps = 1_000_000
-    # Whether the default Build profile checks each side's bench against its commit.
+    # The default Build profile: where it runs `make`, relative to the repository root,
+    # with which extra arguments, whether it checks each side's bench against its
+    # commit, its compilers in order of preference, its required CPU flags and the
+    # operating systems it allows (empty allows any).
+    build_dir: BuildDir = "."
+    make_args: MakeArgs = []
     check_bench: bool = True
-    # The default Build profile's compilers in order of preference, its required CPU
-    # flags and the operating systems it allows (empty allows any).
-    compilers: Annotated[list[AcceptedCompiler], Field(min_length=1, max_length=8)] = Field(
-        default_factory=lambda: [
-            AcceptedCompiler(compiler=Compiler.GCC),
-            AcceptedCompiler(compiler=Compiler.CLANG),
-        ]
-    )
+    compilers: Compilers = Field(default_factory=_gcc_then_clang)
     cpu_flags: list[CpuFlag] = []
     oses: list[OperatingSystem] = []
+    # A private repo's read credential. Setting one needs a session, not an API token,
+    # and `confirm_unverified` unless it is verified read-only.
+    credential: Credential | None = None
+    confirm_unverified: bool = False
 
     @model_validator(mode="after")
-    def _each_compiler_once(self) -> EngineCreate:
-        if len({c.compiler for c in self.compilers}) != len(self.compilers):
-            raise ValueError("Name each compiler once.")
+    def _compilers_once(self) -> EngineCreate:
+        _each_compiler_once(self.compilers)
         return self
+
+
+class EngineUpdate(Model):
+    """The settings to change; those left out stay. A new slug leaves the old one leading
+    to the Engine. A new repo URL is cloned before it is saved."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: EngineName | None = None
+    slug: Slug | None = None
+    repo_url: RepoUrl | None = None
+    default_base_ref: Ref | None = None
+    reference_nps: Nps | None = None
+
+
+class CredentialSet(Model):
+    credential: Credential
+    # Save it even though it couldn't be verified as read-only.
+    confirm_unverified: bool = False
+
+
+class ForkSet(Model):
+    url: RepoUrl
+
+
+class OwnerAdd(Model):
+    username: Username
 
 
 class Revision(Model):
@@ -338,10 +459,15 @@ class ResolvedRevision(Model):
     ref: str
     sha: str
     bench: int | None
+    # Whether it came from the caller's fork rather than the Engine's repo.
+    from_fork: bool
 
 
 class RevisionQuery(BaseModel):
     ref: Ref
+    # Resolve it as a Dev Revision of the caller's: in their fork first, if they saved
+    # one, then in the Engine's repo.
+    fork: bool = False
 
 
 RevisionQueryParams = Annotated[RevisionQuery, Query()]
@@ -651,12 +777,17 @@ Throughput = Annotated[int, Field(ge=1, le=10_000)]
 
 class TestCreate(Model):
     """A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
-    SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given."""
+    SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
+    The Dev Revision comes from the author's fork, if they saved one and it has the
+    Revision. Each side builds with its Build profile, by name: the default one unless
+    given."""
 
     type: TestType = TestType.FIXED_GAMES
     engine: str
     dev_ref: Ref
     base_ref: Ref
+    dev_profile: ProfileName | None = None
+    base_profile: ProfileName | None = None
     tc: TimeControl
     games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)] | None = None
     sprt: SprtCreate | None = None
@@ -752,10 +883,12 @@ ApiTokenFiltersQuery = Annotated[ApiTokenFilters, Query()]
 
 
 class EligibilityFilters(BaseModel):
-    """A test's requirements, as the test form would create it: the Engine's default
-    Build profile on both sides."""
+    """A test's requirements, as the test form would create it: each side's Build
+    profile, the Engine's default unless given."""
 
     engine: str
+    dev_profile: str | None = None
+    base_profile: str | None = None
     dev_threads: Threads = 1
     base_threads: Threads = 1
     syzygy: SyzygyPieces | None = None

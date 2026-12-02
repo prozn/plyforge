@@ -25,9 +25,16 @@ from plyforge.api.deps import (
     Db,
     ServicesDep,
     TestEvents,
+    find_engine,
     test_not_found,
 )
-from plyforge.api.engines import commit_bench, find_engine, pinned_sha
+from plyforge.api.engines import (
+    Source,
+    commit_bench,
+    pin_revision,
+    profile_named,
+    refuse_archived,
+)
 from plyforge.api.schemas import (
     DEFAULT_PRIORITY,
     AuditPage,
@@ -285,11 +292,11 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
 
 
 async def _checked_bench(
-    services: Services, engine: models.Engine, side: models.Side, sha: str
+    services: Services, engine: models.Engine, side: models.Side, source: Source, sha: str
 ) -> int:
     """The bench of the commit's `Bench:` line, which a side must have when its Build
     profile checks benches and none was typed."""
-    bench = await commit_bench(services, engine, sha)
+    bench = await commit_bench(services, engine, source, sha)
     if bench is None:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -312,10 +319,6 @@ def _priority_forbidden() -> Problem:
     )
 
 
-def _default_profile(engine: models.Engine) -> models.BuildProfile:
-    return next(p for p in engine.build_profiles if p.is_default)
-
-
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(
     body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
@@ -326,30 +329,34 @@ async def create_test(
     if body.priority != DEFAULT_PRIORITY and not may_set_priority(user):
         raise _priority_forbidden()
     engine = await find_engine(db, body.engine)
-    profile = _default_profile(engine)
+    refuse_archived(engine)
+    dev_profile = profile_named(engine, body.dev_profile)
+    base_profile = profile_named(engine, body.base_profile)
     sprt = body.sprt
-    dev_sha = await pinned_sha(services, engine, body.dev_ref)
-    base_sha = await pinned_sha(services, engine, body.base_ref)
+    dev_sha, dev_source = await pin_revision(services, engine, body.dev_ref, fork_of=user)
+    base_sha, base_source = await pin_revision(services, engine, body.base_ref)
     # A typed bench wins. Unchecked, an untyped one is left to the first worker's report.
     dev_bench, base_bench = body.dev_bench, body.base_bench
-    if dev_bench is None and profile.check_bench:
-        dev_bench = await _checked_bench(services, engine, models.Side.DEV, dev_sha)
-    if base_bench is None and profile.check_bench:
-        base_bench = await _checked_bench(services, engine, models.Side.BASE, base_sha)
+    if dev_bench is None and dev_profile.check_bench:
+        dev_bench = await _checked_bench(services, engine, models.Side.DEV, dev_source, dev_sha)
+    if base_bench is None and base_profile.check_bench:
+        base_bench = await _checked_bench(services, engine, models.Side.BASE, base_source, base_sha)
     test = models.Test(
         type=body.type,
         state=models.TestState.PENDING,
         author_id=user.id,
         created_at=services.clock.now(),
         dev_engine=engine,
-        dev_profile=profile,
+        dev_profile=dev_profile,
         dev_ref=body.dev_ref,
         dev_sha=dev_sha,
+        dev_repo_url=None if dev_source.fork is None else dev_source.url,
         dev_bench=dev_bench,
         base_engine=engine,
-        base_profile=profile,
+        base_profile=base_profile,
         base_ref=body.base_ref,
         base_sha=base_sha,
+        base_repo_url=None if base_source.fork is None else base_source.url,
         base_bench=base_bench,
         dev_threads=body.dev_threads,
         base_threads=body.base_threads,
@@ -359,7 +366,7 @@ async def create_test(
         tc=body.tc,
         pairs=None if body.games is None else body.games // 2,
         opening_seed=secrets.randbelow(2**31),
-        reference_nps=profile.resolved_reference_nps(engine),
+        reference_nps=dev_profile.resolved_reference_nps(engine),
         scale_method=body.scale_method,
         elo0=None if sprt is None else sprt.elo0,
         elo1=None if sprt is None else sprt.elo1,
@@ -399,7 +406,14 @@ def _matching(filters: TestFilters) -> list[ColumnElement[bool]]:
     if filters.state:
         conditions.append(models.Test.state.in_(filters.state))
     if filters.engine is not None:
-        engine_ids = select(models.Engine.id).where(models.Engine.slug == filters.engine)
+        # By its slug now, or one it was renamed from.
+        engine_ids = (
+            select(models.Engine.id)
+            .where(models.Engine.slug == filters.engine)
+            .union(
+                select(models.EngineSlug.engine_id).where(models.EngineSlug.slug == filters.engine)
+            )
+        )
         conditions.append(models.Test.dev_engine_id.in_(engine_ids))
     if filters.author is not None:
         author_ids = select(models.User.id).where(

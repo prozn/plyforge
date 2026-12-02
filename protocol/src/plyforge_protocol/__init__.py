@@ -30,6 +30,7 @@ and `PROTOCOL_VERSION_HEADER` headers. Errors are RFC 9457 problem details whose
 wall-clock time.
 """
 
+import base64
 import enum
 import re
 from importlib.metadata import version
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -103,6 +104,44 @@ BuildDir = Annotated[
     Field(min_length=1, max_length=255, pattern=r"^[\w./-]+$"),
     AfterValidator(_inside_the_repo),
 ]
+
+
+# The make variables the worker sets itself.
+RESERVED_MAKE_VARIABLES = frozenset({"EXE", "CC", "CXX"})
+
+
+def _not_reserved(argument: str) -> str:
+    name = argument.partition("=")[0]
+    if name in RESERVED_MAKE_VARIABLES:
+        raise ValueError(f"{name} is set by the worker")
+    return argument
+
+
+# An extra argument to `make`: a `NAME=value` variable, such as `TUNE=1`.
+MakeArg = Annotated[
+    str,
+    Field(max_length=256, pattern=r"^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$"),
+    AfterValidator(_not_reserved),
+]
+MAX_MAKE_ARGS = 16
+
+# The username git sends with a read credential. GitHub, GitLab and Gitea take a token
+# as the password whatever the username.
+_CREDENTIAL_USER = "x-access-token"
+
+
+def credential_env(credential: str | None) -> dict[str, str]:
+    """Environment that has git send `credential` to an HTTP(S) host as a basic-auth
+    password. It goes in through git's environment config, so it is never written to a
+    repo's config or seen on a command line."""
+    if credential is None:
+        return {}
+    basic = base64.b64encode(f"{_CREDENTIAL_USER}:{credential}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
 
 
 _PAIR_RANGES = re.compile(r"^(\d+(-\d+)?(,\d+(-\d+)?)*)?$")
@@ -251,11 +290,18 @@ class BuildSpec(Message):
     """How to build one side of a test."""
 
     engine: str
+    # The Engine's repo, or the fork of the test's author that the commit came from.
     repo_url: str
     # The Revision as the test's author typed it, and the commit it was pinned to.
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
+    # Extra `NAME=value` arguments its Build profile gives `make`.
+    make_args: Annotated[list[MakeArg], Field(max_length=MAX_MAKE_ARGS)] = Field(
+        default_factory=list
+    )
+    # The read credential of a private repo, sent as a basic-auth password over HTTP(S).
+    credential: str | None = None
     # The compilers its Build profile accepts, in order of preference, and the CPU flags
     # it requires: the worker builds with the first it has that sees those flags,
     # passing gcc and clang to make as `CC=` and `CXX=`.
@@ -440,11 +486,13 @@ __all__ = [
     "CPU_FLAG_MACROS",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
+    "MAX_MAKE_ARGS",
     "MAX_SYZYGY_PIECES",
     "MIN_SYZYGY_PIECES",
     "PROBES",
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
+    "RESERVED_MAKE_VARIABLES",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",
     "AcceptedCompiler",
@@ -463,6 +511,7 @@ __all__ = [
     "Compiler",
     "CpuFlag",
     "Hello",
+    "MakeArg",
     "OperatingSystem",
     "PairRanges",
     "PlayBatch",
@@ -479,6 +528,7 @@ __all__ = [
     "Welcome",
     "at_least",
     "choose_compiler",
+    "credential_env",
     "format_pair_ranges",
     "in_list_order",
     "log_tail",

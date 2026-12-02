@@ -172,16 +172,24 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     return count
 
 
-def _build_spec(
-    engine: models.Engine, profile: models.BuildProfile, ref: str, sha: str
+def _build_spec(  # one argument per field a side records
+    engine: models.Engine,
+    profile: models.BuildProfile,
+    ref: str,
+    sha: str,
+    repo_url: str | None,
 ) -> BuildSpec:
+    """How to build one side: from the fork it was pinned in, or the Engine's repo, with
+    the Engine's read credential for a private repo."""
     needs = ProfileNeeds.of(profile)
     return BuildSpec(
         engine=engine.slug,
-        repo_url=engine.repo_url,
+        repo_url=repo_url or engine.repo_url,
+        credential=engine.credential,
         ref=ref,
         sha=sha,
         build_dir=profile.build_dir,
+        make_args=profile.make_args,
         compilers=list(needs.compilers),
         cpu_flags=in_list_order(needs.cpu_flags),
     )
@@ -340,8 +348,12 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         base_threads=test.base_threads,
         syzygy=test.syzygy,
         tc=test.tc,
-        dev=_build_spec(test.dev_engine, test.dev_profile, test.dev_ref, test.dev_sha),
-        base=_build_spec(test.base_engine, test.base_profile, test.base_ref, test.base_sha),
+        dev=_build_spec(
+            test.dev_engine, test.dev_profile, test.dev_ref, test.dev_sha, test.dev_repo_url
+        ),
+        base=_build_spec(
+            test.base_engine, test.base_profile, test.base_ref, test.base_sha, test.base_repo_url
+        ),
         lease_seconds=LEASE.total_seconds(),
     )
     await db.commit()

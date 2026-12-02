@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createTest,
@@ -19,7 +19,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { FormError } from "./AuthCard";
 import { benchNote } from "./benchLabels";
 import { eligibilitySummary } from "./eligibilityLabels";
-import { checksBench, SCALE_METHOD_LABELS } from "./engineSettings";
+import { checksBench, profileNamed, SCALE_METHOD_LABELS } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 
 // Fishtest's short time control bounds, in normalised Elo.
@@ -39,6 +39,8 @@ const FIELD_LABELS = {
   model: "Bounds in",
   alpha: "α",
   beta: "β",
+  dev_profile: "Dev Build profile",
+  base_profile: "Base Build profile",
   dev_bench: "Dev bench",
   base_bench: "Base bench",
   scale_method: "Scale by",
@@ -48,6 +50,8 @@ const FIELD_LABELS = {
 };
 
 const SYZYGY_PIECES = [3, 4, 5, 6, 7];
+
+const route = getRouteApi("/_app/tests/new");
 
 function testTypeOf(value: string): TestType | undefined {
   return Object.values(TestType).find((type) => type === value);
@@ -75,9 +79,14 @@ function sprtOf(form: FormData): SprtCreate {
 
 /** Creating a Fixed-games or SPRT test between two Revisions of one Engine. */
 export function NewTest() {
-  const engines = useListEngines({ limit: 200 });
+  // Archived Engines take no new tests.
+  const engines = useListEngines({ limit: 200, archived: false });
   const navigate = useNavigate();
-  const [chosen, setChosen] = useState<string | null>(null);
+  const search = route.useSearch();
+  const [chosen, setChosen] = useState<string | null>(search.engine ?? null);
+  // Each side's Build profile by name; null is the Engine's default.
+  const [devProfileName, setDevProfileName] = useState<string | null>(null);
+  const [baseProfileName, setBaseProfileName] = useState<string | null>(null);
   const [type, setType] = useState<TestType>("fixed_games");
   // The Revisions as last typed, for looking up their commits' benches; the Base
   // defaults to the Engine's default Base ref.
@@ -96,7 +105,8 @@ export function NewTest() {
   const items = engines.data?.items ?? [];
   const engine = items.find((e) => e.slug === chosen) ?? items[0];
   const baseRef = typedBaseRef ?? engine?.default_base_ref ?? "";
-  const checkBench = engine === undefined || checksBench(engine);
+  const devProfile = engine && profileNamed(engine, devProfileName);
+  const baseProfile = engine && profileNamed(engine, baseProfileName);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,6 +116,8 @@ export function NewTest() {
       engine: String(form.get("engine")),
       dev_ref: String(form.get("dev_ref")),
       base_ref: String(form.get("base_ref")),
+      dev_profile: devProfileName,
+      base_profile: baseProfileName,
       tc: String(form.get("tc")),
       // Blank only for an SPRT test with no maximum.
       games: form.get("games") ? Number(form.get("games")) : null,
@@ -162,6 +174,8 @@ export function NewTest() {
                   onChange={(event) => {
                     setChosen(event.target.value);
                     setTypedBaseRef(null);
+                    setDevProfileName(null);
+                    setBaseProfileName(null);
                   }}
                 >
                   {items.map((e) => (
@@ -198,6 +212,24 @@ export function NewTest() {
                 )}
               </Field>
             </div>
+            {engine && engine.build_profiles.length > 1 && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <ProfileSelect
+                  label="Dev Build profile"
+                  engine={engine.slug}
+                  profiles={engine.build_profiles.map((p) => p.name)}
+                  value={devProfile?.name ?? ""}
+                  onChange={setDevProfileName}
+                />
+                <ProfileSelect
+                  label="Base Build profile"
+                  engine={engine.slug}
+                  profiles={engine.build_profiles.map((p) => p.name)}
+                  value={baseProfile?.name ?? ""}
+                  onChange={setBaseProfileName}
+                />
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Time control" hint="Seconds plus increment, such as 10+0.1.">
                 {(id) => (
@@ -224,22 +256,28 @@ export function NewTest() {
                 )}
               </Field>
             </div>
-            {checkBench && engine && (
+            {engine && (checksBench(devProfile) || checksBench(baseProfile)) && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <BenchField
-                  key={`dev-${engine.slug}`}
-                  label="Dev bench"
-                  name="dev_bench"
-                  engine={engine.slug}
-                  gitRef={devRef}
-                />
-                <BenchField
-                  key={`base-${engine.slug}`}
-                  label="Base bench"
-                  name="base_bench"
-                  engine={engine.slug}
-                  gitRef={baseRef}
-                />
+                {checksBench(devProfile) && (
+                  <BenchField
+                    key={`dev-${engine.slug}`}
+                    label="Dev bench"
+                    name="dev_bench"
+                    engine={engine.slug}
+                    gitRef={devRef}
+                    fork
+                  />
+                )}
+                {checksBench(baseProfile) && (
+                  <BenchField
+                    key={`base-${engine.slug}`}
+                    label="Base bench"
+                    name="base_bench"
+                    engine={engine.slug}
+                    gitRef={baseRef}
+                    fork={false}
+                  />
+                )}
               </div>
             )}
             <Field
@@ -294,7 +332,15 @@ export function NewTest() {
               </Field>
             </div>
             {type === "sprt" && <SprtFields />}
-            {engine && <EligibleWorkers engine={engine.slug} threads={threads} syzygy={syzygy} />}
+            {engine && (
+              <EligibleWorkers
+                engine={engine.slug}
+                devProfile={devProfileName}
+                baseProfile={baseProfileName}
+                threads={threads}
+                syzygy={syzygy}
+              />
+            )}
             <FormError
               error={mutation.error}
               labels={{ ...FIELD_LABELS, games: type === "sprt" ? "Maximum games" : "Games" }}
@@ -318,19 +364,26 @@ function BenchField({
   name,
   engine,
   gitRef,
+  fork,
 }: {
   label: string;
   name: string;
   engine: string;
   gitRef: string;
+  // Looked up as the viewer's Dev Revision: in their fork first.
+  fork: boolean;
 }) {
   const [typed, setTyped] = useState("");
   const revision = useResolveRevision(
     engine,
-    { ref: gitRef },
+    { ref: gitRef, fork },
     { query: { enabled: gitRef !== "", retry: false } },
   );
-  const note = gitRef === "" ? null : benchNote(typed, revision.data?.bench);
+  const looked = gitRef === "" ? null : benchNote(typed, revision.data?.bench);
+  const note =
+    looked && revision.data?.from_fork
+      ? { ...looked, text: `${looked.text} From your fork.` }
+      : looked;
   return (
     <Field
       label={label}
@@ -358,15 +411,21 @@ function BenchField({
  */
 function EligibleWorkers({
   engine,
+  devProfile,
+  baseProfile,
   threads,
   syzygy,
 }: {
   engine: string;
+  devProfile: string | null;
+  baseProfile: string | null;
   threads: number;
   syzygy: number | null;
 }) {
   const eligibility = useGetEligibility({
     engine,
+    dev_profile: devProfile,
+    base_profile: baseProfile,
     dev_threads: threads,
     base_threads: threads,
     syzygy,
@@ -396,6 +455,40 @@ function EligibleWorkers({
         </details>
       )}
     </div>
+  );
+}
+
+/** A side's Build profile; Dev's also gives the test its Reference NPS. */
+function ProfileSelect({
+  label,
+  engine,
+  profiles,
+  value,
+  onChange,
+}: {
+  label: string;
+  engine: string;
+  profiles: string[];
+  value: string;
+  onChange: (name: string) => void;
+}) {
+  return (
+    <Field label={label}>
+      {(id) => (
+        <NativeSelect
+          id={id}
+          key={engine}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {profiles.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+    </Field>
   );
 }
 

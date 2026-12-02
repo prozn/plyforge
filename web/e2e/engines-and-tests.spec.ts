@@ -7,11 +7,18 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await signIn(page);
 
   await page.getByRole("link", { name: "Engines" }).click();
+  await page.getByRole("button", { name: "Register Engine" }).click();
   await page.getByLabel("Name").fill("Stub");
   await page.getByLabel("Repository URL").fill(repoUrl);
   await page.getByLabel("Build directory").fill("src");
   await page.getByRole("button", { name: "Register Engine" }).click();
-  await expect(page.getByRole("cell", { name: "Stub", exact: true })).toBeVisible();
+
+  // Registering opens the Engine's page, with its default Build profile.
+  await expect(page).toHaveURL(/\/engines\/stub$/);
+  await expect(page.getByRole("heading", { name: "Stub", level: 1 })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "cd src && make" })).toBeVisible();
+  await page.getByRole("link", { name: "← Engines" }).click();
+  await expect(page.getByRole("link", { name: "Stub", exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Tests" }).click();
   await page.getByRole("link", { name: "New test" }).click();
