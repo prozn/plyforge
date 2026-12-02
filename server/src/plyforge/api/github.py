@@ -6,7 +6,6 @@ out of the schema. A problem on the way lands on the SPA page with `github_error
 to the problem's type.
 """
 
-import hmac
 import logging
 from http import HTTPStatus
 from typing import Annotated
@@ -22,11 +21,10 @@ from plyforge import models
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
 from plyforge.api.schemas import GitHubIdentity
 from plyforge.auth import session_user, start_session
-from plyforge.github import GitHubError, OAuthApp, callback_url
+from plyforge.github import GitHubError, OAuthApp, StateMismatchError, callback_url
 from plyforge.github_flow import end_flow, held_identity, hold_identity, start_flow
 from plyforge.models import UserStatus
 from plyforge.problems import RESPONSES, Problem
-from plyforge.security import new_token
 
 logger = logging.getLogger(__name__)
 
@@ -65,26 +63,20 @@ async def start_github_sign_in(
         return _to(_back(link=link), cookies, github_error="github-disabled")
     if link and await session_user(db, services, request, cookies) is None:
         return _to("/sign-in", cookies, redirect="/account")
-    state = new_token()
-    start_flow(cookies, services, state, link=link, invite=None if link else invite)
-    authorize = services.github.authorize_url(app, callback_url(services.settings), state)
-    return _to(authorize, cookies)
+    sent = services.github.authorize(app, callback_url(services.settings))
+    start_flow(cookies, services, sent, link=link, invite=None if link else invite)
+    return _to(sent.url, cookies)
 
 
 class Callback(BaseModel):
     """What GitHub sends the browser back with: a code, or an error such as
-    `access_denied`, and the `state` it was sent."""
+    `access_denied`. Authlib reads the code and checks the `state` from the URL."""
 
     code: str | None = None
-    state: str | None = None
     error: str | None = None
 
 
 CallbackQuery = Annotated[Callback, Query()]
-
-
-def _same_state(sent: str, returned: str | None) -> bool:
-    return returned is not None and hmac.compare_digest(sent.encode(), returned.encode())
 
 
 @router.get("/callback", include_in_schema=False)
@@ -95,17 +87,24 @@ async def finish_github_sign_in(  # noqa: PLR0911  # one return per outcome of t
     cookies = Response()
     # The flow ends here whatever happens, so GitHub's state works once.
     flow = end_flow(request, cookies, services)
-    if flow is None or not _same_state(flow.state, returned.state):
+    if flow is None:
         return _to("/sign-in", cookies, github_error="github-state-invalid")
     back = _back(link=flow.link)
-    code = returned.code
-    if returned.error is not None or code is None:
+    if returned.error is not None or returned.code is None:
         return _to(back, cookies, github_error="github-denied")
     app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
     if app is None:
         return _to(back, cookies, github_error="github-disabled")
     try:
-        identity = await services.github.identity(app, code, callback_url(services.settings))
+        identity = await services.github.identity(
+            app,
+            callback_url(services.settings),
+            str(request.url),
+            state=flow.state,
+            code_verifier=flow.code_verifier,
+        )
+    except StateMismatchError:
+        return _to("/sign-in", cookies, github_error="github-state-invalid")
     except GitHubError as failure:
         logger.warning("GitHub sign-in failed: %s", failure)
         return _to(back, cookies, github_error="github-failed")

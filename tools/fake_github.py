@@ -7,9 +7,12 @@ send the browser back to.
 
 It follows GitHub's documented web application flow: the token endpoint answers 200
 with an `error` field for a bad code, and a code works once, only for the app and the
-redirect URI it was issued to.
+redirect URI it was issued to, and, if the authorize request carried a PKCE challenge,
+only with the verifier that matches it.
 """
 
+import base64
+import hashlib
 import itertools
 import json
 import secrets
@@ -25,6 +28,8 @@ class _Grant:
     login: str
     client_id: str
     redirect_uri: str
+    # The PKCE S256 challenge, if the authorize request sent one.
+    code_challenge: str | None
 
 
 @dataclass
@@ -60,7 +65,9 @@ class FakeGitHub:
         self.account(login)
         code = secrets.token_hex(10)
         redirect_uri = url.params["redirect_uri"]
-        self._codes[code] = _Grant(login, url.params["client_id"], redirect_uri)
+        self._codes[code] = _Grant(
+            login, url.params["client_id"], redirect_uri, url.params.get("code_challenge")
+        )
         return str(httpx2.URL(redirect_uri).copy_merge_params({"code": code, **_state(url)}))
 
     def deny(self, location: str) -> str:
@@ -75,6 +82,8 @@ class FakeGitHub:
         # GitHub refuses a redirect URI outside the app's callback URL.
         _check(url.params["redirect_uri"] == self.callback_url, f"bad redirect: {location}")
         _check(url.params["client_id"] == self.client_id, f"unknown app: {location}")
+        if "code_challenge" in url.params:
+            _check(url.params.get("code_challenge_method") == "S256", "PKCE is S256 only")
         return url
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
@@ -100,6 +109,10 @@ class FakeGitHub:
             form.get("redirect_uri"),
         ):
             return httpx2.Response(200, json={"error": "bad_verification_code"})
+        if grant.code_challenge is not None and grant.code_challenge != _s256(
+            form.get("code_verifier", "")
+        ):
+            return httpx2.Response(200, json={"error": "bad_verification_code"})
         token = f"gho_{secrets.token_hex(10)}"
         self._tokens[token] = grant.login
         return httpx2.Response(
@@ -122,6 +135,12 @@ class FakeGitHubError(Exception):
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise FakeGitHubError(message)
+
+
+def _s256(verifier: str) -> str:
+    """RFC 7636's S256 challenge for `verifier`."""
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
 def _state(url: httpx2.URL) -> dict[str, str]:

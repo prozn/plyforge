@@ -1,4 +1,3 @@
-import base64
 import hashlib
 import hmac
 import secrets
@@ -34,24 +33,3 @@ def new_secret() -> bytes:
 def keyed_hash(secret: bytes, token: str) -> bytes:
     """What the database stores in place of a bearer secret such as a cookie."""
     return hmac.new(secret, token.encode(), hashlib.sha256).digest()
-
-
-def seal(secret: bytes, payload: bytes) -> str:
-    """`payload` with a keyed hash, so a value the browser holds comes back unchanged."""
-    mac = hmac.new(secret, payload, hashlib.sha256).digest()
-    return f"{_b64(payload)}.{_b64(mac)}"
-
-
-def unseal(secret: bytes, value: str) -> bytes | None:
-    """The payload `seal` sealed, or None if the value was changed or isn't one."""
-    encoded, _, mac = value.partition(".")
-    try:
-        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
-    except ValueError:
-        return None
-    expected = hmac.new(secret, payload, hashlib.sha256).digest()
-    return payload if hmac.compare_digest(_b64(expected), mac) else None
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()

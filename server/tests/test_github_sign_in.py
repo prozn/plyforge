@@ -5,11 +5,11 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import httpx2
+
 from conftest import PASSWORD
 
 if TYPE_CHECKING:
-    import httpx2
-
     from conftest import Instance
 
 
@@ -210,6 +210,23 @@ async def test_a_callback_with_a_garbled_state_is_refused(instance: Instance) ->
     landed = await _landed(browser, "/auth/github/callback?code=abc&state=%C3%A9t%C3%A9")
 
     assert landed == "/sign-in?github_error=github-state-invalid"
+
+
+async def test_a_stolen_code_cant_sign_in_another_browser(instance: Instance) -> None:
+    """PKCE binds GitHub's code to the browser that started the sign-in, so a code that
+    leaks from the victim's callback is useless in a sign-in the attacker started."""
+    await instance.create_first_admin()
+    await instance.enable_github()
+    await _join_with_github(instance, "octo", "octocat")
+    victim = await instance.browser()
+    attacker = await instance.browser()
+    stolen = httpx2.URL(instance.github.authorize(await _start(victim), "octocat"))
+    own = httpx2.URL(instance.github.authorize(await _start(attacker), "mallory"))
+
+    landed = await _landed(attacker, str(own.copy_set_param("code", stolen.params["code"])))
+
+    assert landed == "/sign-in?github_error=github-failed"
+    assert (await attacker.get("/api/v1/me")).status_code == HTTPStatus.UNAUTHORIZED
 
 
 async def test_a_callback_works_once(instance: Instance) -> None:
