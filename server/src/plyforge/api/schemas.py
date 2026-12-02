@@ -170,6 +170,12 @@ class GitHubIdentity(Model):
     login: str
 
 
+class GitHubAuthorization(Model):
+    """GitHub's page to send the browser to, to finish what was started."""
+
+    url: str
+
+
 class SignInMethods(Model):
     """How the signed-in account signs in. It always keeps at least one way."""
 

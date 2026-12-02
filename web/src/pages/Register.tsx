@@ -12,7 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { NewPasswordFields, newPassword, UsernameField } from "./AccountFields";
 import { AuthCard, FormError } from "./AuthCard";
-import { GitHubButton } from "./GitHubButton";
+import { GitHubButton, GitHubError } from "./GitHubButton";
+import { githubErrorMessage } from "./githubSignIn";
 import { ROLE_LABELS } from "./userLabels";
 
 const route = getRouteApi("/register");
@@ -95,6 +96,7 @@ function PasswordRegisterForm({
   description,
   offersGitHub,
 }: FormProps & { offersGitHub: boolean }) {
+  const { github_error } = route.useSearch();
   const [mismatch, setMismatch] = useState<Error | null>(null);
   const mutation = useRegister();
 
@@ -113,6 +115,7 @@ function PasswordRegisterForm({
   return (
     <AuthCard title="Create your account" description={description}>
       <form onSubmit={submit} className="grid gap-4">
+        <GitHubError message={githubErrorMessage(github_error)} />
         <UsernameField />
         <NewPasswordFields />
         <FormError error={mismatch ?? mutation.error} />

@@ -98,6 +98,8 @@ class FakeGitHub:
         # Without it GitHub answers form-encoded.
         _check(request.headers.get("accept") == "application/json", "send Accept: JSON")
         form = dict(httpx2.QueryParams(request.content.decode()))
+        # An OAuth app's web flow exchanges codes only.
+        _check(form.get("grant_type") == "authorization_code", f"grant: {form.get('grant_type')}")
         if (form.get("client_id"), form.get("client_secret")) != (
             self.client_id,
             self.client_secret,

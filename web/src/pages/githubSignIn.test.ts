@@ -19,14 +19,10 @@ describe("githubErrorMessage", () => {
 
 describe("githubStartUrl", () => {
   it("starts a plain sign-in", () => {
-    expect(githubStartUrl({})).toBe("/auth/github/start");
+    expect(githubStartUrl()).toBe("/auth/github/start");
   });
 
   it("carries an Invite through GitHub", () => {
-    expect(githubStartUrl({ invite: "a b" })).toBe("/auth/github/start?invite=a+b");
-  });
-
-  it("asks to link", () => {
-    expect(githubStartUrl({ link: true })).toBe("/auth/github/start?link=true");
+    expect(githubStartUrl("a b")).toBe("/auth/github/start?invite=a+b");
   });
 });

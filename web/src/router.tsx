@@ -156,8 +156,11 @@ const setupRoute = createRoute({
 const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/register",
-  validateSearch: (search: Record<string, unknown>): { invite?: string; github?: boolean } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { invite?: string; github?: boolean; github_error?: string } => ({
     invite: typeof search.invite === "string" ? search.invite : undefined,
+    github_error: githubErrorParam(search),
     // Set when GitHub sent back an account that links to no account yet.
     github: search.github === 1 || search.github === "1" || search.github === true || undefined,
   }),

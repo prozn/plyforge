@@ -10,13 +10,14 @@ import hmac
 from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
+from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from plyforge import models
 from plyforge.accounts import named, usable_invite, usable_reset, username_taken
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
-from plyforge.api.github import identity_missing
+from plyforge.api.github import github_disabled, identity_missing
 from plyforge.api.schemas import (
     InvitePreview,
     PasswordResetRequest,
@@ -30,7 +31,7 @@ from plyforge.auth import end_all_sessions, end_session, start_session
 from plyforge.bootstrap import active_admin_exists
 from plyforge.github import OAuthApp
 from plyforge.github_flow import held_identity, release_identity
-from plyforge.models import Role, UserStatus
+from plyforge.models import GITHUB_ID_UNIQUE, Role, UserStatus
 from plyforge.problems import RESPONSES, Problem
 from plyforge.security import hash_password, keyed_hash, verify_password
 
@@ -138,7 +139,7 @@ async def register(
     github = None
     if body.github:
         if OAuthApp.of(settings) is None:
-            raise _github_disabled()
+            raise github_disabled()
         github = held_identity(request, services)
         if github is None:
             raise identity_missing()
@@ -176,7 +177,11 @@ async def register(
     except IntegrityError as error:
         # Someone took the name, or linked the GitHub account, between the check and the
         # insert.
-        if github is not None and "uq_users_github_id" in str(error.orig):
+        if (
+            github is not None
+            and isinstance(error.orig, UniqueViolation)
+            and error.orig.diag.constraint_name == GITHUB_ID_UNIQUE
+        ):
             raise _github_linked_elsewhere(github.login) from error
         raise taken from error
     if invite is not None:
@@ -194,12 +199,6 @@ def _github_linked_elsewhere(login: str) -> Problem:
         HTTPStatus.CONFLICT,
         "github-linked-elsewhere",
         f"The GitHub account {login} is linked to another account. Sign in with it instead.",
-    )
-
-
-def _github_disabled() -> Problem:
-    return Problem(
-        HTTPStatus.FORBIDDEN, "github-disabled", "This instance doesn't offer GitHub sign-in."
     )
 
 

@@ -89,6 +89,10 @@ class InstanceSettings(Base):
     github_client_secret: Mapped[str | None] = mapped_column(String(255))
 
 
+# The name NAMING_CONVENTION gives the unique constraint on `User.github_id`.
+GITHUB_ID_UNIQUE = "uq_users_github_id"
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (

@@ -266,6 +266,13 @@ export interface GameEndings {
 }
 
 /**
+ * GitHub's page to send the browser to, to finish what was started.
+ */
+export interface GitHubAuthorization {
+  url: string;
+}
+
+/**
  * The GitHub account this browser signed in with, which no account links yet.
  */
 export interface GitHubIdentity {
@@ -4736,6 +4743,86 @@ export function useGetGithubIdentity<TData = Awaited<ReturnType<typeof getGithub
 
 
 
+
+export const getLinkGithubUrl = () => {
+
+
+
+
+  return `/auth/github/link`
+}
+
+/**
+ * Start linking a GitHub account to the signed-in account: send the browser to the
+ * URL returned. GitHub sends it back to finish the link, as long as this account is
+ * still the one signed in.
+ * @summary Link Github
+ */
+export const linkGithub = async ( options?: Parameters<typeof apiFetch>[1]): Promise<GitHubAuthorization> => {
+
+  return apiFetch<GitHubAuthorization>(getLinkGithubUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getLinkGithubMutationKey = () => ['linkGithub'] as const;
+
+export const getLinkGithubMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext> => {
+
+const mutationKey = getLinkGithubMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkGithub>>, void> = () => {
+
+
+          return  linkGithub(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkGithubMutationResult = NonNullable<Awaited<ReturnType<typeof linkGithub>>>
+
+    export type LinkGithubMutationError = ValidationProblemDetail | ProblemDetail
+
+
+    /**
+ * Start linking a GitHub account to the signed-in account: send the browser to the
+ * URL returned. GitHub sends it back to finish the link, as long as this account is
+ * still the one signed in.
+ * @summary Link Github
+ */
+export const useLinkGithub = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkGithub>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof linkGithub>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getLinkGithubMutationOptions(options), queryClient);
+    }
 
 export const getPreviewInviteUrl = (token: string,) => {
 

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import BaseModel, ValidationError
 
+from plyforge.github import ROUTES
+
 if TYPE_CHECKING:
     from fastapi import Request, Response
 
@@ -17,7 +19,7 @@ if TYPE_CHECKING:
 # How long someone has to get through GitHub's page, and then to register.
 LIFETIME = timedelta(minutes=10)
 FLOW_COOKIE = "plyforge_github_flow"
-FLOW_PATH = "/auth/github"
+FLOW_PATH = ROUTES
 IDENTITY_COOKIE = "plyforge_github_identity"
 IDENTITY_PATH = "/auth"
 # Keeps these signatures apart from any other use of the session secret.
@@ -31,8 +33,9 @@ class Flow(BaseModel):
     # PKCE code verifier that goes with the code GitHub sends.
     state: str
     code_verifier: str
-    # Link the GitHub account to the signed-in account rather than sign in with it.
-    link: bool
+    # The account that asked to link the GitHub account, rather than sign in with it.
+    # The link is made only while that account is still the one signed in.
+    linking_user_id: int | None
     # The Invite to register with, if the GitHub account links to no account.
     invite: str | None
     expires_at: datetime
@@ -86,13 +89,13 @@ def start_flow(
     services: Services,
     sent: Authorization,
     *,
-    link: bool,
-    invite: str | None,
+    linking_user_id: int | None = None,
+    invite: str | None = None,
 ) -> None:
     flow = Flow(
         state=sent.state,
         code_verifier=sent.code_verifier,
-        link=link,
+        linking_user_id=linking_user_id,
         invite=invite,
         expires_at=services.clock.now() + LIFETIME,
     )

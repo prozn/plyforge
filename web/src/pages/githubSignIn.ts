@@ -19,15 +19,12 @@ export function githubErrorMessage(type: string | undefined): string | undefined
 }
 
 /**
- * Where to send the browser to sign in with GitHub, or with `link`, to link GitHub to the
- * signed-in account. An unlinked GitHub account comes back to register, with `invite`.
+ * Where to send the browser to sign in with GitHub. An unlinked GitHub account comes
+ * back to register, with `invite`. Linking starts from the Account page instead.
  */
-export function githubStartUrl({ invite, link }: { invite?: string; link?: boolean }): string {
-  const params = new URLSearchParams();
-  if (invite !== undefined) params.set("invite", invite);
-  if (link) params.set("link", "true");
-  const query = params.toString();
-  return `/auth/github/start${query ? `?${query}` : ""}`;
+export function githubStartUrl(invite?: string): string {
+  if (invite === undefined) return "/auth/github/start";
+  return `/auth/github/start?${new URLSearchParams({ invite })}`;
 }
 
 /** The `github_error` search parameter, as the routes validate it. */

@@ -532,6 +532,20 @@
         "title": "GameEndings",
         "type": "object"
       },
+      "GitHubAuthorization": {
+        "description": "GitHub's page to send the browser to, to finish what was started.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "GitHubAuthorization",
+        "type": "object"
+      },
       "GitHubIdentity": {
         "description": "The GitHub account this browser signed in with, which no account links yet.",
         "properties": {
@@ -4664,6 +4678,48 @@
           }
         },
         "summary": "Get Github Identity",
+        "tags": [
+          "browser"
+        ]
+      }
+    },
+    "/auth/github/link": {
+      "post": {
+        "description": "Start linking a GitHub account to the signed-in account: send the browser to the\nURL returned. GitHub sends it back to finish the link, as long as this account is\nstill the one signed in.",
+        "operationId": "link_github",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAuthorization"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Link Github",
         "tags": [
           "browser"
         ]

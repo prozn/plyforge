@@ -346,16 +346,21 @@ function Invites() {
   );
 }
 
-function Registration() {
-  const settings = useGetInstanceSettings().data;
+/** Changes instance settings, keeping every card's copy of them current. */
+function useUpdateInstanceSettings() {
   const queryClient = useQueryClient();
-  const id = useId();
-  const change = useMutation({
+  return useMutation({
     mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
     onSuccess: (updated) => {
       queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
     },
   });
+}
+
+function Registration() {
+  const settings = useGetInstanceSettings().data;
+  const id = useId();
+  const change = useUpdateInstanceSettings();
   if (!settings) return null;
   return (
     <Card>
@@ -389,14 +394,8 @@ function Registration() {
  * URL shown, then turns sign-in on. The secret is write-only. */
 function GitHubSignIn() {
   const settings = useGetInstanceSettings().data;
-  const queryClient = useQueryClient();
   const enabledId = useId();
-  const change = useMutation({
-    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
-    },
-  });
+  const change = useUpdateInstanceSettings();
   if (!settings) return null;
 
   function save(event: FormEvent<HTMLFormElement>) {

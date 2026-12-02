@@ -36,19 +36,12 @@ async def test_an_admin_turns_on_github_sign_in_with_the_callback_at_the_public_
     }
 
 
-async def _open_registration(instance: Instance) -> None:
-    response = await instance.client.patch(
-        "/api/v1/instance/settings", json={"open_registration": True}
-    )
-    assert response.status_code == HTTPStatus.OK, response.text
-
-
 async def test_an_unlinked_github_sign_in_registers_a_pending_account(
     instance: Instance,
 ) -> None:
     await instance.create_first_admin()
     await instance.enable_github()
-    await _open_registration(instance)
+    await instance.open_registration()
     browser = await instance.browser()
 
     landed = await instance.github_sign_in(browser, "octocat")
@@ -148,7 +141,7 @@ async def test_registering_with_github_needs_a_recent_github_sign_in(
 ) -> None:
     await instance.create_first_admin()
     await instance.enable_github()
-    await _open_registration(instance)
+    await instance.open_registration()
     browser = await instance.browser()
     never = await (await instance.browser()).post(
         "/auth/register", json={"username": "octo", "github": True}
@@ -164,7 +157,7 @@ async def test_registering_with_github_needs_a_recent_github_sign_in(
 
 async def test_registering_needs_a_password_or_github(instance: Instance) -> None:
     await instance.create_first_admin()
-    await _open_registration(instance)
+    await instance.open_registration()
     browser = await instance.browser()
 
     neither = await browser.post("/auth/register", json={"username": "octo"})
@@ -227,6 +220,32 @@ async def test_a_stolen_code_cant_sign_in_another_browser(instance: Instance) ->
 
     assert landed == "/sign-in?github_error=github-failed"
     assert (await attacker.get("/api/v1/me")).status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_a_callback_with_a_disguised_code_still_checks_the_state(
+    instance: Instance,
+) -> None:
+    """`%63ode` decodes to `code`, so the state check must not depend on how the
+    callback's query is spelt."""
+    await instance.create_first_admin()
+    await instance.enable_github()
+    browser = await instance.browser()
+    await _start(browser)
+
+    landed = await _landed(browser, "/auth/github/callback?%63ode=abc&state=forged")
+
+    assert landed == "/sign-in?github_error=github-state-invalid"
+
+
+async def test_cancelling_at_github_keeps_the_invite(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.enable_github()
+    token = await instance.invite()
+    browser = await instance.browser()
+
+    landed = await _landed(browser, instance.github.deny(await _start(browser, invite=token)))
+
+    assert landed == f"/register?invite={token}&github_error=github-denied"
 
 
 async def test_a_callback_works_once(instance: Instance) -> None:
@@ -316,7 +335,7 @@ async def test_a_member_links_github_and_signs_in_with_it(instance: Instance) ->
     await instance.enable_github()
     grace = await instance.join("grace")
 
-    landed = await instance.github_sign_in(grace, "gracehopper", link="true")
+    landed = await instance.github_link(grace, "gracehopper")
     elsewhere = await instance.browser()
     signed_in = await instance.github_sign_in(elsewhere, "gracehopper")
 
@@ -335,7 +354,7 @@ async def test_a_github_account_links_to_one_account(instance: Instance) -> None
     await _join_with_github(instance, "octo", "octocat")
     grace = await instance.join("grace")
 
-    landed = await instance.github_sign_in(grace, "octocat", link="true")
+    landed = await instance.github_link(grace, "octocat")
 
     assert landed == "/account?github_error=github-linked-elsewhere"
     methods = await grace.get("/api/v1/me/sign-in-methods")
@@ -346,9 +365,9 @@ async def test_linking_another_github_account_needs_an_unlink_first(instance: In
     await instance.create_first_admin()
     await instance.enable_github()
     grace = await instance.join("grace")
-    await instance.github_sign_in(grace, "gracehopper", link="true")
+    await instance.github_link(grace, "gracehopper")
 
-    landed = await instance.github_sign_in(grace, "grace-alt", link="true")
+    landed = await instance.github_link(grace, "grace-alt")
 
     assert landed == "/account?github_error=github-already-linked"
 
@@ -358,9 +377,44 @@ async def test_linking_needs_a_signed_in_account(instance: Instance) -> None:
     await instance.enable_github()
     browser = await instance.browser()
 
-    start = await browser.get("/auth/github/start", params={"link": "true"})
+    start = await browser.post("/auth/github/link")
 
-    assert start.headers["location"] == "/sign-in?redirect=%2Faccount"
+    assert start.status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_another_site_cant_start_linking(instance: Instance) -> None:
+    """Linking starts with an unsafe request, so a cross-site page can't link someone's
+    GitHub account behind their back; a sign-in a page starts never links."""
+    await instance.create_first_admin()
+    await instance.enable_github()
+    grace = await instance.join("grace")
+
+    forged = await grace.post("/auth/github/link", headers={"X-Plyforge-CSRF": ""})
+    landed = await instance.github_sign_in(grace, "gracehopper", link="true")
+
+    assert forged.status_code == HTTPStatus.FORBIDDEN
+    assert forged.json()["type"] == "csrf-header-missing"
+    assert landed == "/register?github=1"
+    methods = await grace.get("/api/v1/me/sign-in-methods")
+    assert methods.json() == {"password": True, "github": None}
+
+
+async def test_a_link_finishes_only_for_the_account_that_started_it(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    await instance.enable_github()
+    await instance.join("hopper")
+    browser = await instance.join("grace")
+    start = await browser.post("/auth/github/link")
+
+    await browser.post("/auth/sign-out")
+    await browser.post("/auth/sign-in", json={"username": "hopper", "password": PASSWORD})
+    landed = await _landed(browser, instance.github.authorize(start.json()["url"], "gracehopper"))
+
+    assert landed == "/account?github_error=github-state-invalid"
+    methods = await browser.get("/api/v1/me/sign-in-methods")
+    assert methods.json() == {"password": True, "github": None}
 
 
 async def test_a_member_unlinks_github_and_signs_in_with_their_password(
@@ -369,7 +423,7 @@ async def test_a_member_unlinks_github_and_signs_in_with_their_password(
     await instance.create_first_admin()
     await instance.enable_github()
     grace = await instance.join("grace")
-    await instance.github_sign_in(grace, "gracehopper", link="true")
+    await instance.github_link(grace, "gracehopper")
 
     unlinked = await grace.delete("/auth/github")
     elsewhere = await instance.browser()

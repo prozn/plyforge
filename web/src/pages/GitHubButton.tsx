@@ -6,17 +6,15 @@ import { githubStartUrl } from "./githubSignIn";
 export function GitHubButton({
   children,
   invite,
-  link,
   className,
 }: {
   children: string;
   invite?: string;
-  link?: boolean;
   className?: string;
 }) {
   return (
     <a
-      href={githubStartUrl({ invite, link })}
+      href={githubStartUrl(invite)}
       className={cn(buttonVariants({ variant: "outline" }), className)}
     >
       {children}

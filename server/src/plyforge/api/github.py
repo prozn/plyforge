@@ -1,9 +1,10 @@
 """Signing in with GitHub, and linking and unlinking it: browser-only flows.
 
-`start` sends the browser to GitHub and `callback` takes it back. Both are page
-navigations rather than API calls, so they answer with redirects to the SPA and stay
-out of the schema. A problem on the way lands on the SPA page with `github_error` set
-to the problem's type.
+`start` sends the browser to GitHub to sign in and `callback` takes it back. Both are
+page navigations rather than API calls, so they answer with redirects to the SPA and
+stay out of the schema. Linking starts with `POST link` instead, an unsafe request a
+cross-site page can't make. A problem on the way lands on the SPA page with
+`github_error` set to the problem's type.
 """
 
 import logging
@@ -19,21 +20,34 @@ from sqlalchemy.exc import IntegrityError
 
 from plyforge import models
 from plyforge.api.deps import Db, ServicesDep, SignedInUser
-from plyforge.api.schemas import GitHubIdentity
+from plyforge.api.schemas import GitHubAuthorization, GitHubIdentity
 from plyforge.auth import session_user, start_session
-from plyforge.github import GitHubError, OAuthApp, StateMismatchError, callback_url
-from plyforge.github_flow import end_flow, held_identity, hold_identity, start_flow
+from plyforge.github import (
+    CALLBACK,
+    ROUTES,
+    GitHubError,
+    Identity,
+    OAuthApp,
+    Returned,
+    StateMismatchError,
+    callback_url,
+)
+from plyforge.github_flow import Flow, end_flow, held_identity, hold_identity, start_flow
 from plyforge.models import UserStatus
 from plyforge.problems import RESPONSES, Problem
+from plyforge.services import Services
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/auth/github", tags=["browser"], responses=RESPONSES)
+router = APIRouter(prefix=ROUTES, tags=["browser"], responses=RESPONSES)
 
 
-def _back(*, link: bool) -> str:
-    """The SPA page a GitHub problem lands on: the Account page when linking."""
-    return "/account" if link else "/sign-in"
+class _Refused(Exception):
+    """The flow ends with the problem of this type, shown on the page it started from."""
+
+    def __init__(self, problem: str) -> None:
+        super().__init__(problem)
+        self.problem = problem
 
 
 def _to(path: str, cookies: Response, **params: str) -> RedirectResponse:
@@ -45,42 +59,66 @@ def _to(path: str, cookies: Response, **params: str) -> RedirectResponse:
     return redirect
 
 
+def _back(flow: Flow, cookies: Response, problem: str) -> RedirectResponse:
+    """Back to the page the flow started from, with its problem: the Account page when
+    linking, and the Invite's page when joining with one."""
+    if flow.linking_user_id is not None:
+        return _to("/account", cookies, github_error=problem)
+    if flow.invite is not None:
+        return _to("/register", cookies, invite=flow.invite, github_error=problem)
+    return _to("/sign-in", cookies, github_error=problem)
+
+
+def github_disabled() -> Problem:
+    return Problem(
+        HTTPStatus.FORBIDDEN, "github-disabled", "This instance doesn't offer GitHub sign-in."
+    )
+
+
 @router.get("/start", include_in_schema=False)
 async def start_github_sign_in(
-    request: Request,
-    db: Db,
-    services: ServicesDep,
-    *,
-    invite: str | None = None,
-    link: bool = False,
+    db: Db, services: ServicesDep, invite: str | None = None
 ) -> RedirectResponse:
-    """Send the browser to GitHub to sign in, or, with `link`, to link the GitHub account
-    to the signed-in account. If the GitHub account links to no account, the browser
-    comes back to register with it, using `invite` if given."""
+    """Send the browser to GitHub to sign in. If the GitHub account links to no account,
+    the browser comes back to register with it, using `invite` if given."""
     cookies = Response()
     app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
     if app is None:
-        return _to(_back(link=link), cookies, github_error="github-disabled")
-    if link and await session_user(db, services, request, cookies) is None:
-        return _to("/sign-in", cookies, redirect="/account")
+        return _to("/sign-in", cookies, github_error="github-disabled")
     sent = services.github.authorize(app, callback_url(services.settings))
-    start_flow(cookies, services, sent, link=link, invite=None if link else invite)
+    start_flow(cookies, services, sent, invite=invite)
     return _to(sent.url, cookies)
 
 
+@router.post("/link")
+async def link_github(
+    user: SignedInUser, response: Response, db: Db, services: ServicesDep
+) -> GitHubAuthorization:
+    """Start linking a GitHub account to the signed-in account: send the browser to the
+    URL returned. GitHub sends it back to finish the link, as long as this account is
+    still the one signed in."""
+    app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
+    if app is None:
+        raise github_disabled()
+    sent = services.github.authorize(app, callback_url(services.settings))
+    start_flow(response, services, sent, linking_user_id=user.id)
+    return GitHubAuthorization(url=sent.url)
+
+
 class Callback(BaseModel):
-    """What GitHub sends the browser back with: a code, or an error such as
-    `access_denied`. Authlib reads the code and checks the `state` from the URL."""
+    """What GitHub sends the browser back with: a code and the `state` it was sent, or
+    an error such as `access_denied`."""
 
     code: str | None = None
+    state: str | None = None
     error: str | None = None
 
 
 CallbackQuery = Annotated[Callback, Query()]
 
 
-@router.get("/callback", include_in_schema=False)
-async def finish_github_sign_in(  # noqa: PLR0911  # one return per outcome of the flow
+@router.get(CALLBACK, include_in_schema=False)
+async def finish_github_sign_in(
     request: Request, db: Db, services: ServicesDep, returned: CallbackQuery
 ) -> RedirectResponse:
     """Where GitHub sends the browser back to, with a code that says who signed in."""
@@ -89,51 +127,81 @@ async def finish_github_sign_in(  # noqa: PLR0911  # one return per outcome of t
     flow = end_flow(request, cookies, services)
     if flow is None:
         return _to("/sign-in", cookies, github_error="github-state-invalid")
-    back = _back(link=flow.link)
+    try:
+        identity = await _identity(flow, returned, db, services)
+        if flow.linking_user_id is not None:
+            signed_in = await session_user(db, services, request, cookies)
+            await _link(flow.linking_user_id, signed_in, identity, db)
+            return _to("/account", cookies)
+        return await _sign_in_or_register(flow, identity, cookies, db, services)
+    except _Refused as refused:
+        return _back(flow, cookies, refused.problem)
+
+
+async def _identity(flow: Flow, returned: Callback, db: Db, services: Services) -> Identity:
+    """The GitHub account the browser came back from, once Authlib has checked its state
+    and exchanged its code."""
     if returned.error is not None or returned.code is None:
-        return _to(back, cookies, github_error="github-denied")
+        raise _Refused("github-denied")
+    if returned.state is None:
+        raise _Refused("github-state-invalid")
     app = OAuthApp.of(await db.get_one(models.InstanceSettings, 1))
     if app is None:
-        return _to(back, cookies, github_error="github-disabled")
+        raise _Refused("github-disabled")
     try:
-        identity = await services.github.identity(
+        return await services.github.identity(
             app,
             callback_url(services.settings),
-            str(request.url),
-            state=flow.state,
-            code_verifier=flow.code_verifier,
+            Returned(
+                code=returned.code,
+                state=returned.state,
+                sent_state=flow.state,
+                code_verifier=flow.code_verifier,
+            ),
         )
-    except StateMismatchError:
-        return _to("/sign-in", cookies, github_error="github-state-invalid")
-    except GitHubError as failure:
-        logger.warning("GitHub sign-in failed: %s", failure)
-        return _to(back, cookies, github_error="github-failed")
+    except StateMismatchError as error:
+        raise _Refused("github-state-invalid") from error
+    except GitHubError as error:
+        logger.warning("GitHub sign-in failed: %s", error)
+        raise _Refused("github-failed") from error
+
+
+async def _link(
+    linking_user_id: int, signed_in: models.User | None, identity: Identity, db: Db
+) -> None:
+    """Link the GitHub account to the account that asked, if it is still the one
+    `signed_in`."""
+    if signed_in is None or signed_in.id != linking_user_id:
+        raise _Refused("github-state-invalid")
+    # Locked, so two links to one account at once can't both see it unlinked.
+    user = await db.get_one(models.User, signed_in.id, with_for_update=True, populate_existing=True)
+    linked = await db.scalar(select(models.User.id).where(models.User.github_id == identity.id))
+    if linked is not None and linked != user.id:
+        raise _Refused("github-linked-elsewhere")
+    if user.github_id is not None and user.github_id != identity.id:
+        raise _Refused("github-already-linked")
+    user.github_id, user.github_login = identity.id, identity.login
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        # Another account linked it between the check and the update.
+        raise _Refused("github-linked-elsewhere") from error
+
+
+async def _sign_in_or_register(
+    flow: Flow, identity: Identity, cookies: Response, db: Db, services: Services
+) -> RedirectResponse:
+    """Sign in the account the GitHub account links to, or send the browser to register
+    with it if it links to none."""
     linked = await db.scalar(
         select(models.User).where(models.User.github_id == identity.id).with_for_update()
     )
-
-    if flow.link:
-        user = await session_user(db, services, request, cookies)
-        if user is None:
-            return _to("/sign-in", cookies, redirect="/account")
-        if linked is not None and linked.id != user.id:
-            return _to(back, cookies, github_error="github-linked-elsewhere")
-        if user.github_id is not None and user.github_id != identity.id:
-            return _to(back, cookies, github_error="github-already-linked")
-        user.github_id, user.github_login = identity.id, identity.login
-        try:
-            await db.commit()
-        except IntegrityError:
-            # Another account linked it between the check and the update.
-            return _to(back, cookies, github_error="github-linked-elsewhere")
-        return _to("/account", cookies)
-
     if linked is None:
         hold_identity(cookies, services, identity)
         params = {"github": "1"} | ({"invite": flow.invite} if flow.invite else {})
         return _to("/register", cookies, **params)
     if linked.status == UserStatus.DEACTIVATED:
-        return _to(back, cookies, github_error="account-deactivated")
+        raise _Refused("account-deactivated")
     linked.github_login = identity.login
     await start_session(db, services, linked, cookies)
     await db.commit()

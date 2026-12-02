@@ -184,6 +184,23 @@ class Instance:
         assert callback.status_code == HTTPStatus.SEE_OTHER, callback.text
         return callback.headers["location"]
 
+    async def github_link(self, browser: httpx2.AsyncClient, login: str) -> str:
+        """Link GitHub as `login` to the account signed in in `browser`, as its Account
+        page does; returns the page the instance sends the browser to afterwards."""
+        start = await browser.post("/auth/github/link")
+        assert start.status_code == HTTPStatus.OK, start.text
+        callback = await browser.get(self.github.authorize(start.json()["url"], login))
+        assert callback.status_code == HTTPStatus.SEE_OTHER, callback.text
+        return callback.headers["location"]
+
+    async def open_registration(self) -> None:
+        """Let people register without an Invite, as the signed-in admin."""
+        response = await self.client.patch(
+            "/api/v1/instance/settings", json={"open_registration": True}
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert response.json()["open_registration"] is True
+
     def setup_link(self) -> str:
         """The most recent setup link the instance printed to its log."""
         records = [*self.caplog.get_records("setup"), *self.caplog.records]

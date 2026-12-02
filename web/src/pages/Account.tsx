@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import {
   getGetSignInMethodsQueryKey,
+  linkGithub,
   unlinkGithub,
   useGetRegistration,
   useGetSignInMethods,
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FormError } from "./AuthCard";
 import { PageHeader } from "./Field";
-import { GitHubButton, GitHubError } from "./GitHubButton";
+import { GitHubError } from "./GitHubButton";
 import { githubErrorMessage } from "./githubSignIn";
 
 const route = getRouteApi("/_app/account");
@@ -37,6 +38,11 @@ function SignInMethods() {
   const unlink = useMutation({
     mutationFn: () => unlinkGithub(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetSignInMethodsQueryKey() }),
+  });
+  // GitHub sends the browser back here once the link is made.
+  const link = useMutation({
+    mutationFn: () => linkGithub(),
+    onSuccess: ({ url }) => window.location.assign(url),
   });
   if (!methods) return null;
 
@@ -75,12 +81,21 @@ function SignInMethods() {
                 Unlink
               </Button>
             ) : (
-              offersGitHub && <GitHubButton link>Link GitHub</GitHubButton>
+              offersGitHub && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={link.isPending}
+                  onClick={() => link.mutate()}
+                >
+                  Link GitHub
+                </Button>
+              )
             )}
           </div>
         </div>
         <GitHubError message={githubErrorMessage(github_error)} />
-        <FormError error={unlink.error} />
+        <FormError error={unlink.error ?? link.error} />
       </CardContent>
     </Card>
   );

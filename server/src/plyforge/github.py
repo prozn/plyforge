@@ -9,6 +9,7 @@ https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import httpx2
 from authlib.common.errors import AuthlibBaseError
@@ -22,17 +23,19 @@ if TYPE_CHECKING:
     from plyforge.settings import Settings
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
-TOKEN_URL = "https://github.com/login/oauth/access_token"  # noqa: S105  # an endpoint
+EXCHANGE_URL = "https://github.com/login/oauth/access_token"
 USER_URL = "https://api.github.com/user"
 TIMEOUT_SECONDS = 10.0
-# Where GitHub sends the browser back to, under the instance's public URL.
-CALLBACK_PATH = "/auth/github/callback"
-# RFC 7636 allows 43 to 128 characters; this makes 64.
-CODE_VERIFIER_BYTES = 48
+# The browser flow's routes, and the one GitHub sends the browser back to, under the
+# instance's public URL. The flow's cookie is scoped to ROUTES.
+ROUTES = "/auth/github"
+CALLBACK = "/callback"
+# RFC 7636 allows 43 to 128 characters.
+CODE_VERIFIER_LENGTH = 64
 
 
 def callback_url(settings: Settings) -> str:
-    return settings.public_url + CALLBACK_PATH
+    return settings.public_url + ROUTES + CALLBACK
 
 
 class GitHubError(Exception):
@@ -69,6 +72,17 @@ class Authorization:
     code_verifier: str
 
 
+@dataclass(frozen=True)
+class Returned:
+    """What GitHub sent the browser back with, beside what the browser kept from when it
+    was sent: Authlib checks one against the other."""
+
+    code: str
+    state: str
+    sent_state: str
+    code_verifier: str
+
+
 class Identity(BaseModel):
     """A GitHub account. Its ID never changes; its login can."""
 
@@ -96,23 +110,25 @@ class GitHub:
 
     def authorize(self, app: OAuthApp, redirect_uri: str) -> Authorization:
         """GitHub's page asking the person to let the app read their public profile."""
-        code_verifier = generate_token(CODE_VERIFIER_BYTES)
+        code_verifier = generate_token(CODE_VERIFIER_LENGTH)
         client = self._client(app, redirect_uri)
         url, state = client.create_authorization_url(AUTHORIZE_URL, code_verifier=code_verifier)
         return Authorization(url=url, state=state, code_verifier=code_verifier)
 
-    async def identity(
-        self, app: OAuthApp, redirect_uri: str, callback: str, *, state: str, code_verifier: str
-    ) -> Identity:
-        """Who signed in, from the `callback` URL GitHub sent the browser back to, given
-        the `state` and code verifier of the sign-in that sent the browser to GitHub."""
+    async def identity(self, app: OAuthApp, redirect_uri: str, returned: Returned) -> Identity:
+        """Who signed in, from what GitHub sent the browser back with, given the sign-in
+        that sent the browser to GitHub."""
+        # Rebuilt from the parsed query, so Authlib reads the same code and state as
+        # the route did however the browser spelt them.
+        callback = f"{redirect_uri}?{urlencode({'code': returned.code, 'state': returned.state})}"
         async with self._client(app, redirect_uri) as client:
             try:
                 await client.fetch_token(
-                    TOKEN_URL,
+                    EXCHANGE_URL,
+                    grant_type="authorization_code",
                     authorization_response=callback,
-                    state=state,
-                    code_verifier=code_verifier,
+                    state=returned.sent_state,
+                    code_verifier=returned.code_verifier,
                 )
                 user = await client.get(USER_URL, headers={"Accept": "application/vnd.github+json"})
                 user.raise_for_status()
