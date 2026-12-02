@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { signOut } from "@/api/generated/plyforge";
+import { signOut, signOutEverywhere } from "@/api/generated/plyforge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -13,13 +13,15 @@ const NAV = [
   { to: "/worker-tokens", label: "Worker tokens" },
 ] as const;
 
+const ADMIN_NAV = [{ to: "/people", label: "People" }] as const;
+
 /** The frame around every signed-in page. */
 export function AppShell() {
   const { me } = route.useRouteContext();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationFn: () => signOut(),
+    mutationFn: (everywhere: boolean) => (everywhere ? signOutEverywhere() : signOut()),
     onSuccess: async () => {
       queryClient.clear();
       await navigate({ to: "/sign-in", search: {} });
@@ -37,14 +39,25 @@ export function AppShell() {
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
   const signOutButton = (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => mutation.mutate()}
-      disabled={mutation.isPending}
-    >
-      Sign out
-    </Button>
+    <div className="flex items-center gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => mutation.mutate(false)}
+        disabled={mutation.isPending}
+      >
+        Sign out
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        title="End your sessions on every device"
+        onClick={() => mutation.mutate(true)}
+        disabled={mutation.isPending}
+      >
+        Sign out everywhere
+      </Button>
+    </div>
   );
 
   return (
@@ -56,7 +69,7 @@ export function AppShell() {
             Plyforge
           </Link>
           <nav className="hidden items-center gap-4 text-sm sm:flex">
-            <NavLinks />
+            <NavLinks admin={me.role === "admin"} />
           </nav>
           <div className="ml-auto hidden items-center gap-3 text-sm sm:flex">
             <span className="text-muted-foreground" data-testid="signed-in-as">
@@ -79,7 +92,7 @@ export function AppShell() {
         {menuOpen && (
           <div id="app-menu" className="border-t px-4 pt-2 pb-4 sm:hidden">
             <nav className="flex flex-col text-sm">
-              <NavLinks onNavigate={closeMenu} className="py-2" />
+              <NavLinks admin={me.role === "admin"} onNavigate={closeMenu} className="py-2" />
             </nav>
             <div className="mt-2 flex items-center gap-3 border-t pt-4 text-sm">
               <span className="text-muted-foreground">Signed in as {me.username}</span>
@@ -95,8 +108,16 @@ export function AppShell() {
   );
 }
 
-function NavLinks({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
-  return NAV.map(({ to, label }) => (
+function NavLinks({
+  admin,
+  onNavigate,
+  className,
+}: {
+  admin: boolean;
+  onNavigate?: () => void;
+  className?: string;
+}) {
+  return [...NAV, ...(admin ? ADMIN_NAV : [])].map(({ to, label }) => (
     <Link
       key={to}
       to={to}

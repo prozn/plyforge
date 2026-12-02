@@ -12,7 +12,7 @@ import re
 import secrets
 import uuid
 from collections.abc import AsyncGenerator, Callable, Iterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -46,6 +46,8 @@ from scratch_postgres import migrated_postgres
 CSRF = {"X-Plyforge-CSRF": "1"}
 # The bench of the stub engine's `patch` branch, which `register_stub_engine` commits.
 PATCH_BENCH = 7654321
+# The password `Instance.join` gives everyone who joins.
+PASSWORD = "correct horse battery"  # noqa: S105  # test accounts only
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
@@ -118,13 +120,44 @@ class Instance:
     transport: httpx2.ASGITransport
     url: str
     app: FastAPI
+    # Closes the extra browsers when the instance stops.
+    stack: AsyncExitStack
 
     def events(
-        self, path: str, headers: dict[str, str] | None = None
+        self,
+        path: str,
+        headers: dict[str, str] | None = None,
+        browser: httpx2.AsyncClient | None = None,
     ) -> AbstractAsyncContextManager[EventStream]:
-        """Open an event stream as the browser would, with its session cookie."""
-        cookie = "; ".join(f"{name}={value}" for name, value in self.client.cookies.items())
+        """Open an event stream as a browser would, with its session cookie: the main
+        browser's, unless `browser` says otherwise."""
+        cookies = (browser or self.client).cookies
+        cookie = "; ".join(f"{name}={value}" for name, value in cookies.items())
         return event_stream(self.app, f"{self.url}{path}", {"Cookie": cookie, **(headers or {})})
+
+    async def browser(self) -> httpx2.AsyncClient:
+        """Another browser, with cookies of its own, signed out."""
+        return await self.stack.enter_async_context(
+            httpx2.AsyncClient(transport=self.transport, base_url=self.url, headers=CSRF)
+        )
+
+    async def invite(self, role: str = "member", **body: object) -> str:
+        """An Invite the signed-in admin creates; returns its token."""
+        response = await self.client.post("/api/v1/invites", json={"role": role, **body})
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return httpx2.URL(response.json()["link"]).params["invite"]
+
+    async def join(self, username: str, role: str = "member") -> httpx2.AsyncClient:
+        """A new browser signed in as `username`, who joined by an Invite with `role`
+        from the signed-in admin."""
+        token = await self.invite(role)
+        browser = await self.browser()
+        response = await browser.post(
+            "/auth/register",
+            json={"username": username, "password": PASSWORD, "invite": token},
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        return browser
 
     def setup_link(self) -> str:
         """The most recent setup link the instance printed to its log."""
@@ -327,9 +360,16 @@ def start_instance(
         async with (
             LifespanManager(app),
             httpx2.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
+            AsyncExitStack() as stack,
         ):
             yield Instance(
-                client=client, clock=clock, caplog=caplog, transport=transport, url=url, app=app
+                client=client,
+                clock=clock,
+                caplog=caplog,
+                transport=transport,
+                url=url,
+                app=app,
+                stack=stack,
             )
 
     return start

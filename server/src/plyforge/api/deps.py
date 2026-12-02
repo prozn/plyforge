@@ -11,8 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.api.schemas import TestEvent
-from plyforge.auth import session_user
-from plyforge.models import Test, User, Worker, WorkerToken
+from plyforge.auth import session_key, session_user
+from plyforge.models import Role, Test, User, UserStatus, Worker, WorkerToken
+from plyforge.permissions import has_role
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import worker_token_hash
@@ -54,13 +55,41 @@ async def _authenticate(
     return user
 
 
-async def get_current_user(
+def _approved(user: User) -> User:
+    if user.status == UserStatus.PENDING:
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "awaiting-approval",
+            "Your account is waiting for an admin to approve it.",
+        )
+    return user
+
+
+async def get_signed_in_user(
     request: Request, response: Response, db: Db, services: ServicesDep
 ) -> User:
+    """The signed-in account, even one still awaiting approval."""
     return await _authenticate(request, response, db, services)
 
 
+SignedInUser = Annotated[User, Depends(get_signed_in_user)]
+
+
+async def get_current_user(user: SignedInUser) -> User:
+    """The signed-in member, whose account is approved."""
+    return _approved(user)
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_admin(user: CurrentUser) -> User:
+    if not has_role(user, Role.ADMIN):
+        raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may do that.")
+    return user
+
+
+AdminUser = Annotated[User, Depends(get_admin)]
 
 
 async def get_stream_user(request: Request, response: Response, services: ServicesDep) -> User:
@@ -70,7 +99,7 @@ async def get_stream_user(request: Request, response: Response, services: Servic
     database connection all that time.
     """
     async with services.database.session() as db:
-        return await _authenticate(request, response, db, services)
+        return _approved(await _authenticate(request, response, db, services))
 
 
 StreamUser = Annotated[User, Depends(get_stream_user)]
@@ -83,9 +112,12 @@ def test_not_found(test_id: int) -> Problem:
 type Events = ObjectReceiveStream[TestEvent]
 
 
-async def subscribe_to_instance(_: StreamUser, services: ServicesDep) -> AsyncIterator[Events]:
-    """Every test's events, from before the response starts until it ends."""
-    with services.events.subscribe() as events:
+async def subscribe_to_instance(
+    request: Request, _: StreamUser, services: ServicesDep
+) -> AsyncIterator[Events]:
+    """Every test's events, from before the response starts until it ends or its session
+    does."""
+    with services.events.subscribe(session=session_key(services, request)) as events:
         yield events
 
 
@@ -93,14 +125,14 @@ InstanceEvents = Annotated[Events, Depends(subscribe_to_instance)]
 
 
 async def subscribe_to_test(
-    test_id: int, _: StreamUser, services: ServicesDep
+    test_id: int, request: Request, _: StreamUser, services: ServicesDep
 ) -> AsyncIterator[Events]:
     """One test's events, from before the response starts, so the browser's refetch
-    once the stream opens misses nothing."""
+    once the stream opens misses nothing, until it ends or its session does."""
     async with services.database.session() as db:
         if await db.get(Test, test_id) is None:
             raise test_not_found(test_id)
-    with services.events.subscribe(test_id) as events:
+    with services.events.subscribe(test_id, session_key(services, request)) as events:
         yield events
 
 
@@ -119,7 +151,15 @@ async def get_worker_token(request: Request, db: Db, services: ServicesDep) -> W
     token = None
     if scheme.lower() == "bearer" and secret:
         token = await db.scalar(
-            select(WorkerToken).where(WorkerToken.token_hash == worker_token_hash(services, secret))
+            # A token made while its member was being deactivated escaped revocation,
+            # so the member must be active too.
+            select(WorkerToken)
+            .join(User, User.id == WorkerToken.user_id)
+            .where(
+                WorkerToken.token_hash == worker_token_hash(services, secret),
+                WorkerToken.revoked_at.is_(None),
+                User.status == UserStatus.ACTIVE,
+            )
         )
     if token is None:
         raise Problem(

@@ -20,6 +20,7 @@ from plyforge import models, pace, stats
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, TestEvents, test_not_found
 from plyforge.api.engines import commit_bench, find_engine, pinned_sha
 from plyforge.api.schemas import (
+    DEFAULT_PRIORITY,
     Block,
     BuildLog,
     Estimate,
@@ -47,6 +48,7 @@ from plyforge.api.schemas import (
     TestWorkerStatus,
     VerdictFilter,
 )
+from plyforge.permissions import may_control, may_retry, may_set_priority
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
 from plyforge.workers import reset_time_loss_counts
@@ -215,6 +217,7 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
+        actions=list(models.ACTIONS[test.state]),
         created_at=test.created_at,
         finished_at=test.finished_at,
     )
@@ -290,13 +293,22 @@ async def _checked_bench(
     return bench
 
 
+def _priority_forbidden() -> Problem:
+    return Problem(
+        HTTPStatus.FORBIDDEN, "priority-forbidden", "Only approvers may set a test's priority."
+    )
+
+
 def _default_profile(engine: models.Engine) -> models.BuildProfile:
     return next(p for p in engine.build_profiles if p.is_default)
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(body: TestCreate, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
-    """Create a Fixed-games or SPRT test, pinning both Revisions to commits."""
+    """Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
+    approvers may give a priority other than the default."""
+    if body.priority != DEFAULT_PRIORITY and not may_set_priority(user):
+        raise _priority_forbidden()
     engine = await find_engine(db, body.engine)
     profile = _default_profile(engine)
     sprt = body.sprt
@@ -457,9 +469,6 @@ async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
     return test
 
 
-_LIVE_STATES = models.OPEN_STATES | {models.TestState.PAUSED}
-
-
 def _state_word(state: models.TestState) -> str:
     """The state as people read it: a pending test is Queued (GLOSSARY)."""
     return "queued" if state == models.TestState.PENDING else state.value
@@ -474,14 +483,29 @@ def _state_conflict(test: models.Test, allowed: frozenset[models.TestState]) -> 
     )
 
 
+def _check_control(user: models.User, test: models.Test) -> None:
+    if not may_control(user, test):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "test-forbidden",
+            f"Only the test's author or an approver may control test {test.id}.",
+        )
+
+
 @asynccontextmanager
 async def _controlled(
-    db: AsyncSession, services: Services, test_id: int, allowed: frozenset[models.TestState]
+    db: AsyncSession,
+    services: Services,
+    user: models.User,
+    test_id: int,
+    action: models.TestAction,
 ) -> AsyncGenerator[models.Test]:
-    """The test, locked, for a control action to change if it is in one of the
-    `allowed` states. Once the block ends the change is committed and the event streams
-    told; workers learn of it at their next report."""
+    """The test, locked, for `action` to change, if the user may control it and its
+    state allows the action. Once the block ends the change is committed and the event
+    streams told; workers learn of it at their next report."""
     test = await _locked_test(db, test_id)
+    _check_control(user, test)
+    allowed = models.states_allowing(action)
     if test.state not in allowed:
         raise _state_conflict(test, allowed)
     yield test
@@ -495,48 +519,51 @@ def _end(test: models.Test, state: models.TestState, now: datetime) -> None:
 
 
 @router.post("/{test_id}/pause")
-async def pause_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+async def pause_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Pause a pending or running test. Its workers stop at their next report, keeping
     the pairs they reported; the rest go back to the test."""
-    async with _controlled(db, services, test_id, models.OPEN_STATES) as test:
+    async with _controlled(db, services, user, test_id, models.TestAction.PAUSE) as test:
         test.state = models.TestState.PAUSED
     return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/resume")
-async def resume_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+async def resume_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Put a paused test back in the queue, so workers are offered it again. It is
     pending until a worker takes a Batch of it, as a new test is."""
-    async with _controlled(db, services, test_id, frozenset({models.TestState.PAUSED})) as test:
+    async with _controlled(db, services, user, test_id, models.TestAction.RESUME) as test:
         test.state = models.TestState.PENDING
     return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/finish")
-async def finish_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+async def finish_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Finish a test now, without a verdict. Its workers stop at their next report.
     Unlike a verdict this freezes nothing: reports already in flight still count."""
-    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+    async with _controlled(db, services, user, test_id, models.TestAction.FINISH) as test:
         _end(test, models.TestState.FINISHED, services.clock.now())
     return await _test_view(db, services, test_id)
 
 
 @router.post("/{test_id}/cancel")
-async def cancel_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
+async def cancel_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> Test:
     """Cancel a test: it ends without a verdict, as when finished, but is marked as
     stopped short. Reports already in flight still count."""
-    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+    async with _controlled(db, services, user, test_id, models.TestAction.CANCEL) as test:
         _end(test, models.TestState.CANCELLED, services.clock.now())
     return await _test_view(db, services, test_id)
 
 
 @router.patch("/{test_id}")
 async def update_test(
-    test_id: int, body: TestUpdate, _: CurrentUser, db: Db, services: ServicesDep
+    test_id: int, body: TestUpdate, user: CurrentUser, db: Db, services: ServicesDep
 ) -> Test:
     """Change a pending, running or paused test's priority or throughput. Running
-    Batches carry on; the change applies from the test's next Batch."""
-    async with _controlled(db, services, test_id, _LIVE_STATES) as test:
+    Batches carry on; the change applies from the test's next Batch. Only approvers
+    may change the priority."""
+    async with _controlled(db, services, user, test_id, models.TestAction.EDIT) as test:
+        if body.priority is not None and not may_set_priority(user):
+            raise _priority_forbidden()
         if body.priority is not None:
             test.priority = body.priority
         if body.throughput is not None:
@@ -545,12 +572,12 @@ async def update_test(
 
 
 @router.delete("/{test_id}", status_code=HTTPStatus.NO_CONTENT)
-async def delete_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> None:
+async def delete_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> None:
     """Delete a test in any state, with its Batches, results and Blocks. Its workers drop
     their Batches at their next report."""
     for attempt in range(_DELETE_ATTEMPTS):
         try:
-            await _delete(db, test_id)
+            await _delete(db, user, test_id)
             break
         except DBAPIError as error:
             await db.rollback()
@@ -564,7 +591,7 @@ async def delete_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDe
 _DELETE_ATTEMPTS = 2
 
 
-async def _delete(db: AsyncSession, test_id: int) -> None:
+async def _delete(db: AsyncSession, user: models.User, test_id: int) -> None:
     # Worker calls lock a Batch, then its test, so take the locks in that order.
     await db.execute(
         select(models.Batch.id)
@@ -572,7 +599,7 @@ async def _delete(db: AsyncSession, test_id: int) -> None:
         .order_by(models.Batch.id)
         .with_for_update()
     )
-    await _locked_test(db, test_id)
+    _check_control(user, await _locked_test(db, test_id))
     # Deleted by the database's cascades, which the ORM would otherwise try to unlink.
     await db.execute(delete(models.Test).where(models.Test.id == test_id))
     await db.commit()
@@ -672,11 +699,18 @@ async def get_test_workers(
 
 @router.post("/{test_id}/workers/{worker_id}/retry")
 async def retry_worker(
-    test_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db, services: ServicesDep
+    test_id: int, worker_id: uuid.UUID, user: CurrentUser, db: Db, services: ServicesDep
 ) -> TestWorkers:
     """Clear a worker's Block on the test, so it may be given the test's Batches again.
-    Returns the test's workers table."""
+    Open to the test's author, an Owner of its Engines and approvers. Returns the test's
+    workers table."""
     test = await _find_test(db, test_id)
+    if not may_retry(user, test):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "retry-forbidden",
+            "Only the test's author, an Owner of its Engine or an approver may retry it.",
+        )
     block = await db.get(models.TestBlock, (test_id, worker_id))
     if block is None:
         raise Problem(

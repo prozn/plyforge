@@ -1,4 +1,4 @@
-import type { Test } from "@/api/generated/plyforge";
+import type { Test, TestAction, User } from "@/api/generated/plyforge";
 import { count } from "@/lib/format";
 
 const MINUTE = 60;
@@ -77,22 +77,34 @@ export function showsProgress(test: {
   return test.state !== "pending" || test.results.games > 0;
 }
 
-/** What can be done to a test from its page header. */
-export type ControlAction = "pause" | "resume" | "edit" | "finish" | "cancel" | "delete";
+type Viewer = Pick<User, "username" | "role">;
+
+/** Approvers and admins moderate the instance's work. */
+function moderates(viewer: Pick<User, "role">): boolean {
+  return viewer.role === "approver" || viewer.role === "admin";
+}
 
 /**
- * The actions a test in `state` takes, in the order the header shows them. A pending,
- * running or paused test is live; a finished or cancelled one can only be deleted.
+ * The actions the viewer may take from the test page header: those its state allows,
+ * which the server lists, if they wrote the test or are an approver. The server
+ * enforces the same rules.
  */
-export function controlActions(state: Test["state"]): ControlAction[] {
-  switch (state) {
-    case "pending":
-    case "running":
-      return ["pause", "edit", "finish", "cancel", "delete"];
-    case "paused":
-      return ["resume", "edit", "finish", "cancel", "delete"];
-    case "finished":
-    case "cancelled":
-      return ["delete"];
-  }
+export function controlActions(
+  test: Pick<Test, "author" | "actions">,
+  viewer: Viewer,
+): TestAction[] {
+  return test.author === viewer.username || moderates(viewer) ? test.actions : [];
+}
+
+/** Priority is the approvers'; members see it read-only. */
+export function maySetPriority(viewer: Pick<User, "role">): boolean {
+  return moderates(viewer);
+}
+
+/**
+ * Whether the viewer may retry a worker Blocked from the test: its author, an Owner of
+ * its Engine, or an approver.
+ */
+export function mayRetry(test: Pick<Test, "author">, owners: string[], viewer: Viewer): boolean {
+  return test.author === viewer.username || owners.includes(viewer.username) || moderates(viewer);
 }

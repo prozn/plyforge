@@ -190,6 +190,7 @@ export interface Engine {
   build_profiles: BuildProfile[];
   default_base_ref: string;
   name: string;
+  owners: string[];
   reference_nps: number;
   repo_url: string;
   slug: string;
@@ -264,6 +265,14 @@ export interface GameEndings {
   time_forfeit: number;
 }
 
+export interface InstanceSettings {
+  open_registration: boolean;
+}
+
+export interface InstanceSettingsUpdate {
+  open_registration?: boolean | null;
+}
+
 /**
  * What the instance's workers are doing now.
  */
@@ -284,6 +293,71 @@ export interface Interval {
   value: number;
 }
 
+export type Role = typeof Role[keyof typeof Role];
+
+
+export const Role = {
+  member: 'member',
+  approver: 'approver',
+  admin: 'admin',
+} as const;
+
+/**
+ * An Invite nobody has used yet. It may have expired.
+ */
+export interface Invite {
+  created_at: string;
+  created_by: string;
+  expires_at: string;
+  id: number;
+  role: Role;
+}
+
+export interface InviteCreate {
+  /**
+     * @minimum 1
+     * @maximum 365
+     */
+  expires_in_days?: number;
+  role?: Role;
+}
+
+export interface InvitePage {
+  items: Invite[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+/**
+ * What an Invite's link offers, before someone joins with it.
+ */
+export interface InvitePreview {
+  expires_at: string;
+  role: Role;
+}
+
+/**
+ * An Invite just created. `link` is shown this once and never again.
+ */
+export interface NewInvite {
+  created_at: string;
+  created_by: string;
+  expires_at: string;
+  id: number;
+  link: string;
+  role: Role;
+}
+
+/**
+ * A one-time link that sets a new password for the account. Pass it on: the
+ * instance sends no email. It is in this reply only.
+ */
+export interface NewPasswordReset {
+  expires_at: string;
+  link: string;
+}
+
 /**
  * A worker token just created. `token` is shown this once and never again.
  */
@@ -295,6 +369,15 @@ export interface NewWorkerToken {
   token: string;
 }
 
+export interface PasswordResetRequest {
+  /**
+     * @minLength 8
+     * @maxLength 1024
+     */
+  password: string;
+  token: string;
+}
+
 /**
  * An error, as RFC 9457 problem details. `type` names the kind of problem.
  */
@@ -303,6 +386,32 @@ export interface ProblemDetail {
   status: number;
   title: string;
   type?: string;
+}
+
+/**
+ * Join with an Invite's token, which skips approval, or without one when
+ * registration is open, to wait for an admin's approval.
+ */
+export interface RegisterRequest {
+  invite?: string | null;
+  /**
+     * @minLength 8
+     * @maxLength 1024
+     */
+  password: string;
+  /**
+     * @minLength 1
+     * @maxLength 39
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9_-]*$
+     */
+  username: string;
+}
+
+/**
+ * Whether people may register without an Invite, and wait for approval.
+ */
+export interface Registration {
+  open: boolean;
 }
 
 /**
@@ -334,15 +443,6 @@ export interface Revision {
   ref: string;
   sha: string;
 }
-
-export type Role = typeof Role[keyof typeof Role];
-
-
-export const Role = {
-  member: 'member',
-  approver: 'approver',
-  admin: 'admin',
-} as const;
 
 /**
  * Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
@@ -439,6 +539,22 @@ export interface SprtStats {
 }
 
 /**
+ * What someone may do to a test from its page, if its state allows it and they may
+ * control the test. `edit` changes its priority or throughput.
+ */
+export type TestAction = typeof TestAction[keyof typeof TestAction];
+
+
+export const TestAction = {
+  pause: 'pause',
+  resume: 'resume',
+  edit: 'edit',
+  finish: 'finish',
+  cancel: 'cancel',
+  delete: 'delete',
+} as const;
+
+/**
  * Totals over every reported pair, from Dev's point of view.
  */
 export interface TestResults {
@@ -496,6 +612,7 @@ export const Verdict = {
 } as const;
 
 export interface Test {
+  actions: TestAction[];
   author: string;
   base: Revision;
   base_threads: number;
@@ -676,6 +793,24 @@ export interface UserPage {
   total: number;
 }
 
+export type UserUpdateStatus = typeof UserUpdateStatus[keyof typeof UserUpdateStatus] | null;
+
+
+export const UserUpdateStatus = {
+  active: 'active',
+  deactivated: 'deactivated',
+} as const;
+
+/**
+ * An admin's change to an account. Approving a pending account makes it active,
+ * with `role` if given. Deactivating one signs it out everywhere and revokes its
+ * worker tokens; its running tests carry on.
+ */
+export interface UserUpdate {
+  role?: Role | null;
+  status?: UserUpdateStatus;
+}
+
 export interface ValidationIssue {
   loc: (string | number)[];
   msg: string;
@@ -752,6 +887,16 @@ export type ResolveRevisionParams = {
   ref: string;
 };
 
+export type ListInvitesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
 export type ListTestsParams = {
   /**
    * @minimum 1
@@ -774,6 +919,7 @@ export type ListUsersParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+  status?: UserStatus[];
 };
 
 export type ListWorkerTokensParams = {
@@ -1378,6 +1524,196 @@ export function useStreamEvents<TData = Awaited<ReturnType<typeof streamEvents>>
 
 
 
+export const getGetInstanceSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/instance/settings`
+}
+
+/**
+ * The instance-wide switches. Admins only.
+ * @summary Get Instance Settings
+ */
+export const getInstanceSettings = async ( options?: Parameters<typeof apiFetch>[1]): Promise<InstanceSettings> => {
+
+  return apiFetch<InstanceSettings>(getGetInstanceSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetInstanceSettingsQueryKey = () => {
+    return [
+    `/api/v1/instance/settings`
+    ] as const;
+    }
+
+
+export const getGetInstanceSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getInstanceSettings>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetInstanceSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getInstanceSettings>>> = ({ signal }) => getInstanceSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetInstanceSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getInstanceSettings>>>
+export type GetInstanceSettingsQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The instance-wide switches. Admins only.
+ * @summary Get Instance Settings
+ */
+export function useGetInstanceSettings<TData = Awaited<ReturnType<typeof getInstanceSettings>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The instance-wide switches. Admins only.
+ * @summary Get Instance Settings
+ */
+export function useGetInstanceSettings<TData = Awaited<ReturnType<typeof getInstanceSettings>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The instance-wide switches. Admins only.
+ * @summary Get Instance Settings
+ */
+export function useGetInstanceSettings<TData = Awaited<ReturnType<typeof getInstanceSettings>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The instance-wide switches. Admins only.
+ * @summary Get Instance Settings
+ */
+export function useGetInstanceSettings<TData = Awaited<ReturnType<typeof getInstanceSettings>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceSettings>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetInstanceSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateInstanceSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/instance/settings`
+}
+
+/**
+ * Change the instance-wide switches given. Admins only.
+ * @summary Update Instance Settings
+ */
+export const updateInstanceSettings = async (instanceSettingsUpdate: InstanceSettingsUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<InstanceSettings> => {
+
+  return apiFetch<InstanceSettings>(getUpdateInstanceSettingsUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(instanceSettingsUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateInstanceSettingsMutationKey = () => ['updateInstanceSettings'] as const;
+
+export const getUpdateInstanceSettingsMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateInstanceSettings>>, TError,UpdateInstanceSettingsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateInstanceSettings>>, TError,UpdateInstanceSettingsMutationVariables, TContext> => {
+
+const mutationKey = getUpdateInstanceSettingsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateInstanceSettings>>, UpdateInstanceSettingsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateInstanceSettings(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateInstanceSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateInstanceSettings>>>
+    export type UpdateInstanceSettingsMutationBody = InstanceSettingsUpdate
+    export type UpdateInstanceSettingsMutationError = ValidationProblemDetail | ProblemDetail
+    export type UpdateInstanceSettingsMutationVariables = {data: InstanceSettingsUpdate}
+
+    /**
+ * Change the instance-wide switches given. Admins only.
+ * @summary Update Instance Settings
+ */
+export const useUpdateInstanceSettings = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateInstanceSettings>>, TError,UpdateInstanceSettingsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateInstanceSettings>>,
+        TError,
+        UpdateInstanceSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateInstanceSettingsMutationOptions(options), queryClient);
+    }
+
 export const getGetInstanceTotalsUrl = () => {
 
 
@@ -1492,6 +1828,281 @@ export function useGetInstanceTotals<TData = Awaited<ReturnType<typeof getInstan
 
 
 
+export const getListInvitesUrl = (params?: ListInvitesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/invites?${stringifiedParams}` : `/api/v1/invites`
+}
+
+/**
+ * The Invites nobody has used, newest first, including expired ones.
+ * @summary List Invites
+ */
+export const listInvites = async (params?: ListInvitesParams, options?: Parameters<typeof apiFetch>[1]): Promise<InvitePage> => {
+
+  return apiFetch<InvitePage>(getListInvitesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListInvitesQueryKey = (params?: ListInvitesParams,) => {
+    return [
+    `/api/v1/invites`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListInvitesQueryOptions = <TData = Awaited<ReturnType<typeof listInvites>>, TError = ValidationProblemDetail | ProblemDetail>(params?: ListInvitesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListInvitesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listInvites>>> = ({ signal }) => listInvites(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListInvitesQueryResult = NonNullable<Awaited<ReturnType<typeof listInvites>>>
+export type ListInvitesQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The Invites nobody has used, newest first, including expired ones.
+ * @summary List Invites
+ */
+export function useListInvites<TData = Awaited<ReturnType<typeof listInvites>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params: undefined |  ListInvitesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInvites>>,
+          TError,
+          Awaited<ReturnType<typeof listInvites>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Invites nobody has used, newest first, including expired ones.
+ * @summary List Invites
+ */
+export function useListInvites<TData = Awaited<ReturnType<typeof listInvites>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListInvitesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInvites>>,
+          TError,
+          Awaited<ReturnType<typeof listInvites>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Invites nobody has used, newest first, including expired ones.
+ * @summary List Invites
+ */
+export function useListInvites<TData = Awaited<ReturnType<typeof listInvites>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListInvitesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The Invites nobody has used, newest first, including expired ones.
+ * @summary List Invites
+ */
+export function useListInvites<TData = Awaited<ReturnType<typeof listInvites>>, TError = ValidationProblemDetail | ProblemDetail>(
+ params?: ListInvitesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInvites>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListInvitesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateInviteUrl = () => {
+
+
+
+
+  return `/api/v1/invites`
+}
+
+/**
+ * Create an Invite. Whoever opens its link joins with its role without waiting for
+ * approval, even while registration is closed. Its link is in this reply only.
+ * @summary Create Invite
+ */
+export const createInvite = async (inviteCreate: InviteCreate, options?: Parameters<typeof apiFetch>[1]): Promise<NewInvite> => {
+
+  return apiFetch<NewInvite>(getCreateInviteUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(inviteCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateInviteMutationKey = () => ['createInvite'] as const;
+
+export const getCreateInviteMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createInvite>>, TError,CreateInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createInvite>>, TError,CreateInviteMutationVariables, TContext> => {
+
+const mutationKey = getCreateInviteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createInvite>>, CreateInviteMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createInvite(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateInviteMutationResult = NonNullable<Awaited<ReturnType<typeof createInvite>>>
+    export type CreateInviteMutationBody = InviteCreate
+    export type CreateInviteMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreateInviteMutationVariables = {data: InviteCreate}
+
+    /**
+ * Create an Invite. Whoever opens its link joins with its role without waiting for
+ * approval, even while registration is closed. Its link is in this reply only.
+ * @summary Create Invite
+ */
+export const useCreateInvite = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createInvite>>, TError,CreateInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createInvite>>,
+        TError,
+        CreateInviteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateInviteMutationOptions(options), queryClient);
+    }
+
+export const getRevokeInviteUrl = (inviteId: number,) => {
+
+
+
+
+  return `/api/v1/invites/${inviteId}`
+}
+
+/**
+ * Revoke an unused Invite, so its link stops working.
+ * @summary Revoke Invite
+ */
+export const revokeInvite = async (inviteId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRevokeInviteUrl(inviteId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRevokeInviteMutationKey = () => ['revokeInvite'] as const;
+
+export const getRevokeInviteMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeInvite>>, TError,RevokeInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof revokeInvite>>, TError,RevokeInviteMutationVariables, TContext> => {
+
+const mutationKey = getRevokeInviteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revokeInvite>>, RevokeInviteMutationVariables> = (props) => {
+          const {inviteId} = props ?? {};
+
+          return  revokeInvite(inviteId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RevokeInviteMutationResult = NonNullable<Awaited<ReturnType<typeof revokeInvite>>>
+
+    export type RevokeInviteMutationError = ValidationProblemDetail | ProblemDetail
+    export type RevokeInviteMutationVariables = {inviteId: number}
+
+    /**
+ * Revoke an unused Invite, so its link stops working.
+ * @summary Revoke Invite
+ */
+export const useRevokeInvite = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeInvite>>, TError,RevokeInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof revokeInvite>>,
+        TError,
+        RevokeInviteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRevokeInviteMutationOptions(options), queryClient);
+    }
+
 export const getGetMeUrl = () => {
 
 
@@ -1501,7 +2112,7 @@ export const getGetMeUrl = () => {
 }
 
 /**
- * The signed-in member.
+ * The signed-in account, which may be awaiting approval.
  * @summary Get Me
  */
 export const getMe = async ( options?: Parameters<typeof apiFetch>[1]): Promise<User> => {
@@ -1549,7 +2160,7 @@ export type GetMeQueryError = ValidationProblemDetail | ProblemDetail
 
 
 /**
- * The signed-in member.
+ * The signed-in account, which may be awaiting approval.
  * @summary Get Me
  */
 export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -1563,7 +2174,7 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Val
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member.
+ * The signed-in account, which may be awaiting approval.
  * @summary Get Me
  */
 export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -1577,7 +2188,7 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Val
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member.
+ * The signed-in account, which may be awaiting approval.
  * @summary Get Me
  */
 export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -1585,7 +2196,7 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Val
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member.
+ * The signed-in account, which may be awaiting approval.
  * @summary Get Me
  */
 export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -1731,7 +2342,8 @@ export const getCreateTestUrl = () => {
 }
 
 /**
- * Create a Fixed-games or SPRT test, pinning both Revisions to commits.
+ * Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
+ * approvers may give a priority other than the default.
  * @summary Create Test
  */
 export const createTest = async (testCreate: TestCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Test> => {
@@ -1784,7 +2396,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateTestMutationVariables = {data: TestCreate}
 
     /**
- * Create a Fixed-games or SPRT test, pinning both Revisions to commits.
+ * Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
+ * approvers may give a priority other than the default.
  * @summary Create Test
  */
 export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail,
@@ -1987,7 +2600,8 @@ export const getUpdateTestUrl = (testId: number,) => {
 
 /**
  * Change a pending, running or paused test's priority or throughput. Running
- * Batches carry on; the change applies from the test's next Batch.
+ * Batches carry on; the change applies from the test's next Batch. Only approvers
+ * may change the priority.
  * @summary Update Test
  */
 export const updateTest = async (testId: number,
@@ -2042,7 +2656,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * Change a pending, running or paused test's priority or throughput. Running
- * Batches carry on; the change applies from the test's next Batch.
+ * Batches carry on; the change applies from the test's next Batch. Only approvers
+ * may change the priority.
  * @summary Update Test
  */
 export const useUpdateTest = <TError = ValidationProblemDetail | ProblemDetail,
@@ -2848,7 +3463,8 @@ export const getRetryWorkerUrl = (testId: number,
 
 /**
  * Clear a worker's Block on the test, so it may be given the test's Batches again.
- * Returns the test's workers table.
+ * Open to the test's author, an Owner of its Engines and approvers. Returns the test's
+ * workers table.
  * @summary Retry Worker
  */
 export const retryWorker = async (testId: number,
@@ -2903,7 +3519,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * Clear a worker's Block on the test, so it may be given the test's Batches again.
- * Returns the test's workers table.
+ * Open to the test's author, an Owner of its Engines and approvers. Returns the test's
+ * workers table.
  * @summary Retry Worker
  */
 export const useRetryWorker = <TError = ValidationProblemDetail | ProblemDetail,
@@ -2921,6 +3538,14 @@ export const getListUsersUrl = (params?: ListUsersParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["status"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
@@ -3025,6 +3650,241 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
 
 
 
+export const getRejectUserUrl = (username: string,) => {
+
+
+
+
+  return `/api/v1/users/${username}`
+}
+
+/**
+ * Reject a pending account, deleting it so the username can register again. Other
+ * accounts are deactivated, never deleted. Admins only.
+ * @summary Reject User
+ */
+export const rejectUser = async (username: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRejectUserUrl(username),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRejectUserMutationKey = () => ['rejectUser'] as const;
+
+export const getRejectUserMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rejectUser>>, TError,RejectUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof rejectUser>>, TError,RejectUserMutationVariables, TContext> => {
+
+const mutationKey = getRejectUserMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rejectUser>>, RejectUserMutationVariables> = (props) => {
+          const {username} = props ?? {};
+
+          return  rejectUser(username,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RejectUserMutationResult = NonNullable<Awaited<ReturnType<typeof rejectUser>>>
+
+    export type RejectUserMutationError = ValidationProblemDetail | ProblemDetail
+    export type RejectUserMutationVariables = {username: string}
+
+    /**
+ * Reject a pending account, deleting it so the username can register again. Other
+ * accounts are deactivated, never deleted. Admins only.
+ * @summary Reject User
+ */
+export const useRejectUser = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rejectUser>>, TError,RejectUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof rejectUser>>,
+        TError,
+        RejectUserMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRejectUserMutationOptions(options), queryClient);
+    }
+
+export const getUpdateUserUrl = (username: string,) => {
+
+
+
+
+  return `/api/v1/users/${username}`
+}
+
+/**
+ * Change an account's role, approve it, deactivate it or reactivate it. Admins only;
+ * the instance always keeps at least one active admin.
+ * @summary Update User
+ */
+export const updateUser = async (username: string,
+    userUpdate: UserUpdate, options?: Parameters<typeof apiFetch>[1]): Promise<User> => {
+
+  return apiFetch<User>(getUpdateUserUrl(username),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(userUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateUserMutationKey = () => ['updateUser'] as const;
+
+export const getUpdateUserMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext> => {
+
+const mutationKey = getUpdateUserMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateUser>>, UpdateUserMutationVariables> = (props) => {
+          const {username,data} = props ?? {};
+
+          return  updateUser(username,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateUserMutationResult = NonNullable<Awaited<ReturnType<typeof updateUser>>>
+    export type UpdateUserMutationBody = UserUpdate
+    export type UpdateUserMutationError = ValidationProblemDetail | ProblemDetail
+    export type UpdateUserMutationVariables = {username: string;data: UserUpdate}
+
+    /**
+ * Change an account's role, approve it, deactivate it or reactivate it. Admins only;
+ * the instance always keeps at least one active admin.
+ * @summary Update User
+ */
+export const useUpdateUser = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateUser>>,
+        TError,
+        UpdateUserMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateUserMutationOptions(options), queryClient);
+    }
+
+export const getCreatePasswordResetUrl = (username: string,) => {
+
+
+
+
+  return `/api/v1/users/${username}/password-reset`
+}
+
+/**
+ * Make a one-time link that sets a new password for the account, replacing any
+ * earlier one. Setting it signs the account out everywhere. Admins only.
+ * @summary Create Password Reset
+ */
+export const createPasswordReset = async (username: string, options?: Parameters<typeof apiFetch>[1]): Promise<NewPasswordReset> => {
+
+  return apiFetch<NewPasswordReset>(getCreatePasswordResetUrl(username),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreatePasswordResetMutationKey = () => ['createPasswordReset'] as const;
+
+export const getCreatePasswordResetMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPasswordReset>>, TError,CreatePasswordResetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createPasswordReset>>, TError,CreatePasswordResetMutationVariables, TContext> => {
+
+const mutationKey = getCreatePasswordResetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPasswordReset>>, CreatePasswordResetMutationVariables> = (props) => {
+          const {username} = props ?? {};
+
+          return  createPasswordReset(username,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreatePasswordResetMutationResult = NonNullable<Awaited<ReturnType<typeof createPasswordReset>>>
+
+    export type CreatePasswordResetMutationError = ValidationProblemDetail | ProblemDetail
+    export type CreatePasswordResetMutationVariables = {username: string}
+
+    /**
+ * Make a one-time link that sets a new password for the account, replacing any
+ * earlier one. Setting it signs the account out everywhere. Admins only.
+ * @summary Create Password Reset
+ */
+export const useCreatePasswordReset = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPasswordReset>>, TError,CreatePasswordResetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createPasswordReset>>,
+        TError,
+        CreatePasswordResetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreatePasswordResetMutationOptions(options), queryClient);
+    }
+
 export const getListWorkerTokensUrl = (params?: ListWorkerTokensParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -3041,7 +3901,7 @@ export const getListWorkerTokensUrl = (params?: ListWorkerTokensParams,) => {
 }
 
 /**
- * The signed-in member's worker tokens.
+ * The signed-in member's worker tokens that still connect workers.
  * @summary List Worker Tokens
  */
 export const listWorkerTokens = async (params?: ListWorkerTokensParams, options?: Parameters<typeof apiFetch>[1]): Promise<WorkerTokenPage> => {
@@ -3089,7 +3949,7 @@ export type ListWorkerTokensQueryError = ValidationProblemDetail | ProblemDetail
 
 
 /**
- * The signed-in member's worker tokens.
+ * The signed-in member's worker tokens that still connect workers.
  * @summary List Worker Tokens
  */
 export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -3103,7 +3963,7 @@ export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorker
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member's worker tokens.
+ * The signed-in member's worker tokens that still connect workers.
  * @summary List Worker Tokens
  */
 export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -3117,7 +3977,7 @@ export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorker
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member's worker tokens.
+ * The signed-in member's worker tokens that still connect workers.
  * @summary List Worker Tokens
  */
 export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -3125,7 +3985,7 @@ export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorker
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * The signed-in member's worker tokens.
+ * The signed-in member's worker tokens that still connect workers.
  * @summary List Worker Tokens
  */
 export function useListWorkerTokens<TData = Awaited<ReturnType<typeof listWorkerTokens>>, TError = ValidationProblemDetail | ProblemDetail>(
@@ -3541,6 +4401,392 @@ export const useSetWorkerPins = <TError = ValidationProblemDetail | ProblemDetai
       return useMutation(getSetWorkerPinsMutationOptions(options), queryClient);
     }
 
+export const getPreviewInviteUrl = (token: string,) => {
+
+
+
+
+  return `/auth/invites/${token}`
+}
+
+/**
+ * The role an Invite's link offers, if it is still valid.
+ * @summary Preview Invite
+ */
+export const previewInvite = async (token: string, options?: Parameters<typeof apiFetch>[1]): Promise<InvitePreview> => {
+
+  return apiFetch<InvitePreview>(getPreviewInviteUrl(token),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPreviewInviteQueryKey = (token: string,) => {
+    return [
+    `/auth/invites/${token}`
+    ] as const;
+    }
+
+
+export const getPreviewInviteQueryOptions = <TData = Awaited<ReturnType<typeof previewInvite>>, TError = ValidationProblemDetail | ProblemDetail>(token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPreviewInviteQueryKey(token);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof previewInvite>>> = ({ signal }) => previewInvite(token, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PreviewInviteQueryResult = NonNullable<Awaited<ReturnType<typeof previewInvite>>>
+export type PreviewInviteQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * The role an Invite's link offers, if it is still valid.
+ * @summary Preview Invite
+ */
+export function usePreviewInvite<TData = Awaited<ReturnType<typeof previewInvite>>, TError = ValidationProblemDetail | ProblemDetail>(
+ token: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof previewInvite>>,
+          TError,
+          Awaited<ReturnType<typeof previewInvite>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The role an Invite's link offers, if it is still valid.
+ * @summary Preview Invite
+ */
+export function usePreviewInvite<TData = Awaited<ReturnType<typeof previewInvite>>, TError = ValidationProblemDetail | ProblemDetail>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof previewInvite>>,
+          TError,
+          Awaited<ReturnType<typeof previewInvite>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The role an Invite's link offers, if it is still valid.
+ * @summary Preview Invite
+ */
+export function usePreviewInvite<TData = Awaited<ReturnType<typeof previewInvite>>, TError = ValidationProblemDetail | ProblemDetail>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The role an Invite's link offers, if it is still valid.
+ * @summary Preview Invite
+ */
+export function usePreviewInvite<TData = Awaited<ReturnType<typeof previewInvite>>, TError = ValidationProblemDetail | ProblemDetail>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof previewInvite>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPreviewInviteQueryOptions(token,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getResetPasswordUrl = () => {
+
+
+
+
+  return `/auth/password-reset`
+}
+
+/**
+ * Set a new password with an admin's one-time link. Every other session of the
+ * account ends, and this browser is signed in.
+ * @summary Reset Password
+ */
+export const resetPassword = async (passwordResetRequest: PasswordResetRequest, options?: Parameters<typeof apiFetch>[1]): Promise<User> => {
+
+  return apiFetch<User>(getResetPasswordUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(passwordResetRequest)
+  }
+);}
+
+
+
+
+
+export const getResetPasswordMutationKey = () => ['resetPassword'] as const;
+
+export const getResetPasswordMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetPassword>>, TError,ResetPasswordMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetPassword>>, TError,ResetPasswordMutationVariables, TContext> => {
+
+const mutationKey = getResetPasswordMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetPassword>>, ResetPasswordMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  resetPassword(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResetPasswordMutationResult = NonNullable<Awaited<ReturnType<typeof resetPassword>>>
+    export type ResetPasswordMutationBody = PasswordResetRequest
+    export type ResetPasswordMutationError = ValidationProblemDetail | ProblemDetail
+    export type ResetPasswordMutationVariables = {data: PasswordResetRequest}
+
+    /**
+ * Set a new password with an admin's one-time link. Every other session of the
+ * account ends, and this browser is signed in.
+ * @summary Reset Password
+ */
+export const useResetPassword = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetPassword>>, TError,ResetPasswordMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resetPassword>>,
+        TError,
+        ResetPasswordMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResetPasswordMutationOptions(options), queryClient);
+    }
+
+export const getRegisterUrl = () => {
+
+
+
+
+  return `/auth/register`
+}
+
+/**
+ * Create an account and sign it in. An Invite makes it active with the Invite's
+ * role; without one, while registration is open, it is a pending account until an
+ * admin approves it as a member or with another role.
+ * @summary Register
+ */
+export const register = async (registerRequest: RegisterRequest, options?: Parameters<typeof apiFetch>[1]): Promise<User> => {
+
+  return apiFetch<User>(getRegisterUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(registerRequest)
+  }
+);}
+
+
+
+
+
+export const getRegisterMutationKey = () => ['register'] as const;
+
+export const getRegisterMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof register>>, TError,RegisterMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof register>>, TError,RegisterMutationVariables, TContext> => {
+
+const mutationKey = getRegisterMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof register>>, RegisterMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  register(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RegisterMutationResult = NonNullable<Awaited<ReturnType<typeof register>>>
+    export type RegisterMutationBody = RegisterRequest
+    export type RegisterMutationError = ValidationProblemDetail | ProblemDetail
+    export type RegisterMutationVariables = {data: RegisterRequest}
+
+    /**
+ * Create an account and sign it in. An Invite makes it active with the Invite's
+ * role; without one, while registration is open, it is a pending account until an
+ * admin approves it as a member or with another role.
+ * @summary Register
+ */
+export const useRegister = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof register>>, TError,RegisterMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof register>>,
+        TError,
+        RegisterMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRegisterMutationOptions(options), queryClient);
+    }
+
+export const getGetRegistrationUrl = () => {
+
+
+
+
+  return `/auth/registration`
+}
+
+/**
+ * Whether people may register without an Invite.
+ * @summary Get Registration
+ */
+export const getRegistration = async ( options?: Parameters<typeof apiFetch>[1]): Promise<Registration> => {
+
+  return apiFetch<Registration>(getGetRegistrationUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRegistrationQueryKey = () => {
+    return [
+    `/auth/registration`
+    ] as const;
+    }
+
+
+export const getGetRegistrationQueryOptions = <TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRegistrationQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRegistration>>> = ({ signal }) => getRegistration({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetRegistrationQueryResult = NonNullable<Awaited<ReturnType<typeof getRegistration>>>
+export type GetRegistrationQueryError = ValidationProblemDetail | ProblemDetail
+
+
+/**
+ * Whether people may register without an Invite.
+ * @summary Get Registration
+ */
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Whether people may register without an Invite.
+ * @summary Get Registration
+ */
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Whether people may register without an Invite.
+ * @summary Get Registration
+ */
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Whether people may register without an Invite.
+ * @summary Get Registration
+ */
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ValidationProblemDetail | ProblemDetail>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetRegistrationQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getCompleteSetupUrl = () => {
 
 
@@ -3759,4 +5005,80 @@ export const useSignOut = <TError = ValidationProblemDetail | ProblemDetail,
         TContext
       > => {
       return useMutation(getSignOutMutationOptions(options), queryClient);
+    }
+
+export const getSignOutEverywhereUrl = () => {
+
+
+
+
+  return `/auth/sign-out-everywhere`
+}
+
+/**
+ * End every session of the signed-in account, on every device.
+ * @summary Sign Out Everywhere
+ */
+export const signOutEverywhere = async ( options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getSignOutEverywhereUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getSignOutEverywhereMutationKey = () => ['signOutEverywhere'] as const;
+
+export const getSignOutEverywhereMutationOptions = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutEverywhere>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof signOutEverywhere>>, TError,void, TContext> => {
+
+const mutationKey = getSignOutEverywhereMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof signOutEverywhere>>, void> = () => {
+
+
+          return  signOutEverywhere(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SignOutEverywhereMutationResult = NonNullable<Awaited<ReturnType<typeof signOutEverywhere>>>
+
+    export type SignOutEverywhereMutationError = ValidationProblemDetail | ProblemDetail
+
+
+    /**
+ * End every session of the signed-in account, on every device.
+ * @summary Sign Out Everywhere
+ */
+export const useSignOutEverywhere = <TError = ValidationProblemDetail | ProblemDetail,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutEverywhere>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof signOutEverywhere>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getSignOutEverywhereMutationOptions(options), queryClient);
     }

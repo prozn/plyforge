@@ -45,8 +45,8 @@ async def create_worker_token(
 
 @router.get("")
 async def list_worker_tokens(user: CurrentUser, db: Db, paging: PagingQuery) -> WorkerTokenPage:
-    """The signed-in member's worker tokens."""
-    mine = models.WorkerToken.user_id == user.id
+    """The signed-in member's worker tokens that still connect workers."""
+    mine = (models.WorkerToken.user_id == user.id) & models.WorkerToken.revoked_at.is_(None)
     total = await db.scalar(select(func.count()).where(mine)) or 0
     tokens = await db.scalars(
         select(models.WorkerToken)

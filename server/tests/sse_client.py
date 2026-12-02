@@ -53,6 +53,15 @@ class EventStream:
             return True
         return False
 
+    async def ended(self) -> bool:
+        """Whether the server ends the stream, skipping any events still on the way."""
+        with anyio.fail_after(EVENT_TIMEOUT):
+            try:
+                while True:
+                    await self._chunks.receive()
+            except anyio.EndOfStream:
+                return True
+
     def problem(self) -> dict:
         return json.loads(self.body)
 
@@ -105,9 +114,10 @@ async def event_stream(
                     started.set()
 
     async def run() -> None:
-        await app(scope, receive, send)
+        async with send_chunk:
+            await app(scope, receive, send)
 
-    async with send_chunk, chunks, anyio.create_task_group() as tasks:
+    async with chunks, anyio.create_task_group() as tasks:
         tasks.start_soon(run)
         with anyio.fail_after(EVENT_TIMEOUT):
             await started.wait()

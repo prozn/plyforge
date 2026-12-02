@@ -9,6 +9,7 @@ import {
   type Test,
   type TestWorker,
   type TestWorkers,
+  useGetEngine,
   useGetTest,
   useGetTestHistory,
   useGetTestWorkers,
@@ -29,11 +30,12 @@ import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
-import { stateLabel } from "./testLabels";
+import { mayRetry, stateLabel } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
+const appRoute = getRouteApi("/_app");
 
 export const TYPE_LABELS: Record<Test["type"], string> = {
   fixed_games: "Fixed-games",
@@ -122,7 +124,7 @@ export function TestReport() {
       </Panel>
 
       <Panel title="Workers" note="Blocked workers first">
-        <WorkersTable testId={test.id} />
+        <WorkersTable test={test} />
       </Panel>
 
       <Panel title="Game endings" note="Every ending counts as a normal result">
@@ -218,8 +220,15 @@ function benchLabel(bench: number | null): string {
   return bench === null ? "From the first worker" : bench.toLocaleString();
 }
 
-/** The workers that played the test or are Blocked from it, with Retry for a Block. */
-function WorkersTable({ testId }: { testId: number }) {
+/**
+ * The workers that played the test or are Blocked from it, with Retry for a Block for
+ * those who may retry.
+ */
+function WorkersTable({ test }: { test: Test }) {
+  const testId = test.id;
+  const { me } = appRoute.useRouteContext();
+  const owners = useGetEngine(test.engine).data?.owners ?? [];
+  const canRetry = mayRetry(test, owners, me);
   // Refetched by the test's event stream as the test changes, and each minute as well,
   // since a lease running out sends no event but ends a worker's "Playing" (ADR 0004).
   const workers = useGetTestWorkers(testId, { query: { refetchInterval: 60_000 } }).data?.workers;
@@ -244,14 +253,22 @@ function WorkersTable({ testId }: { testId: number }) {
       </TableHeader>
       <TableBody>
         {workers.map((worker) => (
-          <WorkerRow key={worker.id} testId={testId} worker={worker} />
+          <WorkerRow key={worker.id} testId={testId} worker={worker} canRetry={canRetry} />
         ))}
       </TableBody>
     </Table>
   );
 }
 
-function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
+function WorkerRow({
+  testId,
+  worker,
+  canRetry,
+}: {
+  testId: number;
+  worker: TestWorker;
+  canRetry: boolean;
+}) {
   const queryClient = useQueryClient();
   const retry = useMutation({
     mutationFn: () => retryWorker(testId, worker.id),
@@ -286,7 +303,7 @@ function WorkerRow({ testId, worker }: { testId: number; worker: TestWorker }) {
               Build log
             </Link>
           )}
-          {worker.block && (
+          {worker.block && canRetry && (
             <Button
               variant="outline"
               size="sm"

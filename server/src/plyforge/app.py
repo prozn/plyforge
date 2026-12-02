@@ -6,7 +6,17 @@ import anyio
 from fastapi import FastAPI
 
 from plyforge import problems, spa
-from plyforge.api import browser, engines, tests, v1, worker, worker_tokens, workers
+from plyforge.api import (
+    browser,
+    engines,
+    invites,
+    tests,
+    users,
+    v1,
+    worker,
+    worker_tokens,
+    workers,
+)
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
@@ -85,6 +95,8 @@ def create_app(
 
     app.include_router(browser.router)
     app.include_router(v1.router)
+    app.include_router(users.router)
+    app.include_router(invites.router)
     app.include_router(engines.router)
     app.include_router(tests.router)
     app.include_router(worker_tokens.router)

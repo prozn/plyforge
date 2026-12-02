@@ -9,6 +9,7 @@ from sqlalchemy import exists, func, select
 from plyforge import models
 from plyforge.api.deps import CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import (
+    BuildProfile,
     Engine,
     EngineCreate,
     EnginePage,
@@ -63,6 +64,18 @@ async def commit_bench(services: Services, engine: models.Engine, sha: str) -> i
         ) from error
 
 
+def engine_view(engine: models.Engine) -> Engine:
+    return Engine(
+        slug=engine.slug,
+        name=engine.name,
+        repo_url=engine.repo_url,
+        default_base_ref=engine.default_base_ref,
+        reference_nps=engine.reference_nps,
+        build_profiles=[BuildProfile.model_validate(p) for p in engine.build_profiles],
+        owners=[owner.username for owner in engine.owners],
+    )
+
+
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_engine(
     body: EngineCreate, user: CurrentUser, db: Db, services: ServicesDep
@@ -83,7 +96,7 @@ async def create_engine(
         repo_url=body.repo_url,
         default_base_ref=body.default_base_ref,
         reference_nps=body.reference_nps,
-        created_by_id=user.id,
+        created_by=user,
         created_at=services.clock.now(),
         build_profiles=[
             models.BuildProfile(
@@ -108,7 +121,7 @@ async def create_engine(
             f"The repository could not be cloned: {error}",
         ) from error
     await db.commit()
-    return Engine.model_validate(engine)
+    return engine_view(engine)
 
 
 @router.get("")
@@ -121,7 +134,7 @@ async def list_engines(_: CurrentUser, db: Db, paging: PagingQuery) -> EnginePag
         .offset(paging.offset)
     )
     return EnginePage(
-        items=[Engine.model_validate(e) for e in engines],
+        items=[engine_view(e) for e in engines],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -130,7 +143,7 @@ async def list_engines(_: CurrentUser, db: Db, paging: PagingQuery) -> EnginePag
 
 @router.get("/{slug}")
 async def get_engine(slug: str, _: CurrentUser, db: Db) -> Engine:
-    return Engine.model_validate(await find_engine(db, slug))
+    return engine_view(await find_engine(db, slug))
 
 
 @router.get("/{slug}/revision")

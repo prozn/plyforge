@@ -48,20 +48,37 @@ async def start_session(
     _set_cookie(response, services, token)
 
 
+def session_key(services: Services, request: Request) -> bytes | None:
+    """What the database stores for the request's session cookie, if it has one."""
+    token = request.cookies.get(COOKIE)
+    return None if token is None else keyed_hash(services.session_secret, token)
+
+
 async def end_session(
     db: AsyncSession, services: Services, request: Request, response: Response
 ) -> None:
-    if token := request.cookies.get(COOKIE):
-        await db.execute(
-            delete(Session).where(Session.token_hash == keyed_hash(services.session_secret, token))
-        )
+    """Sign this browser out, ending the event streams it has open."""
+    if key := session_key(services, request):
+        await db.execute(delete(Session).where(Session.token_hash == key))
+        services.events.end_session(key)
     response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=services.settings.https)
+
+
+async def end_all_sessions(db: AsyncSession, services: Services, user_id: int) -> None:
+    """Sign the account out everywhere, as deactivating it or resetting its password does,
+    ending every event stream it has open."""
+    ended = await db.scalars(
+        delete(Session).where(Session.user_id == user_id).returning(Session.token_hash)
+    )
+    for key in ended.all():
+        services.events.end_session(key)
 
 
 async def session_user(
     db: AsyncSession, services: Services, request: Request, response: Response
 ) -> User | None:
-    """The active member the session cookie signs in, renewing the session on use."""
+    """The account the session cookie signs in, renewing the session on use. It may be
+    pending approval; a deactivated account has no sessions."""
     token = request.cookies.get(COOKIE)
     if not token:
         return None
@@ -76,7 +93,7 @@ async def session_user(
     if row is None:
         return None
     session, user = row
-    if session.expires_at <= now or user.status != UserStatus.ACTIVE:
+    if session.expires_at <= now or user.status == UserStatus.DEACTIVATED:
         await db.delete(session)
         await db.commit()
         return None

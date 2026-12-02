@@ -14,6 +14,7 @@ from plyforge.models import (
     Role,
     ScaleMethod,
     Side,
+    TestAction,
     TestState,
     TestType,
     UserStatus,
@@ -46,6 +47,7 @@ class Model(BaseModel):
 class User(Model):
     username: str
     role: Role
+    # A pending account awaits an admin's approval and may do nothing else.
     status: UserStatus
 
 
@@ -68,6 +70,98 @@ class Paging(BaseModel):
 
 
 PagingQuery = Annotated[Paging, Query()]
+
+
+class UserFilters(Paging):
+    """One page of accounts, by username, keeping those in any of `status`. Only admins
+    see pending accounts."""
+
+    status: list[UserStatus] = []
+
+
+UserFiltersQuery = Annotated[UserFilters, Query()]
+
+
+class UserUpdate(Model):
+    """An admin's change to an account. Approving a pending account makes it active,
+    with `role` if given. Deactivating one signs it out everywhere and revokes its
+    worker tokens; its running tests carry on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role | None = None
+    status: Literal[UserStatus.ACTIVE, UserStatus.DEACTIVATED] | None = None
+
+
+class NewPasswordReset(Model):
+    """A one-time link that sets a new password for the account. Pass it on: the
+    instance sends no email. It is in this reply only."""
+
+    link: str
+    expires_at: datetime
+
+
+class PasswordResetRequest(Model):
+    token: str
+    password: NewPassword
+
+
+class InviteCreate(Model):
+    role: Role = Role.MEMBER
+    expires_in_days: Annotated[int, Field(ge=1, le=365)] = 7
+
+
+class Invite(Model):
+    """An Invite nobody has used yet. It may have expired."""
+
+    id: int
+    role: Role
+    created_by: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class InvitePage(Page[Invite]):
+    pass
+
+
+class NewInvite(Invite):
+    """An Invite just created. `link` is shown this once and never again."""
+
+    link: str
+
+
+class InvitePreview(Model):
+    """What an Invite's link offers, before someone joins with it."""
+
+    role: Role
+    expires_at: datetime
+
+
+class Registration(Model):
+    """Whether people may register without an Invite, and wait for approval."""
+
+    open: bool
+
+
+class RegisterRequest(Model):
+    """Join with an Invite's token, which skips approval, or without one when
+    registration is open, to wait for an admin's approval."""
+
+    username: Username
+    password: NewPassword
+    invite: str | None = None
+
+
+class InstanceSettings(Model):
+    # People may register without an Invite and wait for an admin's approval.
+    open_registration: bool
+
+
+class InstanceSettingsUpdate(Model):
+    model_config = ConfigDict(extra="forbid")
+
+    open_registration: bool | None = None
 
 
 class VerdictFilter(enum.StrEnum):
@@ -147,6 +241,8 @@ class Engine(Model):
     # The speed time controls are scaled to, unless a Build profile sets its own.
     reference_nps: int
     build_profiles: list[BuildProfile]
+    # The members who may edit it, by username.
+    owners: list[str]
 
 
 class EnginePage(Page[Engine]):
@@ -334,6 +430,9 @@ class Test(Model):
     # 0004). None when no worker is, once it has finished, and for an SPRT before
     # SPRT_ETA_MIN_PAIRS pairs.
     eta_seconds: float | None
+    # What its state allows, in the order the test page shows them. Each also needs the
+    # viewer to be its author or an approver, and `edit` of priority an approver.
+    actions: list[TestAction]
     created_at: datetime
     finished_at: datetime | None
 
@@ -499,6 +598,8 @@ class SprtCreate(Model):
 # The threads one engine searches with in each game.
 Threads = Annotated[int, Field(ge=1, le=1024)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
+# The priority a test gets unless an approver gives another.
+DEFAULT_PRIORITY = 0
 # Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
 
@@ -523,7 +624,7 @@ class TestCreate(Model):
     # Syzygy tables of this many pieces a worker needs to play the test, which fastchess
     # adjudicates with.
     syzygy: SyzygyPieces | None = None
-    priority: Priority = 0
+    priority: Priority = DEFAULT_PRIORITY
     throughput: Throughput = 100
 
     @model_validator(mode="after")
