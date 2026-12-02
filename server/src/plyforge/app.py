@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from plyforge import problems, spa
 from plyforge.api import (
+    api_tokens,
     audit,
     browser,
     engines,
@@ -109,6 +110,7 @@ def create_app(
     app.include_router(engines.router)
     app.include_router(tests.router)
     app.include_router(worker_tokens.router)
+    app.include_router(api_tokens.router)
     app.include_router(workers.router)
     app.include_router(worker.router)
     if settings.web_dir is not None:

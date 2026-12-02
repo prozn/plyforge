@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.clock import Clock
-    from plyforge.models import Engine, Invite, Test, User, Worker, WorkerToken
+    from plyforge.models import ApiToken, Engine, Invite, Test, User, Worker, WorkerToken
 
 
 # The longest label an entry keeps; a longer one, such as a test's with long refs, is cut.
@@ -59,6 +59,10 @@ def of_invite(invite: Invite) -> Subject:
 
 def of_worker_token(token: WorkerToken) -> Subject:
     return Subject(AuditSubject.WORKER_TOKEN, str(token.id), token.label)
+
+
+def of_api_token(token: ApiToken) -> Subject:
+    return Subject(AuditSubject.API_TOKEN, str(token.id), token.label)
 
 
 def of_worker(worker: Worker) -> Subject:

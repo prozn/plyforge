@@ -481,3 +481,39 @@ async def test_linking_and_unlinking_github_is_logged(instance: Instance) -> Non
         {"github": "gracehopper"},
         {"github": "gracehopper"},
     ]
+
+
+async def test_a_change_made_with_a_write_token_is_logged_with_its_label(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    test = await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    vic = await instance.join("vic", role="approver")
+    token = await vic.post("/api/v1/api-tokens", json={"label": "nightly", "scope": "write"})
+
+    async with httpx2.AsyncClient(
+        transport=instance.transport,
+        base_url=instance.url,
+        headers={"Authorization": f"Bearer {token.json()['token']}"},
+    ) as script:
+        paused = await script.post(f"/api/v1/tests/{test['id']}/pause")
+
+    assert paused.status_code == HTTPStatus.OK, paused.text
+    [entry] = (await _log(instance.client, action="test.paused"))["items"]
+    assert (entry["actor"], entry["token_label"]) == ("vic", "nightly")
+
+
+async def test_creating_and_revoking_api_tokens_is_logged(instance: Instance) -> None:
+    await instance.create_first_admin()
+    bob = await instance.join("bob")
+    token = await bob.post("/api/v1/api-tokens", json={"label": "ci", "scope": "read"})
+    await instance.client.delete(f"/api/v1/api-tokens/{token.json()['id']}")
+
+    log = await _log(instance.client, subject_type="api_token")
+
+    assert _subjects(log["items"]) == [
+        ("api_token.revoked", "ada", "ci"),
+        ("api_token.created", "bob", "ci"),
+    ]
+    assert log["items"][1]["details"] == {"scope": "read", "expires_at": "2026-04-01T12:00:00Z"}
+    assert token.json()["token"] not in str(log)

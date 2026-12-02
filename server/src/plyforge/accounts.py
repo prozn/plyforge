@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ColumnElement, func, select, update
 
 from plyforge.auth import end_all_sessions
-from plyforge.models import Invite, PasswordReset, Role, User, UserStatus, WorkerToken
+from plyforge.models import ApiToken, Invite, PasswordReset, Role, User, UserStatus, WorkerToken
 from plyforge.security import keyed_hash, new_token
 
 if TYPE_CHECKING:
@@ -83,12 +83,18 @@ async def lock_active_admins(db: AsyncSession) -> list[int]:
 
 
 async def deactivate(db: AsyncSession, services: Services, user: User) -> None:
-    """End the account's sessions and revoke its worker tokens. Its tests carry on."""
+    """End the account's sessions and revoke its worker and API tokens. Its tests carry
+    on."""
     user.status = UserStatus.DEACTIVATED
     now = services.clock.now()
     await end_all_sessions(db, services, user.id)
     await db.execute(
         update(WorkerToken)
         .where(WorkerToken.user_id == user.id, WorkerToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.execute(
+        update(ApiToken)
+        .where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
         .values(revoked_at=now)
     )

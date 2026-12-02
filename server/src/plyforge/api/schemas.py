@@ -19,6 +19,7 @@ from plyforge.models import (
     TestAction,
     TestState,
     TestType,
+    TokenScope,
     UserStatus,
     Verdict,
 )
@@ -87,7 +88,7 @@ UserFiltersQuery = Annotated[UserFilters, Query()]
 class UserUpdate(Model):
     """An admin's change to an account. Approving a pending account makes it active,
     with `role` if given. Deactivating one signs it out everywhere and revokes its
-    worker tokens; its running tests carry on."""
+    worker and API tokens; its running tests carry on."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -709,6 +710,45 @@ class NewWorkerToken(WorkerToken):
 
 class WorkerTokenCreate(Model):
     label: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class ApiToken(Model):
+    id: int
+    label: str
+    scope: TokenScope
+    created_at: datetime
+    # None for a token that never expires.
+    expires_at: datetime | None
+    last_used_at: datetime | None
+
+
+class ApiTokenPage(Page[ApiToken]):
+    pass
+
+
+class NewApiToken(ApiToken):
+    """An API token just created. `token` is shown this once and never again."""
+
+    token: str
+
+
+class ApiTokenCreate(Model):
+    """A new API token. A read token may only GET; a write token may do all its member's
+    role allows at the time. It expires after `expires_in_days`, or never for None."""
+
+    label: Annotated[str, Field(min_length=1, max_length=100)]
+    scope: TokenScope
+    expires_in_days: Literal[30, 90, 365] | None = 90
+
+
+class ApiTokenFilters(Paging):
+    """One page of a member's API tokens that aren't revoked, expired ones included:
+    the caller's own, or with `username` another member's, for admins."""
+
+    username: str | None = None
+
+
+ApiTokenFiltersQuery = Annotated[ApiTokenFilters, Query()]
 
 
 class EligibilityFilters(BaseModel):

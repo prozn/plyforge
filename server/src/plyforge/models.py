@@ -46,6 +46,13 @@ class Role(enum.StrEnum):
     ADMIN = "admin"
 
 
+class TokenScope(enum.StrEnum):
+    """What an API token may do: GET only, or all its member's current role allows."""
+
+    READ = "read"
+    WRITE = "write"
+
+
 class UserStatus(enum.StrEnum):
     PENDING = "pending"
     ACTIVE = "active"
@@ -499,6 +506,25 @@ class WorkerToken(Base):
     revoked_at: Mapped[datetime | None]
 
 
+class ApiToken(Base):
+    """A secret a member scripts the instance with on `/api/v1`. Only a keyed hash is
+    stored."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    scope: Mapped[TokenScope] = mapped_column(_enum(TokenScope, "token_scope"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime]
+    # None for a token that never expires.
+    expires_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    # Set when its member or an admin revokes it, or its member is deactivated.
+    revoked_at: Mapped[datetime | None]
+
+
 class Worker(Base):
     """A machine, identified by the UUID it created on its first run."""
 
@@ -640,6 +666,8 @@ class AuditAction(enum.StrEnum):
     INVITE_CREATED = "invite.created"
     INVITE_REVOKED = "invite.revoked"
     WORKER_TOKEN_CREATED = "worker_token.created"  # noqa: S105  # an action, not a secret
+    API_TOKEN_CREATED = "api_token.created"  # noqa: S105  # an action, not a secret
+    API_TOKEN_REVOKED = "api_token.revoked"  # noqa: S105  # an action, not a secret
     WORKER_REGISTERED = "worker.registered"
     WORKER_PINS_CHANGED = "worker.pins_changed"
 
@@ -653,6 +681,7 @@ class AuditSubject(enum.StrEnum):
     USER = "user"
     INVITE = "invite"
     WORKER_TOKEN = "worker_token"  # noqa: S105  # a kind of subject, not a secret
+    API_TOKEN = "api_token"  # noqa: S105  # a kind of subject, not a secret
     WORKER = "worker"
 
 

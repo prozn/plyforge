@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 
 from plyforge import models
-from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
+from plyforge.api.deps import CurrentUser, Db, ServicesDep, SessionAuditor
 from plyforge.api.schemas import (
     NewWorkerToken,
     PagingQuery,
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/v1/worker-tokens", tags=["workers"], responses=R
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_worker_token(
-    body: WorkerTokenCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
+    body: WorkerTokenCreate, db: Db, services: ServicesDep, auditor: SessionAuditor
 ) -> NewWorkerToken:
     """Create a worker token. Its secret is in this reply only; the instance keeps a hash."""
     secret = new_worker_token()

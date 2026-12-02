@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated
 
@@ -11,9 +12,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.api.schemas import TestEvent
+from plyforge.api_tokens import token_user
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
-from plyforge.models import Role, Test, User, UserStatus, Worker, WorkerToken
+from plyforge.csrf import SAFE_METHODS
+from plyforge.models import (
+    ApiToken,
+    Role,
+    Test,
+    TokenScope,
+    User,
+    UserStatus,
+    Worker,
+    WorkerToken,
+)
 from plyforge.permissions import has_role
 from plyforge.problems import Problem
 from plyforge.services import Services
@@ -44,16 +56,55 @@ async def get_db(services: ServicesDep) -> AsyncIterator[AsyncSession]:
 Db = Annotated[AsyncSession, Depends(get_db)]
 
 
+# The only paths an API token signs in on; worker tokens have `/worker` to themselves.
+API_PREFIX = "/api/v1/"
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a request is from: an account, signed in by session or by an API token."""
+
+    user: User
+    # The API token the request carries; None when it is signed in by session.
+    token: ApiToken | None = None
+
+    @property
+    def token_label(self) -> str | None:
+        """What the audit log notes changes made with the request's token as."""
+        return None if self.token is None else self.token.label
+
+
 async def _authenticate(
     request: Request, response: Response, db: AsyncSession, services: Services
-) -> User:
+) -> Caller:
+    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        user = await session_user(db, services, request, response)
+        if user is None:
+            raise Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
+        return Caller(user)
     # The CSRF check trusts bearer requests, so the cookie must never sign one in.
-    # API tokens aren't accepted yet, so a bearer request is unauthenticated.
-    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
-    user = None if bearer else await session_user(db, services, request, response)
-    if user is None:
-        raise Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
-    return user
+    if not request.url.path.startswith(API_PREFIX):
+        raise Problem(
+            HTTPStatus.UNAUTHORIZED,
+            "token-not-accepted",
+            f"API tokens work only on {API_PREFIX}. Sign in to continue.",
+        )
+    found = await token_user(db, services, secret)
+    if found is None:
+        raise Problem(
+            HTTPStatus.UNAUTHORIZED,
+            "token-invalid",
+            "This API token is not valid. It may have expired or been revoked.",
+        )
+    token, user = found
+    if token.scope == TokenScope.READ and request.method not in SAFE_METHODS:
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "token-read-only",
+            "This API token is read-only: it may only GET, event streams included.",
+        )
+    return Caller(user, token)
 
 
 def _approved(user: User) -> User:
@@ -66,11 +117,17 @@ def _approved(user: User) -> User:
     return user
 
 
-async def get_signed_in_user(
-    request: Request, response: Response, db: Db, services: ServicesDep
-) -> User:
-    """The signed-in account, even one still awaiting approval."""
+async def get_caller(request: Request, response: Response, db: Db, services: ServicesDep) -> Caller:
+    """Who the request is from, even an account still awaiting approval."""
     return await _authenticate(request, response, db, services)
+
+
+CurrentCaller = Annotated[Caller, Depends(get_caller)]
+
+
+async def get_signed_in_user(caller: CurrentCaller) -> User:
+    """The signed-in account, even one still awaiting approval."""
+    return caller.user
 
 
 SignedInUser = Annotated[User, Depends(get_signed_in_user)]
@@ -84,13 +141,30 @@ async def get_current_user(user: SignedInUser) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
-async def get_auditor(user: CurrentUser, db: Db, services: ServicesDep) -> Auditor:
-    """Records the signed-in member's changes in the audit log. Requests are signed in
-    by session only so far, so no write token's label goes with them."""
-    return Auditor(db, services.clock, user)
+async def get_auditor(
+    user: CurrentUser, caller: CurrentCaller, db: Db, services: ServicesDep
+) -> Auditor:
+    """Records the signed-in member's changes in the audit log, with the label of the
+    write token they were made with, if any."""
+    return Auditor(db, services.clock, user, token_label=caller.token_label)
 
 
 CurrentAuditor = Annotated[Auditor, Depends(get_auditor)]
+
+
+async def get_session_auditor(auditor: CurrentAuditor, caller: CurrentCaller) -> Auditor:
+    """Records the changes of a member signed in by session, refusing API tokens: no
+    token may make or revoke tokens, or a leaked one could make itself more."""
+    if caller.token is not None:
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "session-required",
+            "API tokens can't do that. Sign in to the web UI instead.",
+        )
+    return auditor
+
+
+SessionAuditor = Annotated[Auditor, Depends(get_session_auditor)]
 
 
 async def get_approver(user: CurrentUser) -> User:
@@ -113,9 +187,11 @@ async def get_admin(user: CurrentUser) -> User:
 AdminUser = Annotated[User, Depends(get_admin)]
 
 
-async def get_admin_auditor(user: AdminUser, db: Db, services: ServicesDep) -> Auditor:
+async def get_admin_auditor(
+    user: AdminUser, caller: CurrentCaller, db: Db, services: ServicesDep
+) -> Auditor:
     """Records an admin's changes in the audit log, refusing anyone else."""
-    return Auditor(db, services.clock, user)
+    return Auditor(db, services.clock, user, token_label=caller.token_label)
 
 
 AdminAuditor = Annotated[Auditor, Depends(get_admin_auditor)]
@@ -128,7 +204,7 @@ async def get_stream_user(request: Request, response: Response, services: Servic
     database connection all that time.
     """
     async with services.database.session() as db:
-        return _approved(await _authenticate(request, response, db, services))
+        return _approved((await _authenticate(request, response, db, services)).user)
 
 
 StreamUser = Annotated[User, Depends(get_stream_user)]

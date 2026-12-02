@@ -35,6 +35,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "invite.created": "Invite created",
   "invite.revoked": "Invite revoked",
   "worker_token.created": "Worker token created",
+  "api_token.created": "API token created",
+  "api_token.revoked": "API token revoked",
   "worker.registered": "Worker registered",
   "worker.pins_changed": "Engine pins changed",
 };
@@ -46,6 +48,7 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   user: "Accounts",
   invite: "Invites",
   worker_token: "Worker tokens",
+  api_token: "API tokens",
   worker: "Workers",
 };
 
@@ -128,6 +131,15 @@ function deleted(details: Record<string, unknown>): string {
   return parts.join(", ");
 }
 
+function apiToken(details: Record<string, unknown>): string {
+  const scope = details.scope === "read" ? "Read-only" : "Read and write";
+  const expires =
+    typeof details.expires_at === "string"
+      ? `expires ${details.expires_at.slice(0, 10)}`
+      : "never expires";
+  return `${scope}, ${expires}`;
+}
+
 function pins(value: unknown): string {
   return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
 }
@@ -160,6 +172,8 @@ export function entryDetail(entry: AuditEntry): string {
       return `GitHub account ${text(details.github)}`;
     case "invite.created":
       return `As ${roleLabel(details.role)}`;
+    case "api_token.created":
+      return apiToken(details);
     case "worker.registered":
       return `With token ${text(details.token)}`;
     case "engine.created":
