@@ -81,7 +81,7 @@ def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
 
 
 class Worker:
-    def __init__(  # noqa: PLR0913  # keyword-only settings, each with a default
+    def __init__(  # noqa: PLR0913  # the last three are keyword-only, with defaults
         self,
         config: WorkerConfig,
         *,

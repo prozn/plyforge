@@ -124,11 +124,17 @@ def _stored_file(services: Services, sha256: str) -> FilePath:
 
 
 def _accepts_gzip(request: Request) -> bool:
-    accepted = request.headers.get("accept-encoding", "")
-    return any(
-        part.split(";")[0].strip().lower() == "gzip" and "q=0" not in part.replace(" ", "")
-        for part in accepted.split(",")
-    )
+    """Whether `Accept-Encoding` takes gzip: listed with no `q`, or a `q` above 0."""
+    for part in request.headers.get("accept-encoding", "").split(","):
+        coding, *params = (piece.strip().lower() for piece in part.split(";"))
+        if coding != "gzip":
+            continue
+        weights = [p.removeprefix("q=") for p in params if p.startswith("q=")]
+        try:
+            return not weights or float(weights[0]) > 0
+        except ValueError:
+            return False
+    return False
 
 
 async def _gzipped(path: FilePath) -> AsyncIterator[bytes]:

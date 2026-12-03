@@ -127,8 +127,10 @@ class FileCache:
                     async for chunk in response.aiter_bytes():
                         await out.write(chunk)
         except InstanceProblem as problem:
-            if problem.status == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE:
-                partial.unlink(missing_ok=True)  # longer than the file: start again
+            if offset and problem.status == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE:
+                # The partial file is as long as the file, or longer: start it again.
+                partial.unlink(missing_ok=True)
+                return await self._attempt(sha256, instance)
             raise _AttemptFailed(str(problem)) from problem
         except httpx2.RequestError as error:
             # What was written is the file's own bytes so far: the next attempt resumes.
@@ -141,8 +143,9 @@ class FileCache:
 
     def _evict(self, keep: Collection[str]) -> None:
         """Remove the least recently used files, other than `keep`, until the cache fits
-        its limit."""
-        files = [path for path in self.root.iterdir() if path.is_file()]
+        its limit. Partial downloads count, and go the same way."""
+        partial = self._partial.iterdir() if self._partial.exists() else iter(())
+        files = [path for path in (*self.root.iterdir(), *partial) if path.is_file()]
         stats = {path: path.stat() for path in files}
         total = sum(stat.st_size for stat in stats.values())
         for path in sorted(files, key=lambda path: stats[path].st_mtime):

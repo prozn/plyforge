@@ -243,3 +243,34 @@ async def test_clearing_the_cache_removes_files_and_partial_downloads(
     cache.clear()
 
     assert not root.exists()
+
+
+async def test_a_complete_leftover_partial_file_is_fetched_again_in_one_attempt(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    root = tmp_path / "files"
+    leftover = root / ".partial" / BOOK_SHA
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(BOOK + b"extra")
+    # The fresh fetch fails, so only one attempt is left for it after the refused range.
+    host.tamper = lambda n, body: body if n <= 2 else body.replace(b"KQkq", b"----")  # noqa: PLR2004
+
+    fetched = await FileCache(root).fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    assert host.ranges() == [f"bytes={len(BOOK) + 5}-", None]
+
+
+async def test_partial_downloads_count_toward_the_limit_and_are_evicted(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    root = tmp_path / "files"
+    stale = root / ".partial" / ("e" * 64)
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"x" * 1000)
+    os.utime(stale, (stale.stat().st_atime - 60, stale.stat().st_mtime - 60))
+
+    await FileCache(root, limit=len(BOOK) + 500).fetch([BOOK_SHA], instance)
+
+    assert not stale.exists()
+    assert cached(root) == {BOOK_SHA}

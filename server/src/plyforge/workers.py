@@ -669,6 +669,8 @@ async def record_failure(
         await _end_lease(db, batch, now)
         return StopBatch()
     if isinstance(failure, FileFailure):
+        if failure.file not in batch_files(test):
+            raise _invalid("The failed file is not one of the Batch's files.")
         block = models.TestBlock(
             reason=models.BlockReason.FILE_FAILED, file=failure.file, detail=failure.error
         )

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 import httpx2
+import pytest
 from report_hook import ReportHook
 from test_books import EPD, upload
 
@@ -24,10 +25,12 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    import pytest
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
+
+# Marked here, not only by conftest, so anyio keeps the parametrized cases.
+pytestmark = pytest.mark.anyio
 
 THREADS = 2
 EPD_SHA = hashlib.sha256(EPD).hexdigest()
@@ -342,3 +345,42 @@ async def test_a_worker_stops_downloading_when_the_test_is_paused(
     assert row["block"] is None
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "paused"
+
+
+async def test_a_file_failure_must_name_one_of_the_batchs_files(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id = await book_test(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        response = await worker.client.post(
+            f"/worker/batch/{batch['id']}/failure", json={"file": "f" * 64, "error": "gone"}
+        )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+    assert response.json()["type"] == "report-invalid"
+    [row] = await workers_of(instance, test_id)
+    assert row["block"] is None
+
+
+@pytest.mark.parametrize(
+    ("accept", "encoding"),
+    [("gzip;q=0.5, identity", "gzip"), ("deflate, gzip", "gzip"), ("gzip;q=0", None), ("br", None)],
+)
+async def test_a_whole_file_is_gzip_encoded_only_when_gzip_is_accepted(
+    instance: Instance, stub_engine: StubEngineRepo, accept: str, encoding: str | None
+) -> None:
+    await book_test(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        response = await worker.client.get(
+            f"/worker/files/{EPD_SHA}", headers={"Accept-Encoding": accept}
+        )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers.get("content-encoding") == encoding
+    assert response.content == EPD
