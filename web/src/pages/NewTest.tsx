@@ -206,6 +206,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           base: draftSide(given.base, baseEngine.slug),
           preset,
           overrides: draftOverrides(edits, type),
+          ...(clone && { use_instance_scheduling: clone.draft.use_instance_scheduling }),
         }
       : null;
   const draft = draftWith(sides);

@@ -79,6 +79,7 @@ from plyforge.audit import Auditor, history_of, of_test
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
+    SCHEDULING_SETTINGS,
     SIDED_SETTINGS,
     DefaultLayers,
     EngineLayer,
@@ -428,7 +429,9 @@ async def _resolution(
         base=_engine_layer(base_engine, draft.type),
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
-    resolution = resolve(draft.type, draft.overrides, loaded)
+    resolution = resolve(
+        draft.type, draft.overrides, loaded, use_instance_scheduling=draft.use_instance_scheduling
+    )
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
     resolution.settings["base.ref"] = _base_ref(draft, base_engine)
@@ -598,7 +601,7 @@ async def create_test(
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
 
 
-def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
+async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, JsonValue]:
     """The original settings used for clone comparisons, including per-side values
     from before the defaults stack and nullable snapshots such as legacy Hash."""
     values: dict[str, JsonValue] = {
@@ -615,6 +618,22 @@ def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
         "throughput": test.throughput,
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
+    edited = [
+        path for path in SCHEDULING_SETTINGS if test.setting_sources.get(path) == Source.EDITED
+    ]
+    if edited:
+        created = await db.scalar(
+            select(models.AuditEntry.details)
+            .where(*history_of(test.id), models.AuditEntry.action == AuditAction.TEST_CREATED)
+            .order_by(models.AuditEntry.id)
+            .limit(1)
+        )
+        for path in edited:
+            if created is not None and path in created:
+                settings[path] = created[path]
+            else:
+                # An edited live value cannot stand in for a missing creation value.
+                del settings[path]
     settings.update(
         {
             "dev.profile": test.dev_profile_name,
@@ -670,18 +689,22 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
     # Base's Revision carries over only if its author gave it; otherwise it comes from
     # its Engine's default Base ref as it is now.
     typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
+    overrides = {
+        key: value for key, value in test.overrides.items() if key not in SCHEDULING_SETTINGS
+    }
     draft = TestDraft(
         type=test.type,
         dev=DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref),
         base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
         preset=test.preset,
-        overrides=SIDED_SETTINGS.validate_python(test.overrides),
+        overrides=SIDED_SETTINGS.validate_python(overrides),
+        use_instance_scheduling=True,
     )
     resolved = await _resolution(db, draft, strict=False)
     current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
     if "dev.profile" in current:
         current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])
-    original = _settings_by_path(test)
+    original = await _settings_by_path(db, test)
     base_ref = current["base.ref"]
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
     base_bench = await _kept_bench(

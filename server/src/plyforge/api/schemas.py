@@ -911,6 +911,8 @@ class _DraftFields(Model):
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)
+    # Clones take priority and throughput from the instance unless edited in the draft.
+    use_instance_scheduling: bool = False
 
 
 class TestDraft(_DraftFields):
@@ -942,10 +944,10 @@ class ClonedSide(Model):
 
 
 class TestClone(Model):
-    """A test's draft, to create again: its type, Revisions, Preset and Overrides as
-    the original was given them, and its author's words. `original` holds each of the
-    original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
-    NPS: as created, but priority and throughput as since edited, if they were.
+    """A test's draft, to create again: its type, Revisions, Preset, Overrides other
+    than priority and throughput, and its author's words. `original` holds each of
+    the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+    NPS, as created.
     `changed` lists, in that order, those the draft resolves otherwise now."""
 
     model_config = LAYER_HOLDER_CONFIG
@@ -955,6 +957,7 @@ class TestClone(Model):
     base: ClonedSide
     preset: str | None
     overrides: SidedSettings
+    use_instance_scheduling: Literal[True] = True
     title: str
     description: str
     original: dict[str, JsonValue | None]

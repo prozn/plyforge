@@ -127,6 +127,7 @@ PRESET_SETTINGS = TypeAdapter(PresetSettings)
 
 # The priority a test gets unless an approver gives another.
 DEFAULT_PRIORITY = 0
+SCHEDULING_SETTINGS = ("priority", "throughput")
 
 
 class Scope(enum.StrEnum):
@@ -332,7 +333,13 @@ def _applies(entry: StackEntry, setting: Setting, engine: EngineLayer) -> bool:
     )
 
 
-def resolve(test_type: TestType, overrides: SidedSettings, loaded: DefaultLayers) -> Resolution:
+def resolve(
+    test_type: TestType,
+    overrides: SidedSettings,
+    loaded: DefaultLayers,
+    *,
+    use_instance_scheduling: bool = False,
+) -> Resolution:
     """Resolve each setting that applies to `test_type` through the stack, then check
     the values each layer gave and the resolved settings together. Every problem is
     reported at once: a check of settings together is left out only where a setting it
@@ -343,6 +350,7 @@ def resolve(test_type: TestType, overrides: SidedSettings, loaded: DefaultLayers
     invalid: set[str] = set()
     given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
     for setting in applicable(test_type):
+        instance_scheduling = use_instance_scheduling and setting.name in SCHEDULING_SETTINGS
         sides: tuple[Side | None, ...] = SIDES if setting.scope == Scope.SIDE else (None,)
         for side in sides:
             path = setting.name if side is None else f"{side.value}.{setting.name}"
@@ -351,6 +359,7 @@ def resolve(test_type: TestType, overrides: SidedSettings, loaded: DefaultLayers
                 StackEntry(source, label, values[setting.name])
                 for source, label, values in _layers(side, given, loaded)
                 if setting.name in values
+                and (not instance_scheduling or source in (Source.INSTANCE, Source.OVERRIDE))
             ]
             if side is not None:
                 engine = loaded.engine(side)
