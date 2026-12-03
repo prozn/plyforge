@@ -28,7 +28,8 @@ import {
 
 /**
  * The layers of the defaults stack people edit, and clones of tests, by the settings'
- * paths in the New test form (`tc`, `dev.threads`). The instance's and Preset's per-side defaults apply to both sides, so they go by Dev's path.
+ * paths in the New test form (`tc`, `dev.threads`). The instance and Presets share one
+ * default per setting for both sides, stored under Dev's path in the form.
  */
 
 export type LayerKind = "instance" | "engine" | "preset";
@@ -142,7 +143,8 @@ export interface Inherited {
 }
 
 /**
- * What an Engine's defaults pass through: the instance's values for both sides, and the Engine's own default Build profile.
+ * What an Engine's defaults pass through: the instance's values for both sides and
+ * the Engine's own default Build profile.
  */
 export function engineInherited(
   path: SettingPath,

@@ -49,7 +49,7 @@ import {
   remember,
   type SettingPath,
   type SettingRow,
-  SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
   type Side,
   type SideInputs,
   type Sides,
@@ -252,16 +252,15 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
 
   function saveAsPreset(engine: Engine, overrides: Overrides) {
     // A Preset holds one value of each per-side setting, for both sides.
-    const conflicting = SIDE_SETTING_ROWS.some(
-      ({ key: name, side }) =>
-        side === "dev" &&
+    const hasConflict = SIDE_SETTINGS.some(
+      ({ key: name }) =>
         `dev.${name}` in overrides &&
         `base.${name}` in overrides &&
         overrides[`dev.${name}`] !== overrides[`base.${name}`],
     );
     const name = window.prompt(
       `Save these Overrides as a Preset of ${engine.name}, named:` +
-        (conflicting
+        (hasConflict
           ? "\n\nA Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved."
           : ""),
     );

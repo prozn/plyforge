@@ -53,7 +53,7 @@ const ELO_MODEL_LABELS: Record<EloModel, string> = {
   logistic: "Logistic Elo",
 };
 
-const SIDE_SETTINGS = [
+export const SIDE_SETTINGS = [
   {
     key: "profile",
     sharedLabel: "Build profile",

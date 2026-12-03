@@ -112,6 +112,9 @@ _Avoid_: Signature, bench signature
 Any unit of work an instance schedules across workers; one of SPRT, Fixed-games, or SPSA.
 _Avoid_: Job, run, tune
 
+**Hash**:
+The size in MB of an engine's transposition table for one game. Dev and Base each have their own Hash.
+
 **Fixed-games**:
 A test that plays a set number of games and reports the Elo estimate, with no stopping rule.
 _Avoid_: Fixed test, match

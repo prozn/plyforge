@@ -80,16 +80,13 @@ from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
     SIDED_SETTINGS,
-    SIDES,
     DefaultLayers,
     EngineLayer,
     PresetLayer,
     Resolution,
     Resolved,
-    Scope,
     Source,
     StackEntry,
-    applicable,
     resolve,
 )
 from plyforge.models import AuditAction
@@ -618,14 +615,16 @@ def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
         "throughput": test.throughput,
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
-    for side in SIDES:
-        for setting in applicable(test.type):
-            if setting.scope != Scope.SIDE:
-                continue
-            name = "profile_name" if setting.name == "profile" else setting.name
-            value: object = getattr(test, f"{side.value}_{name}")
-            if value is None or isinstance(value, str | int):
-                settings[f"{side.value}.{setting.name}"] = value
+    settings.update(
+        {
+            "dev.profile": test.dev_profile_name,
+            "dev.threads": test.dev_threads,
+            "dev.hash": test.dev_hash,
+            "base.profile": test.base_profile_name,
+            "base.threads": test.base_threads,
+            "base.hash": test.base_hash,
+        }
+    )
     if "base.ref" in test.setting_sources:
         settings["base.ref"] = test.base_ref
     return {**settings, "reference_nps": test.reference_nps}
