@@ -47,9 +47,17 @@ class Problem(Exception):  # named after the RFC 9457 concept it carries
         type_: str = "about:blank",
         detail: str | None = None,
         headers: Mapping[str, str] | None = None,
+        errors: list[ValidationIssue] | None = None,
     ) -> None:
+        """`errors` locate the problem at the fields it's about, as a validation issue
+        does, so a form can show it beside them."""
         super().__init__(detail or status.phrase)
-        self.body = ProblemDetail(type=type_, title=status.phrase, status=status, detail=detail)
+        fields = {"type": type_, "title": status.phrase, "status": status, "detail": detail}
+        self.body: ProblemDetail = (
+            ProblemDetail(**fields)
+            if errors is None
+            else ValidationProblemDetail(**fields, errors=errors)
+        )
         self.headers = headers
 
 
@@ -58,11 +66,7 @@ class Invalid(Problem):
     located at the field it names."""
 
     def __init__(self, issues: list[ValidationIssue]) -> None:
-        status = HTTPStatus.UNPROCESSABLE_CONTENT
-        super().__init__(status, "validation-error")
-        self.body = ValidationProblemDetail(
-            type="validation-error", title=status.phrase, status=status, errors=issues
-        )
+        super().__init__(HTTPStatus.UNPROCESSABLE_CONTENT, "validation-error", errors=issues)
 
 
 def problem_response(body: ProblemDetail, headers: Mapping[str, str] | None = None) -> JSONResponse:

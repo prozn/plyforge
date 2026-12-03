@@ -28,6 +28,7 @@ import type {
   ListTestsParams,
   ProblemDetail,
   Test,
+  TestCreate,
   TestDraft,
   TestHistory,
   TestPage,
@@ -241,14 +242,14 @@ export const getCreateTestUrl = () => {
  * @summary Create Test
  */
 export const createTest = async (
-  testDraft: TestDraft,
+  testCreate: TestCreate,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<Test> => {
   return apiFetch<Test>(getCreateTestUrl(), {
     ...options,
     method: "POST",
     headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
-    body: JSON.stringify(testDraft),
+    body: JSON.stringify(testCreate),
   });
 };
 
@@ -291,9 +292,9 @@ export const getCreateTestMutationOptions = <
 };
 
 export type CreateTestMutationResult = NonNullable<Awaited<ReturnType<typeof createTest>>>;
-export type CreateTestMutationBody = TestDraft;
+export type CreateTestMutationBody = TestCreate;
 export type CreateTestMutationError = ValidationProblemDetail | ProblemDetail;
-export type CreateTestMutationVariables = { data: TestDraft };
+export type CreateTestMutationVariables = { data: TestCreate };
 
 /**
  * Create a test from a draft, resolved against the defaults as they are now, pinning

@@ -54,6 +54,7 @@ from plyforge.api.schemas import (
     SprtSettings,
     SprtStats,
     Test,
+    TestCreate,
     TestDeleted,
     TestDraft,
     TestEvent,
@@ -271,6 +272,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         sources={path: Source(source) for path, source in test.setting_sources.items()},
         overrides=SIDED_SETTINGS.validate_python(test.overrides),
         preset=test.preset,
+        title=test.title,
+        description=test.description,
         actions=list(models.ACTIONS[test.state]),
         created_at=test.created_at,
         finished_at=test.finished_at,
@@ -331,25 +334,37 @@ async def _checked_bench(
     """The bench of the commit's `Bench:` line, which a side must have when its Build
     profile checks benches and none was typed."""
     bench = await commit_bench(services, engine, source, sha)
+    commit = f"The {side.value.title()} commit {sha[:12]}"
     if bench is None:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "bench-missing",
-            f"The {side.value.title()} commit {sha[:12]} has no Bench: line. Type its bench.",
-        )
+        raise _bench_problem(side, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
     if bench > MAX_BENCH:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
+        raise _bench_problem(
+            side,
             "bench-out-of-range",
-            f"The {side.value.title()} commit {sha[:12]} says Bench: {bench}, more than "
-            f"{MAX_BENCH}. Type its bench.",
+            f"{commit} says Bench: {bench}, more than {MAX_BENCH}. Type its bench.",
         )
     return bench
 
 
-def _priority_forbidden() -> Problem:
+def _bench_problem(side: models.Side, type_: str, detail: str) -> Problem:
+    """A problem with a side's bench, located at the draft's Bench of that side."""
+    loc: list[str | int] = ["body", side.value, "bench"]
     return Problem(
-        HTTPStatus.FORBIDDEN, "priority-forbidden", "Only approvers may set a test's priority."
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        type_,
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+def _priority_forbidden(loc: list[str | int]) -> Problem:
+    """Located at the priority the request gave: an Override, or a live test's edit."""
+    detail = "Only approvers may set a test's priority."
+    return Problem(
+        HTTPStatus.FORBIDDEN,
+        "priority-forbidden",
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type="priority-forbidden")],
     )
 
 
@@ -381,7 +396,7 @@ def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLa
     )
 
 
-async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
+async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
     """Load what `draft` resolves against and resolve it, refusing it if any setting is
     invalid."""
     dev_engine = await find_engine(db, draft.dev.engine)
@@ -410,7 +425,7 @@ async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
     return _Draft(dev_engine, base_engine, resolution)
 
 
-def _base_ref(draft: TestDraft, base_engine: models.Engine) -> Resolved:
+def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
     """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
     other settings, no other layer gives one, and the Dev Revision is never a default."""
     stack = [StackEntry(Source.ENGINE, base_engine.name, base_engine.default_base_ref)]
@@ -426,10 +441,10 @@ def _check_priority(user: models.User, resolution: Resolution) -> None:
         return
     below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
     if not below or below[-1].value != resolved.value:
-        raise _priority_forbidden()
+        raise _priority_forbidden(["body", "overrides", "priority"])
 
 
-def _effective(draft: TestDraft, resolution: Resolution) -> EffectiveSettings:
+def _effective(draft: TestDraft | TestCreate, resolution: Resolution) -> EffectiveSettings:
     values: dict[str, JsonValue] = {"dev": {"ref": draft.dev.ref}, "base": {}}
     for path, resolved in resolution.settings.items():
         side, _, name = path.rpartition(".")
@@ -462,7 +477,7 @@ async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPrevie
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(
-    body: TestDraft, db: Db, services: ServicesDep, auditor: CurrentAuditor
+    body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Test:
     """Create a test from a draft, resolved against the defaults as they are now, pinning
     both Revisions to commits. The test keeps each setting's effective value and the
@@ -480,7 +495,7 @@ async def create_test(
     # worker's report.
     pinned: dict[models.Side, _Pinned] = {}
     for side, engine, profile, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, dev_profile, settings.dev.ref, body.dev.bench),
+        (models.Side.DEV, draft.dev_engine, dev_profile, body.dev.ref, body.dev.bench),
         (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
     ):
         fork_of = user if side == models.Side.DEV else None
@@ -499,7 +514,7 @@ async def create_test(
         dev_engine=draft.dev_engine,
         dev_profile=dev_profile,
         dev_profile_name=dev_profile.name,
-        dev_ref=settings.dev.ref,
+        dev_ref=body.dev.ref,
         dev_sha=dev.sha,
         dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),
@@ -534,15 +549,20 @@ async def create_test(
         },
         overrides=SIDED_SETTINGS.dump_python(body.overrides, mode="json"),
         preset=body.preset,
+        title=body.title,
+        description=body.description,
         batches=[],
     )
     db.add(test)
     await db.flush()
     # A priority other than the default is an approver's call, so the log shows it.
+    details: dict[str, JsonValue] = {"priority": test.priority, "throughput": test.throughput}
+    if test.title:
+        details["title"] = test.title
     auditor.test_change(
         AuditAction.TEST_CREATED,
         test,
-        details={"priority": test.priority, "throughput": test.throughput},
+        details=details,
         always_log=test.priority != DEFAULT_PRIORITY,
     )
     await db.commit()
@@ -802,7 +822,7 @@ async def update_test(
     may change the priority."""
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
         if body.priority is not None and not may_set_priority(auditor.actor):
-            raise _priority_forbidden()
+            raise _priority_forbidden(["body", "priority"])
         edited: dict[str, str] = {}
         if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority

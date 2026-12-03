@@ -105,7 +105,7 @@ SIDE_SETTINGS = ("profile", "threads")
 
 def draft(settings: Mapping[str, object]) -> dict[str, object]:
     """A test draft from flat settings: `engine` (both sides' unless `base_engine`),
-    `dev_ref`, `base_ref`, `dev_bench` and `base_bench`, `type` and `preset`, and the
+    `dev_ref`, `base_ref`, `dev_bench` and `base_bench`, `type`, `preset` and `title`, and the
     rest as Overrides: `dev_threads` overrides Dev's threads, and `sprt`, a dict of the
     hypotheses with `model` for the Elo model, its SPRT settings."""
     rest = dict(settings)
@@ -119,7 +119,7 @@ def draft(settings: Mapping[str, object]) -> dict[str, object]:
             "bench": rest.pop("base_bench", None),
         },
     }
-    for key in ("type", "preset"):
+    for key in ("type", "preset", "title"):
         if key in rest:
             body[key] = rest.pop(key)
     sprt = rest.pop("sprt", None)

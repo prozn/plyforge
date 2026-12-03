@@ -74,9 +74,19 @@ export function TestReport() {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-muted-foreground w-full text-sm">
           {test.engine} · #{test.id} · {TYPE_LABELS[test.type]}
+          {test.title && (
+            <>
+              {" · "}
+              {test.dev.ref} vs {test.base.ref}
+            </>
+          )}
         </span>
         <h1 className="text-xl font-semibold">
-          {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
+          {test.title || (
+            <>
+              {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
+            </>
+          )}
         </h1>
         <StateBadge test={test} />
         {test.build_failing && (
@@ -89,6 +99,11 @@ export function TestReport() {
           </span>
         )}
         <TestActions test={test} />
+        {test.description && (
+          <p className="text-muted-foreground w-full text-sm whitespace-pre-wrap">
+            {test.description}
+          </p>
+        )}
       </header>
 
       <div className="grid gap-4 md:grid-cols-[1fr_300px]">

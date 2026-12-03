@@ -34,6 +34,9 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
+# The longest title a test may have.
+TITLE_LENGTH = 120
+
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
@@ -437,6 +440,9 @@ class Test(Base):
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
     finished_at: Mapped[datetime | None]
+    # The author's own words, outside the defaults stack; empty if they gave none.
+    title: Mapped[str] = mapped_column(String(TITLE_LENGTH), server_default="")
+    description: Mapped[str] = mapped_column(Text, server_default="")
 
     dev_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
     dev_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))

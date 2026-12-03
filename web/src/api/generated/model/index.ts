@@ -174,13 +174,10 @@ export interface AuditPage {
   total: number;
 }
 
-/**
- * The Base side of a draft. Its Revision defaults to its Engine's default Base ref.
- */
-export interface BaseDraftSide {
-  bench?: number | null;
-  engine: string;
-  ref?: string | null;
+export interface BaseValues {
+  profile: string;
+  ref: string;
+  threads: number;
 }
 
 export type BlockReason = (typeof BlockReason)[keyof typeof BlockReason];
@@ -332,10 +329,9 @@ export interface CredentialSet {
 }
 
 /**
- * The Dev side of a draft: its Engine by slug, its Revision, and optionally its
- * Bench, which no layer ever gives. The Dev Revision is never a default.
+ * The Dev side of a test to create, whose Revision it needs.
  */
-export interface DraftSide {
+export interface DevSide {
   bench?: number | null;
   engine: string;
   /**
@@ -346,10 +342,21 @@ export interface DraftSide {
   ref: string;
 }
 
-export interface SideValues {
+export interface DevValues {
   profile: string;
-  ref: string;
+  ref: string | null;
   threads: number;
+}
+
+/**
+ * A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+ * which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
+ * Dev's is never a default, and a draft previews without one.
+ */
+export interface DraftSide {
+  bench?: number | null;
+  engine: string;
+  ref?: string | null;
 }
 
 export type EloModel = (typeof EloModel)[keyof typeof EloModel];
@@ -376,9 +383,9 @@ export const ScaleMethod = {
  */
 export interface EffectiveSettings {
   alpha: number | null;
-  base: SideValues;
+  base: BaseValues;
   beta: number | null;
-  dev: SideValues;
+  dev: DevValues;
   elo0: number | null;
   elo1: number | null;
   elo_model: EloModel | null;
@@ -1022,7 +1029,7 @@ export interface SettingLayer {
   applied: boolean;
   label: string;
   source: Source;
-  value: JsonValue;
+  value: JsonValue | null;
 }
 
 export interface SetupRequest {
@@ -1167,6 +1174,7 @@ export interface Test {
   base_threads: number;
   build_failing: boolean;
   created_at: string;
+  description: string;
   dev: Revision;
   dev_profile: string;
   dev_threads: number;
@@ -1190,9 +1198,27 @@ export interface Test {
   syzygy: number | null;
   tc: string;
   throughput: number;
+  title: string;
   type: TestType;
   verdict: Verdict | null;
   workers: number;
+}
+
+/**
+ * A test to create: a draft with its Dev Revision, which comes from the author's
+ * fork if they saved one that has it, and the author's own words, which no layer
+ * gives.
+ */
+export interface TestCreate {
+  base: DraftSide;
+  /** @maxLength 10000 */
+  description?: string;
+  dev: DevSide;
+  overrides?: SidedSettings;
+  preset?: string | null;
+  /** @maxLength 120 */
+  title?: string;
+  type?: TestType;
 }
 
 /**
@@ -1204,13 +1230,12 @@ export interface TestDeleted {
 }
 
 /**
- * A test to preview or create. Every setting not overridden is resolved from the
- * defaults: the instance's for the type, then each side's Engine's, then the Preset of
- * Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
- * The Dev Revision comes from the author's fork, if they saved one that has it.
+ * A test to preview. Every setting not overridden is resolved from the defaults:
+ * the instance's for the type, then each side's Engine's, then the Preset of Dev's
+ * Engine, if one is chosen. An Override equal to the default stays an Override.
  */
 export interface TestDraft {
-  base: BaseDraftSide;
+  base: DraftSide;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;
@@ -1498,6 +1523,7 @@ export type ListWorkerTokensParams = {
 
 export type GetEligibilityParams = {
   engine: string;
+  base_engine?: string | null;
   dev_profile?: string | null;
   base_profile?: string | null;
   /**

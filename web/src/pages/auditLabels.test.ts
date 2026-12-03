@@ -18,6 +18,12 @@ function entry(overrides: Partial<AuditEntry>): AuditEntry {
 }
 
 describe("entryDetail", () => {
+  it("quotes a created test's title, if it has one", () => {
+    const titled = entry({ details: { priority: 0, throughput: 100, title: "Faster movegen" } });
+    expect(entryDetail(titled)).toBe("“Faster movegen”");
+    expect(entryDetail(entry({ details: { priority: 0, throughput: 100 } }))).toBe("");
+  });
+
   it("names what an Engine edit changed", () => {
     const edit = entry({
       action: "engine.edited",

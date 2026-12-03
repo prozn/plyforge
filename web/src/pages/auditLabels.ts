@@ -241,6 +241,8 @@ export function entryDetail(entry: AuditEntry): string {
     }
     case "test.worker_unblocked":
       return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
+    case "test.created":
+      return typeof details.title === "string" ? `“${details.title}”` : "";
     case "test.deleted":
       return deleted(details);
     case "user.registered":

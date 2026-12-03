@@ -96,6 +96,8 @@ async def test_a_member_cant_create_a_test_with_a_priority(team: Team) -> None:
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "priority-forbidden"
+    # Located at the Override, so the form shows it beside Priority.
+    assert [e["loc"] for e in response.json()["errors"]] == [["body", "overrides", "priority"]]
     # The default priority is no choice.
     await _create_test(team.bob, priority=0)
 
