@@ -805,6 +805,16 @@ export interface NewWorkerToken {
   token: string;
 }
 
+/**
+ * Something that resolved otherwise than its layers say, located like a validation
+ * issue at `settings` and the setting's path, without stopping the test.
+ */
+export interface Notice {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
 export interface OwnerAdd {
   /**
    * @minLength 1
@@ -992,12 +1002,14 @@ export const Source = {
   engine: "engine",
   preset: "preset",
   override: "override",
+  edited: "edited",
 } as const;
 
 /**
  * A layer that gave a setting a value.
  */
 export interface SettingLayer {
+  applied: boolean;
   label: string;
   source: Source;
   value: JsonValue;
@@ -1219,6 +1231,7 @@ export type TestPreviewStack = { [key: string]: SettingLayer[] };
  * first.
  */
 export interface TestPreview {
+  notices: Notice[];
   settings: EffectiveSettings;
   sources: TestPreviewSources;
   stack: TestPreviewStack;

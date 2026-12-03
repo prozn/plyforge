@@ -1997,6 +1997,40 @@
         "title": "NewWorkerToken",
         "type": "object"
       },
+      "Notice": {
+        "description": "Something that resolved otherwise than its layers say, located like a validation\nissue at `settings` and the setting's path, without stopping the test.",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "Notice",
+        "type": "object"
+      },
       "OperatingSystem": {
         "enum": [
           "linux",
@@ -2481,6 +2515,10 @@
       "SettingLayer": {
         "description": "A layer that gave a setting a value.",
         "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -2495,7 +2533,8 @@
         "required": [
           "source",
           "label",
-          "value"
+          "value",
+          "applied"
         ],
         "title": "SettingLayer",
         "type": "object"
@@ -2714,7 +2753,8 @@
           "instance",
           "engine",
           "preset",
-          "override"
+          "override",
+          "edited"
         ],
         "title": "Source",
         "type": "string"
@@ -3191,6 +3231,13 @@
       "TestPreview": {
         "description": "What creating a draft now would give: each setting's effective value, the layer\nthat gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest\nfirst.",
         "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
           "settings": {
             "$ref": "#/components/schemas/EffectiveSettings"
           },
@@ -3215,7 +3262,8 @@
         "required": [
           "settings",
           "sources",
-          "stack"
+          "stack",
+          "notices"
         ],
         "title": "TestPreview",
         "type": "object"

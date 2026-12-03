@@ -9,11 +9,9 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from plyforge.defaults import (
-    PresetName,
     PresetSettings,
     Priority,
     ProfileName,
-    Ref,
     SidedSettings,
     Source,
     Threads,
@@ -36,6 +34,7 @@ from plyforge.models import (
 )
 from plyforge.stats import EloModel
 from plyforge_protocol import (
+    MAX_BENCH,
     MAX_MAKE_ARGS,
     AcceptedCompiler,
     BuildDir,
@@ -263,6 +262,12 @@ class SignInRequest(Model):
     username: str
     password: str
 
+
+# A branch, tag or commit hash, as typed. Never an option to git.
+Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
+# A bench's node count, which a commit's `Bench:` line gives.
+Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
+PresetName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")]
 
 # Nodes per second, as a bench reports them.
 Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -825,6 +830,18 @@ class SettingLayer(Model):
     # "Instance", the Engine's name, the Preset's name, or "Override".
     label: str
     value: JsonValue
+    # False for a Preset's Build profile that the side's Engine doesn't have, which that
+    # side passes over for the layers below.
+    applied: bool
+
+
+class Notice(Model):
+    """Something that resolved otherwise than its layers say, located like a validation
+    issue at `settings` and the setting's path, without stopping the test."""
+
+    loc: list[str | int]
+    msg: str
+    type: str
 
 
 class TestPreview(Model):
@@ -835,6 +852,35 @@ class TestPreview(Model):
     settings: EffectiveSettings
     sources: dict[str, Source]
     stack: dict[str, list[SettingLayer]]
+    notices: list[Notice]
+
+
+class DraftSide(Model):
+    """One side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+    which no layer ever gives."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    engine: str
+    ref: Ref
+    # In place of the commit's `Bench:` line.
+    bench: Bench | None = None
+
+
+class TestDraft(Model):
+    """A test to preview or create. Every setting not overridden is resolved from the
+    defaults: the instance's for the type, then each side's Engine's, then the Preset of
+    Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
+    The Dev Revision comes from the author's fork, if they saved one that has it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: TestType = TestType.FIXED_GAMES
+    dev: DraftSide
+    base: DraftSide
+    # A Preset of Dev's Engine, by name.
+    preset: PresetName | None = None
+    overrides: SidedSettings = Field(default_factory=SidedSettings)
 
 
 class TestUpdate(Model):

@@ -13,14 +13,13 @@ load the layers, pin the Revisions and handle Bench.
 """
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Annotated, TypedDict, get_type_hints
 
 from pydantic import (
     AfterValidator,
-    BaseModel,
     ConfigDict,
     Field,
     JsonValue,
@@ -33,7 +32,7 @@ from plyforge.models import ScaleMethod, Side, TestType
 from plyforge.problems import ValidationIssue
 from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
 from plyforge.time_control import TIME_CONTROL, checked_time_control
-from plyforge_protocol import MAX_BENCH, SyzygyPieces
+from plyforge_protocol import SyzygyPieces  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
 
 # A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
 TimeControl = Annotated[
@@ -42,11 +41,6 @@ TimeControl = Annotated[
     AfterValidator(checked_time_control),
 ]
 ProfileName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")]
-PresetName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")]
-# A branch, tag or commit hash, as typed. Never an option to git.
-Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
-# A bench's node count, which a commit's `Bench:` line gives.
-Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 # Games are played in pairs.
 Games = Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
 # The threads one engine searches with in each game.
@@ -196,6 +190,8 @@ class Source(enum.StrEnum):
     ENGINE = "engine"
     PRESET = "preset"
     OVERRIDE = "override"
+    # Changed on the live test after creation, as priority and throughput may be.
+    EDITED = "edited"
 
 
 # A layer as stored. The resolver checks each value it gives, so one stored before a
@@ -236,47 +232,22 @@ class Loaded:
         return self.dev if side == Side.DEV else self.base
 
 
-class DraftSide(BaseModel):
-    """One side of a draft: its Engine by slug, its Revision, and optionally its Bench,
-    which no layer ever gives."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    engine: str
-    ref: Ref
-    # In place of the commit's `Bench:` line.
-    bench: Bench | None = None
-
-
-class TestDraft(BaseModel):
-    """A test to preview or create. Every setting not overridden is resolved from the
-    defaults: the instance's for the type, then each side's Engine's, then the Preset of
-    Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
-    The Dev Revision comes from the author's fork, if they saved one that has it."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: TestType = TestType.FIXED_GAMES
-    dev: DraftSide
-    base: DraftSide
-    # A Preset of Dev's Engine, by name.
-    preset: PresetName | None = None
-    overrides: SidedSettings = Field(default_factory=SidedSettings)
-
-
 @dataclass(frozen=True)
 class StackEntry:
     source: Source
     # The instance, the Engine's name, the Preset's name or the test.
     label: str
     value: JsonValue
+    # False for a Preset's Build profile that the side's Engine doesn't have, which
+    # that side passes over.
+    applied: bool = True
 
 
 @dataclass(frozen=True)
 class Resolved:
     value: JsonValue
     source: Source
-    # Every layer that gave a value, lowest first; the last one wins.
+    # Every layer that gave a value, lowest first; the last one applied wins.
     stack: tuple[StackEntry, ...]
 
 
@@ -286,6 +257,9 @@ class Resolution:
     settings: dict[str, Resolved]
     # Any invalid value, located at `settings` and the setting's path.
     errors: list[ValidationIssue]
+    # What resolved otherwise than the layers say, without stopping the test: a
+    # Preset's Build profile that a side's Engine doesn't have.
+    notices: list[ValidationIssue]
 
 
 SIDES = (Side.DEV, Side.BASE)
@@ -343,33 +317,65 @@ def _layers(
     return layers
 
 
-def resolve(draft: TestDraft, loaded: Loaded) -> Resolution:
-    """Resolve each setting that applies to the draft's type through the stack, then
-    check the values each layer gave and the resolved settings together."""
+def _applies(entry: StackEntry, setting: Setting, engine: EngineLayer) -> bool:
+    """Whether a side takes the entry's value. A Build profile belongs to one Engine, so
+    a Preset's applies only to the sides whose Engine has a profile of that name."""
+    return not (
+        setting.name == "profile"
+        and entry.source == Source.PRESET
+        and entry.value not in engine.profiles
+    )
+
+
+def resolve(test_type: TestType, overrides: SidedSettings, loaded: Loaded) -> Resolution:
+    """Resolve each setting that applies to `test_type` through the stack, then check
+    the values each layer gave and the resolved settings together. Every problem is
+    reported at once: a check of settings together is left out only where a setting it
+    needs is itself invalid."""
     settings: dict[str, Resolved] = {}
     errors: list[ValidationIssue] = []
-    overrides: RawLayer = SIDED_SETTINGS.dump_python(draft.overrides, mode="json")
-    for setting in applicable(draft.type):
+    notices: list[ValidationIssue] = []
+    invalid: set[str] = set()
+    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    for setting in applicable(test_type):
         sides: tuple[Side | None, ...] = SIDES if setting.scope == Scope.SIDE else (None,)
         for side in sides:
             path = setting.name if side is None else f"{side.value}.{setting.name}"
             loc: tuple[str | int, ...] = ("settings", *path.split("."))
-            stack = tuple(
+            stack = [
                 StackEntry(source, label, values[setting.name])
-                for source, label, values in _layers(side, overrides, loaded)
+                for source, label, values in _layers(side, given, loaded)
                 if setting.name in values
-            )
-            if not stack:
+            ]
+            if side is not None:
+                engine = loaded.engine(side)
+                for index, entry in enumerate(stack):
+                    if not _applies(entry, setting, engine):
+                        stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
+                        notices.append(
+                            _issue(
+                                loc,
+                                f"{_side_label(side)}'s Engine {engine.name} has no Build "
+                                f"profile called {entry.value}, so {entry.label}'s doesn't "
+                                f"apply to {_side_label(side)}.",
+                                "preset_profile_skipped",
+                            )
+                        )
+            applied = [entry for entry in stack if entry.applied]
+            if not applied:
                 errors.append(_issue(loc, f"No default gives a {setting.label}.", "missing"))
+                invalid.add(path)
                 continue
-            for entry in stack:
-                errors += _value_issues(setting.name, entry.value, loc, f"{entry.label}: ")
-            winner = stack[-1]
-            settings[path] = Resolved(winner.value, winner.source, stack)
+            found = [
+                issue
+                for entry in applied
+                for issue in _value_issues(setting.name, entry.value, loc, f"{entry.label}: ")
+            ]
+            winner = applied[-1]
             if setting.name == "profile" and side is not None:
                 engine = loaded.engine(side)
                 if winner.value not in engine.profiles:
-                    errors.append(
+                    found.append(
                         _issue(
                             loc,
                             f"{_side_label(side)}'s Engine {engine.name} has no Build "
@@ -377,22 +383,29 @@ def resolve(draft: TestDraft, loaded: Loaded) -> Resolution:
                             "profile_not_found",
                         )
                     )
-    if not errors:
-        values = {path: resolved.value for path, resolved in settings.items()}
-        errors = resolved_issues(draft.type, values, ("settings",))
-    return Resolution(settings, errors)
+            if found:
+                errors += found
+                invalid.add(path)
+            settings[path] = Resolved(winner.value, winner.source, tuple(stack))
+    values = {path: resolved.value for path, resolved in settings.items()}
+    errors += resolved_issues(test_type, values, ("settings",), skip=invalid)
+    return Resolution(settings, errors, notices)
 
 
 def resolved_issues(
-    test_type: TestType, values: Mapping[str, JsonValue], at: tuple[str | int, ...]
+    test_type: TestType,
+    values: Mapping[str, JsonValue],
+    at: tuple[str | int, ...],
+    skip: Collection[str] = (),
 ) -> list[ValidationIssue]:
-    """What is wrong with resolved settings taken together."""
+    """What is wrong with resolved settings taken together, leaving out the checks that
+    need a setting in `skip`, one already reported as invalid or missing."""
     issues: list[ValidationIssue] = []
-    if test_type == TestType.FIXED_GAMES and values.get("games") is None:
+    if test_type == TestType.FIXED_GAMES and "games" not in skip and values.get("games") is None:
         issues.append(
             _issue((*at, "games"), "A Fixed-games test needs a number of games.", "value_error")
         )
-    if test_type == TestType.SPRT:
+    if test_type == TestType.SPRT and not {"elo0", "elo1"} & set(skip):
         elo0, elo1 = values.get("elo0"), values.get("elo1")
         if (
             isinstance(elo0, int | float)
@@ -425,17 +438,15 @@ def instance_issues(test_type: TestType, defaults: InstanceDefaults) -> list[Val
     """What is wrong with instance defaults for `test_type`: they must give every
     setting of the type and nothing else, and make a valid test on their own."""
     at = ("body",)
-    issues = [
-        _issue((*at, setting.name), "Field required", "missing")
+    missing = [
+        setting.name
         for setting in applicable(test_type)
         if setting.in_instance and setting.name not in defaults
     ]
+    issues = [_issue((*at, name), "Field required", "missing") for name in missing]
     issues += _not_applicable(test_type, defaults, at)
-    if not issues:
-        issues = resolved_issues(
-            test_type, INSTANCE_DEFAULTS.dump_python(defaults, mode="json"), at
-        )
-    return issues
+    values = INSTANCE_DEFAULTS.dump_python(defaults, mode="json")
+    return issues + resolved_issues(test_type, values, at, skip=missing)
 
 
 def engine_issues(

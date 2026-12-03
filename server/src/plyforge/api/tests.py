@@ -44,6 +44,7 @@ from plyforge.api.schemas import (
     Estimate,
     GameEndings,
     Interval,
+    Notice,
     PagingQuery,
     ResultsPoint,
     Revision,
@@ -53,6 +54,7 @@ from plyforge.api.schemas import (
     SprtStats,
     Test,
     TestDeleted,
+    TestDraft,
     TestEvent,
     TestFilters,
     TestFiltersQuery,
@@ -78,7 +80,6 @@ from plyforge.defaults import (
     PresetLayer,
     Resolution,
     Source,
-    TestDraft,
     resolve,
 )
 from plyforge.models import AuditAction
@@ -390,7 +391,7 @@ async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
         base=_engine_layer(base_engine, draft.type),
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
-    resolution = resolve(draft, loaded)
+    resolution = resolve(draft.type, draft.overrides, loaded)
     if resolution.errors:
         raise Invalid(resolution.errors)
     return _Draft(dev_engine, base_engine, resolution)
@@ -428,10 +429,12 @@ async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPrevie
         sources={path: resolved.source for path, resolved in settings.items()},
         stack={
             path: [
-                SettingLayer(source=e.source, label=e.label, value=e.value) for e in resolved.stack
+                SettingLayer(source=e.source, label=e.label, value=e.value, applied=e.applied)
+                for e in resolved.stack
             ]
             for path, resolved in settings.items()
         },
+        notices=[Notice.model_validate(n, from_attributes=True) for n in draft.resolution.notices],
     )
 
 
@@ -777,10 +780,18 @@ async def update_test(
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
         if body.priority is not None and not may_set_priority(auditor.actor):
             raise _priority_forbidden()
-        if body.priority is not None:
+        edited: dict[str, str] = {}
+        if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority
-        if body.throughput is not None:
+            edited["priority"] = Source.EDITED.value
+        if body.throughput is not None and body.throughput != test.throughput:
             test.throughput = body.throughput
+            edited["throughput"] = Source.EDITED.value
+        # Its sources say where each value came from, so a changed one is now the
+        # editor's; the Overrides stay as the author gave them. Tests from before the
+        # defaults stack have no sources to mark.
+        if edited and test.setting_sources:
+            test.setting_sources = {**test.setting_sources, **edited}
     return await _test_view(db, services, test_id)
 
 
