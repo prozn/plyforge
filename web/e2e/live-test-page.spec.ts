@@ -15,7 +15,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
     extraHTTPHeaders: {
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      "X-Plyforge-Protocol-Version": "8",
+      "X-Plyforge-Protocol-Version": "9",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -30,7 +30,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
       },
     },
   });
-  expect(hello.ok()).toBe(true);
+  await expect(hello).toBeOK();
   return worker;
 }
 
