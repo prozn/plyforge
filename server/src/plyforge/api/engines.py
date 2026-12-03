@@ -54,8 +54,8 @@ from plyforge.defaults import (
     TYPE_LABELS,
     PresetSettings,
     SidedSettings,
-    changes,
     engine_issues,
+    layer_changes,
     names_profile,
     preset_from_overrides,
     preset_issues,
@@ -666,6 +666,19 @@ async def _make_default(
     return {"default_profile": {"from": previous, "to": profile.name}}
 
 
+async def _lock(db: Db, engine: models.Engine) -> None:
+    """Lock the Engine's row and reload it, with its Build profiles, defaults and
+    Presets, for a change that checks them before it writes: a priority kept as it was,
+    or a profile no defaults or Preset name. Concurrent such changes then take turns,
+    each checking what the last one committed."""
+    await db.execute(
+        select(models.Engine)
+        .where(models.Engine.id == engine.id)
+        .with_for_update(of=models.Engine)
+        .execution_options(populate_existing=True)
+    )
+
+
 def _layers_naming(
     engine: models.Engine, name: str
 ) -> list[tuple[str, models.EngineDefaults | models.Preset]]:
@@ -715,16 +728,18 @@ async def update_build_profile(
     """Change a Build profile. Tests already created keep building as they did when
     they were created; the change applies to tests created from now on."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     profile = profile_named(engine, name)
     before = _profile_settings(profile)
-    renamed_in: list[JsonValue] = []
+    renamed_in: dict[str, JsonValue] = {}
     if body.name is not None and body.name != profile.name:
         if any(p.name == body.name for p in engine.build_profiles):
             raise _profile_exists(engine, body.name)
         # Defaults and Presets name it, so they follow it to its new name.
         for label, row in _layers_naming(engine, profile.name):
-            row.settings = with_profile_renamed(row.settings, profile.name, body.name)
-            renamed_in.append(label)
+            renamed = with_profile_renamed(row.settings, profile.name, body.name)
+            renamed_in[label] = layer_changes(row.settings, renamed)
+            row.settings = renamed
         profile.name = body.name
     # Those left out stay; a null Reference NPS, given, falls back to the Engine's.
     given = [field for field in BUILD_SETTINGS if getattr(body, field) is not None]
@@ -757,6 +772,7 @@ async def delete_build_profile(
 ) -> Engine:
     """Delete a Build profile no test uses. The default profile stays."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     profile = profile_named(engine, name)
     if profile.is_default:
         raise Problem(
@@ -834,6 +850,7 @@ async def set_engine_defaults(
     """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
     a default priority is an approver's. Tests already created keep their settings."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     if issues := engine_issues(test_type, body, engine.profile_names):
         raise Invalid(issues)
     row = engine.defaults_for(test_type)
@@ -844,7 +861,7 @@ async def set_engine_defaults(
     after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
     _check_priority_kept(auditor.actor, before, after)
     row.settings = after
-    if changed := changes(before, after):
+    if changed := layer_changes(before, after):
         auditor.record(
             models.AuditAction.ENGINE_DEFAULTS_CHANGED,
             of_engine(engine),
@@ -895,6 +912,7 @@ async def create_preset(
     """Add a Preset, from its settings or from a test draft's Overrides ("Save as
     Preset"). The Engine's Owners and approvers may; a priority is an approver's."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     _check_preset_name_free(engine, body.name)
     if body.overrides is not None:
         settings, field = preset_from_overrides(body.overrides), "overrides"
@@ -905,7 +923,7 @@ async def create_preset(
     auditor.record(
         models.AuditAction.PRESET_CREATED,
         of_engine(engine),
-        details={"preset": body.name, **changes({}, stored)},
+        details={"preset": body.name, **layer_changes({}, stored)},
     )
     return await _commit_view(db, engine)
 
@@ -916,6 +934,7 @@ async def update_preset(
 ) -> Engine:
     """Rename a Preset or replace its settings. Tests already created keep theirs."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     preset = _preset_named(engine, name)
     details: dict[str, JsonValue] = {}
     if body.name is not None and body.name != preset.name:
@@ -926,7 +945,7 @@ async def update_preset(
         stored = _checked_preset_settings(
             auditor.actor, engine, body.settings, "settings", preset.settings
         )
-        details.update(changes(preset.settings, stored))
+        details.update(layer_changes(preset.settings, stored))
         preset.settings = stored
     if details:
         auditor.record(
@@ -941,6 +960,7 @@ async def update_preset(
 async def delete_preset(engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor) -> Engine:
     """Delete a Preset. Tests created with it keep their settings and its name."""
     _check_editor_of_live_engine(auditor.actor, engine)
+    await _lock(db, engine)
     engine.presets.remove(_preset_named(engine, name))
     auditor.record(models.AuditAction.PRESET_DELETED, of_engine(engine), details={"preset": name})
     return await _commit_view(db, engine)

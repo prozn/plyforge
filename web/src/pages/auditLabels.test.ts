@@ -90,7 +90,10 @@ describe("entryDetail", () => {
       details: {
         profile: "tune",
         name: { from: "tune", to: "tuning" },
-        renamed_in: ["SPRT defaults", "Preset LTC"],
+        renamed_in: {
+          "SPRT defaults": { "base.profile": { from: "tune", to: "tuning" } },
+          "Preset LTC": { profile: { from: "tune", to: "tuning" } },
+        },
       },
     });
 

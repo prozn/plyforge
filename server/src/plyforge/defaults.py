@@ -218,7 +218,7 @@ class PresetLayer:
 
 
 @dataclass(frozen=True)
-class Loaded:
+class DefaultLayers:
     """The defaults a draft resolves against: those of its type, of each side's Engine
     and of its Preset, if it chose one."""
 
@@ -293,7 +293,7 @@ def _test_values(layer: RawLayer) -> RawLayer:
 
 
 def _layers(
-    side: Side | None, overrides: RawLayer, loaded: Loaded
+    side: Side | None, overrides: RawLayer, loaded: DefaultLayers
 ) -> list[tuple[Source, str, RawLayer]]:
     """The layers that may give a setting of `side`, or a test-wide one, lowest first."""
     if side is None:
@@ -327,7 +327,7 @@ def _applies(entry: StackEntry, setting: Setting, engine: EngineLayer) -> bool:
     )
 
 
-def resolve(test_type: TestType, overrides: SidedSettings, loaded: Loaded) -> Resolution:
+def resolve(test_type: TestType, overrides: SidedSettings, loaded: DefaultLayers) -> Resolution:
     """Resolve each setting that applies to `test_type` through the stack, then check
     the values each layer gave and the resolved settings together. Every problem is
     reported at once: a check of settings together is left out only where a setting it
@@ -487,22 +487,31 @@ def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
 TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT"}
 
 
+def _profile_paths(layer: RawLayer, name: str) -> list[str]:
+    """Where an Engine's defaults or a Preset name the Build profile `name`: `profile`
+    in a Preset, `dev.profile` or `base.profile` in an Engine's defaults."""
+    paths = ["profile"] if layer.get("profile") == name else []
+    return paths + [
+        f"{side.value}.profile"
+        for side in SIDES
+        if _side_values(layer, side).get("profile") == name
+    ]
+
+
 def names_profile(layer: RawLayer, name: str) -> bool:
     """Whether an Engine's defaults or a Preset name the Build profile `name`."""
-    return layer.get("profile") == name or any(
-        _side_values(layer, side).get("profile") == name for side in SIDES
-    )
+    return bool(_profile_paths(layer, name))
 
 
 def with_profile_renamed(layer: RawLayer, old: str, new: str) -> dict[str, JsonValue]:
     """An Engine's defaults or a Preset with the Build profile `old` called `new`."""
     renamed = dict(layer)
-    if renamed.get("profile") == old:
-        renamed["profile"] = new
-    for side in SIDES:
-        values = _side_values(layer, side)
-        if values.get("profile") == old:
-            renamed[side.value] = {**values, "profile": new}
+    for path in _profile_paths(layer, old):
+        side, _, _ = path.rpartition(".")
+        if side:
+            renamed[side] = {**_side_values(layer, Side(side)), "profile": new}
+        else:
+            renamed["profile"] = new
     return renamed
 
 
@@ -517,7 +526,7 @@ def flat(settings: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     return paths
 
 
-def changes(
+def layer_changes(
     before: Mapping[str, JsonValue], after: Mapping[str, JsonValue]
 ) -> dict[str, JsonValue]:
     """What changed between two layers, by path, for the audit log; a setting left out

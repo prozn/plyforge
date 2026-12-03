@@ -333,6 +333,48 @@
         "title": "AuditSubject",
         "type": "string"
       },
+      "BaseDraftSide": {
+        "additionalProperties": false,
+        "description": "The Base side of a draft. Its Revision defaults to its Engine's default Base ref.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[^\\s-]\\S*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "BaseDraftSide",
+        "type": "object"
+      },
       "Block": {
         "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
         "properties": {
@@ -830,7 +872,7 @@
       },
       "DraftSide": {
         "additionalProperties": false,
-        "description": "One side of a draft: its Engine by slug, its Revision, and optionally its Bench,\nwhich no layer ever gives.",
+        "description": "The Dev side of a draft: its Engine by slug, its Revision, and optionally its\nBench, which no layer ever gives. The Dev Revision is never a default.",
         "properties": {
           "bench": {
             "anyOf": [
@@ -2602,12 +2644,17 @@
             "title": "Profile",
             "type": "string"
           },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
           "threads": {
             "title": "Threads",
             "type": "integer"
           }
         },
         "required": [
+          "ref",
           "profile",
           "threads"
         ],
@@ -3146,7 +3193,7 @@
         "description": "A test to preview or create. Every setting not overridden is resolved from the\ndefaults: the instance's for the type, then each side's Engine's, then the Preset of\nDev's Engine, if one is chosen. An Override equal to the default stays an Override.\nThe Dev Revision comes from the author's fork, if they saved one that has it.",
         "properties": {
           "base": {
-            "$ref": "#/components/schemas/DraftSide"
+            "$ref": "#/components/schemas/BaseDraftSide"
           },
           "dev": {
             "$ref": "#/components/schemas/DraftSide"

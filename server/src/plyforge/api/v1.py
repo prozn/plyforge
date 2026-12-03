@@ -27,7 +27,7 @@ from plyforge.api.schemas import (
     User,
 )
 from plyforge.audit import CREDENTIAL_SET, INSTANCE
-from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, changes, instance_issues
+from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, instance_issues, layer_changes
 from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
@@ -128,7 +128,7 @@ async def set_instance_defaults(
     row = await db.get_one(models.InstanceDefaults, test_type, with_for_update=True)
     before = row.settings
     row.settings = INSTANCE_DEFAULTS.dump_python(body, mode="json")
-    if changed := changes(before, row.settings):
+    if changed := layer_changes(before, row.settings):
         auditor.record(
             models.AuditAction.INSTANCE_DEFAULTS_CHANGED,
             INSTANCE,

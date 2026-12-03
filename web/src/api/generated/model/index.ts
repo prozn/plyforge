@@ -174,6 +174,15 @@ export interface AuditPage {
   total: number;
 }
 
+/**
+ * The Base side of a draft. Its Revision defaults to its Engine's default Base ref.
+ */
+export interface BaseDraftSide {
+  bench?: number | null;
+  engine: string;
+  ref?: string | null;
+}
+
 export type BlockReason = (typeof BlockReason)[keyof typeof BlockReason];
 
 export const BlockReason = {
@@ -323,8 +332,8 @@ export interface CredentialSet {
 }
 
 /**
- * One side of a draft: its Engine by slug, its Revision, and optionally its Bench,
- * which no layer ever gives.
+ * The Dev side of a draft: its Engine by slug, its Revision, and optionally its
+ * Bench, which no layer ever gives. The Dev Revision is never a default.
  */
 export interface DraftSide {
   bench?: number | null;
@@ -339,6 +348,7 @@ export interface DraftSide {
 
 export interface SideValues {
   profile: string;
+  ref: string;
   threads: number;
 }
 
@@ -1200,7 +1210,7 @@ export interface TestDeleted {
  * The Dev Revision comes from the author's fork, if they saved one that has it.
  */
 export interface TestDraft {
-  base: DraftSide;
+  base: BaseDraftSide;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;

@@ -108,6 +108,15 @@ def upgrade() -> None:
         ),
     )
     op.add_column("tests", sa.Column("preset", sa.String(length=64), nullable=True))
+    # Each side's Build profile name as it is now, for the tests created before.
+    for side in ("dev", "base"):
+        column = f"{side}_profile_name"
+        op.add_column("tests", sa.Column(column, sa.String(length=64), nullable=True))
+        op.execute(
+            f"UPDATE tests SET {column} = build_profiles.name FROM build_profiles "  # noqa: S608  # the column name is one of two literals
+            f"WHERE build_profiles.id = tests.{side}_profile_id"
+        )
+        op.alter_column("tests", column, nullable=False)
 
 
 def downgrade() -> None:

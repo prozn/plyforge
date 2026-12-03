@@ -9,6 +9,7 @@ import {
   useResolveRevision,
 } from "@/api/generated";
 import {
+  type BuildProfile,
   EloModel,
   ScaleMethod,
   type SidedSettings,
@@ -83,9 +84,13 @@ function sprtOf(form: FormData): SidedSettings {
   };
 }
 
-/** A side's Build profile as an Override; none leaves the defaults to choose. */
-function profileOf(name: string | null): { profile?: string } {
-  return name === null ? {} : { profile: name };
+/**
+ * The Build profile the side's picker shows, as an Override, so the test builds with
+ * the profile the form's Bench fields and eligible workers went by, whatever the
+ * Engine's defaults name.
+ */
+function profileOf(profile: BuildProfile | undefined): { profile?: string } {
+  return profile === undefined ? {} : { profile: profile.name };
 }
 
 /** Creating a Fixed-games or SPRT test between two Revisions of one Engine. */
@@ -157,8 +162,8 @@ export function NewTest() {
         ...(type === "sprt" ? sprtOf(form) : {}),
         scale_method: scaleMethodOf(String(form.get("scale_method"))),
         syzygy,
-        dev: { threads, ...profileOf(devProfileName) },
-        base: { threads, ...profileOf(baseProfileName) },
+        dev: { threads, ...profileOf(devProfile) },
+        base: { threads, ...profileOf(baseProfile) },
       },
     });
   }

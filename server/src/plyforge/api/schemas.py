@@ -800,6 +800,8 @@ TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
 
 
 class SideValues(Model):
+    # The Revision as typed or, for Base, from its Engine's default Base ref.
+    ref: str
     profile: str
     threads: int
 
@@ -855,16 +857,25 @@ class TestPreview(Model):
     notices: list[Notice]
 
 
-class DraftSide(Model):
-    """One side of a draft: its Engine by slug, its Revision, and optionally its Bench,
-    which no layer ever gives."""
-
+class _SideOfDraft(Model):
     model_config = ConfigDict(extra="forbid")
 
     engine: str
-    ref: Ref
     # In place of the commit's `Bench:` line.
     bench: Bench | None = None
+
+
+class DraftSide(_SideOfDraft):
+    """The Dev side of a draft: its Engine by slug, its Revision, and optionally its
+    Bench, which no layer ever gives. The Dev Revision is never a default."""
+
+    ref: Ref
+
+
+class BaseDraftSide(_SideOfDraft):
+    """The Base side of a draft. Its Revision defaults to its Engine's default Base ref."""
+
+    ref: Ref | None = None
 
 
 class TestDraft(Model):
@@ -877,7 +888,7 @@ class TestDraft(Model):
 
     type: TestType = TestType.FIXED_GAMES
     dev: DraftSide
-    base: DraftSide
+    base: BaseDraftSide
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)

@@ -440,6 +440,10 @@ class Test(Base):
 
     dev_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
     dev_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
+    # Each side's Build profile by its name at creation, the effective value of its
+    # `profile` setting, which a later rename of the profile leaves as it was.
+    dev_profile_name: Mapped[str] = mapped_column(String(64))
+    base_profile_name: Mapped[str] = mapped_column(String(64))
     dev_ref: Mapped[str] = mapped_column(String(255))
     dev_sha: Mapped[str] = mapped_column(String(40))
     base_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
