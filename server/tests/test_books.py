@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 import anyio
 import pytest
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from plyforge.db import Database, run_migrations
@@ -449,3 +450,20 @@ async def test_an_existing_book_is_returned_whatever_plies_are_given(instance: I
 
     assert again.status_code == HTTPStatus.OK, again.text
     assert again.json() == first
+
+
+async def test_a_book_whose_commit_fails_leaves_no_file(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    async def lost_connection(_: AsyncSession) -> None:
+        raise OperationalError("COMMIT", None, ConnectionError("server closed the connection"))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AsyncSession, "commit", lost_connection)
+        with pytest.raises(OperationalError):
+            await upload(instance.client, EPD)
+
+    assert await stored(instance) == ([], 0)
+    retried = await upload(instance.client, EPD)
+    assert retried.status_code == HTTPStatus.CREATED, retried.text
+    assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)

@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
+import anyio
+
 from plyforge.models import BookFormat
 
 if TYPE_CHECKING:
@@ -328,6 +330,8 @@ class BookStore:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.staging = root / ".staging"
+        # Held while a Book is checked for, recorded, published and committed.
+        self.adding = anyio.Lock()
 
     def path(self, sha256: str) -> Path:
         return self.root / sha256
@@ -336,6 +340,9 @@ class BookStore:
         """Move a staged Book into place. Equal Books have equal bytes, so replacing one
         published at the same time is harmless."""
         os.replace(intake.path, self.path(intake.sha256))
+
+    def remove(self, sha256: str) -> None:
+        self.path(sha256).unlink(missing_ok=True)
 
     @contextlib.contextmanager
     def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:

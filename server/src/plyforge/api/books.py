@@ -19,7 +19,15 @@ from plyforge import models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookImport, BookName, BookPage, BookPlies, PagingQuery
 from plyforge.audit import of_book
-from plyforge.books import MB, BookError, BookTooLarge, CappedWriter, copy_capped, take_in
+from plyforge.books import (
+    MB,
+    BookError,
+    BookTooLarge,
+    CappedWriter,
+    Intake,
+    copy_capped,
+    take_in,
+)
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -189,55 +197,67 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
     except BookError as error:
         raise Problem(HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book", str(error)) from error
     try:
-        if (existing := await _by_sha256(db, intake.sha256)) is not None:
-            return _already_here(existing, response)
-        if new.plies is not None and intake.format is not models.BookFormat.PGN:
-            raise Problem(
-                HTTPStatus.UNPROCESSABLE_CONTENT,
-                "plies-not-pgn",
-                "Only PGN Books play a set number of plies; an EPD Book plays each position.",
-            )
-        book = models.Book(
-            sha256=intake.sha256,
-            name=new.name,
-            variant=new.variant,
-            format=intake.format,
-            positions=intake.positions,
-            size=intake.size,
-            plies=new.plies,
-            source_url=new.source_url,
-            filename=new.filename,
-            added_by=auditor.actor,
-            added_at=services.clock.now(),
-        )
-        try:
-            async with db.begin_nested():
-                db.add(book)
-        except IntegrityError as error:
-            # Someone added the same Book, or took the name, since the check above.
+        # One Book is added at a time, so the check below holds until the commit, and a
+        # file published for a commit that fails can be removed without removing one
+        # that a Book added at the same time relies on. Plyforge runs as one process.
+        async with services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
                 return _already_here(existing, response)
-            if _violates(error, models.BOOK_NAME_UNIQUE):
-                raise _name_taken(new.name) from error
-            raise
-        auditor.record(
-            models.AuditAction.BOOK_CREATED,
-            of_book(book),
-            details={
-                "variant": book.variant.value,
-                "format": book.format.value,
-                "positions": book.positions,
-                "size": book.size,
-                "source": book.source_url or book.filename,
-            },
-        )
-        # Published before the commit, so a committed Book always has its file. Should
-        # the commit fail, the file is left for the next upload of the same text.
-        services.books.publish(intake)
-        await db.commit()
-        return _book(book)
+            book = _new_book(intake, new, auditor, services)
+            await _insert(db, book)
+            auditor.record(
+                models.AuditAction.BOOK_CREATED,
+                of_book(book),
+                details={
+                    "variant": book.variant.value,
+                    "format": book.format.value,
+                    "positions": book.positions,
+                    "size": book.size,
+                    "source": book.source_url or book.filename,
+                },
+            )
+            # Published before the commit, so a committed Book always has its file.
+            services.books.publish(intake)
+            try:
+                await db.commit()
+            except BaseException:
+                services.books.remove(intake.sha256)
+                raise
+            return _book(book)
     finally:
         intake.path.unlink(missing_ok=True)
+
+
+def _new_book(intake: Intake, new: _NewBook, auditor: Auditor, services: Services) -> models.Book:
+    if new.plies is not None and intake.format is not models.BookFormat.PGN:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "plies-not-pgn",
+            "Only PGN Books play a set number of plies; an EPD Book plays each position.",
+        )
+    return models.Book(
+        sha256=intake.sha256,
+        name=new.name,
+        variant=new.variant,
+        format=intake.format,
+        positions=intake.positions,
+        size=intake.size,
+        plies=new.plies,
+        source_url=new.source_url,
+        filename=new.filename,
+        added_by=auditor.actor,
+        added_at=services.clock.now(),
+    )
+
+
+async def _insert(db: Db, book: models.Book) -> None:
+    db.add(book)
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        if _violates(error, models.BOOK_NAME_UNIQUE):
+            raise _name_taken(book.name) from error
+        raise
 
 
 def _already_here(book: models.Book, response: Response) -> Book:
