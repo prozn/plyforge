@@ -794,6 +794,44 @@
         "title": "BuildProfileUpdate",
         "type": "object"
       },
+      "ClonedSide": {
+        "description": "A side of a cloned test as its draft gives it: its Engine by slug, its Revision\n(None for Base's when the original took its Engine's default Base ref) and its\nBench, kept only when typed and its Revision still names the same commit.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "engine",
+          "ref",
+          "bench"
+        ],
+        "title": "ClonedSide",
+        "type": "object"
+      },
       "Compiler": {
         "description": "A toolchain a Build profile may accept. gcc and clang are passed to `make` as\n`CC=` and `CXX=`; rust builds through the engine's makefile calling cargo.",
         "enum": [
@@ -1037,6 +1075,10 @@
             "title": "Priority",
             "type": "integer"
           },
+          "reference_nps": {
+            "title": "Reference Nps",
+            "type": "integer"
+          },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
           },
@@ -1073,7 +1115,8 @@
           "priority",
           "throughput",
           "dev",
-          "base"
+          "base",
+          "reference_nps"
         ],
         "title": "EffectiveSettings",
         "type": "object"
@@ -3213,6 +3256,76 @@
         ],
         "title": "TestAction",
         "type": "string"
+      },
+      "TestClone": {
+        "description": "A test's draft, to create again: its type, Revisions, Preset and Overrides as\nthe original was given them, and its author's words. `original` holds each of the\noriginal's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS: as created, but priority and throughput as since edited, if they were.\n`changed` lists, in that order, those the draft resolves otherwise now.",
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/ClonedSide"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "dev": {
+            "$ref": "#/components/schemas/ClonedSide"
+          },
+          "original": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Original",
+            "type": "object"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/SidedSettings"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TestType"
+          }
+        },
+        "required": [
+          "type",
+          "dev",
+          "base",
+          "preset",
+          "overrides",
+          "title",
+          "description",
+          "original",
+          "changed"
+        ],
+        "title": "TestClone",
+        "type": "object"
       },
       "TestCreate": {
         "additionalProperties": false,
@@ -6752,6 +6865,59 @@
           }
         },
         "summary": "Cancel Test",
+        "tags": [
+          "tests"
+        ]
+      }
+    },
+    "/api/v1/tests/{test_id}/clone": {
+      "get": {
+        "description": "A test's draft to create again: its Revisions, Preset and Overrides carried\nover, resolved against the defaults as they are now, with each setting whose value\ndiffers from the original's flagged. A typed bench carries over only while its\nRevision names the same commit. Tests from before the defaults stack can't be\ncloned.",
+        "operationId": "clone_test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestClone"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Clone Test",
         "tags": [
           "tests"
         ]

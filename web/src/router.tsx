@@ -21,6 +21,7 @@ import { NewTest } from "@/pages/NewTest";
 import { People } from "@/pages/People";
 import { Register } from "@/pages/Register";
 import { ResetPassword } from "@/pages/ResetPassword";
+import { Settings } from "@/pages/Settings";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { TestReport } from "@/pages/TestReport";
@@ -87,8 +88,10 @@ const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tests/new",
   // The Engine to start with, as the Engine page's New test link passes it.
-  validateSearch: (search: Record<string, unknown>): { engine?: string } => ({
+  // Or the test to clone, as the test page's Clone link passes it.
+  validateSearch: (search: Record<string, unknown>): { engine?: string; clone?: number } => ({
     engine: typeof search.engine === "string" ? search.engine : undefined,
+    clone: cloneParam(search.clone),
   }),
   component: NewTest,
 });
@@ -122,6 +125,15 @@ const peopleRoute = createRoute({
   component: People,
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings",
+  beforeLoad: ({ context }) => {
+    if (context.me.role !== "admin") throw redirect({ to: "/" });
+  },
+  component: Settings,
+});
+
 const auditRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/audit",
@@ -145,6 +157,11 @@ const workerTokensRoute = createRoute({
   path: "/worker-tokens",
   component: WorkerTokens,
 });
+
+function cloneParam(value: unknown): number | undefined {
+  const id = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isInteger(id) && id > 0 ? id : undefined;
+}
 
 /** Only same-origin paths, so a crafted link can't send people elsewhere. */
 function localPath(value: unknown): string | undefined {
@@ -209,6 +226,7 @@ const routeTree = rootRoute.addChildren([
     accountRoute,
     peopleRoute,
     auditRoute,
+    settingsRoute,
   ]),
   awaitingApprovalRoute,
   signInRoute,

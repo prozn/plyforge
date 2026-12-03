@@ -1,0 +1,221 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import {
+  createPreset,
+  deletePreset,
+  getGetEngineDefaultsQueryKey,
+  getGetEngineQueryKey,
+  getListEnginesQueryKey,
+  setEngineDefaults,
+  updatePreset,
+  useGetEngineDefaults,
+  useGetInstanceDefaults,
+} from "@/api/generated";
+import type { Engine, Preset, PresetUpdate, TestType } from "@/api/generated/model";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { FormError } from "./AuthCard";
+import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
+import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
+import type { Overrides } from "./newTestForm";
+import { TestTypeToggle } from "./TestTypeToggle";
+
+function defaultProfile(engine: Engine): string {
+  return engine.build_profiles.find((profile) => profile.is_default)?.name ?? "";
+}
+
+function profileNames(engine: Engine): string[] {
+  return engine.build_profiles.map((profile) => profile.name);
+}
+
+/**
+ * The Engine's test defaults for each test type, over the instance's: test-wide values
+ * apply to tests with it on Dev, and each side's to the side it plays.
+ */
+export function EngineDefaults({ engine, editable }: { engine: Engine; editable: boolean }) {
+  const [type, setType] = useState<TestType>("sprt");
+  return (
+    <div className="grid gap-3">
+      <p className="text-muted-foreground text-sm">
+        Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
+        side it plays. A setting it leaves out takes the instance's.
+      </p>
+      <TestTypeToggle value={type} onChange={setType} />
+      <EngineDefaultsEditor key={type} engine={engine} type={type} editable={editable} />
+    </div>
+  );
+}
+
+function EngineDefaultsEditor({
+  engine,
+  type,
+  editable,
+}: {
+  engine: Engine;
+  type: TestType;
+  editable: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const refresh = usePreviewRefresh();
+  const defaults = useGetEngineDefaults(engine.slug, type);
+  const instance = useGetInstanceDefaults(type);
+  const mutation = useMutation({
+    mutationFn: (values: Overrides) =>
+      setEngineDefaults(engine.slug, type, toLayer("engine", values)),
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(getGetEngineDefaultsQueryKey(engine.slug, type), saved);
+      await refresh();
+    },
+  });
+  if (!defaults.data) return null;
+  const saved = fromLayer("engine", defaults.data);
+  const profile = defaultProfile(engine);
+  return (
+    <LayerEditor
+      key={JSON.stringify(saved)}
+      kind="engine"
+      rows={layerRows("engine", type)}
+      saved={saved}
+      own={{ source: "engine", label: engine.name }}
+      inherited={(path) => engineInherited(path, instance.data, profile)}
+      profiles={profileNames(engine)}
+      editable={editable}
+      onSave={(values) => mutation.mutate(values)}
+      saving={mutation.isPending}
+      error={mutation.error}
+    />
+  );
+}
+
+/**
+ * Shows an Engine as a save returned it, on its page, in the Engine list the test form
+ * picks from, and in the next preview.
+ */
+export function useEngineSaved() {
+  const queryClient = useQueryClient();
+  const refresh = usePreviewRefresh();
+  return async (updated: Engine) => {
+    queryClient.setQueryData(getGetEngineQueryKey(updated.slug), updated);
+    await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
+    await refresh();
+  };
+}
+
+function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
+  return useMutation({ mutationFn: call, onSuccess: useEngineSaved() });
+}
+
+/**
+ * The Engine's named Presets, which tests with it on Dev may apply over its defaults.
+ * A Preset applies to either test type, and its per-side values to both sides.
+ */
+export function Presets({ engine, editable }: { engine: Engine; editable: boolean }) {
+  const [name, setName] = useState("");
+  const create = usePresetMutation((presetName: string) =>
+    createPreset(engine.slug, { name: presetName, settings: {} }),
+  );
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    create.mutate(name.trim(), { onSuccess: () => setName("") });
+  }
+
+  return (
+    <div className="grid gap-4">
+      {engine.presets.length === 0 && (
+        <p className="text-muted-foreground text-sm">{engine.name} has no Presets.</p>
+      )}
+      {engine.presets.map((preset) => (
+        <PresetItem key={preset.name} engine={engine} preset={preset} editable={editable} />
+      ))}
+      {editable && (
+        <form onSubmit={submit} className="grid gap-2">
+          <div className="flex gap-2">
+            <Input
+              aria-label="New Preset's name"
+              placeholder="LTC"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="max-w-xs"
+            />
+            <Button type="submit" variant="outline" disabled={create.isPending || !name.trim()}>
+              Add Preset
+            </Button>
+          </div>
+          <FormError error={create.error} />
+        </form>
+      )}
+    </div>
+  );
+}
+
+function PresetItem({
+  engine,
+  preset,
+  editable,
+}: {
+  engine: Engine;
+  preset: Preset;
+  editable: boolean;
+}) {
+  const update = usePresetMutation((body: PresetUpdate) =>
+    updatePreset(engine.slug, preset.name, body),
+  );
+  const remove = usePresetMutation(() => deletePreset(engine.slug, preset.name));
+  const saved = fromLayer("preset", preset.settings);
+  return (
+    <details className="group rounded-lg border" data-testid={`preset-${preset.name}`}>
+      <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 select-none">
+        <span className="font-medium">{preset.name}</span>
+        <span className="text-muted-foreground text-xs">
+          {Object.keys(saved).length} setting{Object.keys(saved).length === 1 ? "" : "s"}
+        </span>
+        {editable && (
+          <span className="ml-auto space-x-3 text-xs">
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                const renamed = window.prompt(`Rename the Preset ${preset.name} to`, preset.name);
+                if (renamed?.trim() && renamed.trim() !== preset.name) {
+                  update.mutate({ name: renamed.trim() });
+                }
+              }}
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                if (
+                  window.confirm(`Delete the Preset ${preset.name}? Its tests keep their settings.`)
+                ) {
+                  remove.mutate(undefined);
+                }
+              }}
+            >
+              Delete
+            </button>
+          </span>
+        )}
+      </summary>
+      <div className="grid gap-2 border-t p-3">
+        <FormError error={remove.error ?? (update.variables?.name ? update.error : null)} />
+        <LayerEditor
+          key={JSON.stringify(saved)}
+          kind="preset"
+          rows={layerRows("preset", "sprt")}
+          saved={saved}
+          own={{ source: "preset", label: preset.name }}
+          inherited={() => undefined}
+          profiles={profileNames(engine)}
+          editable={editable}
+          onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
+          saving={update.isPending}
+          error={update.variables?.settings ? update.error : null}
+        />
+      </div>
+    </details>
+  );
+}

@@ -2,26 +2,38 @@ import { keepPreviousData, skipToken, useMutation, useQuery } from "@tanstack/re
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import {
+  createPreset,
   createTest,
   getPreviewTestMutationKey,
   previewTest,
+  useCloneTest,
   useGetEligibility,
   useGetEngine,
   useListEngines,
   useResolveRevision,
 } from "@/api/generated";
-import type { Engine, TestCreate, TestDraft, TestPreview, TestType } from "@/api/generated/model";
+import type {
+  Engine,
+  TestClone,
+  TestCreate,
+  TestDraft,
+  TestPreview,
+  TestType,
+} from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { benchNote } from "./benchLabels";
+import { type ClonedEngine, changedSince, cloneInputs, settleClone } from "./defaultsLayers";
+import { useEngineSaved } from "./EngineDefaults";
 import { eligibilitySummary } from "./eligibilityLabels";
-import { type LinkedEngine, startingEngine } from "./engineSettings";
+import { type LinkedEngine, mayEditEngine, startingEngine } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import {
   BLANK_SIDES,
+  defaultLayer,
   draftOverrides,
   draftSide,
   type Editing,
@@ -31,6 +43,7 @@ import {
   fieldOf,
   grouped,
   labelOf,
+  type Overrides,
   overridesOf,
   recall,
   remember,
@@ -40,19 +53,16 @@ import {
   type SideInputs,
   type Sides,
   splitRows,
+  stackWith,
   withEngine,
   withOverride,
   withoutOverride,
   withSide,
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
+import { TestTypeToggle } from "./TestTypeToggle";
 
 const route = getRouteApi("/_app/tests/new");
-
-const TYPES: { type: TestType; label: string }[] = [
-  { type: "fixed_games", label: "Fixed-games" },
-  { type: "sprt", label: "SPRT" },
-];
 
 // The form's fields apart from the settings, which a server message may name.
 const SIDE_FIELDS = ["engine", "ref", "bench"];
@@ -65,29 +75,61 @@ const textareaClass =
  * Creating a test: its type, each side's Engine, Revision and optional Bench, a Preset of
  * Dev's Engine, and a title and description. Every other setting comes from the
  * defaults stack, which the server resolves as the form changes; the author changes one
- * in place, as an Override.
+ * in place, as an Override. A clone starts from another test's draft.
  */
 export function NewTest() {
+  const search = route.useSearch();
+  if (search.clone === undefined) return <NewTestForm />;
+  return <ClonedTest key={search.clone} testId={search.clone} />;
+}
+
+/** The form opened on a test's clone, once the clone has loaded. */
+function ClonedTest({ testId }: { testId: number }) {
+  const clone = useCloneTest(testId, {
+    // Each clone resolves afresh, as its Revisions may have moved; the form takes the
+    // draft once, so a later refetch changes nothing.
+    query: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+  });
+  if (clone.error) {
+    return (
+      <>
+        <PageHeader title="New test" />
+        <Messages errors={[clone.error.detail ?? clone.error.title]} />
+      </>
+    );
+  }
+  if (!clone.data) return null;
+  return <NewTestForm clone={{ testId, draft: clone.data }} />;
+}
+
+function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }) {
   // Archived Engines take no new tests.
   const engines = useListEngines({ limit: 200, archived: false });
   const navigate = useNavigate();
   const search = route.useSearch();
   const { me } = route.useRouteContext();
   const [remembered] = useState(() => recall(me.username));
-  const [type, setType] = useState<TestType>("fixed_games");
+  const [cloned] = useState(() => (clone ? cloneInputs(clone.draft) : null));
+  const [type, setType] = useState<TestType>(cloned?.type ?? "fixed_games");
   // Each side's Revision and Bench as of leaving their fields, and its Engine once picked.
-  const [sides, setSides] = useState<Sides>(BLANK_SIDES);
+  // A clone's Dev Engine starts as a link's would, so an archived one is noticed.
+  const [sides, setSides] = useState<Sides>(() =>
+    cloned ? withSide(cloned.sides, "dev", { engine: null }) : BLANK_SIDES,
+  );
   // Undefined until picked: the remembered one, if Dev's Engine still has it.
-  const [presetChosen, setPresetChosen] = useState<string | null | undefined>(undefined);
-  const [edits, setEdits] = useState<Edits>({});
+  const [presetChosen, setPresetChosen] = useState<string | null | undefined>(
+    cloned ? cloned.preset : undefined,
+  );
+  const [edits, setEdits] = useState<Edits>(cloned?.edits ?? {});
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(cloned?.title ?? "");
+  const [description, setDescription] = useState(cloned?.description ?? "");
 
   const items = engines.data?.items ?? [];
-  // The form starts on the Engine the link names or, without a link, the viewer's last
-  // Dev Engine. Either may be beyond the list's first page, renamed or archived.
-  const starting = search.engine ?? remembered?.engine;
+  // The form starts on the clone's Dev Engine, the Engine the link names or, without
+  // either, the viewer's last Dev Engine. Any may be beyond the list's first page,
+  // renamed or archived.
+  const starting = clone?.draft.dev.engine ?? search.engine ?? remembered?.engine;
   const listed = items.some((e) => e.slug === starting);
   const linked = useGetEngine(starting ?? "", {
     query: {
@@ -95,20 +137,59 @@ export function NewTest() {
       retry: false,
     },
   });
+  // A clone's Base Engine may be beyond the list's first page too.
+  const cloneBase = clone?.draft.base.engine;
+  const baseListed = items.some((e) => e.slug === cloneBase);
+  const linkedBase = useGetEngine(cloneBase ?? "", {
+    query: {
+      enabled: engines.data !== undefined && cloneBase !== undefined && !baseListed,
+      retry: false,
+    },
+  });
   const lookup: LinkedEngine = linked.data ?? (linked.isError ? "missing" : "loading");
-  // The picker holds the first page of Engines, plus a linked one beyond it.
-  const extra = linked.data && !linked.data.archived_at && !listed ? [linked.data] : [];
-  const pickable = items.some((e) => e.slug === linked.data?.slug) ? items : [...extra, ...items];
+  // The picker holds the first page of Engines, plus linked ones beyond it.
+  const extra = [linked.data, linkedBase.data].filter(
+    (e): e is Engine =>
+      e !== undefined && e.archived_at === null && !items.some((i) => i.slug === e.slug),
+  );
+  const pickable = [...new Map([...extra, ...items].map((e) => [e.slug, e])).values()];
   const { engine: devEngine, notice: linkNotice } = startingEngine(
     pickable,
     sides.dev.engine,
     starting,
     lookup,
   );
-  // A remembered Engine that has gone needs no word: the form starts on another.
-  const notice = search.engine === undefined ? null : linkNotice;
   const baseEngine = pickable.find((e) => e.slug === sides.base.engine) ?? devEngine;
+  // A remembered Engine that has gone needs no word: the form starts on another. A
+  // clone says what it had to change.
+  const [replaced, setReplaced] = useState<string[]>([]);
+  const notice = clone || search.engine === undefined ? null : linkNotice;
   const presetNames = devEngine?.presets.map((p) => p.name) ?? [];
+  // The Engines a clone's sides play once looked up: the original's, perhaps renamed,
+  // or another where the original's takes no new tests.
+  const devCloned: ClonedEngine | undefined =
+    clone && devEngine
+      ? { engine: devEngine, same: listed || linked.data?.archived_at === null }
+      : undefined;
+  const linkedBaseLive = linkedBase.data?.archived_at === null ? linkedBase.data : undefined;
+  const baseLookedUp = baseListed || linkedBase.data !== undefined || linkedBase.isError;
+  const baseCloned: ClonedEngine | undefined =
+    !clone || !devEngine || !baseLookedUp
+      ? undefined
+      : baseListed
+        ? { engine: pickable.find((e) => e.slug === cloneBase) ?? devEngine, same: true }
+        : { engine: linkedBaseLive ?? devEngine, same: linkedBaseLive !== undefined };
+  // Until its Engines are looked up, a clone neither previews nor creates.
+  const [settled, setSettled] = useState(clone === undefined);
+  useEffect(() => {
+    if (settled || !clone || !devCloned || !baseCloned) return;
+    setSettled(true);
+    const next = settleClone(clone.draft, { sides, edits }, devCloned, baseCloned);
+    setSides(next.sides);
+    setEdits(next.edits);
+    setPresetChosen(next.preset);
+    setReplaced(next.notes);
+  }, [settled, clone, devCloned, baseCloned, sides, edits]);
   const preset =
     presetChosen !== undefined
       ? presetChosen
@@ -117,7 +198,7 @@ export function NewTest() {
         : null;
 
   const draftWith = (given: Sides): TestDraft | null =>
-    devEngine && baseEngine
+    settled && devEngine && baseEngine
       ? {
           type,
           dev: draftSide(given.dev, devEngine.slug),
@@ -160,6 +241,30 @@ export function NewTest() {
   // haven't yet.
   const failed = preview.isError && shown !== undefined;
   const stale = failed || preview.isPlaceholderData;
+
+  const engineSaved = useEngineSaved();
+  const savePreset = useMutation({
+    mutationFn: ({ engine, name }: { engine: string; name: string }) =>
+      createPreset(engine, { name, overrides: draftOverrides(edits, type) }),
+    onSuccess: engineSaved,
+  });
+
+  function saveAsPreset(engine: Engine, overrides: Overrides) {
+    // A Preset holds one value of each per-side setting, for both sides.
+    const conflicting = (["profile", "threads"] as const).filter(
+      (name) =>
+        `dev.${name}` in overrides &&
+        `base.${name}` in overrides &&
+        overrides[`dev.${name}`] !== overrides[`base.${name}`],
+    );
+    const name = window.prompt(
+      `Save these Overrides as a Preset of ${engine.name}, named:` +
+        (conflicting.length > 0
+          ? "\n\nA Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved."
+          : ""),
+    );
+    if (name?.trim()) savePreset.mutate({ engine: engine.slug, name: name.trim() });
+  }
 
   function pickEngine(side: Side, slug: string) {
     const next = withEngine(sides, edits, side, slug);
@@ -225,6 +330,23 @@ export function NewTest() {
   const elsewhere = Object.entries(problems.fields)
     .filter(([field]) => !shownPaths.has(field))
     .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`));
+  // The effective value of a setting as shown, for a clone to compare with its original.
+  const effective = (path: SettingPath) =>
+    path in overrides ? overrides[path] : defaultLayer(stackWith(shown, path, overrides))?.value;
+  const changedFrom = (path: SettingPath) => {
+    if (!clone) return undefined;
+    const changed = changedSince(clone.draft.original, path, effective(path));
+    return changed && { ...changed, test: clone.testId };
+  };
+  const flagged = clone ? [...changed, ...defaults].filter((row) => changedFrom(row.path)) : [];
+  const npsChanged =
+    clone && shown
+      ? changedSince(clone.draft.original, "reference_nps", shown.settings.reference_nps)
+      : undefined;
+  const baseRefChanged =
+    clone && shown
+      ? changedSince(clone.draft.original, "base.ref", shown.settings.base.ref)
+      : undefined;
   const line = (row: SettingRow) => (
     <SettingLine
       key={row.path}
@@ -237,6 +359,7 @@ export function NewTest() {
       editing={editing?.path === row.path}
       errors={problems.fields[row.path] ?? []}
       notices={notices[row.path] ?? []}
+      changed={changedFrom(row.path)}
       onEdit={() => setEditing({ path: row.path, wasChanged: row.path in overrides })}
       onDone={(value) => {
         if (value !== undefined) setEdits(withOverride(edits, row.path, type, value));
@@ -249,33 +372,52 @@ export function NewTest() {
   return (
     <>
       <PageHeader title="New test" />
-      {notice && (
-        <p className="mb-4 max-w-xl text-sm text-amber-600" role="status">
-          {notice}
-        </p>
+      {clone && (
+        <div className="mb-4 grid max-w-xl gap-1 text-sm" role="status" data-testid="clone-note">
+          <p>
+            A clone of{" "}
+            <Link
+              to="/tests/$testId"
+              params={{ testId: clone.testId }}
+              className="underline underline-offset-2"
+            >
+              test #{clone.testId}
+            </Link>
+            , with its Revisions, Preset and Overrides, resolved against today's defaults.
+          </p>
+          {flagged.length > 0 && (
+            <p className="text-rose-600">
+              {flagged.length === 1 ? "1 setting differs" : `${flagged.length} settings differ`}{" "}
+              from #{clone.testId}'s, marked beside each.
+            </p>
+          )}
+          {npsChanged && (
+            <p className="text-rose-600">
+              Reference NPS is now {shown?.settings.reference_nps.toLocaleString()}, which scales
+              the time control; #{clone.testId} had {Number(npsChanged.was).toLocaleString()}.
+            </p>
+          )}
+          {baseRefChanged && (
+            <p className="text-rose-600">
+              Base's Revision is now {shown?.settings.base.ref}, its Engine's default; #
+              {clone.testId} played {String(baseRefChanged.was)}.
+            </p>
+          )}
+        </div>
+      )}
+      {[notice, ...replaced].map(
+        (text) =>
+          text && (
+            <p key={text} className="mb-4 max-w-xl text-sm text-amber-600" role="status">
+              {text}
+            </p>
+          ),
       )}
       <form onSubmit={submit} className="grid items-start gap-6 lg:grid-cols-[22rem_1fr]">
         <div className="grid min-w-0 gap-4">
           <fieldset className="grid gap-2">
             <legend className="mb-2 text-sm font-medium">Test type</legend>
-            <div className="bg-muted inline-flex w-fit rounded-lg p-0.5">
-              {TYPES.map((option) => (
-                <button
-                  key={option.type}
-                  type="button"
-                  aria-pressed={type === option.type}
-                  onClick={() => setType(option.type)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-sm",
-                    type === option.type
-                      ? "bg-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            <TestTypeToggle value={type} onChange={setType} />
           </fieldset>
           {devEngine &&
             baseEngine &&
@@ -316,6 +458,24 @@ export function NewTest() {
                 <p className="text-muted-foreground text-xs">{devEngine.name} has no Presets.</p>
               )}
               <Messages errors={problems.fields.preset} />
+              {mayEditEngine(devEngine, me) && Object.keys(overrides).length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    disabled={savePreset.isPending}
+                    onClick={() => saveAsPreset(devEngine, overrides)}
+                    className="text-muted-foreground underline underline-offset-2 hover:text-violet-600"
+                  >
+                    Save as Preset…
+                  </button>
+                  {savePreset.isSuccess && (
+                    <span className="text-muted-foreground" role="status">
+                      Saved as {savePreset.variables.name}.
+                    </span>
+                  )}
+                </div>
+              )}
+              <Messages errors={savePreset.error ? [savePreset.error.message] : undefined} />
             </fieldset>
           )}
           <Field label="Title" hint="Optional.">
@@ -490,8 +650,9 @@ function SideCard({
       </Field>
       <Messages errors={errors[`${side}.ref`]} />
       <BenchField
-        // Base's Bench goes with its Engine's commit when its Engine changes.
-        key={side === "base" ? engine.slug : side}
+        // Restarts from the side's Bench as kept when its Engine changes: Base's goes with
+        // its Engine's commit, and a clone's replaced Dev Engine drops its.
+        key={`${side}:${engine.slug}`}
         label={`${name} bench`}
         name={`${side}_bench`}
         engine={engine.slug}

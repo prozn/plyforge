@@ -318,6 +318,17 @@ export interface BuildProfileUpdate {
   reference_nps?: number | null;
 }
 
+/**
+ * A side of a cloned test as its draft gives it: its Engine by slug, its Revision
+ * (None for Base's when the original took its Engine's default Base ref) and its
+ * Bench, kept only when typed and its Revision still names the same commit.
+ */
+export interface ClonedSide {
+  bench: number | null;
+  engine: string;
+  ref: string | null;
+}
+
 export interface CredentialSet {
   confirm_unverified?: boolean;
   /**
@@ -391,6 +402,7 @@ export interface EffectiveSettings {
   elo_model: EloModel | null;
   games: number | null;
   priority: number;
+  reference_nps: number;
   scale_method: ScaleMethod;
   syzygy: number | null;
   tc: string;
@@ -1202,6 +1214,27 @@ export interface Test {
   type: TestType;
   verdict: Verdict | null;
   workers: number;
+}
+
+export type TestCloneOriginal = { [key: string]: JsonValue | null };
+
+/**
+ * A test's draft, to create again: its type, Revisions, Preset and Overrides as
+ * the original was given them, and its author's words. `original` holds each of the
+ * original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+ * NPS: as created, but priority and throughput as since edited, if they were.
+ * `changed` lists, in that order, those the draft resolves otherwise now.
+ */
+export interface TestClone {
+  base: ClonedSide;
+  changed: string[];
+  description: string;
+  dev: ClonedSide;
+  original: TestCloneOriginal;
+  overrides: SidedSettings;
+  preset: string | null;
+  title: string;
+  type: TestType;
 }
 
 /**

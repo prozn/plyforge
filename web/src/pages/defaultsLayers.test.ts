@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+import type { Engine, TestClone } from "@/api/generated/model";
+import {
+  changedSince,
+  cloneInputs,
+  engineInherited,
+  fromLayer,
+  layerFieldOf,
+  layerRows,
+  overriddenPaths,
+  settleClone,
+  toLayer,
+} from "./defaultsLayers";
+import { draftOverrides } from "./newTestForm";
+
+describe("layer values", () => {
+  it("read an Engine's defaults by path and write them back", () => {
+    const defaults = { elo1: 3, dev: { threads: 2 }, base: { profile: "tune" } };
+    const values = fromLayer("engine", defaults);
+    expect(values).toEqual({ elo1: 3, "dev.threads": 2, "base.profile": "tune" });
+    expect(toLayer("engine", values)).toEqual(defaults);
+  });
+
+  it("give the instance's threads to both sides as one setting", () => {
+    const defaults = { tc: "10+0.1", games: null, threads: 1 };
+    const values = fromLayer("instance", defaults);
+    expect(values).toEqual({ tc: "10+0.1", games: null, "dev.threads": 1 });
+    expect(toLayer("instance", values)).toEqual(defaults);
+  });
+
+  it("give a Preset one value per per-side setting", () => {
+    const settings = { tc: "60+0.6", profile: "tune", threads: 8 };
+    const values = fromLayer("preset", settings);
+    expect(values).toEqual({ tc: "60+0.6", "dev.profile": "tune", "dev.threads": 8 });
+    expect(toLayer("preset", values)).toEqual(settings);
+  });
+
+  it("leave out a cleared value, so the layer below passes through", () => {
+    expect(toLayer("engine", { tc: "1+0.01" })).toEqual({ tc: "1+0.01" });
+    expect(toLayer("engine", {})).toEqual({});
+  });
+});
+
+describe("layer rows", () => {
+  it("list the settings each layer holds", () => {
+    const paths = (rows: { path: string }[]) => rows.map((row) => row.path);
+    expect(paths(layerRows("instance", "fixed_games"))).toEqual([
+      "tc",
+      "games",
+      "priority",
+      "throughput",
+      "scale_method",
+      "syzygy",
+      "dev.threads",
+    ]);
+    expect(paths(layerRows("engine", "fixed_games"))).toContain("base.profile");
+    expect(paths(layerRows("preset", "fixed_games"))).toContain("elo0");
+    expect(paths(layerRows("preset", "fixed_games"))).not.toContain("base.threads");
+  });
+
+  it("name a shared per-side setting without a side", () => {
+    const threads = layerRows("instance", "sprt").find((row) => row.path === "dev.threads");
+    expect(threads?.label).toBe("Threads");
+    const games = layerRows("instance", "sprt").find((row) => row.path === "games");
+    expect(games?.label).toBe("Maximum games");
+  });
+});
+
+describe("validation messages on a layer", () => {
+  it("land on the setting they name", () => {
+    expect(layerFieldOf("instance", ["body", "threads"])).toBe("dev.threads");
+    expect(layerFieldOf("engine", ["body", "base", "profile"])).toBe("base.profile");
+    expect(layerFieldOf("preset", ["body", "settings", "profile"])).toBe("dev.profile");
+    expect(layerFieldOf("preset", ["body", "settings", "tc"])).toBe("tc");
+    expect(layerFieldOf("preset", ["body", "name"])).toBe("name");
+  });
+});
+
+describe("an Engine's inherited values", () => {
+  const instance = { tc: "10+0.1", threads: 1 };
+
+  it("come from the instance, its threads for both sides", () => {
+    expect(engineInherited("tc", instance, "default")).toEqual({
+      source: "instance",
+      label: "Instance",
+      value: "10+0.1",
+    });
+    expect(engineInherited("base.threads", instance, "default")?.value).toBe(1);
+  });
+
+  it("are its default Build profile for each side", () => {
+    expect(engineInherited("dev.profile", instance, "default")).toEqual({
+      source: "engine",
+      label: "Default Build profile",
+      value: "default",
+    });
+  });
+});
+
+const clone: TestClone = {
+  type: "sprt",
+  dev: { engine: "stub", ref: "patch", bench: 1234 },
+  base: { engine: "other", ref: null, bench: null },
+  preset: "LTC",
+  overrides: { games: null, elo0: 0, base: { threads: 1 } },
+  title: "Faster movegen",
+  description: "",
+  original: { tc: "60+0.6", games: null, "base.threads": 1, "base.ref": "main" },
+  changed: ["tc"],
+};
+
+describe("a clone", () => {
+  it("opens as the form's inputs, its Overrides as edits of its type", () => {
+    const inputs = cloneInputs(clone);
+    expect(inputs.sides).toEqual({
+      dev: { engine: "stub", ref: "patch", bench: "1234" },
+      base: { engine: "other", ref: "", bench: "" },
+    });
+    expect(inputs.preset).toBe("LTC");
+    expect(draftOverrides(inputs.edits, "sprt")).toEqual(clone.overrides);
+    // An SPRT's maximum games isn't a Fixed-games test's games.
+    expect(draftOverrides(inputs.edits, "fixed_games")).toEqual({ base: { threads: 1 } });
+  });
+
+  it("flags a value that differs from the original's", () => {
+    expect(changedSince(clone.original, "tc", "120+1.2")).toEqual({ was: "60+0.6" });
+    expect(changedSince(clone.original, "tc", "60+0.6")).toBeUndefined();
+    expect(changedSince(clone.original, "games", null)).toBeUndefined();
+    expect(changedSince(clone.original, "games", 20000)).toEqual({ was: null });
+    // A setting the original's type didn't have has nothing to differ from.
+    expect(changedSince(clone.original, "elo1", 3)).toBeUndefined();
+  });
+});
+
+function engine(slug: string, presets: string[] = []): Engine {
+  return {
+    slug,
+    name: slug,
+    archived_at: null,
+    build_profiles: [],
+    credential_set_at: null,
+    default_base_ref: "main",
+    forks: [],
+    owners: [],
+    presets: presets.map((name) => ({ name, settings: {} })),
+    reference_nps: 1_000_000,
+    repo_url: "",
+    tests: { last_created_at: null, queued: 0, running: 0, total: 0 },
+  };
+}
+
+describe("a clone settling on its Engines", () => {
+  const inputs = cloneInputs({ ...clone, overrides: { dev: { profile: "tune" } } });
+  const stub = { engine: engine("stub", ["LTC"]), same: true };
+  const other = { engine: engine("other"), same: true };
+
+  it("keeps everything while its Engines still take tests", () => {
+    const settled = settleClone(clone, inputs, stub, other);
+    expect(settled.sides.dev).toEqual({ engine: "stub", ref: "patch", bench: "1234" });
+    expect(settled.sides.base.engine).toBe("other");
+    expect(settled.preset).toBe("LTC");
+    expect(settled.edits).toEqual(inputs.edits);
+    expect(settled.notes).toEqual([]);
+  });
+
+  it("keeps an Engine renamed since, or found beyond the list's first page", () => {
+    const renamed = { engine: engine("stub-2", ["LTC"]), same: true };
+    const settled = settleClone(clone, inputs, renamed, other);
+    expect(settled.sides.dev).toEqual({ engine: "stub-2", ref: "patch", bench: "1234" });
+    expect(settled.notes).toEqual([]);
+  });
+
+  it("replaces Dev's Engine that takes no tests, without its Bench, profile or Preset", () => {
+    const replaced = { engine: engine("other"), same: false };
+    const settled = settleClone(clone, inputs, replaced, other);
+    expect(settled.sides.dev).toEqual({ engine: "other", ref: "patch", bench: "" });
+    expect(settled.preset).toBeNull();
+    expect(settled.edits).toEqual({});
+    expect(settled.notes).toEqual(["Dev's Engine stub takes no new tests, so Dev plays other."]);
+  });
+
+  it("replaces Base's Engine the same way, without its Revision", () => {
+    const replaced = { engine: engine("stub"), same: false };
+    const settled = settleClone(
+      { ...clone, base: { ...clone.base, ref: "v1" } },
+      inputs,
+      stub,
+      replaced,
+    );
+    expect(settled.sides.base).toEqual({ engine: "stub", ref: "", bench: "" });
+    expect(settled.notes).toEqual(["Base's Engine other takes no new tests, so Base plays stub."]);
+  });
+
+  it("drops a Preset deleted since, so its differences show", () => {
+    const settled = settleClone(clone, inputs, { engine: engine("stub"), same: true }, other);
+    expect(settled.preset).toBeNull();
+    expect(settled.notes).toEqual([
+      "stub has no Preset called LTC any more, so the clone uses none.",
+    ]);
+  });
+});
+
+describe("a test's recorded Overrides", () => {
+  it("are those of its type, even one equal to the default", () => {
+    expect(overriddenPaths("fixed_games", { tc: "10+0.1", elo0: 0, dev: { threads: 2 } })).toEqual(
+      new Set(["tc", "dev.threads"]),
+    );
+  });
+});

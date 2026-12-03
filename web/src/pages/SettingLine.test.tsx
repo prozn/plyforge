@@ -26,6 +26,7 @@ const preview: TestPreview = {
     throughput: 100,
     dev: { ref: null, profile: "default", threads: 1 },
     base: { ref: "main", profile: "default", threads: 1 },
+    reference_nps: 1_000_000,
   },
   sources: { tc: "engine", games: "instance" },
   stack: {
@@ -134,5 +135,13 @@ describe("a setting line", () => {
     // Leaving the editor altogether ends the edit, leaving the setting as it was.
     act(() => none?.blur());
     expect(onDone).toHaveBeenCalledWith(undefined);
+  });
+
+  it("marks, in a clone, a value that differs from the original test's", () => {
+    render({ row: row("games"), changed: { was: null, test: 12 } });
+    const flag = container.querySelector('[data-testid="clone-changed"]');
+    expect(flag?.textContent).toBe("#12: no maximum");
+    render({ row: row("games") });
+    expect(container.querySelector('[data-testid="clone-changed"]')).toBeNull();
   });
 });

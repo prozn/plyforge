@@ -1,5 +1,5 @@
-import { type KeyboardEvent, useState } from "react";
-import type { TestPreview } from "@/api/generated/model";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
+import type { JsonValue, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,33 @@ export function Messages({ errors, warning }: { errors: string[] | undefined; wa
 }
 
 /**
+ * The tag beside a setting naming the layer its value comes from, coloured by the
+ * layer's kind, with more on hover.
+ */
+export function SourceTag({
+  source,
+  title,
+  children,
+}: {
+  source: keyof typeof TAG_TONES;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
+        TAG_TONES[source],
+      )}
+      data-testid="source-tag"
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
  * One setting: its effective value and the layer it comes from, with the whole stack on
  * hover. Clicking the value edits it in place; an edit that finishes becomes an
  * Override, even one equal to the default.
@@ -52,6 +79,7 @@ export function SettingLine({
   editing,
   errors,
   notices,
+  changed,
   onEdit,
   onDone,
   onReset,
@@ -65,6 +93,8 @@ export function SettingLine({
   editing: boolean;
   errors: string[];
   notices: string[];
+  // In a clone, the original's value where the setting now differs from it.
+  changed?: { was: JsonValue | null; test: number };
   onEdit: () => void;
   onDone: (value: string | number | null | undefined) => void;
   onReset: () => void;
@@ -114,22 +144,27 @@ export function SettingLine({
                 )}
               </span>
             )}
+            {changed && (
+              <span
+                className="ml-2 font-sans text-xs text-rose-600"
+                title={`Test #${changed.test} had ${formatValue(row.path, changed.was)}`}
+                data-testid="clone-changed"
+              >
+                #{changed.test}: {formatValue(row.path, changed.was)}
+              </span>
+            )}
             <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
               edit
             </span>
           </button>
         )}
         <span className="flex items-center gap-1">
-          <span
+          <SourceTag
+            source={tag.source}
             title={layers.length > 0 ? stackTitle(row.path, layers) : undefined}
-            className={cn(
-              "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
-              TAG_TONES[tag.source],
-            )}
-            data-testid="source-tag"
           >
             {tag.text}
-          </span>
+          </SourceTag>
           {overridden && (
             <button
               type="button"
@@ -156,7 +191,7 @@ export function SettingLine({
  * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
  * once, even the default's own value, and so does an explicit none's button.
  */
-function SettingEditor({
+export function SettingEditor({
   editor,
   label,
   initial,

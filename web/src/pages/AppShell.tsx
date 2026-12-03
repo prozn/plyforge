@@ -16,7 +16,10 @@ const NAV = [
 
 const APPROVER_NAV = [{ to: "/audit", label: "Audit log" }] as const;
 
-const ADMIN_NAV = [{ to: "/people", label: "People" }] as const;
+const ADMIN_NAV = [
+  { to: "/people", label: "People" },
+  { to: "/settings", label: "Settings" },
+] as const;
 
 /** The pages an account's role opens to it, beyond everyone's. */
 function navFor(role: Role) {
