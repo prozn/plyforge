@@ -245,8 +245,14 @@ function dateTime(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
-/** A row of the Configuration: its term, value, test id, and the settings it shows. */
-type ConfigRow = [string, ReactNode, string?, (SettingPath | "base.ref")[]?];
+/** A row of the Configuration. */
+interface ConfigRow {
+  term: string;
+  value: ReactNode;
+  testId?: string;
+  // The settings it shows, whose sources mark it as an Override or edited.
+  paths?: (SettingPath | "base.ref")[];
+}
 
 /**
  * The test's settings as it was created, each marked where its author overrode it, even
@@ -255,39 +261,55 @@ type ConfigRow = [string, ReactNode, string?, (SettingPath | "base.ref")[]?];
 function Configuration({ test }: { test: Test }) {
   const overridden = overriddenPaths(test.type, test.overrides);
   const baseEngine: ConfigRow[] =
-    test.base_engine === test.engine ? [] : [["Base Engine", test.base_engine]];
+    test.base_engine === test.engine ? [] : [{ term: "Base Engine", value: test.base_engine }];
   const rows: ConfigRow[] = [
-    ["Engine", test.engine],
+    { term: "Engine", value: test.engine },
     ...baseEngine,
-    ["Dev", `${test.dev.ref} (${shortSha(test.dev.sha)})`, "dev-revision"],
-    ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision", ["base.ref"]],
-    ["Dev bench", benchLabel(test.dev.bench)],
-    ["Base bench", benchLabel(test.base.bench)],
-    ["Preset", test.preset ?? "None"],
-    ["Time control", test.tc, undefined, ["tc"]],
-    ["Reference NPS", test.reference_nps.toLocaleString()],
-    ["Scaled by", SCALE_METHOD_LABELS[test.scale_method], undefined, ["scale_method"]],
-    [
-      test.sprt ? "Maximum games" : "Games",
-      test.games?.toLocaleString() ?? "None",
-      undefined,
-      ["games"],
-    ],
-    ["Syzygy", test.syzygy === null ? "None" : `${test.syzygy}-piece`, undefined, ["syzygy"]],
-    ["Dev profile", test.dev_profile, undefined, ["dev.profile"]],
-    ["Dev threads", test.dev_threads, undefined, ["dev.threads"]],
-    ["Base profile", test.base_profile, undefined, ["base.profile"]],
-    ["Base threads", test.base_threads, undefined, ["base.threads"]],
-    ["Priority", test.priority, "priority", ["priority"]],
-    ["Throughput", test.throughput, "throughput", ["throughput"]],
+    {
+      term: "Dev",
+      value: `${test.dev.ref} (${shortSha(test.dev.sha)})`,
+      testId: "dev-revision",
+    },
+    {
+      term: "Base",
+      value: `${test.base.ref} (${shortSha(test.base.sha)})`,
+      testId: "base-revision",
+      paths: ["base.ref"],
+    },
+    { term: "Dev bench", value: benchLabel(test.dev.bench) },
+    { term: "Base bench", value: benchLabel(test.base.bench) },
+    { term: "Preset", value: test.preset ?? "None" },
+    { term: "Time control", value: test.tc, paths: ["tc"] },
+    { term: "Reference NPS", value: test.reference_nps.toLocaleString() },
+    {
+      term: "Scaled by",
+      value: SCALE_METHOD_LABELS[test.scale_method],
+      paths: ["scale_method"],
+    },
+    {
+      term: test.sprt ? "Maximum games" : "Games",
+      value: test.games?.toLocaleString() ?? "None",
+      paths: ["games"],
+    },
+    {
+      term: "Syzygy",
+      value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
+      paths: ["syzygy"],
+    },
+    { term: "Dev profile", value: test.dev_profile, paths: ["dev.profile"] },
+    { term: "Dev threads", value: test.dev_threads, paths: ["dev.threads"] },
+    { term: "Base profile", value: test.base_profile, paths: ["base.profile"] },
+    { term: "Base threads", value: test.base_threads, paths: ["base.threads"] },
+    { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },
+    { term: "Throughput", value: test.throughput, testId: "throughput", paths: ["throughput"] },
     ...(test.sprt ? sprtRows(test.sprt) : []),
-    ["Author", test.author],
-    ["Created", dateTime(test.created_at)],
-    ["Finished", test.finished_at ? dateTime(test.finished_at) : "–"],
+    { term: "Author", value: test.author },
+    { term: "Created", value: dateTime(test.created_at) },
+    { term: "Finished", value: test.finished_at ? dateTime(test.finished_at) : "–" },
   ];
   return (
     <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
-      {rows.map(([term, value, testId, paths = []]) => {
+      {rows.map(({ term, value, testId, paths = [] }) => {
         // Base's Revision isn't in the defaults stack's Overrides, but its source says
         // whether the author typed it.
         const isOverride = paths.some((path) =>
@@ -454,13 +476,12 @@ function GameEndingsList({ test }: { test: Test }) {
 
 function sprtRows(sprt: NonNullable<Test["sprt"]>): ConfigRow[] {
   return [
-    [
-      "SPRT bounds",
-      `[${sprt.elo0}, ${sprt.elo1}] ${eloUnit(sprt.model)}`,
-      undefined,
-      ["elo0", "elo1", "elo_model"],
-    ],
-    ["α, β", `${sprt.alpha}, ${sprt.beta}`, undefined, ["alpha", "beta"]],
+    {
+      term: "SPRT bounds",
+      value: `[${sprt.elo0}, ${sprt.elo1}] ${eloUnit(sprt.model)}`,
+      paths: ["elo0", "elo1", "elo_model"],
+    },
+    { term: "α, β", value: `${sprt.alpha}, ${sprt.beta}`, paths: ["alpha", "beta"] },
   ];
 }
 

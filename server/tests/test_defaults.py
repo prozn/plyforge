@@ -475,6 +475,37 @@ async def test_an_owner_edits_defaults_keeping_an_approvers_priority(
     }
 
 
+async def test_saved_defaults_flow_into_the_next_preview_for_their_writers_only(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "LTC", "settings": {"tc": "60+0.6"}}
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+    bob = await instance.join("bob")
+    carol = await instance.join("carol")
+    await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+    draft = {**DRAFT, "type": "sprt"}
+
+    refused = [
+        await carol.put("/api/v1/engines/stub/defaults/sprt", json={"tc": "1+0.01"}),
+        await carol.post("/api/v1/engines/stub/presets", json={"name": "X", "settings": {}}),
+        await carol.patch("/api/v1/engines/stub/presets/LTC", json={"settings": {}}),
+        await carol.delete("/api/v1/engines/stub/presets/LTC"),
+        await bob.put("/api/v1/instance/defaults/sprt", json={}),
+    ]
+    await _put(bob, "/api/v1/engines/stub/defaults/sprt", {"elo1": STUB_ELO1, "tc": "1+0.01"})
+    saved = (await carol.post("/api/v1/tests/preview", json=draft)).json()
+    # Clearing a value passes the instance's through again.
+    await _put(bob, "/api/v1/engines/stub/defaults/sprt", {"elo1": STUB_ELO1})
+    cleared = (await carol.post("/api/v1/tests/preview", json=draft)).json()
+
+    assert [r.status_code for r in refused] == [HTTPStatus.FORBIDDEN] * len(refused)
+    assert (saved["settings"]["tc"], saved["sources"]["tc"]) == ("1+0.01", "engine")
+    assert (cleared["settings"]["tc"], cleared["sources"]["tc"]) == ("10+0.1", "instance")
+
+
 async def test_a_draft_names_a_preset_of_devs_engine(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

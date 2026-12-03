@@ -151,30 +151,3 @@ async def test_a_clone_flags_a_setting_its_deleted_preset_gave(
     assert clone.status_code == HTTPStatus.OK, clone.text
     assert clone.json()["preset"] == "LTC"
     assert clone.json()["changed"] == ["tc"]
-
-
-async def test_saved_defaults_flow_into_the_next_preview_for_their_writers_only(
-    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
-) -> None:
-    await _two_engines(instance, stub_engine, tmp_path)
-    bob = await instance.join("bob")
-    carol = await instance.join("carol")
-    await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
-    draft = {k: DRAFT[k] for k in ("type", "dev", "base")}
-
-    refused = [
-        await carol.put("/api/v1/engines/stub/defaults/sprt", json={"tc": "1+0.01"}),
-        await carol.post("/api/v1/engines/stub/presets", json={"name": "X", "settings": {}}),
-        await carol.patch("/api/v1/engines/stub/presets/LTC", json={"settings": {}}),
-        await carol.delete("/api/v1/engines/stub/presets/LTC"),
-        await bob.put("/api/v1/instance/defaults/sprt", json={}),
-    ]
-    await _put(bob, "/api/v1/engines/stub/defaults/sprt", {"elo1": STUB_ELO1, "tc": "1+0.01"})
-    saved = (await carol.post("/api/v1/tests/preview", json=draft)).json()
-    # Clearing a value passes the instance's through again.
-    await _put(bob, "/api/v1/engines/stub/defaults/sprt", {"elo1": STUB_ELO1})
-    cleared = (await carol.post("/api/v1/tests/preview", json=draft)).json()
-
-    assert [r.status_code for r in refused] == [HTTPStatus.FORBIDDEN] * len(refused)
-    assert (saved["settings"]["tc"], saved["sources"]["tc"]) == ("1+0.01", "engine")
-    assert (cleared["settings"]["tc"], cleared["sources"]["tc"]) == ("10+0.1", "instance")
