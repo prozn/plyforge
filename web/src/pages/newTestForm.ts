@@ -58,16 +58,19 @@ export const SIDE_SETTINGS = [
     key: "profile",
     sharedLabel: "Build profile",
     label: "Build profile",
-    editor: { kind: "profile" },
+    editor: "profile",
+    inInstance: false,
   },
-  { key: "threads", sharedLabel: "Threads", label: "threads", editor: { kind: "number" } },
-  { key: "hash", sharedLabel: "Hash", label: "Hash", editor: { kind: "number" } },
+  { key: "threads", sharedLabel: "Threads", label: "threads", editor: "number", inInstance: true },
+  { key: "hash", sharedLabel: "Hash", label: "Hash", editor: "number", inInstance: true },
 ] as const;
 
 export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
   SIDE_SETTINGS.map((setting) => ({
     ...setting,
     side,
+    editor: { kind: setting.editor },
+    sharedPath: `dev.${setting.key}` as const,
     path: `${side}.${setting.key}` as const,
     snapshotKey: `${side}_${setting.key}` as const,
     label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
@@ -237,12 +240,15 @@ function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
 
 function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
   const values: SideSettings = {};
-  const profile = stringAt(overrides, `${side}.profile`);
-  if (profile !== undefined) values.profile = profile;
   for (const setting of SIDE_SETTINGS) {
-    if (setting.key === "profile") continue;
-    const value = numberAt(overrides, `${side}.${setting.key}`);
-    if (value !== undefined) values[setting.key] = value;
+    const path = `${side}.${setting.key}` as const;
+    if (setting.editor === "profile") {
+      const value = stringAt(overrides, path);
+      if (value !== undefined) values[setting.key] = value;
+    } else {
+      const value = numberAt(overrides, path);
+      if (value !== undefined) values[setting.key] = value;
+    }
   }
   return Object.keys(values).length > 0 ? values : undefined;
 }

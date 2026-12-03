@@ -19,6 +19,7 @@ import {
   SETTING_ROWS,
   type SettingPath,
   SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
   type Sides,
   sidedSettings,
   withEngine,
@@ -48,13 +49,15 @@ function overrideValue(value: unknown): OverrideValue | undefined {
     : undefined;
 }
 
+/** Whether a shared layer includes the side setting. */
+function hasSharedSetting(kind: LayerKind, setting: { inInstance: boolean }): boolean {
+  return kind === "preset" || (kind === "instance" && setting.inInstance);
+}
+
 /** Where a layer's own key goes: its side's setting, or Dev's for one both sides share. */
 function pathOf(kind: LayerKind, key: string): string {
-  if (kind === "engine") return key;
-  const shared = SIDE_SETTING_ROWS.find(
-    (row) => row.side === "dev" && row.key === key && (kind === "preset" || key !== "profile"),
-  );
-  return shared?.path ?? key;
+  const setting = SIDE_SETTING_ROWS.find((row) => row.path === row.sharedPath && row.key === key);
+  return setting && hasSharedSetting(kind, setting) ? setting.sharedPath : key;
 }
 
 /** A layer's values by path. */
@@ -79,11 +82,17 @@ export function toLayer(kind: "instance", values: Overrides): InstanceDefaults;
 export function toLayer(kind: "engine", values: Overrides): SidedSettings;
 export function toLayer(kind: "preset", values: Overrides): PresetSettings;
 export function toLayer(kind: LayerKind, values: Overrides): Layer {
-  const { dev, base, ...testWide } = sidedSettings(values);
-  if (kind === "engine") return sidedSettings(values);
+  const sided = sidedSettings(values);
+  if (kind === "engine") return sided;
+  const { dev, base, ...testWide } = sided;
   if (kind === "preset") return { ...testWide, ...dev };
-  const { profile, ...shared } = dev ?? {};
-  return { ...testWide, ...shared };
+  const instance: InstanceDefaults = testWide;
+  for (const setting of SIDE_SETTINGS) {
+    if (!setting.inInstance) continue;
+    const value = dev?.[setting.key];
+    if (value !== undefined) instance[setting.key] = value;
+  }
+  return instance;
 }
 
 /** A setting a layer holds, as its editor lists it. */
@@ -101,20 +110,18 @@ export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
   const rows = kind === "preset" ? SETTING_ROWS : rowsOf(type);
   return rows.flatMap((row) => {
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
-    if (side && kind !== "engine") {
-      if (side.side === "base" || (kind === "instance" && side.key === "profile")) return [];
+    const shared = side && kind !== "engine" ? side : undefined;
+    if (shared && (shared.path !== shared.sharedPath || !hasSharedSetting(kind, shared))) {
+      return [];
     }
-    const label =
-      kind !== "engine" && side
-        ? side.sharedLabel
-        : kind === "preset"
-          ? row.label
-          : labelOf(row, type);
+
+    const preset = kind === "preset";
+    const label = shared?.sharedLabel ?? (preset ? row.label : labelOf(row, type));
     return [
       {
         path: row.path,
-        label: kind === "preset" && !row.types.includes("fixed_games") ? `${label} (SPRT)` : label,
-        editor: kind === "preset" ? row.editor : editorOf(row, type),
+        label: preset && !row.types.includes("fixed_games") ? `${label} (SPRT)` : label,
+        editor: preset ? row.editor : editorOf(row, type),
       },
     ];
   });
@@ -151,12 +158,13 @@ export function engineInherited(
   instance: InstanceDefaults | undefined,
   defaultProfile: string,
 ): Inherited | undefined {
-  if (path.endsWith(".profile")) {
+  const side = SIDE_SETTING_ROWS.find((row) => row.path === path);
+  if (side?.editor.kind === "profile") {
     return { source: "engine", label: "Default Build profile", value: defaultProfile };
   }
   if (instance === undefined) return undefined;
-  const side = SIDE_SETTING_ROWS.find((row) => row.path === path);
-  const value = fromLayer("instance", instance)[side ? (`dev.${side.key}` as const) : path];
+  if (side && !side.inInstance) return undefined;
+  const value = fromLayer("instance", instance)[side?.sharedPath ?? path];
   return value === undefined ? undefined : { source: "instance", label: "Instance", value };
 }
 
