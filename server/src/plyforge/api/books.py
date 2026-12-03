@@ -13,7 +13,7 @@ import httpx2
 from fastapi import APIRouter, Form, Response, UploadFile
 from psycopg.errors import UniqueViolation
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from plyforge import models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
@@ -23,8 +23,8 @@ from plyforge.books import (
     MB,
     BookError,
     BookTooLarge,
-    CappedWriter,
     Intake,
+    arrival_writer,
     copy_capped,
 )
 from plyforge.problems import RESPONSES, Problem
@@ -164,7 +164,7 @@ async def _download(services: Services, url: str, target: IO[bytes], cap: int) -
         ):
             if not reply.is_success:
                 raise _download_failed(f"{url} answered {reply.status_code}.")
-            capped = CappedWriter(target, cap, "The file is larger than {mb} MB.")
+            capped = arrival_writer(target, cap)
             async for chunk in reply.aiter_bytes():
                 capped.write(chunk)
     except BookTooLarge as error:
@@ -202,6 +202,9 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         # that a Book added at the same time relies on. Plyforge runs as one process.
         async with services.books.staged(raw, cap) as intake, services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
+                if not services.books.has(intake.sha256):
+                    # Its file went missing: the same plain text restores it.
+                    services.books.publish(intake)
                 return _already_here(existing, response)
             book = _new_book(intake, new, auditor, services)
             await _insert(db, book)
@@ -216,13 +219,26 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
                     "source": book.source_url or book.filename,
                 },
             )
-            async with services.books.publishing(intake):
+            async with services.books.publishing(
+                intake, committed=lambda: _committed(services, intake.sha256)
+            ):
                 await db.commit()
             return _book(book)
     except BookTooLarge as error:
         raise _too_large(error) from error
     except BookError as error:
         raise Problem(HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book", str(error)) from error
+
+
+async def _committed(services: Services, sha256: str) -> bool:
+    """Whether the Book is in the database after a commit that raised, as when Postgres
+    committed but the reply was lost. True when that can't be told, since a file left
+    over does less harm than a Book without its file."""
+    try:
+        async with services.database.session() as session:
+            return await _by_sha256(session, sha256) is not None
+    except SQLAlchemyError, OSError:
+        return True
 
 
 def _new_book(intake: Intake, new: _NewBook, auditor: Auditor, services: Services) -> models.Book:

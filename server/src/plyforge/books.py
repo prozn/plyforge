@@ -24,14 +24,18 @@ import anyio
 from plyforge.models import BookFormat
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Generator
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
 _ZSTD = b"\x28\xb5\x2f\xfd"
 _BOM = b"\xef\xbb\xbf"
+_LINE_END = re.compile(rb"\r\n|\r|\n")
 MB = 1024 * 1024
+# What a compressed file may hold beyond its Book: its headers, or the little a format
+# adds to text it can't shrink.
+ARCHIVE_HEADROOM = MB
 
 
 class BookError(Exception):
@@ -123,7 +127,8 @@ class _Reader(Protocol):
 
 
 class _Epd:
-    """One position per line; blank lines are skipped."""
+    """One position per line. Empty lines are skipped, as fastchess skips them; a line
+    of spaces would be a position to fastchess, so it is refused."""
 
     format = BookFormat.EPD
 
@@ -131,7 +136,7 @@ class _Epd:
         self.positions = 0
 
     def line(self, number: int, text: str) -> None:
-        if not text.strip():
+        if not text:
             return
         if problem := _fen_problem(text):
             raise BookError(f"Line {number}: {problem}.")
@@ -267,45 +272,69 @@ def take_in(raw: Path, staging: Path, cap: int) -> Intake:
 
 def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> Intake:
     digest = hashlib.sha256()
-    capped = CappedWriter(out, cap, "The Book is larger than {mb} MB uncompressed.")
-    reader: _Reader | None = None
-    number = 0
-    pending = b""
+    capped = CappedWriter(out, cap, f"The Book is larger than {cap // MB} MB uncompressed.")
+    lines = _Lines()
     while chunk := plain.read(_CHUNK):
         capped.write(chunk)
         digest.update(chunk)
-        *lines, pending = (pending + chunk).split(b"\n")
-        for line in lines:
-            number += 1
-            reader = _feed_line(reader, number, line)
-    if pending:
-        number += 1
-        reader = _feed_line(reader, number, pending)
-    if reader is not None:
-        reader.end()
-    if reader is None or reader.positions == 0:
-        raise BookError("The Book has no positions.")
+        lines.feed(chunk)
+    reader = lines.finish()
     return Intake(path, digest.hexdigest(), reader.format, reader.positions, capped.size)
 
 
-def _feed_line(reader: _Reader | None, number: int, raw_line: bytes) -> _Reader | None:
-    """Give line `number` to the reader, choosing the reader by the first line that is
-    not blank. A byte order mark before the first line is no part of the text."""
-    if number == 1:
-        raw_line = raw_line.removeprefix(_BOM)
-    # Latin-1 decodes any bytes; what is checked is ASCII either way.
-    text = raw_line.decode("latin-1").rstrip("\r")
-    if reader is None:
-        if not text.strip():
-            return None
-        reader = _Pgn() if _looks_like_pgn(text) else _Epd()
-    reader.line(number, text)
-    return reader
+class _Lines:
+    """Splits a Book into lines as fastchess does, at LF, CRLF or a lone CR, and gives
+    them to the reader its first line that is not blank calls for. A byte order mark
+    before the first line is no part of the text."""
+
+    def __init__(self) -> None:
+        self._reader: _Reader | None = None
+        self._number = 0
+        self._pending = b""
+        # Blank lines before the reader is chosen, given to it once it is.
+        self._blank: list[tuple[int, str]] = []
+
+    def feed(self, chunk: bytes) -> None:
+        data = self._pending + chunk
+        # A CR at the end may be the first half of a CRLF.
+        held = b"\r" if data.endswith(b"\r") else b""
+        *lines, self._pending = _LINE_END.split(data.removesuffix(held))
+        self._pending += held
+        for line in lines:
+            self._line(line)
+
+    def finish(self) -> _Reader:
+        """The reader, once every line has been read. Raises BookError for a Book with
+        no positions."""
+        if self._pending:
+            *lines, last = _LINE_END.split(self._pending)
+            for line in [*lines, last] if last else lines:
+                self._line(line)
+        if self._reader is not None:
+            self._reader.end()
+        if self._reader is None or self._reader.positions == 0:
+            raise BookError("The Book has no positions.")
+        return self._reader
+
+    def _line(self, raw_line: bytes) -> None:
+        self._number += 1
+        if self._number == 1:
+            raw_line = raw_line.removeprefix(_BOM)
+        # Latin-1 decodes any bytes; what is checked is ASCII either way.
+        text = raw_line.decode("latin-1")
+        if self._reader is None:
+            if not text.strip():
+                self._blank.append((self._number, text))
+                return
+            self._reader = _Pgn() if _looks_like_pgn(text) else _Epd()
+            for number, blank in self._blank:
+                self._reader.line(number, blank)
+        self._reader.line(self._number, text)
 
 
 class CappedWriter:
-    """Writes to `target`, raising BookTooLarge once more than `cap` bytes came. The
-    message names the cap as `{mb}`, in MB."""
+    """Writes to `target`, raising BookTooLarge with `message` once more than `cap`
+    bytes came."""
 
     def __init__(self, target: IO[bytes], cap: int, message: str) -> None:
         self.size = 0
@@ -316,7 +345,7 @@ class CappedWriter:
     def write(self, chunk: bytes) -> None:
         self.size += len(chunk)
         if self.size > self._cap:
-            raise BookTooLarge(self._message.format(mb=self._cap // MB))
+            raise BookTooLarge(self._message)
         self._target.write(chunk)
 
 
@@ -353,15 +382,22 @@ class BookStore:
         finally:
             intake.path.unlink(missing_ok=True)
 
+    def has(self, sha256: str) -> bool:
+        return self.path(sha256).is_file()
+
     @contextlib.asynccontextmanager
-    async def publishing(self, intake: Intake) -> AsyncGenerator[None]:
+    async def publishing(
+        self, intake: Intake, committed: Callable[[], Awaitable[bool]]
+    ) -> AsyncGenerator[None]:
         """Publish a staged Book for the commit the block makes, so a committed Book
-        always has its file, and remove it again if the block fails. Hold `adding`."""
+        always has its file. If the block fails, the file is removed again unless
+        `committed` says the commit went through after all. Hold `adding`."""
         self.publish(intake)
         try:
             yield
         except BaseException:
-            self.remove(intake.sha256)
+            if not await committed():
+                self.remove(intake.sha256)
             raise
 
     @contextlib.contextmanager
@@ -374,8 +410,15 @@ class BookStore:
 
 
 def copy_capped(source: _Readable, target: IO[bytes], cap: int) -> None:
-    """Copy an upload as it arrived into `target`, refusing one larger than `cap`."""
-    capped = CappedWriter(target, cap, "The file is larger than {mb} MB.")
+    """Copy a file as it arrived into `target`, refusing one too large to hold a Book of
+    at most `cap` bytes."""
+    capped = arrival_writer(target, cap)
     while chunk := source.read(_CHUNK):
         capped.write(chunk)
     target.flush()
+
+
+def arrival_writer(target: IO[bytes], cap: int) -> CappedWriter:
+    """A writer for a file as it arrives, compressed or not. It allows a little over
+    `cap` for an archive's own headers around a Book of exactly `cap` bytes."""
+    return CappedWriter(target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB.")

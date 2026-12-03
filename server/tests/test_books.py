@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 # Three positions, one with EPD opcodes after the four FEN fields.
+EPD_POSITIONS = 3
 EPD = (
     b"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3\n"
     b"rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2\n"
@@ -96,20 +97,27 @@ COMPRESSIONS = {
 
 
 @pytest.mark.parametrize("compression", list(COMPRESSIONS))
+@pytest.mark.parametrize("kind", ["epd", "pgn"])
 async def test_a_compressed_book_is_stored_as_its_plain_text(
-    instance: Instance, compression: str
+    instance: Instance, compression: str, kind: str
 ) -> None:
     await instance.create_first_admin()
     compress, filename = COMPRESSIONS[compression]
+    content, positions = (EPD, EPD_POSITIONS) if kind == "epd" else (PGN, 2)
 
-    response = await upload(instance.client, compress(EPD), filename=filename)
+    response = await upload(instance.client, compress(content), filename=filename)
 
     assert response.status_code == HTTPStatus.CREATED, response.text
     book = response.json()
-    sha256 = hashlib.sha256(EPD).hexdigest()
-    assert (book["sha256"], book["positions"], book["size"]) == (sha256, 3, len(EPD))
+    sha256 = hashlib.sha256(content).hexdigest()
+    assert (book["sha256"], book["format"], book["positions"], book["size"]) == (
+        sha256,
+        kind,
+        positions,
+        len(content),
+    )
     assert book["filename"] == filename
-    assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
+    assert instance.books_dir.joinpath(sha256).read_bytes() == content
 
 
 async def test_the_same_plain_text_returns_the_existing_book_however_it_arrives(
@@ -192,6 +200,7 @@ INVALID = {
     "corrupt gzip": (gzip.compress(EPD)[:-12], "book.epd.gz"),
     "corrupt zstd": (zstd.compress(EPD)[:-6], "book.epd.zst"),
     "zip of two files": (zipped(EPD, "a.epd", "b.epd"), "books.zip"),
+    "line of spaces": (EPD + b"   \n", "book.epd"),
     "corrupt zip": (b"PK\x03\x04" + b"\x00" * 64, "book.zip"),
 }
 
@@ -212,7 +221,7 @@ async def test_an_invalid_book_is_refused_and_leaves_nothing_behind(
 
 @pytest.mark.parametrize(
     "content",
-    [b"", b"\n\n  \n", gzip.compress(b""), b'[Event "?"]\n[Site "?"]\n'],
+    [b"", b"\n\n\r\n", gzip.compress(b""), b'[Event "?"]\n[Site "?"]\n'],
     ids=["nothing", "blank lines", "empty gzip", "tags only"],
 )
 async def test_an_empty_book_is_refused(instance: Instance, content: bytes) -> None:
@@ -508,3 +517,43 @@ async def test_a_malformed_import_url_is_refused(instance: Instance) -> None:
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
     assert response.json()["type"] == "invalid-book-url"
     assert instance.file_host.requested == []
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"], ids=["unix", "windows", "classic mac"])
+async def test_epd_lines_may_end_as_fastchess_reads_them(instance: Instance, ending: bytes) -> None:
+    await instance.create_first_admin()
+    content = ending.join(EPD.splitlines()) + ending
+
+    response = await upload(instance.client, content)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.json()["positions"] == EPD_POSITIONS
+
+
+async def test_an_archive_of_a_book_exactly_at_the_cap_is_accepted(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
+    lines = START * (MB // len(START))
+    exactly_the_cap = lines + b"\n" * (MB - len(lines))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("book.epd", exactly_the_cap)
+
+    response = await upload(instance.client, buffer.getvalue(), filename="book.zip")
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.json()["size"] == MB
+
+
+async def test_re_adding_a_book_whose_file_went_missing_restores_the_file(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    first = (await upload(instance.client, EPD)).json()
+    instance.books_dir.joinpath(first["sha256"]).unlink()
+
+    again = await upload(instance.client, gzip.compress(EPD), filename="book.epd.gz")
+
+    assert again.status_code == HTTPStatus.OK, again.text
+    assert again.json() == first
+    assert instance.books_dir.joinpath(first["sha256"]).read_bytes() == EPD
