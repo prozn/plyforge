@@ -362,7 +362,6 @@ class Book(Base):
     # all of them, and always None for EPD.
     plies: Mapped[int | None]
     # Where it was imported from, or the name of the file uploaded.
-    source_url: Mapped[str | None] = mapped_column(String(2048))
     filename: Mapped[str | None] = mapped_column(String(255))
     added_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     added_at: Mapped[datetime]

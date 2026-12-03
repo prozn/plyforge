@@ -22,12 +22,11 @@ import type {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
-  BodyUploadBook,
   Book,
-  BookImport,
   BookPage,
   ListBooksParams,
   ProblemDetail,
+  UploadBookParams,
   ValidationProblemDetail,
 } from "../model/index";
 
@@ -227,32 +226,37 @@ export function useListBooks<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
-export const getUploadBookUrl = () => {
-  return `/api/v1/books`;
+export const getUploadBookUrl = (params: UploadBookParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/books?${stringifiedParams}` : `/api/v1/books`;
 };
 
 /**
- * Add a Book from an `.epd` or `.pgn` file, plain or compressed with gzip, ZIP or
- * Zstandard. The instance checks it, counts its positions and keeps its plain text.
- * A Book whose plain text is already here comes back as it is, with 200.
+ * Add a Book from an `.epd` or `.pgn` file sent as the request body, plain or
+ * compressed with gzip, ZIP or Zstandard. The instance checks it, counts its positions
+ * and keeps its plain text. A Book whose plain text is already here comes back as it
+ * is, with 200.
  * @summary Upload Book
  */
 export const uploadBook = async (
-  bodyUploadBook: BodyUploadBook,
+  uploadBookBody: Blob,
+  params: UploadBookParams,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<Book> => {
-  const formData = new FormData();
-  formData.append(`file`, bodyUploadBook.file);
-  formData.append(`name`, bodyUploadBook.name);
-  if (bodyUploadBook.plies !== undefined && bodyUploadBook.plies !== null) {
-    formData.append(`plies`, bodyUploadBook.plies.toString());
-  }
-  formData.append(`variant`, bodyUploadBook.variant);
-
-  return apiFetch<Book>(getUploadBookUrl(), {
+  return apiFetch<Book>(getUploadBookUrl(params), {
     ...options,
     method: "POST",
-    body: formData,
+    headers: getHeaders({ "Content-Type": "application/octet-stream" }, options?.headers),
+    body: uploadBookBody,
   });
 };
 
@@ -286,23 +290,24 @@ export const getUploadBookMutationOptions = <
     Awaited<ReturnType<typeof uploadBook>>,
     UploadBookMutationVariables
   > = (props) => {
-    const { data } = props ?? {};
+    const { data, params } = props ?? {};
 
-    return uploadBook(data, requestOptions);
+    return uploadBook(data, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
 };
 
 export type UploadBookMutationResult = NonNullable<Awaited<ReturnType<typeof uploadBook>>>;
-export type UploadBookMutationBody = BodyUploadBook;
+export type UploadBookMutationBody = Blob;
 export type UploadBookMutationError = ValidationProblemDetail | ProblemDetail;
-export type UploadBookMutationVariables = { data: BodyUploadBook };
+export type UploadBookMutationVariables = { data: Blob; params: UploadBookParams };
 
 /**
- * Add a Book from an `.epd` or `.pgn` file, plain or compressed with gzip, ZIP or
- * Zstandard. The instance checks it, counts its positions and keeps its plain text.
- * A Book whose plain text is already here comes back as it is, with 200.
+ * Add a Book from an `.epd` or `.pgn` file sent as the request body, plain or
+ * compressed with gzip, ZIP or Zstandard. The instance checks it, counts its positions
+ * and keeps its plain text. A Book whose plain text is already here comes back as it
+ * is, with 200.
  * @summary Upload Book
  */
 export const useUploadBook = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(
@@ -323,92 +328,6 @@ export const useUploadBook = <TError = ValidationProblemDetail | ProblemDetail, 
   TContext
 > => {
   return useMutation(getUploadBookMutationOptions(options), queryClient);
-};
-export const getImportBookUrl = () => {
-  return `/api/v1/books/import`;
-};
-
-/**
- * Add a Book from a URL, which the instance downloads once. Otherwise as an upload.
- * @summary Import Book
- */
-export const importBook = async (
-  bookImport: BookImport,
-  options?: Parameters<typeof apiFetch>[1],
-): Promise<Book> => {
-  return apiFetch<Book>(getImportBookUrl(), {
-    ...options,
-    method: "POST",
-    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
-    body: JSON.stringify(bookImport),
-  });
-};
-
-export const getImportBookMutationKey = () => ["importBook"] as const;
-
-export const getImportBookMutationOptions = <
-  TError = ValidationProblemDetail | ProblemDetail,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof importBook>>,
-    TError,
-    ImportBookMutationVariables,
-    TContext
-  >;
-  request?: SecondParameter<typeof apiFetch>;
-}): UseMutationOptions<
-  Awaited<ReturnType<typeof importBook>>,
-  TError,
-  ImportBookMutationVariables,
-  TContext
-> => {
-  const mutationKey = getImportBookMutationKey();
-  const { mutation: mutationOptions, request: requestOptions } = options
-    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
-      ? options
-      : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, request: undefined };
-
-  const mutationFn: MutationFunction<
-    Awaited<ReturnType<typeof importBook>>,
-    ImportBookMutationVariables
-  > = (props) => {
-    const { data } = props ?? {};
-
-    return importBook(data, requestOptions);
-  };
-
-  return { mutationFn, ...mutationOptions };
-};
-
-export type ImportBookMutationResult = NonNullable<Awaited<ReturnType<typeof importBook>>>;
-export type ImportBookMutationBody = BookImport;
-export type ImportBookMutationError = ValidationProblemDetail | ProblemDetail;
-export type ImportBookMutationVariables = { data: BookImport };
-
-/**
- * Add a Book from a URL, which the instance downloads once. Otherwise as an upload.
- * @summary Import Book
- */
-export const useImportBook = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(
-  options?: {
-    mutation?: UseMutationOptions<
-      Awaited<ReturnType<typeof importBook>>,
-      TError,
-      ImportBookMutationVariables,
-      TContext
-    >;
-    request?: SecondParameter<typeof apiFetch>;
-  },
-  queryClient?: QueryClient,
-): UseMutationResult<
-  Awaited<ReturnType<typeof importBook>>,
-  TError,
-  ImportBookMutationVariables,
-  TContext
-> => {
-  return useMutation(getImportBookMutationOptions(options), queryClient);
 };
 export const getGetBookUrl = (sha256: string) => {
   return `/api/v1/books/${sha256}`;

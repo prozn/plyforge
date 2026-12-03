@@ -1,32 +1,22 @@
-"""Books: instance-wide openings that any member may add, by upload or from a URL.
+"""Books: instance-wide openings that any member may add by upload.
 
-Both ways in go through the same intake, and a Book whose plain text the instance
-already has comes back as the existing Book, however it was compressed or named.
+A Book whose plain text the instance already has comes back as the existing Book,
+however it was compressed or named.
 """
 
-from dataclasses import dataclass
 from http import HTTPStatus
-from typing import IO, TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated
 
-import anyio
-import httpx2
-from fastapi import APIRouter, Form, Response, UploadFile
+from fastapi import APIRouter, Query, Request, Response
 from psycopg.errors import UniqueViolation
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from plyforge import models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
-from plyforge.api.schemas import Book, BookImport, BookName, BookPage, BookPlies, PagingQuery
+from plyforge.api.schemas import Book, BookPage, BookUpload, PagingQuery
 from plyforge.audit import of_book
-from plyforge.books import (
-    MB,
-    BookError,
-    BookTooLarge,
-    Intake,
-    arrival_writer,
-    copy_capped,
-)
+from plyforge.books import MB, BookError, BookTooLarge, Intake, arrival_writer
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -36,9 +26,6 @@ if TYPE_CHECKING:
     from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"], responses=RESPONSES)
-
-_DOWNLOAD_TIMEOUT_SECONDS = 300
-_FILENAME_LENGTH = 255
 
 
 def _book(book: models.Book) -> Book:
@@ -50,7 +37,6 @@ def _book(book: models.Book) -> Book:
         positions=book.positions,
         size=book.size,
         plies=book.plies,
-        source_url=book.source_url,
         filename=book.filename,
         added_by=book.added_by.username,
         added_at=book.added_at,
@@ -96,99 +82,51 @@ async def get_book(sha256: str, _: CurrentUser, db: Db) -> Book:
     "",
     status_code=HTTPStatus.CREATED,
     responses={HTTPStatus.OK: {"model": Book, "description": "The Book was already here."}},
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
 )
-async def upload_book(  # noqa: PLR0913  # the form's fields and the request's dependencies
+async def upload_book(  # noqa: PLR0913  # the request and its dependencies
     *,
-    file: UploadFile,
-    name: Annotated[BookName, Form()],
-    variant: Annotated[models.BookVariant, Form()],
+    request: Request,
+    upload: Annotated[BookUpload, Query()],
     response: Response,
     db: Db,
     services: ServicesDep,
     auditor: CurrentAuditor,
-    plies: Annotated[BookPlies | None, Form()] = None,
 ) -> Book:
-    """Add a Book from an `.epd` or `.pgn` file, plain or compressed with gzip, ZIP or
-    Zstandard. The instance checks it, counts its positions and keeps its plain text.
-    A Book whose plain text is already here comes back as it is, with 200."""
+    """Add a Book from an `.epd` or `.pgn` file sent as the request body, plain or
+    compressed with gzip, ZIP or Zstandard. The instance checks it, counts its positions
+    and keeps its plain text. A Book whose plain text is already here comes back as it
+    is, with 200."""
+    # The caller is signed in and may add Books before a byte of the body is read.
     cap = await _cap(db)
+    # Release the connection while the body arrives and is checked, which may take
+    # minutes; the Book is looked up and added on a fresh one afterwards.
+    await db.commit()
     with services.books.scratch() as (raw, out):
-        await anyio.to_thread.run_sync(_copy_upload, file.file, out, cap)
-        filename = None if file.filename is None else file.filename[:_FILENAME_LENGTH]
-        new = _NewBook(name, variant, plies, source_url=None, filename=filename)
-        return await _add(
-            raw, new, response=response, db=db, services=services, auditor=auditor, cap=cap
-        )
-
-
-@router.post(
-    "/import",
-    status_code=HTTPStatus.CREATED,
-    responses={HTTPStatus.OK: {"model": Book, "description": "The Book was already here."}},
-)
-async def import_book(
-    body: BookImport, response: Response, db: Db, services: ServicesDep, auditor: CurrentAuditor
-) -> Book:
-    """Add a Book from a URL, which the instance downloads once. Otherwise as an upload."""
-    cap = await _cap(db)
-    with services.books.scratch() as (raw, out):
-        await _download(services, body.url, out, cap)
-        new = _NewBook(body.name, body.variant, body.plies, source_url=body.url, filename=None)
-        return await _add(
-            raw, new, response=response, db=db, services=services, auditor=auditor, cap=cap
-        )
-
-
-def _copy_upload(source: IO[bytes], target: IO[bytes], cap: int) -> None:
-    try:
-        copy_capped(source, target, cap)
-    except BookTooLarge as error:
-        raise _too_large(error) from error
-
-
-async def _download(services: Services, url: str, target: IO[bytes], cap: int) -> None:
-    try:
-        httpx2.URL(url)
-    except httpx2.InvalidURL as error:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book-url", f"{url} is no URL: {error}"
-        ) from error
-    try:
-        async with (
-            httpx2.AsyncClient(
-                transport=services.downloads,
-                timeout=_DOWNLOAD_TIMEOUT_SECONDS,
-                follow_redirects=True,
-            ) as client,
-            client.stream("GET", url) as reply,
-        ):
-            if not reply.is_success:
-                raise _download_failed(f"{url} answered {reply.status_code}.")
-            capped = arrival_writer(target, cap)
-            async for chunk in reply.aiter_bytes():
+        try:
+            capped = arrival_writer(out, cap)
+            if (declared := request.headers.get("content-length", "")).isdigit():
+                capped.expect(int(declared))
+            async for chunk in request.stream():
                 capped.write(chunk)
-    except BookTooLarge as error:
-        raise _too_large(error) from error
-    # A redirect may lead to a URL that is no URL.
-    except (httpx2.HTTPError, httpx2.InvalidURL) as error:
-        raise _download_failed(f"{url} could not be downloaded: {error}") from error
-    target.flush()
-
-
-@dataclass(frozen=True)
-class _NewBook:
-    """What the member says about a Book they add, and where it came from."""
-
-    name: str
-    variant: models.BookVariant
-    plies: int | None
-    source_url: str | None
-    filename: str | None
+        except BookTooLarge as error:
+            raise _too_large(error) from error
+        out.flush()
+        return await _add(
+            raw, upload, response=response, db=db, services=services, auditor=auditor, cap=cap
+        )
 
 
 async def _add(  # noqa: PLR0913  # the request's dependencies
     raw: Path,
-    new: _NewBook,
+    new: BookUpload,
     *,
     response: Response,
     db: Db,
@@ -216,7 +154,7 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
                     "format": book.format.value,
                     "positions": book.positions,
                     "size": book.size,
-                    "source": book.source_url or book.filename,
+                    "source": book.filename,
                 },
             )
             async with services.books.publishing(
@@ -241,7 +179,7 @@ async def _committed(services: Services, sha256: str) -> bool:
         return True
 
 
-def _new_book(intake: Intake, new: _NewBook, auditor: Auditor, services: Services) -> models.Book:
+def _new_book(intake: Intake, new: BookUpload, auditor: Auditor, services: Services) -> models.Book:
     if new.plies is not None and intake.format is not models.BookFormat.PGN:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -256,7 +194,6 @@ def _new_book(intake: Intake, new: _NewBook, auditor: Auditor, services: Service
         positions=intake.positions,
         size=intake.size,
         plies=new.plies,
-        source_url=new.source_url,
         filename=new.filename,
         added_by=auditor.actor,
         added_at=services.clock.now(),
@@ -291,7 +228,3 @@ def _name_taken(name: str) -> Problem:
 
 def _too_large(error: BookTooLarge) -> Problem:
     return Problem(HTTPStatus.CONTENT_TOO_LARGE, "book-too-large", str(error))
-
-
-def _download_failed(detail: str) -> Problem:
-    return Problem(HTTPStatus.BAD_GATEWAY, "book-download-failed", detail)

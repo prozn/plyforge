@@ -47,18 +47,16 @@ def _operation_id(route: APIRoute) -> str:
     return route.name
 
 
-def create_app(  # noqa: PLR0913  # one keyword option per faked boundary
+def create_app(
     settings: Settings,
     *,
     database: Database | None = None,
     clock: Clock | None = None,
     migrate: bool = True,
     github_transport: AsyncBaseTransport | None = None,
-    download_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Build the app. Nothing touches the database until the app starts. GitHub is
-    reached over `github_transport`, and files imported from URLs are downloaded over
-    `download_transport`: the network by default."""
+    reached over `github_transport`, the network by default."""
     services = Services(
         settings=settings,
         database=database or Database.connect(settings.database_url),
@@ -66,7 +64,6 @@ def create_app(  # noqa: PLR0913  # one keyword option per faked boundary
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
         books=BookStore(settings.data_dir / "books"),
-        downloads=download_transport,
     )
 
     @asynccontextmanager

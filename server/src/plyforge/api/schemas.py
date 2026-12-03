@@ -476,8 +476,7 @@ class Book(Model):
     size: int
     # PGN only: how many plies of each game to play; None plays every move given.
     plies: int | None
-    # Where it was imported from, or the name of the file uploaded.
-    source_url: str | None
+    # The name of the file uploaded, if the uploader gave one.
     filename: str | None
     # Who added it, by username.
     added_by: str
@@ -488,15 +487,17 @@ class BookPage(Page[Book]):
     pass
 
 
-class BookImport(Model):
-    """A Book for the instance to download once, from an http or https URL."""
+class BookUpload(BaseModel):
+    """What the member says about a Book they upload, sent as query parameters beside
+    the file in the request body."""
 
     model_config = ConfigDict(extra="forbid")
 
-    url: Annotated[str, StringConstraints(max_length=2048, pattern=r"^https?://")]
     name: BookName
     variant: BookVariant
     plies: BookPlies | None = None
+    # The uploaded file's name, kept to say where the Book came from.
+    filename: Annotated[str, StringConstraints(max_length=255)] | None = None
 
 
 class EngineFilters(Paging):

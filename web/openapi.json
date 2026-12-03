@@ -481,44 +481,6 @@
         "title": "BlockReason",
         "type": "string"
       },
-      "Body_upload_book": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "plies": {
-            "anyOf": [
-              {
-                "maximum": 1000.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plies"
-          },
-          "variant": {
-            "$ref": "#/components/schemas/BookVariant"
-          }
-        },
-        "required": [
-          "file",
-          "name",
-          "variant"
-        ],
-        "title": "Body_upload_book",
-        "type": "object"
-      },
       "Book": {
         "description": "An instance-wide set of openings, identified by the SHA-256 of its plain text.",
         "properties": {
@@ -572,17 +534,6 @@
             "title": "Size",
             "type": "integer"
           },
-          "source_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Url"
-          },
           "variant": {
             "$ref": "#/components/schemas/BookVariant"
           }
@@ -595,7 +546,6 @@
           "positions",
           "size",
           "plies",
-          "source_url",
           "filename",
           "added_by",
           "added_at"
@@ -611,47 +561,6 @@
         ],
         "title": "BookFormat",
         "type": "string"
-      },
-      "BookImport": {
-        "additionalProperties": false,
-        "description": "A Book for the instance to download once, from an http or https URL.",
-        "properties": {
-          "name": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "plies": {
-            "anyOf": [
-              {
-                "maximum": 1000.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plies"
-          },
-          "url": {
-            "maxLength": 2048,
-            "pattern": "^https?://",
-            "title": "Url",
-            "type": "string"
-          },
-          "variant": {
-            "$ref": "#/components/schemas/BookVariant"
-          }
-        },
-        "required": [
-          "url",
-          "name",
-          "variant"
-        ],
-        "title": "BookImport",
-        "type": "object"
       },
       "BookPage": {
         "properties": {
@@ -4865,13 +4774,70 @@
         ]
       },
       "post": {
-        "description": "Add a Book from an `.epd` or `.pgn` file, plain or compressed with gzip, ZIP or\nZstandard. The instance checks it, counts its positions and keeps its plain text.\nA Book whose plain text is already here comes back as it is, with 200.",
+        "description": "Add a Book from an `.epd` or `.pgn` file sent as the request body, plain or\ncompressed with gzip, ZIP or Zstandard. The instance checks it, counts its positions\nand keeps its plain text. A Book whose plain text is already here comes back as it\nis, with 200.",
         "operationId": "upload_book",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BookVariant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plies",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plies"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filename"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
-            "multipart/form-data": {
+            "application/octet-stream": {
               "schema": {
-                "$ref": "#/components/schemas/Body_upload_book"
+                "format": "binary",
+                "type": "string"
               }
             }
           },
@@ -4920,68 +4886,6 @@
           }
         },
         "summary": "Upload Book",
-        "tags": [
-          "books"
-        ]
-      }
-    },
-    "/api/v1/books/import": {
-      "post": {
-        "description": "Add a Book from a URL, which the instance downloads once. Otherwise as an upload.",
-        "operationId": "import_book",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BookImport"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Book"
-                }
-              }
-            },
-            "description": "The Book was already here."
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Book"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblemDetail"
-                }
-              }
-            },
-            "description": "The request failed validation"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Problem details (RFC 9457)"
-          }
-        },
-        "summary": "Import Book",
         "tags": [
           "books"
         ]

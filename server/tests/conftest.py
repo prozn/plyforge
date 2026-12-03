@@ -22,7 +22,6 @@ import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
-from fake_file_host import FakeFileHost
 from fake_github import FakeGitHub
 from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
@@ -164,8 +163,6 @@ class Instance:
     github: FakeGitHub
     # The instance's `/data`.
     data_dir: Path
-    # The web host files imported from a URL come from.
-    file_host: FakeFileHost
 
     @property
     def books_dir(self) -> Path:
@@ -430,7 +427,6 @@ def start_instance(
     github: FakeGitHub,
 ) -> StartInstance:
     """Start an instance. Starting it again in the same test models a restart."""
-    file_host = FakeFileHost()
     caplog.set_level(logging.INFO, logger="plyforge")
     clock = FakeClock()
 
@@ -455,7 +451,6 @@ def start_instance(
             clock=clock,
             migrate=False,
             github_transport=github.transport,
-            download_transport=file_host.transport,
         )
         transport = httpx2.ASGITransport(app=app)
         async with (
@@ -473,7 +468,6 @@ def start_instance(
                 stack=stack,
                 github=github,
                 data_dir=settings.data_dir,
-                file_host=file_host,
             )
 
     return start

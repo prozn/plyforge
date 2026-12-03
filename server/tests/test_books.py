@@ -1,4 +1,4 @@
-"""Adding Books: uploads and URL imports, checked, counted and stored by content hash."""
+"""Adding Books: uploads, checked, counted and stored by content hash."""
 
 import gzip
 import hashlib
@@ -20,7 +20,7 @@ from conftest import CSRF
 from plyforge.db import Database, run_migrations
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
     from conftest import Instance, StartInstance
 
@@ -42,11 +42,9 @@ async def upload(
     filename: str = "book.epd",
     **fields: object,
 ) -> httpx2.Response:
-    data = {"name": "Openings", "variant": "standard", **fields}
+    params = {"name": "Openings", "variant": "standard", "filename": filename, **fields}
     return await browser.post(
-        "/api/v1/books",
-        data={key: str(value) for key, value in data.items()},
-        files={"file": (filename, content)},
+        "/api/v1/books", params={key: str(value) for key, value in params.items()}, content=content
     )
 
 
@@ -69,7 +67,6 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
         "positions": 3,
         "size": len(EPD),
         "plies": None,
-        "source_url": None,
         "filename": "book.epd",
         "added_by": "bea",
         "added_at": "2026-01-01T12:00:00Z",
@@ -311,89 +308,6 @@ async def test_adding_a_book_is_audited(instance: Instance) -> None:
     }
 
 
-async def import_book(browser: httpx2.AsyncClient, url: str, **fields: object) -> httpx2.Response:
-    body = {"url": url, "name": "Openings", "variant": "standard", **fields}
-    return await browser.post("/api/v1/books/import", json=body)
-
-
-async def test_a_member_imports_a_book_from_a_url_which_is_downloaded_once(
-    instance: Instance,
-) -> None:
-    await instance.create_first_admin()
-    member = await instance.join("bea")
-    url = instance.file_host.serve("https://example.com/books/book.pgn.zst", zstd.compress(PGN))
-
-    response = await import_book(member, url, name="Two games", plies=4)
-
-    assert response.status_code == HTTPStatus.CREATED, response.text
-    sha256 = hashlib.sha256(PGN).hexdigest()
-    assert response.json() | {"added_at": None} == {
-        "sha256": sha256,
-        "name": "Two games",
-        "variant": "standard",
-        "format": "pgn",
-        "positions": 2,
-        "size": len(PGN),
-        "plies": 4,
-        "source_url": url,
-        "filename": None,
-        "added_by": "bea",
-        "added_at": None,
-    }
-    assert instance.file_host.requested == [url]
-    assert instance.books_dir.joinpath(sha256).read_bytes() == PGN
-    uploaded = await upload(member, PGN, filename="book.pgn", name="Same again")
-    assert uploaded.status_code == HTTPStatus.OK
-    assert uploaded.json() == response.json()
-
-
-async def test_an_import_follows_redirects(instance: Instance) -> None:
-    await instance.create_first_admin()
-    target = instance.file_host.serve("https://cdn.example.com/b.epd.gz", gzip.compress(EPD))
-    url = instance.file_host.redirect("https://example.com/latest", target)
-
-    response = await import_book(instance.client, url)
-
-    assert response.status_code == HTTPStatus.CREATED, response.text
-    assert response.json()["source_url"] == url
-
-
-async def test_an_import_that_cannot_be_downloaded_is_refused(instance: Instance) -> None:
-    await instance.create_first_admin()
-
-    response = await import_book(instance.client, "https://example.com/missing.epd")
-
-    assert response.status_code == HTTPStatus.BAD_GATEWAY, response.text
-    assert response.json()["type"] == "book-download-failed"
-    assert await stored(instance) == ([], 0)
-
-
-async def test_an_import_is_checked_and_capped_like_an_upload(instance: Instance) -> None:
-    await instance.create_first_admin()
-    await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
-    invalid = instance.file_host.serve("https://example.com/bad.epd", b"hello\n")
-    large = instance.file_host.serve("https://example.com/large.epd", epd_of(MB + 1))
-    bomb = instance.file_host.serve("https://example.com/bomb.gz", gzip.compress(epd_of(MB + 1)))
-
-    responses = [await import_book(instance.client, url) for url in (invalid, large, bomb)]
-
-    assert [(r.status_code, r.json()["type"]) for r in responses] == [
-        (HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book"),
-        (HTTPStatus.CONTENT_TOO_LARGE, "book-too-large"),
-        (HTTPStatus.CONTENT_TOO_LARGE, "book-too-large"),
-    ]
-    assert await stored(instance) == ([], 0)
-
-
-async def test_only_http_urls_may_be_imported(instance: Instance) -> None:
-    await instance.create_first_admin()
-
-    response = await import_book(instance.client, "file:///etc/passwd")
-
-    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
-    assert instance.file_host.requested == []
-
-
 @pytest.fixture
 async def own_database(database_url: str) -> AsyncGenerator[str]:
     """A database of the test's own, migrated, whose commits are real: requests on it
@@ -509,16 +423,6 @@ async def refuse_commits_of_books(url: str, *, refuse: bool) -> None:
     await engine.dispose()
 
 
-async def test_a_malformed_import_url_is_refused(instance: Instance) -> None:
-    await instance.create_first_admin()
-
-    response = await import_book(instance.client, "http://[::1/book.epd")
-
-    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
-    assert response.json()["type"] == "invalid-book-url"
-    assert instance.file_host.requested == []
-
-
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"], ids=["unix", "windows", "classic mac"])
 async def test_epd_lines_may_end_as_fastchess_reads_them(instance: Instance, ending: bytes) -> None:
     await instance.create_first_admin()
@@ -557,3 +461,94 @@ async def test_re_adding_a_book_whose_file_went_missing_restores_the_file(
     assert again.status_code == HTTPStatus.OK, again.text
     assert again.json() == first
     assert instance.books_dir.joinpath(first["sha256"]).read_bytes() == EPD
+
+
+async def counted_body(sent: list[int], chunks: int = 8) -> AsyncIterator[bytes]:
+    """A body of `chunks` MB of blank lines that notes each chunk the instance reads."""
+    for _ in range(chunks):
+        sent.append(MB)
+        yield b"\n" * MB
+
+
+@pytest.mark.parametrize("caller", ["signed out", "read-only token"])
+async def test_an_upload_is_refused_before_its_body_is_read_unless_a_member_may_add_books(
+    instance: Instance, caller: str
+) -> None:
+    await instance.create_first_admin()
+    browser = await instance.browser()
+    if caller == "read-only token":
+        token = await instance.client.post(
+            "/api/v1/api-tokens", json={"label": "ci", "scope": "read"}
+        )
+        browser.headers["Authorization"] = f"Bearer {token.json()['token']}"
+    sent: list[int] = []
+
+    # Whatever the body claims to be, the instance never reads it.
+    response = await browser.post(
+        "/api/v1/books",
+        params={"name": "Openings", "variant": "standard"},
+        headers={"Content-Type": "multipart/form-data; boundary=x"},
+        content=counted_body(sent),
+    )
+
+    assert response.status_code in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}, response.text
+    assert sent == []
+
+
+async def test_an_upload_declared_larger_than_the_cap_is_refused_before_its_body_is_read(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
+    sent: list[int] = []
+
+    response = await instance.client.post(
+        "/api/v1/books",
+        params={"name": "Openings", "variant": "standard"},
+        headers={"Content-Length": str(8 * MB)},
+        content=counted_body(sent),
+    )
+
+    assert response.status_code == HTTPStatus.CONTENT_TOO_LARGE, response.text
+    assert response.json()["type"] == "book-too-large"
+    assert sent == []
+
+
+async def test_an_upload_holds_no_database_connection_while_its_body_arrives(
+    start_instance: StartInstance, own_database: str
+) -> None:
+    # One connection in all: a request that waits for one fails within a second.
+    engine = create_async_engine(own_database, pool_size=1, max_overflow=0, pool_timeout=1)
+    async with start_instance(database=Database(engine)) as instance:
+        await instance.create_first_admin()
+        arrived = anyio.Event()
+        finish = anyio.Event()
+
+        async def slow_body() -> AsyncIterator[bytes]:
+            yield EPD[:20]
+            arrived.set()
+            await finish.wait()
+            yield EPD[20:]
+
+        uploaded: list[httpx2.Response] = []
+
+        async def add() -> None:
+            uploaded.append(await upload_stream(instance.client, slow_body()))
+
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(add)
+                await arrived.wait()
+                try:
+                    listed = await instance.client.get("/api/v1/books")
+                finally:
+                    finish.set()
+
+        assert listed.status_code == HTTPStatus.OK, listed.text
+        assert uploaded[0].status_code == HTTPStatus.CREATED, uploaded[0].text
+
+
+async def upload_stream(browser: httpx2.AsyncClient, body: AsyncIterator[bytes]) -> httpx2.Response:
+    return await browser.post(
+        "/api/v1/books", params={"name": "Openings", "variant": "standard"}, content=body
+    )

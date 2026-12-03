@@ -29,7 +29,6 @@ def upgrade() -> None:
         sa.Column("positions", sa.Integer(), nullable=False),
         sa.Column("size", sa.BigInteger(), nullable=False),
         sa.Column("plies", sa.Integer(), nullable=True),
-        sa.Column("source_url", sa.String(length=2048), nullable=True),
         sa.Column("filename", sa.String(length=255), nullable=True),
         sa.Column("added_by_id", sa.Integer(), nullable=False),
         sa.Column("added_at", sa.DateTime(timezone=True), nullable=False),

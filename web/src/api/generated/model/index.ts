@@ -219,24 +219,6 @@ export interface Block {
   time_forfeits: number | null;
 }
 
-export type BookVariant = (typeof BookVariant)[keyof typeof BookVariant];
-
-export const BookVariant = {
-  standard: "standard",
-  frc: "frc",
-} as const;
-
-export interface BodyUploadBook {
-  file: Blob | File;
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  name: string;
-  plies?: number | null;
-  variant: BookVariant;
-}
-
 /**
  * How fastchess reads a Book: one position per line, or one game per opening.
  */
@@ -245,6 +227,13 @@ export type BookFormat = (typeof BookFormat)[keyof typeof BookFormat];
 export const BookFormat = {
   epd: "epd",
   pgn: "pgn",
+} as const;
+
+export type BookVariant = (typeof BookVariant)[keyof typeof BookVariant];
+
+export const BookVariant = {
+  standard: "standard",
+  frc: "frc",
 } as const;
 
 /**
@@ -260,25 +249,6 @@ export interface Book {
   positions: number;
   sha256: string;
   size: number;
-  source_url: string | null;
-  variant: BookVariant;
-}
-
-/**
- * A Book for the instance to download once, from an http or https URL.
- */
-export interface BookImport {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  name: string;
-  plies?: number | null;
-  /**
-   * @maxLength 2048
-   * @pattern ^https?://
-   */
-  url: string;
   variant: BookVariant;
 }
 
@@ -1592,6 +1562,17 @@ export type ListBooksParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+};
+
+export type UploadBookParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  variant: BookVariant;
+  plies?: number | null;
+  filename?: string | null;
 };
 
 export type ListEnginesParams = {

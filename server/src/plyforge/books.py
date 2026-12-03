@@ -1,6 +1,6 @@
 """Book intake and storage.
 
-Uploads and URL imports both come through `take_in`: it decompresses the file (plain,
+Uploads come through `take_in`: it decompresses the file (plain,
 gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
 inside line by line, counts its playable positions and hashes it, without ever holding
 it in memory. `BookStore` keeps each Book's plain text under `/data/books`, named by
@@ -342,10 +342,14 @@ class CappedWriter:
         self._cap = cap
         self._message = message
 
+    def expect(self, size: int) -> None:
+        """Refuse at once what is declared to be `size` bytes, if that passes the cap."""
+        if size > self._cap:
+            raise BookTooLarge(self._message)
+
     def write(self, chunk: bytes) -> None:
         self.size += len(chunk)
-        if self.size > self._cap:
-            raise BookTooLarge(self._message)
+        self.expect(self.size)
         self._target.write(chunk)
 
 
@@ -402,20 +406,11 @@ class BookStore:
 
     @contextlib.contextmanager
     def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
-        """A scratch file in the staging directory for an upload or a download as it
-        arrived, removed afterwards."""
+        """A scratch file in the staging directory for an upload as it arrived, removed
+        afterwards."""
         self.staging.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=self.staging, prefix="raw-") as file:
             yield Path(file.name), file
-
-
-def copy_capped(source: _Readable, target: IO[bytes], cap: int) -> None:
-    """Copy a file as it arrived into `target`, refusing one too large to hold a Book of
-    at most `cap` bytes."""
-    capped = arrival_writer(target, cap)
-    while chunk := source.read(_CHUNK):
-        capped.write(chunk)
-    target.flush()
 
 
 def arrival_writer(target: IO[bytes], cap: int) -> CappedWriter:
