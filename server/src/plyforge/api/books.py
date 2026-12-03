@@ -176,8 +176,15 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         async with services.books.staged(raw, cap) as intake, services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
                 if not services.books.has(intake.sha256):
-                    # Its file went missing: the same plain text restores it.
+                    # Its file went missing: the same plain text restores it. The row
+                    # was there already, so a file left by a failed commit is harmless.
                     services.books.publish(intake)
+                    auditor.record(
+                        models.AuditAction.BOOK_RESTORED,
+                        of_book(existing),
+                        details={"source": new.filename},
+                    )
+                    await db.commit()
                 return _already_here(existing, response, services.books)
             book = _new_book(intake, new, auditor, services)
             await _insert(db, book)

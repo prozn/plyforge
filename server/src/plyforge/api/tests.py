@@ -91,6 +91,7 @@ from plyforge.defaults import (
     Resolved,
     Source,
     StackEntry,
+    book_issues,
     books_named,
     resolve,
 )
@@ -557,7 +558,11 @@ async def create_test(
     dev, base = pinned[models.Side.DEV], pinned[models.Side.BASE]
     book = None
     if settings.book is not None:
-        # Live when the draft resolved, so it is here.
+        # Checked again after pinning the Revisions, which may take a while, so the
+        # snapshot never names a Book that went in the meantime.
+        refs = await book_refs(db, services.books, [settings.book])
+        if issues := book_issues(settings.book, refs, ("settings", "book")):
+            raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
     sprt = body.type == models.TestType.SPRT

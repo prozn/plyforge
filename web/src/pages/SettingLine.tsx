@@ -228,41 +228,27 @@ export function SettingEditor({
       onDone(undefined);
     }
   };
-  if (editor.kind === "book") {
-    return (
-      <NativeSelect
-        aria-label={label}
-        autoFocus
-        value=""
-        onChange={(event) => onDone(event.target.value === NO_BOOK ? null : event.target.value)}
-        onBlur={() => onDone(undefined)}
-        className="h-7 font-mono text-[13px]"
-      >
-        <option value="" disabled>
-          Choose…
-        </option>
-        <option value={NO_BOOK}>No Book</option>
-        {books
-          .filter((book) => book.state === "live")
-          .map((book) => (
-            <option key={book.sha256} value={book.sha256}>
-              {book.name}
-            </option>
-          ))}
-      </NativeSelect>
-    );
-  }
-  if (editor.kind === "choice" || editor.kind === "profile") {
+  if (editor.kind === "choice" || editor.kind === "profile" || editor.kind === "book") {
     const choices =
       editor.kind === "choice"
         ? editor.choices
-        : profiles.map((name) => ({ value: name, label: name }));
+        : editor.kind === "profile"
+          ? profiles.map((name) => ({ value: name, label: name }))
+          : [
+              { value: NO_BOOK, label: "No Book" },
+              ...books
+                .filter((book) => book.state === "live")
+                .map((book) => ({ value: book.sha256, label: book.name })),
+            ];
     return (
       <NativeSelect
         aria-label={label}
         autoFocus
         value=""
-        onChange={(event) => onDone(event.target.value)}
+        onChange={(event) => {
+          const value = event.target.value;
+          onDone(editor.kind === "book" && value === NO_BOOK ? null : value);
+        }}
         onBlur={() => onDone(undefined)}
         className="h-7 font-mono text-[13px]"
       >

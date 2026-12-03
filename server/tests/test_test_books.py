@@ -210,13 +210,14 @@ async def test_a_draft_needs_a_live_book(instance: Instance, stub_engine: StubEn
 
 
 async def _clone_draft(instance: Instance, test_id: int) -> tuple[dict, dict]:
-    """A test's clone, and the draft it gives the New test form."""
+    """A test's clone, and the draft the New test form sends from it."""
     response = await instance.client.get(f"/api/v1/tests/{test_id}/clone")
     assert response.status_code == HTTPStatus.OK, response.text
     clone = response.json()
     draft = {key: clone[key] for key in ("type", "preset", "overrides")}
     draft["dev"] = {"engine": clone["dev"]["engine"], "ref": clone["dev"]["ref"]}
     draft["base"] = {"engine": clone["base"]["engine"], "ref": clone["base"]["ref"]}
+    draft["clone_of"] = test_id
     return clone, draft
 
 
@@ -230,6 +231,7 @@ async def test_a_clone_carries_its_book_and_needs_a_live_one(
 
     clone, draft = await _clone_draft(instance, test["id"])
     refused = await instance.client.post("/api/v1/tests/preview", json=draft)
+    submitted = await instance.client.post("/api/v1/tests", json=draft)
     replaced = {**draft, "overrides": {**draft["overrides"], "book": EPD_SHA}}
     created = await instance.client.post("/api/v1/tests", json=replaced)
 
@@ -240,6 +242,8 @@ async def test_a_clone_carries_its_book_and_needs_a_live_one(
     assert (await instance.client.get(f"/api/v1/books/{PGN_SHA}")).json()["state"] == "deleted"
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
     assert [e["type"] for e in refused.json()["errors"]] == ["book_deleted"]
+    assert submitted.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, submitted.text
+    assert [e["type"] for e in submitted.json()["errors"]] == ["book_deleted"]
     assert created.status_code == HTTPStatus.CREATED, created.text
     assert created.json()["book"] == EPD_SNAPSHOT
     # The original keeps its snapshot.

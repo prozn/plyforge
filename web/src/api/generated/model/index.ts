@@ -127,6 +127,7 @@ export const AuditAction = {
   workerregistered: "worker.registered",
   workerpins_changed: "worker.pins_changed",
   bookcreated: "book.created",
+  bookrestored: "book.restored",
 } as const;
 
 export interface JsonValue {}

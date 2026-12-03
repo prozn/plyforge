@@ -199,7 +199,8 @@
           "api_token.revoked",
           "worker.registered",
           "worker.pins_changed",
-          "book.created"
+          "book.created",
+          "book.restored"
         ],
         "title": "AuditAction",
         "type": "string"
