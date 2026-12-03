@@ -15,6 +15,9 @@ export function workerStatusLabel(worker: TestWorker): string {
     const games = block.games ?? 0;
     return `Blocked: ${count(forfeits)} time forfeits in ${count(games)} games (${share(forfeits, games) ?? "–"})`;
   }
+  if (block.reason === "file_failed") {
+    return `Blocked: file ${(block.file ?? "").slice(0, 12)} failed: ${block.detail ?? ""}`;
+  }
   const side = block.side ? SIDES[block.side] : "";
   if (block.reason === "bench_failed")
     return `Blocked: ${side} bench failed: ${block.detail ?? ""}`;

@@ -776,6 +776,9 @@ class Block(Model):
     # A failed bench or build: the side, and what went wrong in `detail`. A failed
     # build's log is `GET /tests/{test_id}/workers/{worker_id}/build-log`.
     detail: str | None
+    # A file the worker couldn't fetch, or whose SHA-256 didn't match: its SHA-256, and
+    # what went wrong in `detail`.
+    file: str | None
     # Too slow: the worker's NPS factor, over the instance's limit.
     nps_factor: float | None
     # Too many time losses: its time forfeits and games on the test.

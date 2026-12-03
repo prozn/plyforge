@@ -196,6 +196,7 @@ export const BlockReason = {
   too_slow: "too_slow",
   build_failed: "build_failed",
   time_losses: "time_losses",
+  file_failed: "file_failed",
 } as const;
 
 export type Side = (typeof Side)[keyof typeof Side];
@@ -211,6 +212,7 @@ export const Side = {
 export interface Block {
   detail: string | null;
   expected: number | null;
+  file: string | null;
   games: number | null;
   nps_factor: number | null;
   reason: BlockReason;

@@ -49,6 +49,11 @@ async def _run(command: list[str], cwd: Path | None = None, credential: str | No
     return result.stdout
 
 
+def binary_cache_dir(home: Path) -> Path:
+    """Where built engines are kept in the worker's home, apart from the file cache."""
+    return home / "builds"
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -84,7 +89,7 @@ async def build_engine(
     exe = f"{spec.engine}-{spec.sha[:12]}"
     variables = [*spec.make_args, *(f"{name}={value}" for name, value in make_vars.items())]
     key = "\0".join([spec.build_dir, compiler, *variables])
-    target = home / "builds" / f"{exe}-{_digest(key)}"
+    target = binary_cache_dir(home) / f"{exe}-{_digest(key)}"
     binary = target / spec.build_dir / exe
     if binary.is_file():
         return binary

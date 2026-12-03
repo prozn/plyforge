@@ -8,11 +8,16 @@ no arguments. Every option has a matching `PLYFORGE_*` environment variable.
 By default it plays on one CPU per physical core of the machine's fastest Core class,
 leaving SMT siblings and slower cores idle: `--threads`, `--cores all` and `--cpus`
 change that.
+
+Networks and Books are kept in a file cache of 2 GB, which `--file-cache-size` changes.
+`plyforge-worker --clear-caches` empties it and the cache of built engines, then exits.
 """
 
 import argparse
 import logging
 import os
+import re
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,6 +26,7 @@ import anyio
 import httpx2
 
 from plyforge_protocol import Compiler
+from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import ConfigError, default_home, load_or_create
 from plyforge_worker.cpus import (
@@ -32,6 +38,7 @@ from plyforge_worker.cpus import (
     parse_cpu_list,
     probe_topology,
 )
+from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, file_cache_dir
 from plyforge_worker.instance import InstanceProblem
 from plyforge_worker.toolchain import ToolchainError
 from plyforge_worker.worker import WORKER_VERSION, Worker
@@ -49,6 +56,18 @@ def _cpu_list(text: str) -> tuple[int, ...]:
         return parse_cpu_list(text)
     except CpuListError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
+
+
+_SIZE = re.compile(r"^(?P<number>\d+)\s*(?P<unit>[KMG]?)B?$", re.IGNORECASE)
+_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3}
+
+
+def _size(text: str) -> int:
+    """A size in bytes, such as `4096`, `500M` or `2GB`; K, M and G count in 1024s."""
+    match = _SIZE.match(text.strip())
+    if match is None:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a size such as 500M or 2G")
+    return int(match["number"]) * _UNITS[match["unit"].upper()]
 
 
 def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
@@ -94,12 +113,30 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
         help="Syzygy table directories, separated as in PATH",
     )
     parser.add_argument(
+        "--file-cache-size",
+        type=_size,
+        default=env("PLYFORGE_FILE_CACHE_SIZE") or DEFAULT_FILE_CACHE_BYTES,
+        help="the most the cache of Networks and Books may hold, such as 500M or 2G; "
+        "least recently used files go first (default 2G)",
+    )
+    parser.add_argument(
+        "--clear-caches",
+        action="store_true",
+        help="empty the caches of built engines and of Networks and Books, then exit",
+    )
+    parser.add_argument(
         "--home",
         type=Path,
         default=default_home(),
         help="where the config and caches live (PLYFORGE_WORKER_HOME)",
     )
     return parser
+
+
+def clear_caches(home: Path) -> None:
+    """Empty the binary cache and the file cache, leaving the config alone."""
+    shutil.rmtree(binary_cache_dir(home), ignore_errors=True)
+    FileCache(file_cache_dir(home)).clear()
 
 
 def cpu_request(args: argparse.Namespace) -> CpuRequest:
@@ -143,6 +180,10 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         stream=sys.stdout, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
+    if args.clear_caches:
+        clear_caches(args.home)
+        logger.info("Cleared the binary and file caches in %s", args.home)
+        sys.exit(0)
     if (args.cc is None) != (args.cxx is None):
         sys.exit("plyforge-worker: --cc and --cxx go together.")
     try:
@@ -162,7 +203,13 @@ def main(argv: list[str] | None = None) -> None:
 
     async def run() -> None:
         async with httpx2.AsyncClient(base_url=config.url, timeout=60) as http:
-            worker = Worker(config, http=http, home=args.home, probe=lambda: probe_machine(options))
+            worker = Worker(
+                config,
+                http=http,
+                home=args.home,
+                probe=lambda: probe_machine(options),
+                file_cache_bytes=args.file_cache_size,
+            )
             await worker.run()
 
     try:

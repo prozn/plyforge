@@ -1,9 +1,14 @@
 """The worker's CPU options, given as flags or as `PLYFORGE_*` environment variables."""
 
+from typing import TYPE_CHECKING
+
 import pytest
 
-from plyforge_worker.cli import cpu_request, parser
+from plyforge_worker.cli import cpu_request, main, parser
 from plyforge_worker.cpus import Cores, CpuRequest
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_without_options_the_worker_chooses() -> None:
@@ -32,3 +37,45 @@ def test_flags_win_over_environment_variables() -> None:
 def test_a_malformed_option_stops_the_worker(argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         parser({}).parse_args(argv)
+
+
+@pytest.mark.parametrize(
+    ("text", "size"),
+    [("2G", 2 * 1024**3), ("500M", 500 * 1024**2), ("750MB", 750 * 1024**2), ("4096", 4096)],
+)
+def test_the_file_cache_size_takes_bytes_or_a_unit(text: str, size: int) -> None:
+    assert parser({}).parse_args(["--file-cache-size", text]).file_cache_size == size
+
+
+def test_the_file_cache_is_2_gb_unless_set_by_flag_or_environment() -> None:
+    assert parser({}).parse_args([]).file_cache_size == 2 * 1024**3
+    environ = {"PLYFORGE_FILE_CACHE_SIZE": "1G"}
+    assert parser(environ).parse_args([]).file_cache_size == 1024**3
+
+
+@pytest.mark.parametrize("text", ["lots", "-1G", "2T2"])
+def test_a_malformed_file_cache_size_stops_the_worker(text: str) -> None:
+    with pytest.raises(SystemExit):
+        parser({}).parse_args(["--file-cache-size", text])
+
+
+def test_one_command_clears_the_binary_and_file_caches(tmp_path: Path) -> None:
+    home = tmp_path / "worker"
+    built = home / "builds" / "stub-1a2b3c4d5e6f-0123" / "src" / "stub-1a2b3c4d5e6f"
+    built.parent.mkdir(parents=True)
+    built.write_bytes(b"\x7fELF")
+    cached = home / "files" / ("a" * 64)
+    partial = home / "files" / ".partial" / ("b" * 64)
+    partial.parent.mkdir(parents=True)
+    cached.write_text("startpos\n")
+    partial.write_text("start")
+    config = home / "config.json"
+    config.write_text("{}")
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["--home", str(home), "--clear-caches"])
+
+    assert stopped.value.code in {0, None}
+    assert not (home / "builds").exists()
+    assert not (home / "files").exists()
+    assert config.read_text() == "{}"  # the worker's config stays

@@ -3,21 +3,41 @@
 It is kept out of the public OpenAPI schema and the generated client.
 """
 
-from fastapi import APIRouter
+import zlib
+from collections.abc import AsyncIterator
+from http import HTTPStatus
+from pathlib import Path as FilePath
+from typing import Annotated
+
+import anyio
+from fastapi import APIRouter, Depends, Path, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.responses import Response
 
 from plyforge import models
-from plyforge.api.deps import CurrentWorker, CurrentWorkerToken, Db, ServicesDep, WorkerId
+from plyforge.api.deps import (
+    CurrentWorker,
+    CurrentWorkerToken,
+    Db,
+    ServicesDep,
+    WorkerId,
+    check_worker,
+)
 from plyforge.api.tests import publish_test
+from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
 from plyforge_protocol import (
+    SHA256_PATTERN,
     BatchOffer,
     BenchFailure,
     BenchReply,
     BenchReport,
     BuildFailure,
+    FileFailure,
     Hello,
+    ProblemType,
     Report,
     ReportReply,
     StopBatch,
@@ -25,6 +45,11 @@ from plyforge_protocol import (
 )
 
 router = APIRouter(prefix="/worker", include_in_schema=False)
+
+# How much of a file is read, and gzip-compressed, at a time.
+_CHUNK_BYTES = 1024 * 1024
+# Fast, and still small for plain-text Books.
+_GZIP_LEVEL = 5
 
 
 async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: int) -> None:
@@ -68,7 +93,11 @@ async def bench(
 
 @router.post("/batch/{batch_id}/failure")
 async def failure(
-    batch_id: int, body: BuildFailure, worker: CurrentWorker, db: Db, services: ServicesDep
+    batch_id: int,
+    body: BuildFailure | FileFailure,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
 ) -> StopBatch:
     reply = await record_failure(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
@@ -82,3 +111,48 @@ async def report(
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
+
+
+def _stored_file(services: Services, sha256: str) -> FilePath:
+    """Where the instance keeps the file named `sha256`: only Books so far."""
+    path = services.books.path(sha256)
+    if not path.is_file():
+        raise Problem(
+            HTTPStatus.NOT_FOUND, ProblemType.FILE_NOT_FOUND, "The instance holds no such file."
+        )
+    return path
+
+
+def _accepts_gzip(request: Request) -> bool:
+    accepted = request.headers.get("accept-encoding", "")
+    return any(
+        part.split(";")[0].strip().lower() == "gzip" and "q=0" not in part.replace(" ", "")
+        for part in accepted.split(",")
+    )
+
+
+async def _gzipped(path: FilePath) -> AsyncIterator[bytes]:
+    compressor = zlib.compressobj(_GZIP_LEVEL, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    async with await anyio.open_file(path, "rb") as file:
+        while chunk := await file.read(_CHUNK_BYTES):
+            if compressed := await anyio.to_thread.run_sync(compressor.compress, chunk):
+                yield compressed
+    yield compressor.flush()
+
+
+@router.get("/files/{sha256}", dependencies=[Depends(check_worker)])
+async def download_file(
+    sha256: Annotated[str, Path(pattern=SHA256_PATTERN)], request: Request, services: ServicesDep
+) -> Response:
+    """A file a Batch needs, by SHA-256. A `Range` request gets those bytes of the file
+    itself, never gzip-encoded, so offsets always count the file's own bytes; a whole
+    file is gzip-encoded for a worker that accepts it."""
+    path = _stored_file(services, sha256)
+    headers = {"Accept-Ranges": "bytes", "ETag": f'"{sha256}"', "Vary": "Accept-Encoding"}
+    if "range" in request.headers or not _accepts_gzip(request):
+        return FileResponse(path, media_type="application/octet-stream", headers=headers)
+    return StreamingResponse(
+        _gzipped(path),
+        media_type="application/octet-stream",
+        headers={**headers, "Content-Encoding": "gzip"},
+    )

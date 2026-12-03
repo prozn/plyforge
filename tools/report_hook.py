@@ -11,6 +11,7 @@ import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 import httpx2
 
 if TYPE_CHECKING:
@@ -42,6 +43,12 @@ class ReportHook(httpx2.AsyncBaseTransport):
         self._suffix = f"/{call}"
         self.reports = 0
         self.delivered: list[dict] = []
+        self._delivery = anyio.Event()
+
+    async def delivery_after(self, count: int) -> None:
+        """Wait until more than `count` reports have reached the instance."""
+        while len(self.delivered) <= count:
+            await self._delivery.wait()
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         if not request.url.path.endswith(self._suffix):
@@ -52,4 +59,6 @@ class ReportHook(httpx2.AsyncBaseTransport):
         response = await self._inner.handle_async_request(request)
         if response.status_code == HTTPStatus.OK:
             self.delivered.append(json.loads(request.content))
+            self._delivery.set()
+            self._delivery = anyio.Event()
         return response
