@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
     Hash,
     PresetSettings,
@@ -464,6 +465,29 @@ BookName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 BookPlies = Annotated[int, Field(ge=1, le=1000)]
 
 
+class BookTest(Model):
+    """A test that is queued, running or paused with a Book, which keeps the Book from
+    being deleted."""
+
+    id: int
+    # The author's title; empty if they gave none.
+    title: str
+    state: TestState
+
+
+class BookDefault(Model):
+    """Defaults that name a Book, which keep it from being deleted: the instance's or an
+    Engine's for a test type, or an Engine's Preset."""
+
+    kind: DefaultKind
+    # The test type of the instance's or the Engine's defaults; None for a Preset.
+    type: TestType | None
+    # The Engine, by slug, for its defaults or a Preset; None for the instance's.
+    engine: str | None
+    # The Preset's name; None for other defaults.
+    preset: str | None
+
+
 class Book(Model):
     """An instance-wide set of openings, identified by the SHA-256 of its plain text."""
 
@@ -484,6 +508,14 @@ class Book(Model):
     # Who added it, by username.
     added_by: str
     added_at: datetime
+    # Who deleted it, by username, and when; None while it isn't deleted.
+    deleted_by: str | None
+    deleted_at: datetime | None
+    # The queued, running and paused tests that open from it, by ID: it may not be
+    # deleted while there are any.
+    in_use_by: list[BookTest]
+    # The defaults that name it: it may not be deleted while there are any.
+    defaults: list[BookDefault]
 
 
 class BookPage(Page[Book]):

@@ -126,29 +126,21 @@ def _lose_file(instance: Instance, sha256: str) -> None:
     instance.books_dir.joinpath(sha256).unlink()
 
 
-async def _delete(instance: Instance, connection: AsyncConnection, sha256: str) -> None:
-    """Delete the Book as the first admin: its file goes and its row records who and when.
-    Done directly until Books have a delete action."""
-    _lose_file(instance, sha256)
-    await connection.execute(
-        text(
-            "UPDATE books SET deleted_at = now(), "
-            "deleted_by_id = (SELECT id FROM users WHERE username = 'ada') "
-            "WHERE sha256 = :sha256"
-        ),
-        {"sha256": sha256},
-    )
+async def _delete(instance: Instance, sha256: str) -> None:
+    """Delete the Book as the first admin: its file goes and its row records who and when."""
+    response = await instance.client.delete(f"/api/v1/books/{sha256}")
+    assert response.status_code == HTTPStatus.OK, response.text
 
 
 UNKNOWN_SHA = "0" * 64
 
 
 async def test_only_a_live_book_may_be_a_default(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    await _delete(instance, connection, PGN_SHA)
+    await _delete(instance, PGN_SHA)
     client = instance.client
 
     unknown = await _set_instance_book(client, UNKNOWN_SHA)
@@ -222,12 +214,15 @@ async def _clone_draft(instance: Instance, test_id: int) -> tuple[dict, dict]:
 
 
 async def test_a_clone_carries_its_book_and_needs_a_live_one(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
     test = await _create(instance, {**DRAFT, "overrides": {"book": PGN_SHA}})
-    await _delete(instance, connection, PGN_SHA)
+    # Its Book may be deleted once it ends.
+    cancelled = await instance.client.post(f"/api/v1/tests/{test['id']}/cancel")
+    assert cancelled.status_code == HTTPStatus.OK, cancelled.text
+    await _delete(instance, PGN_SHA)
 
     clone, draft = await _clone_draft(instance, test["id"])
     refused = await instance.client.post("/api/v1/tests/preview", json=draft)

@@ -3,7 +3,6 @@
 import gzip
 import hashlib
 import io
-import uuid
 import zipfile
 from compression import zstd
 from http import HTTPStatus
@@ -12,15 +11,15 @@ from typing import TYPE_CHECKING
 import anyio
 import httpx2
 import pytest
-from sqlalchemy import make_url, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from conftest import CSRF
-from plyforge.db import Database, run_migrations
+from plyforge.db import Database
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable
 
     from conftest import Instance, StartInstance
 
@@ -71,6 +70,10 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
         "filename": "book.epd",
         "added_by": "bea",
         "added_at": "2026-01-01T12:00:00Z",
+        "deleted_by": None,
+        "deleted_at": None,
+        "in_use_by": [],
+        "defaults": [],
     }
     assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
     assert (await member.get(f"/api/v1/books/{sha256}")).json() == book
@@ -309,24 +312,6 @@ async def test_adding_a_book_is_audited(instance: Instance) -> None:
         "size": len(PGN),
         "source": "book.pgn",
     }
-
-
-@pytest.fixture
-async def own_database(database_url: str) -> AsyncGenerator[str]:
-    """A database of the test's own, migrated, whose commits are real: requests on it
-    run at once, each on a connection of its own. Dropped afterwards."""
-    name = f"books_{uuid.uuid4().hex}"
-    server = create_async_engine(database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    async with server.connect() as connection:
-        await connection.execute(text(f'CREATE DATABASE "{name}"'))
-    url = make_url(database_url).set(database=name).render_as_string(hide_password=False)
-    try:
-        await anyio.to_thread.run_sync(run_migrations, url)
-        yield url
-    finally:
-        async with server.connect() as connection:
-            await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-        await server.dispose()
 
 
 async def test_the_same_book_added_at_once_makes_one_book(

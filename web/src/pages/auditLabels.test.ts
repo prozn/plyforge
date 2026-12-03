@@ -250,11 +250,20 @@ describe("entryDetail", () => {
     expect(entryDetail(epd)).toBe("EPD, 12,000 positions, Standard, from https://x.test/b");
   });
 
-  it("gives what restored a Book's file", () => {
+  it("gives what restored a deleted or missing Book, if the upload named its file", () => {
     const restored = entry({ action: "book.restored", details: { source: "book.epd.gz" } });
+    const unnamed = entry({ action: "book.restored", details: {} });
 
-    expect(ACTION_LABELS[restored.action]).toBe("Book file restored");
+    expect(ACTION_LABELS[restored.action]).toBe("Book restored");
     expect(entryDetail(restored)).toBe("From book.epd.gz");
+    expect(entryDetail(unnamed)).toBe("");
+  });
+
+  it("needs no detail for a deleted Book", () => {
+    const deleted = entry({ action: "book.deleted", subject_type: "book", details: {} });
+
+    expect(ACTION_LABELS[deleted.action]).toBe("Book deleted");
+    expect(entryDetail(deleted)).toBe("");
   });
 
   it("is empty for an entry that needs no detail", () => {

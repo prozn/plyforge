@@ -1,6 +1,6 @@
 """Who may do what. Roles stack: an admin is an approver, and an approver a member."""
 
-from plyforge.models import Engine, Role, Test, User
+from plyforge.models import Book, Engine, Role, Test, User
 
 _RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
 
@@ -36,3 +36,8 @@ def may_edit_engine(user: User, engine: Engine) -> bool:
 def may_reassign_owners(user: User) -> bool:
     """Remove any Owner of an Engine: approvers. An Owner may remove only themselves."""
     return has_role(user, Role.APPROVER)
+
+
+def may_delete_book(user: User, book: Book) -> bool:
+    """Delete a Book: the member who added it, or an approver."""
+    return book.added_by_id == user.id or has_role(user, Role.APPROVER)

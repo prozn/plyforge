@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { createEngine, getListEnginesQueryKey, useListEngines } from "@/api/generated";
 import type { Engine, EngineCreate, EnginePage } from "@/api/generated/model";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,6 +39,9 @@ export function Engines() {
   return (
     <>
       <PageHeader title="Engines">
+        <Link to="/engines/books" className={buttonVariants({ variant: "outline" })}>
+          Books
+        </Link>
         <Button onClick={() => setRegistering(!registering)} variant="outline">
           {registering ? "Close" : "Register Engine"}
         </Button>

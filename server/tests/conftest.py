@@ -18,12 +18,14 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 import httpx2
 import pytest
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
 from fake_github import FakeGitHub
 from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import DEFAULT_BENCH, StubEngineRepo
@@ -36,7 +38,7 @@ if TYPE_CHECKING:
 from sse_client import EventStream, event_stream
 
 from plyforge.app import create_app
-from plyforge.db import Database
+from plyforge.db import Database, run_migrations
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
@@ -329,6 +331,24 @@ def worker_client(
             PROTOCOL_VERSION_HEADER: str(protocol_version),
         },
     )
+
+
+@pytest.fixture
+async def own_database(database_url: str) -> AsyncGenerator[str]:
+    """A database of the test's own, migrated, whose commits are real: requests on it
+    run at once, each on a connection of its own. Dropped afterwards."""
+    name = f"books_{uuid.uuid4().hex}"
+    server = create_async_engine(database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    async with server.connect() as connection:
+        await connection.execute(text(f'CREATE DATABASE "{name}"'))
+    url = make_url(database_url).set(database=name).render_as_string(hide_password=False)
+    try:
+        await anyio.to_thread.run_sync(run_migrations, url)
+        yield url
+    finally:
+        async with server.connect() as connection:
+            await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        await server.dispose()
 
 
 @pytest.fixture

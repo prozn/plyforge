@@ -380,6 +380,7 @@ class Book(Base):
     deleted_at: Mapped[datetime | None]
 
     added_by: Mapped[User] = relationship(foreign_keys=[added_by_id], lazy="selectin")
+    deleted_by: Mapped[User | None] = relationship(foreign_keys=[deleted_by_id], lazy="selectin")
 
 
 class TestType(enum.StrEnum):
@@ -898,7 +899,10 @@ class AuditAction(enum.StrEnum):
     WORKER_REGISTERED = "worker.registered"
     WORKER_PINS_CHANGED = "worker.pins_changed"
     BOOK_CREATED = "book.created"
-    # Its file came back with the same plain text, so tests may choose it again.
+    # Its file was removed; its row stays so old tests still show what they used.
+    BOOK_DELETED = "book.deleted"
+    # Its file came back with the same plain text, so tests may choose it again: after
+    # it went missing, or after someone deleted it.
     BOOK_RESTORED = "book.restored"
 
 

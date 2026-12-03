@@ -127,6 +127,7 @@ export const AuditAction = {
   workerregistered: "worker.registered",
   workerpins_changed: "worker.pins_changed",
   bookcreated: "book.created",
+  bookdeleted: "book.deleted",
   bookrestored: "book.restored",
 } as const;
 
@@ -223,6 +224,35 @@ export interface Block {
 }
 
 /**
+ * The layer of defaults that names a Book.
+ */
+export type DefaultKind = (typeof DefaultKind)[keyof typeof DefaultKind];
+
+export const DefaultKind = {
+  instance: "instance",
+  engine: "engine",
+  preset: "preset",
+} as const;
+
+export type TestType = (typeof TestType)[keyof typeof TestType];
+
+export const TestType = {
+  fixed_games: "fixed_games",
+  sprt: "sprt",
+} as const;
+
+/**
+ * Defaults that name a Book, which keep it from being deleted: the instance's or an
+ * Engine's for a test type, or an Engine's Preset.
+ */
+export interface BookDefault {
+  engine: string | null;
+  kind: DefaultKind;
+  preset: string | null;
+  type: TestType | null;
+}
+
+/**
  * How fastchess reads a Book: one position per line, or one game per opening.
  */
 export type BookFormat = (typeof BookFormat)[keyof typeof BookFormat];
@@ -231,6 +261,31 @@ export const BookFormat = {
   epd: "epd",
   pgn: "pgn",
 } as const;
+
+/**
+ * Where a test is in its life. Pending and running tests take new Batches; a paused
+ * one waits to be resumed. Finished and cancelled tests are closed: they take no more
+ * Batches, though reports already in flight still count.
+ */
+export type TestState = (typeof TestState)[keyof typeof TestState];
+
+export const TestState = {
+  pending: "pending",
+  running: "running",
+  paused: "paused",
+  finished: "finished",
+  cancelled: "cancelled",
+} as const;
+
+/**
+ * A test that is queued, running or paused with a Book, which keeps the Book from
+ * being deleted.
+ */
+export interface BookTest {
+  id: number;
+  state: TestState;
+  title: string;
+}
 
 /**
  * Whether tests may choose a Book: live while its file is here; missing when its
@@ -258,8 +313,12 @@ export const BookVariant = {
 export interface Book {
   added_at: string;
   added_by: string;
+  defaults: BookDefault[];
+  deleted_at: string | null;
+  deleted_by: string | null;
   filename: string | null;
   format: BookFormat;
+  in_use_by: BookTest[];
   name: string;
   plies: number | null;
   positions: number;
@@ -1237,21 +1296,6 @@ export interface TestResults {
 }
 
 /**
- * Where a test is in its life. Pending and running tests take new Batches; a paused
- * one waits to be resumed. Finished and cancelled tests are closed: they take no more
- * Batches, though reports already in flight still count.
- */
-export type TestState = (typeof TestState)[keyof typeof TestState];
-
-export const TestState = {
-  pending: "pending",
-  running: "running",
-  paused: "paused",
-  finished: "finished",
-  cancelled: "cancelled",
-} as const;
-
-/**
  * What the results say about Dev against Base. Every pair counts, as Fishtest does.
  */
 export interface TestStats {
@@ -1261,13 +1305,6 @@ export interface TestStats {
   pairs: number;
   sprt: SprtStats | null;
 }
-
-export type TestType = (typeof TestType)[keyof typeof TestType];
-
-export const TestType = {
-  fixed_games: "fixed_games",
-  sprt: "sprt",
-} as const;
 
 /**
  * How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed).

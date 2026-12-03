@@ -559,8 +559,9 @@ async def create_test(
     book = None
     if settings.book is not None:
         # Checked again after pinning the Revisions, which may take a while, so the
-        # snapshot never names a Book that went in the meantime.
-        refs = await book_refs(db, services.books, [settings.book])
+        # snapshot never names a Book that went in the meantime; and held until the
+        # test commits, so the Book isn't deleted under it.
+        refs = await book_refs(db, services.books, [settings.book], taking=True)
         if issues := book_issues(settings.book, refs, ("settings", "book")):
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])

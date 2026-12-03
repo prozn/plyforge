@@ -200,6 +200,7 @@
           "worker.registered",
           "worker.pins_changed",
           "book.created",
+          "book.deleted",
           "book.restored"
         ],
         "title": "AuditAction",
@@ -507,6 +508,36 @@
             "title": "Added By",
             "type": "string"
           },
+          "defaults": {
+            "items": {
+              "$ref": "#/components/schemas/BookDefault"
+            },
+            "title": "Defaults",
+            "type": "array"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "deleted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted By"
+          },
           "filename": {
             "anyOf": [
               {
@@ -520,6 +551,13 @@
           },
           "format": {
             "$ref": "#/components/schemas/BookFormat"
+          },
+          "in_use_by": {
+            "items": {
+              "$ref": "#/components/schemas/BookTest"
+            },
+            "title": "In Use By",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -566,9 +604,61 @@
           "plies",
           "filename",
           "added_by",
-          "added_at"
+          "added_at",
+          "deleted_by",
+          "deleted_at",
+          "in_use_by",
+          "defaults"
         ],
         "title": "Book",
+        "type": "object"
+      },
+      "BookDefault": {
+        "description": "Defaults that name a Book, which keep it from being deleted: the instance's or an\nEngine's for a test type, or an Engine's Preset.",
+        "properties": {
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DefaultKind"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "type",
+          "engine",
+          "preset"
+        ],
+        "title": "BookDefault",
         "type": "object"
       },
       "BookFormat": {
@@ -620,6 +710,29 @@
         ],
         "title": "BookState",
         "type": "string"
+      },
+      "BookTest": {
+        "description": "A test that is queued, running or paused with a Book, which keeps the Book from\nbeing deleted.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state"
+        ],
+        "title": "BookTest",
+        "type": "object"
       },
       "BookVariant": {
         "enum": [
@@ -1045,6 +1158,16 @@
         ],
         "title": "CredentialSet",
         "type": "object"
+      },
+      "DefaultKind": {
+        "description": "The layer of defaults that names a Book.",
+        "enum": [
+          "instance",
+          "engine",
+          "preset"
+        ],
+        "title": "DefaultKind",
+        "type": "string"
       },
       "DevSide": {
         "additionalProperties": false,
@@ -5018,6 +5141,57 @@
       }
     },
     "/api/v1/books/{sha256}": {
+      "delete": {
+        "description": "Delete a Book: its file goes and its row stays, so old tests still show what they\nused. Adding the same plain text again restores it.",
+        "operationId": "delete_book",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Book",
+        "tags": [
+          "books"
+        ]
+      },
       "get": {
         "description": "The Book whose plain text has this SHA-256.",
         "operationId": "get_book",

@@ -6,6 +6,7 @@ import type {
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
+import { isVariant, VARIANT_LABELS } from "./bookLabels";
 import { shortBookHash } from "./newTestForm";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
@@ -58,7 +59,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "worker.registered": "Worker registered",
   "worker.pins_changed": "Engine pins changed",
   "book.created": "Book added",
-  "book.restored": "Book file restored",
+  "book.deleted": "Book deleted",
+  "book.restored": "Book restored",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -227,12 +229,12 @@ function apiToken(details: Record<string, unknown>): string {
   return `${scope}, ${expires}`;
 }
 
-const VARIANT_LABELS: Record<string, string> = { standard: "Standard", frc: "FRC" };
-
 /** A Book added: `PGN, 2 positions, FRC, from book.pgn`. */
 function bookAdded(details: Record<string, unknown>): string {
   const positions = `${text(details.positions)} position${details.positions === 1 ? "" : "s"}`;
-  const variant = VARIANT_LABELS[text(details.variant)] ?? text(details.variant);
+  const variant = isVariant(details.variant)
+    ? VARIANT_LABELS[details.variant]
+    : text(details.variant);
   return `${text(details.format).toUpperCase()}, ${positions}, ${variant}, from ${text(details.source)}`;
 }
 
@@ -298,7 +300,7 @@ export function entryDetail(entry: AuditEntry): string {
     case "book.created":
       return bookAdded(details);
     case "book.restored":
-      return `From ${text(details.source)}`;
+      return details.source == null ? "" : `From ${text(details.source)}`;
     default:
       return "";
   }
