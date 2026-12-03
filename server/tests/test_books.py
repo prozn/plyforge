@@ -10,18 +10,17 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
+import httpx2
 import pytest
 from sqlalchemy import make_url, text
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from conftest import CSRF
 from plyforge.db import Database, run_migrations
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
-
-    import httpx2
 
     from conftest import Instance, StartInstance
 
@@ -193,6 +192,7 @@ INVALID = {
     "corrupt gzip": (gzip.compress(EPD)[:-12], "book.epd.gz"),
     "corrupt zstd": (zstd.compress(EPD)[:-6], "book.epd.zst"),
     "zip of two files": (zipped(EPD, "a.epd", "b.epd"), "books.zip"),
+    "corrupt zip": (b"PK\x03\x04" + b"\x00" * 64, "book.zip"),
 }
 
 
@@ -452,18 +452,59 @@ async def test_an_existing_book_is_returned_whatever_plies_are_given(instance: I
     assert again.json() == first
 
 
-async def test_a_book_whose_commit_fails_leaves_no_file(instance: Instance) -> None:
+async def test_a_book_whose_commit_postgres_refuses_leaves_no_file(
+    start_instance: StartInstance, own_database: str
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        await refuse_commits_of_books(own_database, refuse=True)
+        # A browser that sees the 500 the instance answers, as a real one would.
+        browser = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=instance.app, raise_app_exceptions=False),
+            base_url=instance.url,
+            headers=CSRF,
+            cookies=instance.client.cookies,
+        )
+        async with browser:
+            refused = await upload(browser, EPD)
+
+        assert refused.status_code == HTTPStatus.INTERNAL_SERVER_ERROR, refused.text
+        assert await stored(instance) == ([], 0)
+        await refuse_commits_of_books(own_database, refuse=False)
+        retried = await upload(instance.client, EPD)
+        assert retried.status_code == HTTPStatus.CREATED, retried.text
+        assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)
+
+
+async def refuse_commits_of_books(url: str, *, refuse: bool) -> None:
+    """Make Postgres refuse, at COMMIT, any transaction that adds a Book, through a
+    deferred constraint trigger, or stop refusing."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        if refuse:
+            await connection.execute(
+                text(
+                    "CREATE FUNCTION refuse_book() RETURNS trigger LANGUAGE plpgsql AS"
+                    " $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$"
+                )
+            )
+            await connection.execute(
+                text(
+                    "CREATE CONSTRAINT TRIGGER refuse_book AFTER INSERT ON books"
+                    " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_book()"
+                )
+            )
+        else:
+            await connection.execute(text("DROP TRIGGER refuse_book ON books"))
+            await connection.execute(text("DROP FUNCTION refuse_book()"))
+    await engine.dispose()
+
+
+async def test_a_malformed_import_url_is_refused(instance: Instance) -> None:
     await instance.create_first_admin()
 
-    async def lost_connection(_: AsyncSession) -> None:
-        raise OperationalError("COMMIT", None, ConnectionError("server closed the connection"))
+    response = await import_book(instance.client, "http://[::1/book.epd")
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(AsyncSession, "commit", lost_connection)
-        with pytest.raises(OperationalError):
-            await upload(instance.client, EPD)
-
-    assert await stored(instance) == ([], 0)
-    retried = await upload(instance.client, EPD)
-    assert retried.status_code == HTTPStatus.CREATED, retried.text
-    assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+    assert response.json()["type"] == "invalid-book-url"
+    assert instance.file_host.requested == []

@@ -26,7 +26,6 @@ from plyforge.books import (
     CappedWriter,
     Intake,
     copy_capped,
-    take_in,
 )
 from plyforge.problems import RESPONSES, Problem
 
@@ -149,6 +148,12 @@ def _copy_upload(source: IO[bytes], target: IO[bytes], cap: int) -> None:
 
 async def _download(services: Services, url: str, target: IO[bytes], cap: int) -> None:
     try:
+        httpx2.URL(url)
+    except httpx2.InvalidURL as error:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book-url", f"{url} is no URL: {error}"
+        ) from error
+    try:
         async with (
             httpx2.AsyncClient(
                 transport=services.downloads,
@@ -164,7 +169,8 @@ async def _download(services: Services, url: str, target: IO[bytes], cap: int) -
                 capped.write(chunk)
     except BookTooLarge as error:
         raise _too_large(error) from error
-    except httpx2.HTTPError as error:
+    # A redirect may lead to a URL that is no URL.
+    except (httpx2.HTTPError, httpx2.InvalidURL) as error:
         raise _download_failed(f"{url} could not be downloaded: {error}") from error
     target.flush()
 
@@ -191,16 +197,10 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
     cap: int,
 ) -> Book:
     try:
-        intake = await anyio.to_thread.run_sync(take_in, raw, services.books.staging, cap)
-    except BookTooLarge as error:
-        raise _too_large(error) from error
-    except BookError as error:
-        raise Problem(HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book", str(error)) from error
-    try:
         # One Book is added at a time, so the check below holds until the commit, and a
         # file published for a commit that fails can be removed without removing one
         # that a Book added at the same time relies on. Plyforge runs as one process.
-        async with services.books.adding:
+        async with services.books.staged(raw, cap) as intake, services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
                 return _already_here(existing, response)
             book = _new_book(intake, new, auditor, services)
@@ -216,16 +216,13 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
                     "source": book.source_url or book.filename,
                 },
             )
-            # Published before the commit, so a committed Book always has its file.
-            services.books.publish(intake)
-            try:
+            async with services.books.publishing(intake):
                 await db.commit()
-            except BaseException:
-                services.books.remove(intake.sha256)
-                raise
             return _book(book)
-    finally:
-        intake.path.unlink(missing_ok=True)
+    except BookTooLarge as error:
+        raise _too_large(error) from error
+    except BookError as error:
+        raise Problem(HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book", str(error)) from error
 
 
 def _new_book(intake: Intake, new: _NewBook, auditor: Auditor, services: Services) -> models.Book:

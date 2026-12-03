@@ -24,7 +24,7 @@ import anyio
 from plyforge.models import BookFormat
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import AsyncGenerator, Generator
 
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
@@ -251,15 +251,18 @@ def take_in(raw: Path, staging: Path, cap: int) -> Intake:
     Blocking: call it outside the event loop.
     """
     staging.mkdir(parents=True, exist_ok=True)
-    out = tempfile.NamedTemporaryFile(dir=staging, prefix="book-", delete=False)  # noqa: SIM115  # kept on success
-    path = Path(out.name)
-    try:
-        with out, _plain(raw) as plain:
-            intake = _copy_and_check(plain, out, cap, path)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-    return intake
+    # Kept on success, as the staged Book.
+    with tempfile.NamedTemporaryFile(dir=staging, prefix="book-", delete=False) as out:
+        path = Path(out.name)
+        try:
+            with _plain(raw) as plain:
+                return _copy_and_check(plain, out, cap, path)
+        except (OSError, EOFError, zipfile.BadZipFile, zstd.ZstdError) as error:
+            path.unlink(missing_ok=True)
+            raise BookError(f"The file could not be decompressed: {error}") from error
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
 
 
 def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> Intake:
@@ -268,23 +271,19 @@ def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> I
     reader: _Reader | None = None
     number = 0
     pending = b""
-    try:
-        while chunk := plain.read(_CHUNK):
-            capped.write(chunk)
-            digest.update(chunk)
-            *lines, pending = (pending + chunk).split(b"\n")
-            for line in lines:
-                number += 1
-                reader = _feed_line(reader, number, line)
-    except (OSError, EOFError, zipfile.BadZipFile, zstd.ZstdError) as error:
-        raise BookError(f"The file could not be decompressed: {error}") from error
+    while chunk := plain.read(_CHUNK):
+        capped.write(chunk)
+        digest.update(chunk)
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            number += 1
+            reader = _feed_line(reader, number, line)
     if pending:
         number += 1
         reader = _feed_line(reader, number, pending)
-    if reader is None:
-        raise BookError("The Book has no positions.")
-    reader.end()
-    if reader.positions == 0:
+    if reader is not None:
+        reader.end()
+    if reader is None or reader.positions == 0:
         raise BookError("The Book has no positions.")
     return Intake(path, digest.hexdigest(), reader.format, reader.positions, capped.size)
 
@@ -343,6 +342,27 @@ class BookStore:
 
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
+
+    @contextlib.asynccontextmanager
+    async def staged(self, raw: Path, cap: int) -> AsyncGenerator[Intake]:
+        """Check the Book in `raw` and stage its plain text for the block, as `take_in`
+        does. The staged copy is gone afterwards, whether it was published or not."""
+        intake = await anyio.to_thread.run_sync(take_in, raw, self.staging, cap)
+        try:
+            yield intake
+        finally:
+            intake.path.unlink(missing_ok=True)
+
+    @contextlib.asynccontextmanager
+    async def publishing(self, intake: Intake) -> AsyncGenerator[None]:
+        """Publish a staged Book for the commit the block makes, so a committed Book
+        always has its file, and remove it again if the block fails. Hold `adding`."""
+        self.publish(intake)
+        try:
+            yield
+        except BaseException:
+            self.remove(intake.sha256)
+            raise
 
     @contextlib.contextmanager
     def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
