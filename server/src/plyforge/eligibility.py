@@ -63,6 +63,16 @@ class ProfileNeeds:
 
 
 @dataclass(frozen=True)
+class SideRequirements:
+    """The Engine and settings that one side needs to play a game."""
+
+    engine_slug: str
+    build: BuildSnapshot
+    threads: int
+    hash_mb: int | None
+
+
+@dataclass(frozen=True)
 class Requirements:
     """What a test needs of a worker: both sides' Engines, which a pinned worker must be
     pinned to, both sides' profiles, the threads one game takes and the Syzygy tables it
@@ -77,29 +87,35 @@ class Requirements:
     @classmethod
     def build(
         cls,
-        engines: Iterable[models.Engine],
-        builds: Iterable[BuildSnapshot],
-        threads: Iterable[int],
+        dev: SideRequirements,
+        base: SideRequirements,
         syzygy: SyzygyPieces | None,
-        hashes: Iterable[int | None],
     ) -> Requirements:
-        needs = tuple(dict.fromkeys(ProfileNeeds.of(build) for build in builds))
+        needs = tuple(dict.fromkeys(ProfileNeeds.of(side.build) for side in (dev, base)))
         return cls(
-            engines=frozenset(engine.slug for engine in engines),
+            engines=frozenset({dev.engine_slug, base.engine_slug}),
             profiles=needs,
-            threads=max(threads),
-            hash_mb=sum(value for value in hashes if value is not None),
+            threads=max(dev.threads, base.threads),
+            hash_mb=(dev.hash_mb or 0) + (base.hash_mb or 0),
             syzygy=syzygy,
         )
 
     @classmethod
     def of_test(cls, test: models.Test) -> Requirements:
         return cls.build(
-            [test.dev_engine, test.base_engine],
-            [BuildSnapshot.stored(test.dev_build), BuildSnapshot.stored(test.base_build)],
-            [test.dev_threads, test.base_threads],
+            SideRequirements(
+                engine_slug=test.dev_engine.slug,
+                build=BuildSnapshot.stored(test.dev_build),
+                threads=test.dev_threads,
+                hash_mb=test.dev_hash,
+            ),
+            SideRequirements(
+                engine_slug=test.base_engine.slug,
+                build=BuildSnapshot.stored(test.base_build),
+                threads=test.base_threads,
+                hash_mb=test.base_hash,
+            ),
             test.syzygy,
-            [test.dev_hash, test.base_hash],
         )
 
 
