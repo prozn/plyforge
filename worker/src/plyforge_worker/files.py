@@ -4,6 +4,11 @@ A file is downloaded from the instance into a partial file, resumed from the byt
 written so far when a transfer breaks off, checked against its full SHA-256 and only
 then renamed into the cache under its hash. The cache is kept apart from the binary
 cache and holds at most `limit` bytes, evicting the least recently used files first.
+
+Only a fault in the file itself gives up on it: a SHA-256 that doesn't match, or an
+instance that doesn't hold it, twice. A transfer that breaks off, or an instance that
+is busy, failing or out of reach, is retried with backoff for as long as it takes,
+resuming each time; the caller cancels the fetch if the Batch stops meanwhile.
 """
 
 import hashlib
@@ -28,8 +33,11 @@ logger = logging.getLogger(__name__)
 
 # The cache's size unless `--file-cache-size` says otherwise: 2 GB.
 DEFAULT_FILE_CACHE_BYTES = 2 * 1024**3
-# A failed download is tried once more before the worker gives up on it.
+# A file whose hash doesn't match, or that the instance lacks, is tried once more.
 _ATTEMPTS = 2
+# Waits between retries of a transfer that broke off or an instance that can't serve.
+RETRY_SECONDS = 1.0
+_MAX_RETRY_SECONDS = 300.0
 _HASH_CHUNK_BYTES = 1024 * 1024
 
 
@@ -39,15 +47,27 @@ def file_cache_dir(home: Path) -> Path:
 
 
 class FileError(Exception):
-    """A file couldn't be fetched, or its SHA-256 didn't match, after one retry."""
+    """A file's SHA-256 didn't match, or the instance doesn't hold it, after one retry."""
 
     def __init__(self, sha256: str, message: str) -> None:
         super().__init__(message)
         self.sha256 = sha256
 
 
-class _AttemptFailed(Exception):
-    """One download attempt failed; the message says why."""
+class _BadFile(Exception):
+    """The file itself is at fault: its hash didn't match, or the instance lacks it."""
+
+
+class _Interrupted(Exception):
+    """The transfer broke off, or the instance couldn't serve it for now."""
+
+
+def _transient(problem: InstanceProblem) -> bool:
+    """Whether the instance may serve the file later: it is busy or failing."""
+    return (
+        problem.status == HTTPStatus.TOO_MANY_REQUESTS
+        or problem.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    )
 
 
 def _sha256_of(path: Path) -> str:
@@ -78,8 +98,10 @@ class FileCache:
         """Each of `files`, from the cache or downloaded from `instance`. Afterwards the
         cache is trimmed to its limit, keeping these files whatever their size.
 
-        Raises FileError for the first file that couldn't be fetched or verified after
-        one retry; no copy of it is left in the cache."""
+        Raises FileError for the first file whose SHA-256 didn't match, or that the
+        instance doesn't hold, after one retry; no copy of it is left in the cache.
+        Raises InstanceProblem when the instance refuses the worker itself, such as
+        `upgrade-required`."""
         paths: dict[str, Path] = {}
         for sha256 in files:
             path = self.root / sha256
@@ -96,16 +118,22 @@ class FileCache:
         shutil.rmtree(self.root, ignore_errors=True)
 
     async def _download(self, sha256: str, instance: InstanceClient) -> None:
-        why = ""
-        for attempt in range(1, _ATTEMPTS + 1):
+        faults = 0
+        backoff = RETRY_SECONDS
+        while True:
             try:
                 await self._attempt(sha256, instance)
-            except _AttemptFailed as failed:
-                why = str(failed)
-                logger.warning("File %s: attempt %d failed: %s", sha256[:12], attempt, why)
+            except _BadFile as fault:
+                faults += 1
+                logger.warning("File %s: %s (attempt %d)", sha256[:12], fault, faults)
+                if faults >= _ATTEMPTS:
+                    raise FileError(sha256, str(fault)) from fault
+            except _Interrupted as interruption:
+                logger.warning("File %s: %s; retrying in %.0fs", sha256[:12], interruption, backoff)
+                await anyio.sleep(backoff)
+                backoff = min(backoff * 2, _MAX_RETRY_SECONDS)
             else:
                 return
-        raise FileError(sha256, why)
 
     async def _attempt(self, sha256: str, instance: InstanceClient) -> None:
         self._partial.mkdir(parents=True, exist_ok=True)
@@ -120,7 +148,7 @@ class FileCache:
                 if response.status_code == HTTPStatus.PARTIAL_CONTENT:
                     if _range_start(response) != offset or "content-encoding" in response.headers:
                         partial.unlink()
-                        raise _AttemptFailed("the instance sent a different byte range")
+                        raise _BadFile("the instance sent a different byte range")
                 else:
                     offset = 0  # the whole file, from the start
                 async with await anyio.open_file(partial, "ab" if offset else "wb") as out:
@@ -131,14 +159,18 @@ class FileCache:
                 # The partial file is as long as the file, or longer: start it again.
                 partial.unlink(missing_ok=True)
                 return await self._attempt(sha256, instance)
-            raise _AttemptFailed(str(problem)) from problem
+            if problem.status == HTTPStatus.NOT_FOUND:
+                raise _BadFile(str(problem)) from problem
+            if _transient(problem):
+                raise _Interrupted(str(problem)) from problem
+            raise  # the instance refuses the worker, not the file
         except httpx2.RequestError as error:
             # What was written is the file's own bytes so far: the next attempt resumes.
-            raise _AttemptFailed(f"the transfer broke off: {error}") from error
+            raise _Interrupted(f"the transfer broke off: {error}") from error
         digest = await anyio.to_thread.run_sync(_sha256_of, partial)
         if digest != sha256:
             partial.unlink()
-            raise _AttemptFailed(f"SHA-256 mismatch: got {digest}")
+            raise _BadFile(f"SHA-256 mismatch: got {digest}")
         partial.replace(self.root / sha256)
 
     def _evict(self, keep: Collection[str]) -> None:

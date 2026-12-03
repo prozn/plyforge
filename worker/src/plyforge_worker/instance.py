@@ -13,8 +13,7 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
-    BuildFailure,
-    FileFailure,
+    Failure,
     Hello,
     Report,
     ReportReply,
@@ -68,7 +67,7 @@ class InstanceClient:
             await self._post(f"/worker/batch/{batch_id}/bench", body)
         )
 
-    async def failure(self, batch_id: int, failure: BuildFailure | FileFailure) -> StopBatch:
+    async def failure(self, batch_id: int, failure: Failure) -> StopBatch:
         body = failure.model_dump(mode="json")
         return StopBatch.model_validate(await self._post(f"/worker/batch/{batch_id}/failure", body))
 

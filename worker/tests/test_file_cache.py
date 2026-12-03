@@ -13,12 +13,14 @@ import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 import httpx2
 import pytest
 
+import plyforge_worker.files as file_cache
 from plyforge_worker.config import WorkerConfig
 from plyforge_worker.files import FileCache, FileError
-from plyforge_worker.instance import InstanceClient
+from plyforge_worker.instance import InstanceClient, InstanceProblem
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -38,6 +40,12 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def retry_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retry a broken transfer without waiting, unless a test says otherwise."""
+    monkeypatch.setattr(file_cache, "RETRY_SECONDS", 0.0)
+
+
 class _Broken(httpx2.AsyncByteStream):
     """A body that breaks off after `body`, as a dropped connection does."""
 
@@ -50,19 +58,23 @@ class _Broken(httpx2.AsyncByteStream):
 
 
 class FakeInstance:
-    """Serves `files` as the instance does. `tamper(n, body)` may change the n-th
-    response's body, counting from 1, and `break_after(n)` how many bytes of it are sent
-    before the connection drops, None for all of them."""
+    """Serves `files` as the instance does. `answer(n)` may answer the n-th request,
+    counting from 1, in the instance's place; `tamper(n, body)` may change its body, and
+    `break_after(n)` how many bytes of it are sent before the connection drops, None for
+    all of them."""
 
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = files
         self.requests: list[httpx2.Request] = []
+        self.answer: Callable[[int], httpx2.Response | None] = lambda _n: None
         self.tamper: Callable[[int, bytes], bytes] = lambda _n, body: body
         self.break_after: Callable[[int], int | None] = lambda _n: None
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         n = len(self.requests)
+        if (answer := self.answer(n)) is not None:
+            return answer
         sha = request.url.path.removeprefix("/worker/files/")
         content = self.files.get(sha)
         if content is None:
@@ -140,17 +152,72 @@ async def test_an_interrupted_transfer_resumes_from_the_bytes_written(
 
 
 async def test_a_partial_file_left_by_a_stopped_worker_resumes_next_time(
-    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+    tmp_path: Path,
+    host: FakeInstance,
+    instance: InstanceClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cache = FileCache(tmp_path / "files")
-    host.break_after = lambda n: 1000 if n <= 2 else None  # noqa: PLR2004  # both attempts
+    host.break_after = lambda n: 3000 if n == 1 else None
+    monkeypatch.setattr(file_cache, "RETRY_SECONDS", 60.0)
 
-    with pytest.raises(FileError):
+    # The worker is told to stop while it waits to retry the broken transfer.
+    with anyio.move_on_after(0.5):
         await cache.fetch([BOOK_SHA], instance)
+    monkeypatch.setattr(file_cache, "RETRY_SECONDS", 0.0)
     fetched = await cache.fetch([BOOK_SHA], instance)
 
     assert fetched[BOOK_SHA].read_bytes() == BOOK
-    assert host.ranges()[2] is not None  # it carried on from the bytes it had
+    first, second = host.ranges()
+    assert first is None
+    assert second is not None  # it carried on from the bytes it had
+
+
+async def test_a_transfer_is_retried_for_as_long_as_it_keeps_breaking_off(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    cache = FileCache(tmp_path / "files")
+    host.break_after = lambda n: 2000 * n if n <= 3 else None  # noqa: PLR2004  # three breaks
+
+    fetched = await cache.fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    first, *resumed = host.ranges()
+    assert first is None
+    assert len(resumed) == 3  # noqa: PLR2004  # each retry resumed
+    assert all(r is not None for r in resumed)
+
+
+async def test_an_instance_that_is_failing_or_busy_is_retried_until_it_serves(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    cache = FileCache(tmp_path / "files")
+    statuses = {1: HTTPStatus.SERVICE_UNAVAILABLE, 2: HTTPStatus.TOO_MANY_REQUESTS}
+    host.answer = lambda n: (
+        httpx2.Response(statuses[n], json={"type": "about:blank"}) if n in statuses else None
+    )
+    host.break_after = lambda n: 0 if n == 3 else None  # noqa: PLR2004  # and a dropped connection
+
+    fetched = await cache.fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    assert len(host.requests) == 4  # noqa: PLR2004
+
+
+async def test_an_instance_refusing_the_worker_is_no_file_failure(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    root = tmp_path / "files"
+    host.answer = lambda _n: httpx2.Response(
+        HTTPStatus.UPGRADE_REQUIRED, json={"type": "upgrade-required", "detail": "Upgrade."}
+    )
+
+    with pytest.raises(InstanceProblem) as refused:
+        await FileCache(root).fetch([BOOK_SHA], instance)
+
+    assert refused.value.type == "upgrade-required"
+    assert len(host.requests) == 1
+    assert not cached(root)
 
 
 async def test_a_file_whose_hash_does_not_match_is_fetched_again_from_the_start(

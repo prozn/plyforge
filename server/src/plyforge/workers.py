@@ -27,10 +27,10 @@ from plyforge_protocol import (
     BenchReply,
     BenchReport,
     BenchResult,
-    BuildFailure,
     BuildSpec,
     Capabilities,
     Compiled,
+    Failure,
     FileFailure,
     Hello,
     PlayBatch,
@@ -653,7 +653,7 @@ async def record_failure(
     services: Services,
     worker: models.Worker,
     batch_id: int,
-    failure: BuildFailure | FileFailure,
+    failure: Failure,
 ) -> StopBatch:
     """Block the worker from the Batch's test because an engine failed to build, keeping
     the end of the build log, or because it couldn't fetch or verify a file the test

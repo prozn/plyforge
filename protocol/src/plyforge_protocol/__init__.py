@@ -9,10 +9,12 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    `GET /worker/files/{sha256}`. The instance sends the file gzip-encoded when the
    request accepts gzip, and honours a `Range` header such as `bytes=1024-`. A range is
    always of the file's own bytes and its reply never gzip-encoded, so a worker resumes
-   from the bytes it has written, however the earlier reply was encoded. A file the
-   worker can't get, or whose SHA-256 doesn't match, it tries once more, then sends a
-   `FileFailure` to `POST /worker/batch/{id}/failure`: like a failed build, that
-   Blocks it from the test and the reply is a `StopBatch`.
+   from the bytes it has written, however the earlier reply was encoded. A transfer
+   that breaks off, or an instance that is busy or out of reach, it retries with
+   backoff while the Batch's reports keep its lease. A file whose SHA-256 doesn't
+   match, or that the instance answers with `file-not-found`, it tries once more, then
+   sends a `FileFailure` to `POST /worker/batch/{id}/failure`: like a failed build,
+   that Blocks it from the test and the reply is a `StopBatch`.
 3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
@@ -441,12 +443,17 @@ class BuildFailure(Compiled):
 
 
 class FileFailure(Message):
-    """A file the Batch needs couldn't be fetched, or its SHA-256 didn't match, after
-    one retry. The worker is Blocked from the test, and keeps no copy of the file."""
+    """A file the Batch needs had a SHA-256 that didn't match, or the instance didn't
+    hold it, after one retry. The worker is Blocked from the test, and keeps no copy of
+    the file. A transfer that breaks off is retried, never sent as a failure."""
 
     file: Sha256
     # What went wrong, such as `SHA-256 mismatch: got 1a2b3c...`.
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
+
+
+# What `POST /worker/batch/{id}/failure` takes: either Blocks the worker from the test.
+Failure = BuildFailure | FileFailure
 
 
 class PlayBatch(Message):
@@ -537,6 +544,7 @@ __all__ = [
     "Compiled",
     "Compiler",
     "CpuFlag",
+    "Failure",
     "FileFailure",
     "Hello",
     "MakeArg",

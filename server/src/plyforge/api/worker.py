@@ -34,8 +34,7 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
-    BuildFailure,
-    FileFailure,
+    Failure,
     Hello,
     ProblemType,
     Report,
@@ -94,7 +93,7 @@ async def bench(
 @router.post("/batch/{batch_id}/failure")
 async def failure(
     batch_id: int,
-    body: BuildFailure | FileFailure,
+    body: Failure,
     worker: CurrentWorker,
     db: Db,
     services: ServicesDep,

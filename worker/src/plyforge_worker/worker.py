@@ -11,6 +11,7 @@ import httpx2
 
 from plyforge_protocol import (
     BuildFailure,
+    Failure,
     FileFailure,
     Hello,
     PlayBatch,
@@ -303,8 +304,11 @@ class Worker:
     async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> FileFailure | None:
         """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
         set: the test stopped or the lease ran out. A part-downloaded file is resumed
-        next time. Returns what went wrong if a file couldn't be fetched or verified."""
+        next time. Returns what went wrong if a file's hash didn't match or the instance
+        doesn't hold it; a transfer that breaks off is retried until it is done.
+        Raises InstanceProblem when the instance refuses the worker itself."""
         failure: FileFailure | None = None
+        refused: InstanceProblem | None = None
         async with anyio.create_task_group() as tasks:
 
             async def give_up_on_stop() -> None:
@@ -318,12 +322,14 @@ class Worker:
                 logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
                 detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
                 failure = FileFailure(file=error.sha256, error=detail)
+            except InstanceProblem as problem:  # raised below, outside the task group
+                refused = problem
             tasks.cancel_scope.cancel()
+        if refused is not None:
+            raise refused
         return failure
 
-    async def _send_failure(
-        self, batch: Batch, what: str, failure: BuildFailure | FileFailure
-    ) -> None:
+    async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
         """Tell the instance, which Blocks this worker from the test. The failure is sent
         until the instance takes it, before the worker asks for any other work:
         otherwise it could be handed the same Batch again."""

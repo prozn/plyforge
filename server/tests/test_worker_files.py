@@ -18,6 +18,7 @@ import pytest
 from report_hook import ReportHook
 from test_books import EPD, upload
 
+import plyforge_worker.files as file_cache
 import plyforge_worker.worker as worker_loop
 from conftest import raw_worker, worker_client
 
@@ -286,6 +287,34 @@ async def test_a_book_whose_hash_never_matches_blocks_the_real_worker(
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "running"
     assert test["results"]["games"] == 0
+
+
+async def test_a_worker_that_cannot_reach_the_instance_retries_and_is_not_blocked(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    start_worker: StartWorker,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    test_id = await book_test(instance, stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+    monkeypatch.setattr(file_cache, "RETRY_SECONDS", 0.0)
+
+    async def instance_down(n: int) -> None:
+        if n <= 2:  # noqa: PLR2004  # more than the one retry a bad file gets
+            raise httpx2.ConnectError("the instance is down")
+
+    hook = FileHook(instance.transport, before=instance_down)
+
+    async with start_worker(token, threads=1, transport=hook) as worker:
+        assert await worker.work_once() is None
+
+    assert hook.downloads == 3  # noqa: PLR2004
+    assert worker_files(tmp_path) == {EPD_SHA}
+    [row] = await workers_of(instance, test_id)
+    assert row["block"] is None
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"
 
 
 async def test_empty_reports_keep_the_lease_alive_while_a_book_downloads(
