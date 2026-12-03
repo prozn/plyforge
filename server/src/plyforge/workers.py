@@ -344,6 +344,8 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         concurrency=batch.concurrency,
         dev_threads=test.dev_threads,
         base_threads=test.base_threads,
+        dev_hash=test.dev_hash,
+        base_hash=test.base_hash,
         syzygy=test.syzygy,
         tc=test.tc,
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),

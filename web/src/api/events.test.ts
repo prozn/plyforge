@@ -80,6 +80,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     scale_method: "base",
     dev_threads: 1,
     base_threads: 1,
+    dev_hash: null,
+    base_hash: null,
     syzygy: null,
     priority: 0,
     throughput: 100,

@@ -140,6 +140,10 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     out."""
     dev_options = [f"option.Threads={batch.dev_threads}"] if batch.dev_threads > 1 else []
     base_options = [f"option.Threads={batch.base_threads}"] if batch.base_threads > 1 else []
+    if batch.dev_hash is not None:
+        dev_options.append(f"option.Hash={batch.dev_hash}")
+    if batch.base_hash is not None:
+        base_options.append(f"option.Hash={batch.base_hash}")
     dev, base = engines
     tablebases = []
     if batch.syzygy is not None and syzygy is not None:

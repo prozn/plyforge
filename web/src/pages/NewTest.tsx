@@ -49,6 +49,7 @@ import {
   remember,
   type SettingPath,
   type SettingRow,
+  SIDE_SETTING_ROWS,
   type Side,
   type SideInputs,
   type Sides,
@@ -251,15 +252,16 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
 
   function saveAsPreset(engine: Engine, overrides: Overrides) {
     // A Preset holds one value of each per-side setting, for both sides.
-    const conflicting = (["profile", "threads"] as const).filter(
-      (name) =>
+    const conflicting = SIDE_SETTING_ROWS.some(
+      ({ key: name, side }) =>
+        side === "dev" &&
         `dev.${name}` in overrides &&
         `base.${name}` in overrides &&
         overrides[`dev.${name}`] !== overrides[`base.${name}`],
     );
     const name = window.prompt(
       `Save these Overrides as a Preset of ${engine.name}, named:` +
-        (conflicting.length > 0
+        (conflicting
           ? "\n\nA Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved."
           : ""),
     );
@@ -748,6 +750,8 @@ function EligibleWorkers({
     base_profile: settings.base.profile,
     dev_threads: settings.dev.threads,
     base_threads: settings.base.threads,
+    dev_hash: settings.dev.hash,
+    base_hash: settings.base.hash,
     syzygy: settings.syzygy,
   });
   if (!eligibility.data) return null;

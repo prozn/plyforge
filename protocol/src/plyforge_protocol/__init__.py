@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
@@ -328,6 +328,8 @@ class Batch(Message):
     # Each side's engine's `Threads` UCI option.
     dev_threads: Annotated[int, Field(ge=1)]
     base_threads: Annotated[int, Field(ge=1)]
+    dev_hash: Annotated[int, Field(ge=1)] | None = None
+    base_hash: Annotated[int, Field(ge=1)] | None = None
     # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
     syzygy: SyzygyPieces | None = None
     # A fastchess time control, such as `10+0.1`.

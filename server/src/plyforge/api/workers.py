@@ -42,7 +42,11 @@ async def get_eligibility(
         BuildSnapshot.of(profile_named(base_engine, query.base_profile)),
     ]
     requirements = Requirements.build(
-        [dev_engine, base_engine], builds, [query.dev_threads, query.base_threads], query.syzygy
+        [dev_engine, base_engine],
+        builds,
+        [query.dev_threads, query.base_threads],
+        query.syzygy,
+        [query.dev_hash, query.base_hash],
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)

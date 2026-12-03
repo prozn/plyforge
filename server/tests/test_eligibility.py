@@ -381,3 +381,36 @@ async def test_the_form_counts_workers_against_each_sides_engine(
 
     assert mixed.status_code == HTTPStatus.OK, mixed.text
     assert [u["detail"] for u in mixed.json()["workers"][0]["unmet"]] == ["Pinned to stub."]
+
+
+async def test_hash_limits_games_and_explains_why_a_worker_cannot_play(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine, dev_hash=256, base_hash=128)
+    threads = 8
+    async with (
+        raw_worker(
+            instance, token, threads, hello_body=hello(threads, name="small", ram_mb=400)
+        ) as small,
+        raw_worker(
+            instance, token, threads, hello_body=hello(threads, name="enough", ram_mb=1024)
+        ) as enough,
+        raw_worker(instance, token, threads, hello_body=hello(threads, name="unknown")) as unknown,
+    ):
+        response = await instance.client.get(
+            "/api/v1/workers/eligibility",
+            params={"engine": "stub", "dev_hash": 256, "base_hash": 128},
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        result = response.json()
+        assert (result["active"], result["qualifying"]) == (3, 2)
+        failed = next(worker for worker in result["workers"] if worker["name"] == "small")
+        assert [reason["requirement"] for reason in failed["unmet"]] == ["memory"]
+        assert "memory" in failed["unmet"][0]["detail"]
+        assert await small.request_batch(bench=False) is None
+        batch = await enough.request_batch(bench=False)
+        assert batch is not None
+        assert (batch["concurrency"], batch["dev_hash"], batch["base_hash"]) == (2, 256, 128)
+        uncapped = await unknown.request_batch(bench=False)
+        assert uncapped is not None
+        assert uncapped["concurrency"] == threads

@@ -175,6 +175,11 @@ export interface AuditPage {
 }
 
 export interface BaseValues {
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash: number;
   profile: string;
   ref: string;
   threads: number;
@@ -354,6 +359,11 @@ export interface DevSide {
 }
 
 export interface DevValues {
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash: number;
   profile: string;
   ref: string | null;
   threads: number;
@@ -420,6 +430,7 @@ export const Requirement = {
   cpu_flags: "cpu_flags",
   os: "os",
   threads: "threads",
+  memory: "memory",
   syzygy: "syzygy",
   pins: "pins",
 } as const;
@@ -482,6 +493,11 @@ export interface PresetSettings {
   elo1?: number;
   elo_model?: EloModel;
   games?: number | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
   /**
    * @minimum -1000
    * @maximum 1000
@@ -662,7 +678,7 @@ export interface GitHubIdentity {
 
 /**
  * The instance's defaults for one test type, at the bottom of the stack. They give
- * every setting of the type; `threads` applies to both sides.
+ * every setting of the type; per-side defaults apply to both sides.
  */
 export interface InstanceDefaults {
   /**
@@ -687,6 +703,11 @@ export interface InstanceDefaults {
   elo1?: number;
   elo_model?: EloModel;
   games?: number | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
   /**
    * @minimum -1000
    * @maximum 1000
@@ -866,6 +887,11 @@ export interface PasswordResetRequest {
  * Settings each side of a test has its own value of.
  */
 export interface SideSettings {
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
   /**
    * @minLength 1
    * @maxLength 64
@@ -1182,12 +1208,14 @@ export interface Test {
   author: string;
   base: Revision;
   base_engine: string;
+  base_hash: number | null;
   base_profile: string;
   base_threads: number;
   build_failing: boolean;
   created_at: string;
   description: string;
   dev: Revision;
+  dev_hash: number | null;
   dev_profile: string;
   dev_threads: number;
   endings: GameEndings;
@@ -1569,5 +1597,7 @@ export type GetEligibilityParams = {
    * @maximum 1024
    */
   base_threads?: number;
+  dev_hash?: number | null;
+  base_hash?: number | null;
   syzygy?: number | null;
 };

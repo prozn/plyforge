@@ -53,6 +53,29 @@ const ELO_MODEL_LABELS: Record<EloModel, string> = {
   logistic: "Logistic Elo",
 };
 
+const SIDE_SETTINGS = [
+  {
+    key: "profile",
+    sharedLabel: "Build profile",
+    label: "Build profile",
+    editor: { kind: "profile" },
+  },
+  { key: "threads", sharedLabel: "Threads", label: "threads", editor: { kind: "number" } },
+  { key: "hash", sharedLabel: "Hash", label: "Hash", editor: { kind: "number" } },
+] as const;
+
+export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
+  SIDE_SETTINGS.map((setting) => ({
+    ...setting,
+    side,
+    path: `${side}.${setting.key}` as const,
+    snapshotKey: `${side}_${setting.key}` as const,
+    label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
+    group: "Per side" as const,
+    types: BOTH,
+  })),
+);
+
 // Every setting the form shows, in the order it lists them.
 const ROWS = [
   {
@@ -114,34 +137,7 @@ const ROWS = [
     types: BOTH,
     editor: { kind: "nullable", none: "none" },
   },
-  {
-    path: "dev.profile",
-    label: "Dev Build profile",
-    group: "Per side",
-    types: BOTH,
-    editor: { kind: "profile" },
-  },
-  {
-    path: "dev.threads",
-    label: "Dev threads",
-    group: "Per side",
-    types: BOTH,
-    editor: { kind: "number" },
-  },
-  {
-    path: "base.profile",
-    label: "Base Build profile",
-    group: "Per side",
-    types: BOTH,
-    editor: { kind: "profile" },
-  },
-  {
-    path: "base.threads",
-    label: "Base threads",
-    group: "Per side",
-    types: BOTH,
-    editor: { kind: "number" },
-  },
+  ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
 /** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
@@ -242,9 +238,12 @@ function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
 function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
   const values: SideSettings = {};
   const profile = stringAt(overrides, `${side}.profile`);
-  const threads = numberAt(overrides, `${side}.threads`);
   if (profile !== undefined) values.profile = profile;
-  if (threads !== undefined) values.threads = threads;
+  for (const setting of SIDE_SETTINGS) {
+    if (setting.key === "profile") continue;
+    const value = numberAt(overrides, `${side}.${setting.key}`);
+    if (value !== undefined) values[setting.key] = value;
+  }
   return Object.keys(values).length > 0 ? values : undefined;
 }
 
@@ -284,7 +283,10 @@ export function sidedSettings(given: Overrides): SidedSettings {
 export function formatValue(path: SettingPath, value: JsonValue | null | undefined): string {
   if (value === undefined) return "–";
   const row = SETTING_ROWS.find((r) => r.path === path);
-  if (value === null) return row?.editor.kind === "nullable" ? row.editor.none : "–";
+  if (value === null) {
+    if (row?.editor.kind === "nullable") return row.editor.none;
+    return row?.group === "Per side" && row.editor.kind === "number" ? "engine default" : "–";
+  }
   if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
   if (row?.editor.kind === "choice") {
     const choice = row.editor.choices.find((c) => c.value === value);

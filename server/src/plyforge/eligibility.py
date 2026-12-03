@@ -35,6 +35,7 @@ class Requirement(enum.StrEnum):
     CPU_FLAGS = "cpu_flags"
     OS = "os"
     THREADS = "threads"
+    MEMORY = "memory"
     SYZYGY = "syzygy"
     PINS = "pins"
 
@@ -70,6 +71,7 @@ class Requirements:
     engines: frozenset[str]
     profiles: tuple[ProfileNeeds, ...]
     threads: int
+    hash_mb: int
     syzygy: SyzygyPieces | None
 
     @classmethod
@@ -79,12 +81,14 @@ class Requirements:
         builds: Iterable[BuildSnapshot],
         threads: Iterable[int],
         syzygy: SyzygyPieces | None,
+        hashes: Iterable[int | None],
     ) -> Requirements:
         needs = tuple(dict.fromkeys(ProfileNeeds.of(build) for build in builds))
         return cls(
             engines=frozenset(engine.slug for engine in engines),
             profiles=needs,
             threads=max(threads),
+            hash_mb=sum(value for value in hashes if value is not None),
             syzygy=syzygy,
         )
 
@@ -95,6 +99,7 @@ class Requirements:
             [BuildSnapshot.stored(test.dev_build), BuildSnapshot.stored(test.base_build)],
             [test.dev_threads, test.base_threads],
             test.syzygy,
+            [test.dev_hash, test.base_hash],
         )
 
 
@@ -187,6 +192,15 @@ def unmet(
                 f"Plays on {capabilities.threads} threads; one game takes {requirements.threads}.",
             )
         )
+    budget = hash_budget_mb(capabilities)
+    if budget is not None and budget < requirements.hash_mb:
+        failures.append(
+            Unmet(
+                Requirement.MEMORY,
+                f"Has {budget} MB of memory for Hash after headroom; one game needs "
+                f"{requirements.hash_mb} MB.",
+            )
+        )
     if requirements.syzygy is not None and (capabilities.syzygy or 0) < requirements.syzygy:
         has = (
             "no Syzygy tables"
@@ -202,6 +216,15 @@ def unmet(
     return failures
 
 
+def hash_budget_mb(capabilities: Capabilities) -> int | None:
+    """Allow 80% of reported RAM for Hash, leaving room for the OS and engine overhead."""
+    return None if capabilities.ram_mb is None else capabilities.ram_mb * 4 // 5
+
+
 def concurrency(capabilities: Capabilities, requirements: Requirements) -> int:
-    """Games the worker plays at once: its threads over the threads one game takes."""
-    return capabilities.threads // requirements.threads
+    """Games one worker can play at once within its CPU and memory budgets."""
+    slots = capabilities.threads // requirements.threads
+    budget = hash_budget_mb(capabilities)
+    if budget is None or requirements.hash_mb == 0:
+        return slots
+    return min(slots, budget // requirements.hash_mb)

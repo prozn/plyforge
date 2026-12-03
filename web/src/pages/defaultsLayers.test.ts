@@ -11,7 +11,7 @@ import {
   settleClone,
   toLayer,
 } from "./defaultsLayers";
-import { draftOverrides } from "./newTestForm";
+import { draftOverrides, formatValue } from "./newTestForm";
 
 describe("layer values", () => {
   it("read an Engine's defaults by path and write them back", () => {
@@ -52,6 +52,7 @@ describe("layer rows", () => {
       "scale_method",
       "syzygy",
       "dev.threads",
+      "dev.hash",
     ]);
     expect(paths(layerRows("engine", "fixed_games"))).toContain("base.profile");
     expect(paths(layerRows("preset", "fixed_games"))).toContain("elo0");
@@ -127,6 +128,8 @@ describe("a clone", () => {
     expect(changedSince(clone.original, "tc", "60+0.6")).toBeUndefined();
     expect(changedSince(clone.original, "games", null)).toBeUndefined();
     expect(changedSince(clone.original, "games", 20000)).toEqual({ was: null });
+    expect(changedSince({ "dev.hash": null }, "dev.hash", 16)).toEqual({ was: null });
+    expect(formatValue("dev.hash", null)).toBe("engine default");
     // A setting the original's type didn't have has nothing to differ from.
     expect(changedSince(clone.original, "elo1", 3)).toBeUndefined();
   });

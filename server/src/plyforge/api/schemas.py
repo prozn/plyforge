@@ -9,6 +9,7 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from plyforge.defaults import (
+    Hash,
     PresetSettings,
     Priority,
     ProfileName,
@@ -627,6 +628,9 @@ class Test(Model):
     # Each side's engine's threads, and so the threads one game takes.
     dev_threads: int
     base_threads: int
+    # None for tests created before Hash was snapshotted.
+    dev_hash: int | None
+    base_hash: int | None
     # The pieces of Syzygy tables a worker needs; None for none.
     syzygy: int | None
     # Workers play only the highest priority they may; tests of one priority share
@@ -808,6 +812,7 @@ TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
 class SideValues(Model):
     profile: str
     threads: int
+    hash: Hash
 
 
 class DevValues(SideValues):
@@ -1037,6 +1042,8 @@ class EligibilityFilters(BaseModel):
     base_profile: str | None = None
     dev_threads: Threads = 1
     base_threads: Threads = 1
+    dev_hash: Hash | None = None
+    base_hash: Hash | None = None
     syzygy: SyzygyPieces | None = None
 
 
