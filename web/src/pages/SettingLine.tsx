@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useState } from "react";
-import type { TestPreview } from "@/api/generated/model";
+import type { JsonValue, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ import {
   stackWith,
 } from "./newTestForm";
 
-const TAG_TONES = {
+export const TAG_TONES = {
   instance: "bg-muted text-muted-foreground ring-border",
   engine: "bg-sky-500/10 text-sky-700 ring-sky-500/30 dark:text-sky-300",
   preset: "bg-violet-500/10 text-violet-700 ring-violet-500/30 dark:text-violet-300",
@@ -52,6 +52,7 @@ export function SettingLine({
   editing,
   errors,
   notices,
+  changed,
   onEdit,
   onDone,
   onReset,
@@ -65,6 +66,8 @@ export function SettingLine({
   editing: boolean;
   errors: string[];
   notices: string[];
+  // In a clone, the original's value where the setting now differs from it.
+  changed?: { was: JsonValue | null; test: number };
   onEdit: () => void;
   onDone: (value: string | number | null | undefined) => void;
   onReset: () => void;
@@ -114,6 +117,15 @@ export function SettingLine({
                 )}
               </span>
             )}
+            {changed && (
+              <span
+                className="ml-2 font-sans text-xs text-rose-600"
+                title={`Test #${changed.test} had ${formatValue(row.path, changed.was)}`}
+                data-testid="clone-changed"
+              >
+                #{changed.test}: {formatValue(row.path, changed.was)}
+              </span>
+            )}
             <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
               edit
             </span>
@@ -156,7 +168,7 @@ export function SettingLine({
  * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
  * once, even the default's own value, and so does an explicit none's button.
  */
-function SettingEditor({
+export function SettingEditor({
   editor,
   label,
   initial,

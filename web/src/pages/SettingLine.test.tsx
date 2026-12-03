@@ -135,4 +135,12 @@ describe("a setting line", () => {
     act(() => none?.blur());
     expect(onDone).toHaveBeenCalledWith(undefined);
   });
+
+  it("marks, in a clone, a value that differs from the original test's", () => {
+    render({ row: row("games"), changed: { was: null, test: 12 } });
+    const flag = container.querySelector('[data-testid="clone-changed"]');
+    expect(flag?.textContent).toBe("#12: no maximum");
+    render({ row: row("games") });
+    expect(container.querySelector('[data-testid="clone-changed"]')).toBeNull();
+  });
 });

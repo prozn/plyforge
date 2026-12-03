@@ -923,6 +923,35 @@ class TestCreate(_DraftFields):
     description: TestDescription = ""
 
 
+class ClonedSide(Model):
+    """A side of a cloned test as its draft gives it: its Engine by slug, its Revision
+    (None for Base's when the original took its Engine's default Base ref) and its
+    Bench, kept only when typed and its Revision still names the same commit."""
+
+    engine: str
+    ref: str | None
+    bench: int | None
+
+
+class TestClone(Model):
+    """A test's draft, to create again: its type, Revisions, Preset and Overrides as
+    the original was given them, and its author's words. `original` holds each
+    setting's effective value at creation, by path (`tc`, `dev.threads`, `base.ref`);
+    `changed` lists, in settings order, those the draft resolves otherwise now."""
+
+    model_config = LAYER_HOLDER_CONFIG
+
+    type: TestType
+    dev: ClonedSide
+    base: ClonedSide
+    preset: str | None
+    overrides: SidedSettings
+    title: str
+    description: str
+    original: dict[str, JsonValue | None]
+    changed: list[str]
+
+
 class TestUpdate(Model):
     """The settings a live test may change; nothing else changes after creation. Each
     applies from the test's next Batch."""

@@ -41,6 +41,8 @@ from plyforge.api.schemas import (
     AuditPage,
     Block,
     BuildLog,
+    ClonedSide,
+    DraftSide,
     EffectiveSettings,
     Estimate,
     GameEndings,
@@ -54,6 +56,7 @@ from plyforge.api.schemas import (
     SprtSettings,
     SprtStats,
     Test,
+    TestClone,
     TestCreate,
     TestDeleted,
     TestDraft,
@@ -396,17 +399,22 @@ def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLa
     )
 
 
-async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
-    """Load what `draft` resolves against and resolve it, refusing it if any setting is
-    invalid."""
+async def _resolution(
+    db: AsyncSession, draft: TestDraft | TestCreate, *, strict: bool = True
+) -> _Draft:
+    """Load what `draft` resolves against and resolve it. Strictly, as previews and
+    creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
+    invalid settings; otherwise a missing Preset passes the Engines' values through and
+    the resolution carries its errors."""
     dev_engine = await find_engine(db, draft.dev.engine)
     base_engine = await find_engine(db, draft.base.engine)
-    refuse_archived(dev_engine)
-    refuse_archived(base_engine)
+    if strict:
+        refuse_archived(dev_engine)
+        refuse_archived(base_engine)
     preset = None
     if draft.preset is not None:
         preset = dev_engine.preset_named(draft.preset)
-        if preset is None:
+        if preset is None and strict:
             message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
             raise Invalid(
                 [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
@@ -419,10 +427,16 @@ async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
     resolution = resolve(draft.type, draft.overrides, loaded)
-    if resolution.errors:
+    if strict and resolution.errors:
         raise Invalid(resolution.errors)
     resolution.settings["base.ref"] = _base_ref(draft, base_engine)
     return _Draft(dev_engine, base_engine, resolution)
+
+
+async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
+    """Load what `draft` resolves against and resolve it, refusing it if any setting is
+    invalid."""
+    return await _resolution(db, draft)
 
 
 def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
@@ -568,6 +582,105 @@ async def create_test(
     await db.commit()
     await publish_test(db, services, test.id)
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
+
+
+def _snapshot(test: models.Test) -> dict[str, JsonValue]:
+    """Each setting's effective value as the test was created, by path, in settings
+    order: those its sources name, which are those of its type and Base's Revision."""
+    values: dict[str, JsonValue] = {
+        "tc": test.tc,
+        "games": None if test.pairs is None else test.pairs * 2,
+        "elo0": test.elo0,
+        "elo1": test.elo1,
+        "elo_model": None if test.elo_model is None else test.elo_model.value,
+        "alpha": test.alpha,
+        "beta": test.beta,
+        "scale_method": test.scale_method.value,
+        "syzygy": test.syzygy,
+        "priority": test.priority,
+        "throughput": test.throughput,
+        "dev.profile": test.dev_profile_name,
+        "dev.threads": test.dev_threads,
+        "base.profile": test.base_profile_name,
+        "base.threads": test.base_threads,
+        "base.ref": test.base_ref,
+    }
+    return {path: value for path, value in values.items() if path in test.setting_sources}
+
+
+async def _kept_bench(
+    services: Services,
+    test: models.Test,
+    side: models.Side,
+    ref: str,
+    fork_of: models.User | None,
+) -> int | None:
+    """A side's typed bench, if `ref` still names the commit it was typed for."""
+    dev = side == models.Side.DEV
+    engine, sha = (test.dev_engine, test.dev_sha) if dev else (test.base_engine, test.base_sha)
+    bench, typed = (
+        (test.dev_bench, test.dev_bench_typed) if dev else (test.base_bench, test.base_bench_typed)
+    )
+    if bench is None or not typed:
+        return None
+    try:
+        pinned, _ = await pin_revision(services, engine, ref, fork_of=fork_of)
+    except Problem:
+        return None
+    return bench if pinned == sha else None
+
+
+@router.get("/{test_id}/clone")
+async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
+    """A test's draft to create again: its Revisions, Preset and Overrides carried
+    over, resolved against the defaults as they are now, with each setting whose value
+    differs from the original's flagged. A typed bench carries over only while its
+    Revision names the same commit. Tests from before the defaults stack can't be
+    cloned."""
+    test = await _find_test(db, test_id)
+    if not test.setting_sources:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "clone-unsupported",
+            f"Test #{test.id} was created before tests recorded their defaults, "
+            "so it can't be cloned.",
+        )
+    # Base's Revision carries over only if its author gave it; otherwise it comes from
+    # its Engine's default Base ref as it is now.
+    typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
+    draft = TestDraft(
+        type=test.type,
+        dev=DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref),
+        base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
+        preset=test.preset,
+        overrides=SIDED_SETTINGS.validate_python(test.overrides),
+    )
+    settings = (await _resolution(db, draft, strict=False)).resolution.settings
+    original = _snapshot(test)
+    base_ref = settings["base.ref"].value
+    dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
+    base_bench = await _kept_bench(
+        services,
+        test,
+        models.Side.BASE,
+        base_ref if isinstance(base_ref, str) else test.base_ref,
+        fork_of=None,
+    )
+    return TestClone(
+        type=test.type,
+        dev=ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench),
+        base=ClonedSide(engine=test.base_engine.slug, ref=draft.base.ref, bench=base_bench),
+        preset=test.preset,
+        overrides=draft.overrides,
+        title=test.title,
+        description=test.description,
+        original=original,
+        changed=[
+            path
+            for path, value in original.items()
+            if path not in settings or settings[path].value != value
+        ],
+    )
 
 
 def _tests_with_authors() -> Select[models.Test, str]:

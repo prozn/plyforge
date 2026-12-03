@@ -28,6 +28,7 @@ import type {
   ListTestsParams,
   ProblemDetail,
   Test,
+  TestClone,
   TestCreate,
   TestDraft,
   TestHistory,
@@ -977,6 +978,163 @@ export const useCancelTest = <TError = ValidationProblemDetail | ProblemDetail, 
 > => {
   return useMutation(getCancelTestMutationOptions(options), queryClient);
 };
+export const getCloneTestUrl = (testId: number) => {
+  return `/api/v1/tests/${testId}/clone`;
+};
+
+/**
+ * A test's draft to create again: its Revisions, Preset and Overrides carried
+ * over, resolved against the defaults as they are now, with each setting whose value
+ * differs from the original's flagged. A typed bench carries over only while its
+ * Revision names the same commit. Tests from before the defaults stack can't be
+ * cloned.
+ * @summary Clone Test
+ */
+export const cloneTest = async (
+  testId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<TestClone> => {
+  return apiFetch<TestClone>(getCloneTestUrl(testId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCloneTestQueryKey = (testId: number) => {
+  return [`/api/v1/tests/${testId}/clone`] as const;
+};
+
+export const getCloneTestQueryOptions = <
+  TData = Awaited<ReturnType<typeof cloneTest>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getCloneTestQueryKey(testId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof cloneTest>>> = ({ signal }) =>
+    cloneTest(testId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: testId !== null && testId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type CloneTestQueryResult = NonNullable<Awaited<ReturnType<typeof cloneTest>>>;
+export type CloneTestQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * A test's draft to create again: its Revisions, Preset and Overrides carried
+ * over, resolved against the defaults as they are now, with each setting whose value
+ * differs from the original's flagged. A typed bench carries over only while its
+ * Revision names the same commit. Tests from before the defaults stack can't be
+ * cloned.
+ * @summary Clone Test
+ */
+export function useCloneTest<
+  TData = Awaited<ReturnType<typeof cloneTest>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cloneTest>>,
+          TError,
+          Awaited<ReturnType<typeof cloneTest>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A test's draft to create again: its Revisions, Preset and Overrides carried
+ * over, resolved against the defaults as they are now, with each setting whose value
+ * differs from the original's flagged. A typed bench carries over only while its
+ * Revision names the same commit. Tests from before the defaults stack can't be
+ * cloned.
+ * @summary Clone Test
+ */
+export function useCloneTest<
+  TData = Awaited<ReturnType<typeof cloneTest>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cloneTest>>,
+          TError,
+          Awaited<ReturnType<typeof cloneTest>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A test's draft to create again: its Revisions, Preset and Overrides carried
+ * over, resolved against the defaults as they are now, with each setting whose value
+ * differs from the original's flagged. A typed bench carries over only while its
+ * Revision names the same commit. Tests from before the defaults stack can't be
+ * cloned.
+ * @summary Clone Test
+ */
+export function useCloneTest<
+  TData = Awaited<ReturnType<typeof cloneTest>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A test's draft to create again: its Revisions, Preset and Overrides carried
+ * over, resolved against the defaults as they are now, with each setting whose value
+ * differs from the original's flagged. A typed bench carries over only while its
+ * Revision names the same commit. Tests from before the defaults stack can't be
+ * cloned.
+ * @summary Clone Test
+ */
+export function useCloneTest<
+  TData = Awaited<ReturnType<typeof cloneTest>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof cloneTest>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getCloneTestQueryOptions(testId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getStreamTestEventsUrl = (testId: number) => {
   return `/api/v1/tests/${testId}/events`;
 };

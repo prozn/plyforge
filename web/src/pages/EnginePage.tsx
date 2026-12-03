@@ -36,6 +36,7 @@ import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import { CredentialFields } from "./CredentialFields";
 import { EngineBadges } from "./EngineBadges";
+import { EngineDefaults, Presets } from "./EngineDefaults";
 import {
   compilersLabel,
   mayEditEngine,
@@ -52,8 +53,8 @@ const appRoute = getRouteApi("/_app");
 const route = getRouteApi("/_app/engines/$slug");
 
 /**
- * One long page about an Engine: its repository and forks, recent tests, Build profiles
- * and Owners. An archived Engine is read-only, apart from Unarchive.
+ * One long page about an Engine: its repository and forks, recent tests, Build profiles,
+ * test defaults and Presets, and Owners. An archived Engine is read-only, apart from Unarchive.
  */
 export function EnginePage() {
   const { slug } = route.useParams();
@@ -156,6 +157,12 @@ function EngineDetails({ engine }: { engine: Engine }) {
       </div>
       <Panel title="Build profiles">
         <Profiles engine={engine} editable={editable} />
+      </Panel>
+      <Panel title="Test defaults">
+        <EngineDefaults engine={engine} editable={editable} />
+      </Panel>
+      <Panel title="Presets">
+        <Presets engine={engine} editable={editable} />
       </Panel>
       <Panel title="Owners">
         <Owners engine={engine} editable={editable} />

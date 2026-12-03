@@ -13,7 +13,7 @@ import {
   useListTestAuditEntries,
 } from "@/api/generated";
 import type { Test, TestWorker, TestWorkers } from "@/api/generated/model";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -25,9 +25,11 @@ import {
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { AuditPager, AuditTable } from "./AuditEntries";
+import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
+import type { SettingPath } from "./newTestForm";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { mayRetry, stateLabel } from "./testLabels";
@@ -89,6 +91,16 @@ export function TestReport() {
           )}
         </h1>
         <StateBadge test={test} />
+        {Object.keys(test.sources).length > 0 && (
+          <Link
+            to="/tests/new"
+            search={{ clone: test.id }}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-auto")}
+            title="A new test from this one's Revisions, Preset and Overrides, with today's defaults"
+          >
+            Clone
+          </Link>
+        )}
         {test.build_failing && (
           <span
             className="inline-flex items-center rounded-md bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600"
@@ -233,19 +245,41 @@ function dateTime(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
+/** A row of the Configuration: its term, value, test id, and the settings it shows. */
+type ConfigRow = [string, ReactNode, string?, (SettingPath | "base.ref")[]?];
+
+/**
+ * The test's settings as it was created, each marked where its author overrode it, even
+ * with the default's own value, or where it was edited since.
+ */
 function Configuration({ test }: { test: Test }) {
-  const rows: [string, ReactNode, string?][] = [
+  const overridden = overriddenPaths(test.type, test.overrides);
+  const baseEngine: ConfigRow[] =
+    test.base_engine === test.engine ? [] : [["Base Engine", test.base_engine]];
+  const rows: ConfigRow[] = [
     ["Engine", test.engine],
+    ...baseEngine,
     ["Dev", `${test.dev.ref} (${shortSha(test.dev.sha)})`, "dev-revision"],
-    ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision"],
+    ["Base", `${test.base.ref} (${shortSha(test.base.sha)})`, "base-revision", ["base.ref"]],
     ["Dev bench", benchLabel(test.dev.bench)],
     ["Base bench", benchLabel(test.base.bench)],
-    ["Time control", test.tc],
+    ["Preset", test.preset ?? "None"],
+    ["Time control", test.tc, undefined, ["tc"]],
     ["Reference NPS", test.reference_nps.toLocaleString()],
-    ["Scaled by", SCALE_METHOD_LABELS[test.scale_method]],
-    [test.sprt ? "Maximum games" : "Games", test.games?.toLocaleString() ?? "None"],
-    ["Priority", test.priority, "priority"],
-    ["Throughput", test.throughput, "throughput"],
+    ["Scaled by", SCALE_METHOD_LABELS[test.scale_method], undefined, ["scale_method"]],
+    [
+      test.sprt ? "Maximum games" : "Games",
+      test.games?.toLocaleString() ?? "None",
+      undefined,
+      ["games"],
+    ],
+    ["Syzygy", test.syzygy === null ? "None" : `${test.syzygy}-piece`, undefined, ["syzygy"]],
+    ["Dev profile", test.dev_profile, undefined, ["dev.profile"]],
+    ["Dev threads", test.dev_threads, undefined, ["dev.threads"]],
+    ["Base profile", test.base_profile, undefined, ["base.profile"]],
+    ["Base threads", test.base_threads, undefined, ["base.threads"]],
+    ["Priority", test.priority, "priority", ["priority"]],
+    ["Throughput", test.throughput, "throughput", ["throughput"]],
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ["Author", test.author],
     ["Created", dateTime(test.created_at)],
@@ -253,15 +287,49 @@ function Configuration({ test }: { test: Test }) {
   ];
   return (
     <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
-      {rows.map(([term, value, testId]) => (
-        <div key={term} className="flex gap-3 border-b py-1.5 last:border-b-0">
-          <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
-          <dd className="truncate font-mono" data-testid={testId}>
-            {value}
-          </dd>
-        </div>
-      ))}
+      {rows.map(([term, value, testId, paths = []]) => {
+        // Base's Revision isn't in the defaults stack's Overrides, but its source says
+        // whether the author typed it.
+        const isOverride = paths.some((path) =>
+          path === "base.ref" ? test.sources[path] === "override" : overridden.has(path),
+        );
+        const isEdited = paths.some((path) => test.sources[path] === "edited");
+        return (
+          <div key={term} className="flex items-center gap-3 border-b py-1.5 last:border-b-0">
+            <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
+            <dd className="truncate font-mono" data-testid={testId}>
+              {value}
+            </dd>
+            {isOverride && (
+              <ConfigTag title="Set by the test's author" testId="override-tag">
+                Override
+              </ConfigTag>
+            )}
+            {isEdited && <ConfigTag title="Changed since the test was created">Edited</ConfigTag>}
+          </div>
+        );
+      })}
     </dl>
+  );
+}
+
+function ConfigTag({
+  title,
+  testId,
+  children,
+}: {
+  title: string;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      title={title}
+      className="ml-auto inline-flex shrink-0 items-center rounded bg-amber-500/10 px-1.5 py-px text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
+      data-testid={testId}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -384,10 +452,15 @@ function GameEndingsList({ test }: { test: Test }) {
   );
 }
 
-function sprtRows(sprt: NonNullable<Test["sprt"]>): [string, ReactNode][] {
+function sprtRows(sprt: NonNullable<Test["sprt"]>): ConfigRow[] {
   return [
-    ["SPRT bounds", `[${sprt.elo0}, ${sprt.elo1}] ${eloUnit(sprt.model)}`],
-    ["α, β", `${sprt.alpha}, ${sprt.beta}`],
+    [
+      "SPRT bounds",
+      `[${sprt.elo0}, ${sprt.elo1}] ${eloUnit(sprt.model)}`,
+      undefined,
+      ["elo0", "elo1", "elo_model"],
+    ],
+    ["α, β", `${sprt.alpha}, ${sprt.beta}`, undefined, ["alpha", "beta"]],
   ];
 }
 

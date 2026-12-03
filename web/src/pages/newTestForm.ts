@@ -168,7 +168,7 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
   return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
 }
 
-type OverrideValue = string | number | null;
+export type OverrideValue = string | number | null;
 
 /**
  * The Overrides of a draft of one type, by path. A path that is present is an Override,
@@ -253,7 +253,11 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
  * left out inherits.
  */
 export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
-  const given = overridesOf(edits, type);
+  return sidedSettings(overridesOf(edits, type));
+}
+
+/** Values by path as a layer's settings: test-wide ones, and each side's. */
+export function sidedSettings(given: Overrides): SidedSettings {
   const sent: SidedSettings = {};
   const tc = stringAt(given, "tc");
   const games = nullableAt(given, "games");
