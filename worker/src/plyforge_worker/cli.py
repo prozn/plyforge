@@ -38,7 +38,7 @@ from plyforge_worker.cpus import (
     parse_cpu_list,
     probe_topology,
 )
-from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, file_cache_dir
+from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, file_cache_dir
 from plyforge_worker.instance import InstanceProblem
 from plyforge_worker.toolchain import ToolchainError
 from plyforge_worker.worker import WORKER_VERSION, Worker
@@ -134,9 +134,13 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
 
 
 def clear_caches(home: Path) -> None:
-    """Empty the binary cache and the file cache, leaving the config alone."""
-    shutil.rmtree(binary_cache_dir(home), ignore_errors=True)
-    FileCache(file_cache_dir(home)).clear()
+    """Empty the binary cache and the file cache, leaving the config alone. Raises
+    OSError if anything in them couldn't be removed."""
+    for cache in (binary_cache_dir(home), file_cache_dir(home)):
+        try:
+            shutil.rmtree(cache)
+        except FileNotFoundError:
+            continue  # empty already
 
 
 def cpu_request(args: argparse.Namespace) -> CpuRequest:
@@ -181,7 +185,10 @@ def main(argv: list[str] | None = None) -> None:
         stream=sys.stdout, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
     if args.clear_caches:
-        clear_caches(args.home)
+        try:
+            clear_caches(args.home)
+        except OSError as error:
+            sys.exit(f"plyforge-worker: can't clear the caches: {error}")
         logger.info("Cleared the binary and file caches in %s", args.home)
         sys.exit(0)
     if (args.cc is None) != (args.cxx is None):

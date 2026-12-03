@@ -43,7 +43,7 @@ An Engine an admin restricts a worker to; a pinned worker plays only tests of th
 _Avoid_: Focus, only list
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, or too many Time forfeits) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, too many Time forfeits, or a file such as a Book whose hash doesn't match or that the instance lacks) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People

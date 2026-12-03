@@ -1,5 +1,7 @@
 """The worker's CPU options, given as flags or as `PLYFORGE_*` environment variables."""
 
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -79,3 +81,22 @@ def test_one_command_clears_the_binary_and_file_caches(tmp_path: Path) -> None:
     assert not (home / "builds").exists()
     assert not (home / "files").exists()
     assert config.read_text() == "{}"  # the worker's config stays
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a directory it can't write"
+)
+def test_clearing_caches_it_cannot_remove_stops_with_an_error(tmp_path: Path) -> None:
+    home = tmp_path / "worker"
+    locked = home / "files"
+    (locked / "inside").mkdir(parents=True)
+    (locked / "inside" / ("a" * 64)).write_text("startpos\n")
+    (locked / "inside").chmod(0o500)  # its file can't be removed
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            main(["--home", str(home), "--clear-caches"])
+    finally:
+        (locked / "inside").chmod(0o700)
+
+    assert isinstance(stopped.value.code, str)
+    assert "can't clear the caches" in stopped.value.code

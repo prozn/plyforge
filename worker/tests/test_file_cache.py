@@ -18,6 +18,7 @@ import httpx2
 import pytest
 
 import plyforge_worker.files as file_cache
+from plyforge_protocol import FILE_SIZE_HEADER
 from plyforge_worker.config import WorkerConfig
 from plyforge_worker.files import FileCache, FileError
 from plyforge_worker.instance import InstanceClient, InstanceProblem
@@ -47,21 +48,24 @@ def retry_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _Broken(httpx2.AsyncByteStream):
-    """A body that breaks off after `body`, as a dropped connection does."""
+    """A body that breaks off after `body`, as a dropped connection does, or with
+    `cleanly`, simply ends there, as a proxy that cut it short might."""
 
-    def __init__(self, body: bytes) -> None:
+    def __init__(self, body: bytes, *, cleanly: bool = False) -> None:
         self._body = body
+        self._cleanly = cleanly
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self._body
-        raise httpx2.ReadError("the connection dropped")
+        if not self._cleanly:
+            raise httpx2.ReadError("the connection dropped")
 
 
 class FakeInstance:
     """Serves `files` as the instance does. `answer(n)` may answer the n-th request,
     counting from 1, in the instance's place; `tamper(n, body)` may change its body, and
     `break_after(n)` how many bytes of it are sent before the connection drops, None for
-    all of them."""
+    all of them, and `end_after(n)` how many before it ends with no error."""
 
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = files
@@ -69,6 +73,7 @@ class FakeInstance:
         self.answer: Callable[[int], httpx2.Response | None] = lambda _n: None
         self.tamper: Callable[[int, bytes], bytes] = lambda _n, body: body
         self.break_after: Callable[[int], int | None] = lambda _n: None
+        self.end_after: Callable[[int], int | None] = lambda _n: None
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
@@ -90,9 +95,12 @@ class FakeInstance:
         else:
             status, body = HTTPStatus.OK, gzip.compress(content)
             headers = {"Content-Encoding": "gzip"}
-        cut = self.break_after(n)
-        if cut is not None:
+        headers[FILE_SIZE_HEADER] = str(len(content))
+        if (cut := self.break_after(n)) is not None:
             return httpx2.Response(status, headers=headers, stream=_Broken(body[:cut]))
+        if (end := self.end_after(n)) is not None:
+            stream = _Broken(body[:end], cleanly=True)
+            return httpx2.Response(status, headers=headers, stream=stream)
         return httpx2.Response(status, headers=headers, content=body)
 
     def ranges(self) -> list[str | None]:
@@ -201,7 +209,7 @@ async def test_an_instance_that_is_failing_or_busy_is_retried_until_it_serves(
     fetched = await cache.fetch([BOOK_SHA], instance)
 
     assert fetched[BOOK_SHA].read_bytes() == BOOK
-    assert len(host.requests) == 4  # noqa: PLR2004
+    assert len(host.requests) == 4  # noqa: PLR2004  # 503, 429, a drop, then the file
 
 
 async def test_an_instance_refusing_the_worker_is_no_file_failure(
@@ -252,15 +260,91 @@ async def test_a_bad_hash_twice_fails_and_leaves_nothing_in_the_cache(
 async def test_a_file_the_instance_lacks_fails_after_one_retry(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
-    cache = FileCache(tmp_path / "files")
+    root = tmp_path / "files"
     missing = "0" * 64
+    # A partial file from an earlier, interrupted download of it.
+    partial = root / ".partial" / missing
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(b"stale")
 
     with pytest.raises(FileError) as failed:
-        await cache.fetch([missing], instance)
+        await FileCache(root).fetch([missing], instance)
 
     assert failed.value.sha256 == missing
-    assert "404" in str(failed.value)
+    assert "file-not-found" in str(failed.value)
     assert len(host.requests) == 2  # noqa: PLR2004  # one retry
+    assert not partial.exists()
+
+
+async def test_a_404_that_is_not_the_instance_lacking_the_file_is_retried(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    # A proxy's 404, say while the instance is being moved, is no fault in the file.
+    host.answer = lambda n: httpx2.Response(HTTPStatus.NOT_FOUND, text="no") if n <= 2 else None  # noqa: PLR2004  # more than the one retry
+
+    fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    assert len(host.requests) == 3  # noqa: PLR2004  # two 404s, then the file
+
+
+async def test_a_reply_that_ends_short_without_an_error_is_resumed(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    # A cut gzip stream that ends cleanly, twice: more than the one retry a bad file gets.
+    host.end_after = lambda n: 3000 if n <= 2 else None  # noqa: PLR2004  # two short replies
+
+    fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    first, *resumed = host.ranges()
+    assert first is None
+    assert all(r is not None for r in resumed)
+
+
+async def test_another_byte_range_than_asked_for_starts_the_file_again(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    host.break_after = lambda n: 3000 if n == 1 else None
+    wrong = httpx2.Response(
+        HTTPStatus.PARTIAL_CONTENT, headers={"Content-Range": "bytes 0-9/99"}, content=b"x" * 10
+    )
+    host.answer = lambda n: wrong if n == 2 else None  # noqa: PLR2004  # the resumed request
+
+    fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
+
+    assert fetched[BOOK_SHA].read_bytes() == BOOK
+    assert host.ranges()[2] is None  # the third request starts from the beginning
+
+
+async def test_a_redirect_is_no_file_and_no_file_failure(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    root = tmp_path / "files"
+    host.answer = lambda _n: httpx2.Response(
+        HTTPStatus.FOUND, headers={"Location": "https://elsewhere.example/"}
+    )
+
+    with pytest.raises(InstanceProblem) as refused:
+        await FileCache(root).fetch([BOOK_SHA], instance)
+
+    assert refused.value.status == HTTPStatus.FOUND
+    assert not cached(root)
+
+
+async def test_the_cache_is_trimmed_even_when_a_fetch_fails(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    root = tmp_path / "files"
+    cache = FileCache(root, limit=len(BOOK))
+    await cache.fetch([BOOK_SHA], instance)
+    cache.limit = 0
+    host.answer = lambda _n: httpx2.Response(HTTPStatus.NOT_FOUND, json={"type": "file-not-found"})
+
+    with pytest.raises(FileError):
+        await cache.fetch(["0" * 64], instance)
+
+    assert not cached(root)
 
 
 async def test_the_least_recently_used_files_are_evicted_past_the_limit(
@@ -300,18 +384,6 @@ async def test_a_batchs_own_files_are_kept_even_past_the_limit(
     assert {path.read_bytes() for path in fetched.values()} == {BOOK, other}
 
 
-async def test_clearing_the_cache_removes_files_and_partial_downloads(
-    tmp_path: Path, host: FakeInstance, instance: InstanceClient
-) -> None:
-    root = tmp_path / "files"
-    cache = FileCache(root)
-    await cache.fetch([BOOK_SHA], instance)
-
-    cache.clear()
-
-    assert not root.exists()
-
-
 async def test_a_complete_leftover_partial_file_is_fetched_again_in_one_attempt(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
@@ -320,7 +392,7 @@ async def test_a_complete_leftover_partial_file_is_fetched_again_in_one_attempt(
     leftover.parent.mkdir(parents=True)
     leftover.write_bytes(BOOK + b"extra")
     # The fresh fetch fails, so only one attempt is left for it after the refused range.
-    host.tamper = lambda n, body: body if n <= 2 else body.replace(b"KQkq", b"----")  # noqa: PLR2004
+    host.tamper = lambda n, body: body if n <= 2 else body.replace(b"KQkq", b"----")  # noqa: PLR2004  # after the 416 and the refetch
 
     fetched = await FileCache(root).fetch([BOOK_SHA], instance)
 

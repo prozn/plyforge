@@ -7,9 +7,11 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
    Before building, fetch each of the Batch's `files` the worker doesn't have from
    `GET /worker/files/{sha256}`. The instance sends the file gzip-encoded when the
-   request accepts gzip, and honours a `Range` header such as `bytes=1024-`. A range is
+   request accepts gzip, and honours one `Range` such as `bytes=1024-`. A range is
    always of the file's own bytes and its reply never gzip-encoded, so a worker resumes
-   from the bytes it has written, however the earlier reply was encoded. A transfer
+   from the bytes it has written, however the earlier reply was encoded. Every reply
+   carries the file's size in `FILE_SIZE_HEADER`; a range that starts past the end, or
+   isn't one range of bytes, gets `range-not-satisfiable`. A transfer
    that breaks off, or an instance that is busy or out of reach, it retries with
    backoff while the Batch's reports keep its lease. A file whose SHA-256 doesn't
    match, or that the instance answers with `file-not-found`, it tries once more, then
@@ -71,6 +73,9 @@ __version__ = version("plyforge-protocol")
 PROTOCOL_VERSION = 9
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
+# On every file the instance sends, the file's own size in bytes, however it is encoded:
+# a worker that has fewer bytes when the reply ends resumes rather than checking the hash.
+FILE_SIZE_HEADER = "X-Plyforge-File-Size"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
 WORKER_TOKEN_PREFIX = "plfw_"  # noqa: S105  # a public prefix, not a secret
 
@@ -87,6 +92,7 @@ class ProblemType(enum.StrEnum):
     BENCH_REQUIRED = "bench-required"
     BENCH_INVALID = "bench-invalid"
     FILE_NOT_FOUND = "file-not-found"
+    RANGE_NOT_SATISFIABLE = "range-not-satisfiable"
     WORKER_ID_MISSING = "worker-id-missing"
 
 
@@ -517,6 +523,7 @@ class ReportReply(Message):
 __all__ = [
     "COMPANIONS",
     "CPU_FLAG_MACROS",
+    "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
     "MAX_MAKE_ARGS",

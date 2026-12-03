@@ -2,8 +2,9 @@
 
 A Batch lists the SHA-256 of each file its test's snapshot names. A worker downloads
 each from `GET /worker/files/{sha256}`, gzip-encoded or by byte ranges of the file's
-own bytes, checks the hash and keeps it in its file cache. A file it can't get after
-one retry Blocks the worker from that test only.
+own bytes, checks the hash and keeps it in its file cache. A file whose hash doesn't
+match, or that the instance lacks, after one retry Blocks the worker from that test
+only; a transfer that breaks off is retried until it is done.
 """
 
 import gzip
@@ -15,15 +16,16 @@ from typing import TYPE_CHECKING
 import anyio
 import httpx2
 import pytest
+from file_hook import FileHook
 from report_hook import ReportHook
 from test_books import EPD, upload
 
 import plyforge_worker.files as file_cache
 import plyforge_worker.worker as worker_loop
 from conftest import raw_worker, worker_client
+from plyforge_protocol import FILE_SIZE_HEADER
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from stub_engine import StubEngineRepo
@@ -35,46 +37,6 @@ pytestmark = pytest.mark.anyio
 
 THREADS = 2
 EPD_SHA = hashlib.sha256(EPD).hexdigest()
-
-
-class FileHook(httpx2.AsyncBaseTransport):
-    """A worker's outgoing HTTP, with its file downloads under a test's control.
-
-    Ahead of the n-th download, counting from 1, it awaits `before(n)`, and passes the
-    instance's answer through `tamper(n, body)`, which may change the file's bytes.
-    Requests reach the instance one at a time, as the harness's one database connection
-    needs: reports go on beside a download."""
-
-    def __init__(
-        self,
-        inner: httpx2.AsyncBaseTransport,
-        before: Callable[[int], Awaitable[None]] | None = None,
-        tamper: Callable[[int, bytes], bytes] | None = None,
-    ) -> None:
-        self._inner = inner
-        self._before = before
-        self._tamper = tamper
-        self.downloads = 0
-        self._one_at_a_time = anyio.Lock()
-
-    async def _pass_on(self, request: httpx2.Request) -> httpx2.Response:
-        async with self._one_at_a_time:
-            response = await self._inner.handle_async_request(request)
-            await response.aread()
-            return response
-
-    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        if not request.url.path.startswith("/worker/files/"):
-            return await self._pass_on(request)
-        self.downloads += 1
-        n = self.downloads
-        if self._before is not None:
-            await self._before(n)
-        response = await self._pass_on(request)
-        if self._tamper is None or response.status_code != HTTPStatus.OK:
-            return response
-        body = await response.aread()  # decoded, if it came gzip-encoded
-        return httpx2.Response(response.status_code, content=self._tamper(n, body))
 
 
 def worker_files(tmp_path: Path) -> set[str]:
@@ -152,6 +114,7 @@ async def test_a_file_is_sent_gzip_encoded_to_a_worker_that_accepts_it(
 
     assert response.status_code == HTTPStatus.OK
     assert response.headers["content-encoding"] == "gzip"
+    assert response.headers[FILE_SIZE_HEADER] == str(len(EPD))  # the file's, not the gzip's
     assert gzip.decompress(raw) == EPD
 
 
@@ -168,12 +131,20 @@ async def test_a_byte_range_is_of_the_files_own_bytes_never_gzip_encoded(
         beyond = await worker.client.get(
             f"/worker/files/{EPD_SHA}", headers={"Range": f"bytes={len(EPD)}-"}
         )
+        several = await worker.client.get(
+            f"/worker/files/{EPD_SHA}", headers={"Range": "bytes=0-1,5-9"}
+        )
 
     assert response.status_code == HTTPStatus.PARTIAL_CONTENT, response.text
     assert response.content == EPD[10:]
     assert response.headers["content-range"] == f"bytes 10-{len(EPD) - 1}/{len(EPD)}"
     assert "content-encoding" not in response.headers
-    assert beyond.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
+    assert response.headers[FILE_SIZE_HEADER] == str(len(EPD))
+    for refused in (beyond, several):
+        assert refused.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
+        assert refused.headers["content-type"] == "application/problem+json"
+        assert refused.json()["type"] == "range-not-satisfiable"
+        assert refused.headers["content-range"] == f"bytes */{len(EPD)}"
 
 
 async def test_only_an_authenticated_worker_may_download_a_file(
@@ -309,7 +280,7 @@ async def test_a_worker_that_cannot_reach_the_instance_retries_and_is_not_blocke
     async with start_worker(token, threads=1, transport=hook) as worker:
         assert await worker.work_once() is None
 
-    assert hook.downloads == 3  # noqa: PLR2004
+    assert hook.downloads == 3  # noqa: PLR2004  # two refused, then the file
     assert worker_files(tmp_path) == {EPD_SHA}
     [row] = await workers_of(instance, test_id)
     assert row["block"] is None

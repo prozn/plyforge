@@ -3,6 +3,7 @@
 It is kept out of the public OpenAPI schema and the generated client.
 """
 
+import re
 import zlib
 from collections.abc import AsyncIterator
 from http import HTTPStatus
@@ -29,6 +30,7 @@ from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
 from plyforge_protocol import (
+    FILE_SIZE_HEADER,
     SHA256_PATTERN,
     BatchOffer,
     BenchFailure,
@@ -145,6 +147,24 @@ async def _gzipped(path: FilePath) -> AsyncIterator[bytes]:
     yield compressor.flush()
 
 
+_RANGE = re.compile(r"^bytes=(?P<start>\d+)-(?P<end>\d*)$")
+
+
+def _check_range(header: str, size: int) -> None:
+    """Refuse, as problem details, a `Range` that isn't one range of bytes starting
+    inside the file: the only kind a worker asks for."""
+    match = _RANGE.match(header.strip())
+    start = int(match["start"]) if match else size
+    end = match["end"] if match else ""
+    if start >= size or (end and int(end) < start):
+        raise Problem(
+            HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+            ProblemType.RANGE_NOT_SATISFIABLE,
+            f"Ask for one range of bytes, such as bytes=0-, inside the file's {size} bytes.",
+            headers={"Content-Range": f"bytes */{size}", FILE_SIZE_HEADER: str(size)},
+        )
+
+
 @router.get("/files/{sha256}", dependencies=[Depends(check_worker)])
 async def download_file(
     sha256: Annotated[str, Path(pattern=SHA256_PATTERN)], request: Request, services: ServicesDep
@@ -153,8 +173,16 @@ async def download_file(
     itself, never gzip-encoded, so offsets always count the file's own bytes; a whole
     file is gzip-encoded for a worker that accepts it."""
     path = _stored_file(services, sha256)
-    headers = {"Accept-Ranges": "bytes", "ETag": f'"{sha256}"', "Vary": "Accept-Encoding"}
-    if "range" in request.headers or not _accepts_gzip(request):
+    size = path.stat().st_size
+    headers = {
+        "Accept-Ranges": "bytes",
+        "ETag": f'"{sha256}"',
+        "Vary": "Accept-Encoding",
+        FILE_SIZE_HEADER: str(size),
+    }
+    if (wanted := request.headers.get("range")) is not None:
+        _check_range(wanted, size)
+    if wanted is not None or not _accepts_gzip(request):
         return FileResponse(path, media_type="application/octet-stream", headers=headers)
     return StreamingResponse(
         _gzipped(path),

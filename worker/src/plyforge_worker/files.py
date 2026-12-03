@@ -14,13 +14,13 @@ resuming each time; the caller cancels the fetch if the Batch stops meanwhile.
 import hashlib
 import logging
 import os
-import shutil
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
 import httpx2
 
+from plyforge_protocol import FILE_SIZE_HEADER, ProblemType
 from plyforge_worker.instance import InstanceProblem
 
 if TYPE_CHECKING:
@@ -62,12 +62,24 @@ class _Interrupted(Exception):
     """The transfer broke off, or the instance couldn't serve it for now."""
 
 
-def _transient(problem: InstanceProblem) -> bool:
-    """Whether the instance may serve the file later: it is busy or failing."""
-    return (
-        problem.status == HTTPStatus.TOO_MANY_REQUESTS
+def _fault(problem: InstanceProblem) -> type[_BadFile | _Interrupted] | None:
+    """What a problem reply says of the file: the instance lacks it; or it may serve it
+    later, being busy or failing, or the 404 isn't the instance's own, such as a
+    proxy's. None when the instance refuses the worker itself."""
+    if problem.type == ProblemType.FILE_NOT_FOUND:
+        return _BadFile
+    if (
+        problem.status in {HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.NOT_FOUND}
         or problem.status >= HTTPStatus.INTERNAL_SERVER_ERROR
-    )
+    ):
+        return _Interrupted
+    return None
+
+
+def _file_size(response: httpx2.Response) -> int | None:
+    """The file's own size, as the instance gives it in FILE_SIZE_HEADER."""
+    size = response.headers.get(FILE_SIZE_HEADER, "")
+    return int(size) if size.isdigit() else None
 
 
 def _sha256_of(path: Path) -> str:
@@ -83,6 +95,22 @@ def _range_start(response: httpx2.Response) -> int | None:
     unit, _, rest = response.headers.get("content-range", "").partition(" ")
     start = rest.partition("-")[0]
     return int(start) if unit == "bytes" and start.isdigit() else None
+
+
+async def _receive(instance: InstanceClient, sha256: str, partial: Path, offset: int) -> int | None:
+    """Write the file into `partial` from byte `offset` on, or from the start if the
+    instance sends the whole file. Returns the file's size, if the instance gives it."""
+    async with instance.file(sha256, offset) as response:
+        if response.status_code == HTTPStatus.PARTIAL_CONTENT:
+            if _range_start(response) != offset or "content-encoding" in response.headers:
+                await anyio.Path(partial).unlink(missing_ok=True)
+                raise _Interrupted("the instance sent another byte range; starting again")
+        else:
+            offset = 0  # the whole file, from the start
+        async with await anyio.open_file(partial, "ab" if offset else "wb") as out:
+            async for chunk in response.aiter_bytes():
+                await out.write(chunk)
+        return _file_size(response)
 
 
 class FileCache:
@@ -103,19 +131,18 @@ class FileCache:
         Raises InstanceProblem when the instance refuses the worker itself, such as
         `upgrade-required`."""
         paths: dict[str, Path] = {}
-        for sha256 in files:
-            path = self.root / sha256
-            if path.is_file():
-                os.utime(path)  # now the most recently used
-            else:
-                await self._download(sha256, instance)
-            paths[sha256] = path
-        self._evict(keep=set(files))
+        try:
+            for sha256 in files:
+                path = self.root / sha256
+                if path.is_file():
+                    os.utime(path)  # now the most recently used
+                else:
+                    await self._download(sha256, instance)
+                paths[sha256] = path
+        finally:
+            # Also after a failed or cancelled fetch, whose partial file counts.
+            self._evict(keep=set(files))
         return paths
-
-    def clear(self) -> None:
-        """Remove every cached file and partial download."""
-        shutil.rmtree(self.root, ignore_errors=True)
 
     async def _download(self, sha256: str, instance: InstanceClient) -> None:
         faults = 0
@@ -127,6 +154,7 @@ class FileCache:
                 faults += 1
                 logger.warning("File %s: %s (attempt %d)", sha256[:12], fault, faults)
                 if faults >= _ATTEMPTS:
+                    (self._partial / sha256).unlink(missing_ok=True)
                     raise FileError(sha256, str(fault)) from fault
             except _Interrupted as interruption:
                 logger.warning("File %s: %s; retrying in %.0fs", sha256[:12], interruption, backoff)
@@ -144,29 +172,22 @@ class FileCache:
         else:
             logger.info("File %s: downloading", sha256[:12])
         try:
-            async with instance.file(sha256, offset) as response:
-                if response.status_code == HTTPStatus.PARTIAL_CONTENT:
-                    if _range_start(response) != offset or "content-encoding" in response.headers:
-                        partial.unlink()
-                        raise _BadFile("the instance sent a different byte range")
-                else:
-                    offset = 0  # the whole file, from the start
-                async with await anyio.open_file(partial, "ab" if offset else "wb") as out:
-                    async for chunk in response.aiter_bytes():
-                        await out.write(chunk)
+            size = await _receive(instance, sha256, partial, offset)
         except InstanceProblem as problem:
             if offset and problem.status == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE:
                 # The partial file is as long as the file, or longer: start it again.
                 partial.unlink(missing_ok=True)
                 return await self._attempt(sha256, instance)
-            if problem.status == HTTPStatus.NOT_FOUND:
-                raise _BadFile(str(problem)) from problem
-            if _transient(problem):
-                raise _Interrupted(str(problem)) from problem
-            raise  # the instance refuses the worker, not the file
+            if (fault := _fault(problem)) is None:
+                raise  # the instance refuses the worker, not the file
+            raise fault(str(problem)) from problem
         except httpx2.RequestError as error:
             # What was written is the file's own bytes so far: the next attempt resumes.
             raise _Interrupted(f"the transfer broke off: {error}") from error
+        written = partial.stat().st_size
+        if size is not None and written < size:
+            # The reply ended cleanly but short, as a cut gzip stream can: resume.
+            raise _Interrupted(f"the transfer ended at byte {written} of {size}")
         digest = await anyio.to_thread.run_sync(_sha256_of, partial)
         if digest != sha256:
             partial.unlink()

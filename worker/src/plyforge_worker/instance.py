@@ -1,6 +1,7 @@
 """The worker's side of the worker protocol: one method per call."""
 
 import contextlib
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
@@ -85,8 +86,8 @@ class InstanceClient:
         if offset:
             headers["Range"] = f"bytes={offset}-"
         async with self._http.stream("GET", f"/worker/files/{sha256}", headers=headers) as reply:
-            if reply.is_error:
-                await reply.aread()
+            if reply.status_code not in {HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT}:
+                await reply.aread()  # an error, or a redirect, which is no file either
                 raise _problem(reply)
             yield reply
 
