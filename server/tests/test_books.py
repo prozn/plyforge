@@ -423,3 +423,29 @@ async def test_the_same_book_added_at_once_makes_one_book(
         assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)
         log = (await instance.client.get("/api/v1/audit")).json()["items"]
         assert [entry["action"] for entry in log].count("book.created") == 1
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [b"\xef\xbb\xbf", b"{Exported by a GUI}\n", b"; a header comment\n", b"%escaped line\n"],
+    ids=["byte order mark", "brace comment", "rest-of-line comment", "escape"],
+)
+async def test_a_pgn_book_may_open_with_a_byte_order_mark_or_a_comment(
+    instance: Instance, prefix: bytes
+) -> None:
+    await instance.create_first_admin()
+
+    response = await upload(instance.client, prefix + PGN, filename="book.pgn")
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert (response.json()["format"], response.json()["positions"]) == ("pgn", 2)
+
+
+async def test_an_existing_book_is_returned_whatever_plies_are_given(instance: Instance) -> None:
+    await instance.create_first_admin()
+    first = (await upload(instance.client, EPD)).json()
+
+    again = await upload(instance.client, EPD, plies=8)
+
+    assert again.status_code == HTTPStatus.OK, again.text
+    assert again.json() == first

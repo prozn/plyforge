@@ -28,6 +28,8 @@ _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
 _ZSTD = b"\x28\xb5\x2f\xfd"
+_BOM = b"\xef\xbb\xbf"
+MB = 1024 * 1024
 
 
 class BookError(Exception):
@@ -68,7 +70,7 @@ _NAG = re.compile(r"^\$\d+$")
 _WORD = re.compile(r"\{|\}|\(|\)|;|[^\s{}();]+")
 
 
-def fen_problem(fen: str) -> str | None:
+def _fen_problem(fen: str) -> str | None:
     """Why the first four fields of `fen` are no position to start a game from, or
     None if they are one."""
     fields = fen.split()
@@ -110,6 +112,7 @@ class _Readable(Protocol):
 
 
 class _Reader(Protocol):
+    format: BookFormat
     positions: int
 
     def line(self, number: int, text: str) -> None: ...
@@ -120,13 +123,15 @@ class _Reader(Protocol):
 class _Epd:
     """One position per line; blank lines are skipped."""
 
+    format = BookFormat.EPD
+
     def __init__(self) -> None:
         self.positions = 0
 
     def line(self, number: int, text: str) -> None:
         if not text.strip():
             return
-        if problem := fen_problem(text):
+        if problem := _fen_problem(text):
             raise BookError(f"Line {number}: {problem}.")
         self.positions += 1
 
@@ -137,6 +142,8 @@ class _Epd:
 class _Pgn:
     """Games of tag pairs and movetext, each ending with its result. Every game is
     one opening. The moves are checked for form, not for legality."""
+
+    format = BookFormat.PGN
 
     def __init__(self) -> None:
         self.positions = 0
@@ -157,7 +164,7 @@ class _Pgn:
     def _tag(self, number: int, text: str) -> None:
         if not _TAG.match(text):
             raise BookError(f"Line {number}: {text[:80]!r} is not a PGN tag pair.")
-        if (fen := _FEN_TAG.match(text)) and (problem := fen_problem(fen.group(1))):
+        if (fen := _FEN_TAG.match(text)) and (problem := _fen_problem(fen.group(1))):
             raise BookError(f"Line {number}: the FEN tag's {problem}.")
 
     def _movetext(self, number: int, text: str) -> None:
@@ -192,8 +199,10 @@ class _Pgn:
 
 
 def _looks_like_pgn(line: str) -> bool:
+    """Whether a Book's first line opens PGN: a tag pair, a comment, an escaped line or
+    a move number. Anything else is read as EPD."""
     stripped = line.lstrip()
-    return stripped.startswith("[") or bool(_MOVE_NUMBER.match(stripped))
+    return stripped.startswith(("[", "{", ";", "%")) or bool(_MOVE_NUMBER.match(stripped))
 
 
 # --- Decompressing -----------------------------------------------------------------
@@ -253,36 +262,36 @@ def take_in(raw: Path, staging: Path, cap: int) -> Intake:
 
 def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> Intake:
     digest = hashlib.sha256()
-    size = 0
+    capped = CappedWriter(out, cap, "The Book is larger than {mb} MB uncompressed.")
     reader: _Reader | None = None
     number = 0
     pending = b""
     try:
         while chunk := plain.read(_CHUNK):
-            size += len(chunk)
-            if size > cap:
-                raise BookTooLarge(f"The Book is larger than {_megabytes(cap)} MB uncompressed.")
+            capped.write(chunk)
             digest.update(chunk)
-            out.write(chunk)
             *lines, pending = (pending + chunk).split(b"\n")
             for line in lines:
                 number += 1
-                reader = _read(reader, number, line)
+                reader = _feed_line(reader, number, line)
     except (OSError, EOFError, zipfile.BadZipFile, zstd.ZstdError) as error:
         raise BookError(f"The file could not be decompressed: {error}") from error
     if pending:
         number += 1
-        reader = _read(reader, number, pending)
+        reader = _feed_line(reader, number, pending)
     if reader is None:
         raise BookError("The Book has no positions.")
     reader.end()
     if reader.positions == 0:
         raise BookError("The Book has no positions.")
-    book_format = BookFormat.PGN if isinstance(reader, _Pgn) else BookFormat.EPD
-    return Intake(path, digest.hexdigest(), book_format, reader.positions, size)
+    return Intake(path, digest.hexdigest(), reader.format, reader.positions, capped.size)
 
 
-def _read(reader: _Reader | None, number: int, raw_line: bytes) -> _Reader | None:
+def _feed_line(reader: _Reader | None, number: int, raw_line: bytes) -> _Reader | None:
+    """Give line `number` to the reader, choosing the reader by the first line that is
+    not blank. A byte order mark before the first line is no part of the text."""
+    if number == 1:
+        raw_line = raw_line.removeprefix(_BOM)
     # Latin-1 decodes any bytes; what is checked is ASCII either way.
     text = raw_line.decode("latin-1").rstrip("\r")
     if reader is None:
@@ -293,8 +302,21 @@ def _read(reader: _Reader | None, number: int, raw_line: bytes) -> _Reader | Non
     return reader
 
 
-def _megabytes(size: int) -> int:
-    return size // (1024 * 1024)
+class CappedWriter:
+    """Writes to `target`, raising BookTooLarge once more than `cap` bytes came. The
+    message names the cap as `{mb}`, in MB."""
+
+    def __init__(self, target: IO[bytes], cap: int, message: str) -> None:
+        self.size = 0
+        self._target = target
+        self._cap = cap
+        self._message = message
+
+    def write(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        if self.size > self._cap:
+            raise BookTooLarge(self._message.format(mb=self._cap // MB))
+        self._target.write(chunk)
 
 
 # --- Storage -----------------------------------------------------------------------
@@ -315,9 +337,6 @@ class BookStore:
         published at the same time is harmless."""
         os.replace(intake.path, self.path(intake.sha256))
 
-    def remove(self, sha256: str) -> None:
-        self.path(sha256).unlink(missing_ok=True)
-
     @contextlib.contextmanager
     def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
         """A scratch file in the staging directory for an upload or a download as it
@@ -329,10 +348,7 @@ class BookStore:
 
 def copy_capped(source: _Readable, target: IO[bytes], cap: int) -> None:
     """Copy an upload as it arrived into `target`, refusing one larger than `cap`."""
-    copied = 0
+    capped = CappedWriter(target, cap, "The file is larger than {mb} MB.")
     while chunk := source.read(_CHUNK):
-        copied += len(chunk)
-        if copied > cap:
-            raise BookTooLarge(f"The file is larger than {_megabytes(cap)} MB.")
-        target.write(chunk)
+        capped.write(chunk)
     target.flush()

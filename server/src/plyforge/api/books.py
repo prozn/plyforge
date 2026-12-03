@@ -19,7 +19,7 @@ from plyforge import models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookImport, BookName, BookPage, BookPlies, PagingQuery
 from plyforge.audit import of_book
-from plyforge.books import BookError, BookTooLarge, copy_capped, take_in
+from plyforge.books import MB, BookError, BookTooLarge, CappedWriter, copy_capped, take_in
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"], responses=RESPONSES)
 
-_MB = 1024 * 1024
 _DOWNLOAD_TIMEOUT_SECONDS = 300
 _FILENAME_LENGTH = 255
 
@@ -57,7 +56,7 @@ async def _by_sha256(db: Db, sha256: str) -> models.Book | None:
 
 async def _cap(db: Db) -> int:
     settings = await db.get_one(models.InstanceSettings, 1)
-    return settings.max_book_mb * _MB
+    return settings.max_book_mb * MB
 
 
 @router.get("")
@@ -152,12 +151,11 @@ async def _download(services: Services, url: str, target: IO[bytes], cap: int) -
         ):
             if not reply.is_success:
                 raise _download_failed(f"{url} answered {reply.status_code}.")
-            copied = 0
+            capped = CappedWriter(target, cap, "The file is larger than {mb} MB.")
             async for chunk in reply.aiter_bytes():
-                copied += len(chunk)
-                if copied > cap:
-                    raise _too_large(BookTooLarge(f"The file is larger than {cap // _MB} MB."))
-                target.write(chunk)
+                capped.write(chunk)
+    except BookTooLarge as error:
+        raise _too_large(error) from error
     except httpx2.HTTPError as error:
         raise _download_failed(f"{url} could not be downloaded: {error}") from error
     target.flush()
@@ -191,15 +189,14 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
     except BookError as error:
         raise Problem(HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book", str(error)) from error
     try:
+        if (existing := await _by_sha256(db, intake.sha256)) is not None:
+            return _already_here(existing, response)
         if new.plies is not None and intake.format is not models.BookFormat.PGN:
             raise Problem(
                 HTTPStatus.UNPROCESSABLE_CONTENT,
                 "plies-not-pgn",
                 "Only PGN Books play a set number of plies; an EPD Book plays each position.",
             )
-        if (existing := await _by_sha256(db, intake.sha256)) is not None:
-            response.status_code = HTTPStatus.OK
-            return _book(existing)
         book = models.Book(
             sha256=intake.sha256,
             name=new.name,
@@ -219,8 +216,7 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         except IntegrityError as error:
             # Someone added the same Book, or took the name, since the check above.
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
-                response.status_code = HTTPStatus.OK
-                return _book(existing)
+                return _already_here(existing, response)
             if _violates(error, models.BOOK_NAME_UNIQUE):
                 raise _name_taken(new.name) from error
             raise
@@ -242,6 +238,12 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         return _book(book)
     finally:
         intake.path.unlink(missing_ok=True)
+
+
+def _already_here(book: models.Book, response: Response) -> Book:
+    """The Book whose plain text was already here, answered with 200."""
+    response.status_code = HTTPStatus.OK
+    return _book(book)
 
 
 def _violates(error: IntegrityError, constraint: str) -> bool:

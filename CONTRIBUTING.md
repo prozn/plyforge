@@ -153,7 +153,8 @@ compilers, git hosts, the clock and outgoing HTTP.
   recorded fastchess stdout from `tools/fastchess_streams/`) and `fake_github.py` (GitHub's
   OAuth authorize page, token exchange and `/user`, with classic token scopes, reached over an
   `httpx2.MockTransport`) and `private_git_host.py` (bare repos over smart HTTP that only a
-  token can read, for private Engines). Record a new stream
+  token can read, for private Engines) and `fake_file_host.py` (files at
+  https URLs for imports, such as Books, over an `httpx2.MockTransport`). Record a new stream
   rather than hand-writing one; the module docstring says how.
 - **Statistics** (`server/tests/test_stats.py`): `plyforge.stats` is pure maths, so it is
   tested directly. Expected values come from the worked examples in the research
