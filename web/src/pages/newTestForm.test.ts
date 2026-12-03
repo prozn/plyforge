@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
 import type { SettingLayer } from "@/api/generated/model";
 import {
-  applicableOverrides,
   BLANK_SIDES,
   defaultLayer,
   draftOverrides,
@@ -11,6 +10,7 @@ import {
   editorOf,
   fieldErrors,
   formatValue,
+  overridesOf,
   parseEdit,
   SETTING_ROWS,
   sourceTag,
@@ -83,16 +83,16 @@ describe("the settings list", () => {
   });
 
   it("moves a reset setting back to the defaults", () => {
-    const overrides = withOverride(withOverride({}, "tc", "1+0.01"), "dev.threads", 2);
-    const reset = withoutOverride(overrides, "tc");
+    const edits = withOverride(withOverride({}, "tc", "sprt", "1+0.01"), "dev.threads", "sprt", 2);
+    const reset = withoutOverride(edits, "tc", "sprt");
     expect(splitRows("sprt", reset, null).changed.map((row) => row.path)).toEqual(["dev.threads"]);
   });
 
   it("hides another type's settings, keeping their edits for when it comes back", () => {
-    const overrides = { elo1: 3, tc: "1+0.01" };
-    expect(splitRows("fixed_games", overrides, null).changed.map((r) => r.path)).toEqual(["tc"]);
-    expect(applicableOverrides(overrides, "fixed_games")).toEqual({ tc: "1+0.01" });
-    expect(applicableOverrides(overrides, "sprt")).toEqual(overrides);
+    const edits = { elo1: 3, tc: "1+0.01" };
+    expect(splitRows("fixed_games", edits, null).changed.map((r) => r.path)).toEqual(["tc"]);
+    expect(overridesOf(edits, "fixed_games")).toEqual({ tc: "1+0.01" });
+    expect(overridesOf(edits, "sprt")).toEqual(edits);
   });
 
   it("drops only that side's Build profile when a side's Engine changes", () => {
@@ -100,7 +100,7 @@ describe("the settings list", () => {
     const picked = { ...BLANK_SIDES, base: { engine: "other", ref: "v1", bench: "" } };
     expect(withEngine(picked, overrides, "dev", "stub")).toEqual({
       sides: { ...picked, dev: { engine: "stub", ref: "", bench: "" } },
-      overrides: { "base.profile": "tune", "dev.threads": 2 },
+      edits: { "base.profile": "tune", "dev.threads": 2 },
     });
   });
 
@@ -109,13 +109,22 @@ describe("the settings list", () => {
       dev: { engine: null, ref: "patch", bench: "" },
       base: { engine: null, ref: "v1", bench: "" },
     };
-    const { sides, overrides } = withEngine(typed, { "base.profile": "tune" }, "dev", "stub");
+    const { sides, edits } = withEngine(typed, { "base.profile": "tune" }, "dev", "stub");
     // Dev keeps its Revision; Base's belonged to the old Engine.
     expect(sides).toEqual({
       dev: { engine: "stub", ref: "patch", bench: "" },
       base: { engine: null, ref: "", bench: "" },
     });
-    expect(overrides).toEqual({});
+    expect(edits).toEqual({});
+  });
+
+  it("drops Base's Revision and Bench with its Engine", () => {
+    const typed = { ...BLANK_SIDES, base: { engine: null, ref: "v1", bench: "1234" } };
+    expect(withEngine(typed, {}, "base", "other").sides.base).toEqual({
+      engine: "other",
+      ref: "",
+      bench: "",
+    });
   });
 });
 
@@ -144,7 +153,8 @@ describe("the draft's Overrides", () => {
 
   it("tell an inherited maximum from an explicit no maximum", () => {
     expect(draftOverrides({}, "sprt")).toEqual({});
-    expect(draftOverrides({ games: null }, "sprt")).toEqual({ games: null });
+    const noMaximum = withOverride({}, "games", "sprt", null);
+    expect(draftOverrides(noMaximum, "sprt")).toEqual({ games: null });
     expect(formatValue("games", null)).toBe("no maximum");
   });
 
@@ -154,10 +164,29 @@ describe("the draft's Overrides", () => {
     expect(games && editorOf(games, "fixed_games")).toEqual({ kind: "number" });
   });
 
-  it("keep an SPRT's no maximum from a Fixed-games draft, for when SPRT comes back", () => {
-    expect(draftOverrides({ games: null }, "fixed_games")).toEqual({});
-    expect(splitRows("fixed_games", { games: null }, null).changed).toEqual([]);
-    expect(draftOverrides({ games: null }, "sprt")).toEqual({ games: null });
+  it("keep an SPRT's maximum apart from a Fixed-games test's games", () => {
+    const noMaximum = withOverride({}, "games", "sprt", null);
+    expect(draftOverrides(noMaximum, "fixed_games")).toEqual({});
+    expect(splitRows("fixed_games", noMaximum, null).changed).toEqual([]);
+    // Editing Fixed-games' games leaves SPRT's no maximum for when SPRT comes back.
+    const both = withOverride(noMaximum, "games", "fixed_games", 2000);
+    expect(draftOverrides(both, "fixed_games")).toEqual({ games: 2000 });
+    expect(draftOverrides(both, "sprt")).toEqual({ games: null });
+  });
+
+  it("send an Override of every setting the form shows", () => {
+    const sample = (row: (typeof SETTING_ROWS)[number]) => {
+      if (row.editor.kind === "choice") return row.editor.choices[0]?.value ?? "";
+      return row.editor.kind === "text" || row.editor.kind === "profile" ? "x" : 2;
+    };
+    const edits = Object.fromEntries(SETTING_ROWS.map((row) => [row.path, sample(row)]));
+    const sent = draftOverrides(withOverride(edits, "games", "sprt", 2), "sprt");
+    const paths = Object.entries(sent).flatMap(([key, value]) =>
+      typeof value === "object" && value !== null
+        ? Object.keys(value).map((name) => `${key}.${name}`)
+        : [key],
+    );
+    expect(paths.sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
   });
 
   it("read a blank edit as no change, never as none", () => {

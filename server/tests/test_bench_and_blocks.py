@@ -213,6 +213,8 @@ async def test_with_the_check_on_a_side_with_no_bench_is_refused(
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert refused.json()["type"] == "bench-missing"
     assert "Dev" in refused.json()["detail"]
+    # Located at Dev's Bench, so the form shows it beside that field.
+    assert [e["loc"] for e in refused.json()["errors"]] == [["body", "dev", "bench"]]
     assert typed.status_code == HTTPStatus.CREATED
 
 

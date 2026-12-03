@@ -21,17 +21,17 @@ import { eligibilitySummary } from "./eligibilityLabels";
 import { type LinkedEngine, startingEngine } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import {
-  applicableOverrides,
   BLANK_SIDES,
   draftOverrides,
   draftSide,
   type Editing,
+  type Edits,
   editorOf,
   fieldErrors,
   fieldOf,
   grouped,
   labelOf,
-  type Overrides,
+  overridesOf,
   recall,
   remember,
   type SettingPath,
@@ -72,23 +72,26 @@ export function NewTest() {
   const engines = useListEngines({ limit: 200, archived: false });
   const navigate = useNavigate();
   const search = route.useSearch();
-  const [remembered] = useState(recall);
+  const { me } = route.useRouteContext();
+  const [remembered] = useState(() => recall(me.username));
   const [type, setType] = useState<TestType>("fixed_games");
   // Each side's Revision and Bench as of leaving their fields, and its Engine once picked.
   const [sides, setSides] = useState<Sides>(BLANK_SIDES);
   // Undefined until picked: the remembered one, if Dev's Engine still has it.
   const [presetChosen, setPresetChosen] = useState<string | null | undefined>(undefined);
-  const [overrides, setOverrides] = useState<Overrides>({});
+  const [edits, setEdits] = useState<Edits>({});
   const [editing, setEditing] = useState<Editing | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
   const items = engines.data?.items ?? [];
-  // A linked Engine missing from the list may have been renamed or archived.
-  const listed = items.some((e) => e.slug === search.engine);
-  const linked = useGetEngine(search.engine ?? "", {
+  // The form starts on the Engine the link names or, without a link, the viewer's last
+  // Dev Engine. Either may be beyond the list's first page, renamed or archived.
+  const starting = search.engine ?? remembered?.engine;
+  const listed = items.some((e) => e.slug === starting);
+  const linked = useGetEngine(starting ?? "", {
     query: {
-      enabled: engines.data !== undefined && search.engine !== undefined && !listed,
+      enabled: engines.data !== undefined && starting !== undefined && !listed,
       retry: false,
     },
   });
@@ -96,17 +99,14 @@ export function NewTest() {
   // The picker holds the first page of Engines, plus a linked one beyond it.
   const extra = linked.data && !linked.data.archived_at && !listed ? [linked.data] : [];
   const pickable = items.some((e) => e.slug === linked.data?.slug) ? items : [...extra, ...items];
-  // Without a link, the form starts on the viewer's last Dev Engine, if it's still here.
-  const recalled =
-    search.engine === undefined && items.some((e) => e.slug === remembered?.engine)
-      ? (remembered?.engine ?? null)
-      : null;
-  const { engine: devEngine, notice } = startingEngine(
+  const { engine: devEngine, notice: linkNotice } = startingEngine(
     pickable,
-    sides.dev.engine ?? recalled,
-    search.engine,
+    sides.dev.engine,
+    starting,
     lookup,
   );
+  // A remembered Engine that has gone needs no word: the form starts on another.
+  const notice = search.engine === undefined ? null : linkNotice;
   const baseEngine = pickable.find((e) => e.slug === sides.base.engine) ?? devEngine;
   const presetNames = devEngine?.presets.map((p) => p.name) ?? [];
   const preset =
@@ -116,32 +116,36 @@ export function NewTest() {
         ? (remembered?.preset ?? null)
         : null;
 
-  const draft: TestDraft | null =
+  const draftWith = (given: Sides): TestDraft | null =>
     devEngine && baseEngine
       ? {
           type,
-          dev: draftSide(sides.dev, devEngine.slug),
-          base: draftSide(sides.base, baseEngine.slug),
+          dev: draftSide(given.dev, devEngine.slug),
+          base: draftSide(given.base, baseEngine.slug),
           preset,
-          overrides: draftOverrides(overrides, type),
+          overrides: draftOverrides(edits, type),
         }
       : null;
+  const draft = draftWith(sides);
   const preview = useQuery({
     queryKey: [...getPreviewTestMutationKey(), draft],
-    queryFn: draft ? () => previewTest(draft) : skipToken,
+    // Each preview keeps the draft it resolved, so what it shows pairs with its Engines.
+    queryFn: draft ? async () => ({ preview: await previewTest(draft), draft }) : skipToken,
     placeholderData: keepPreviousData,
     retry: false,
   });
-  // The last preview that resolved, shown while a later draft has problems.
-  const [shown, setShown] = useState<TestPreview | undefined>(undefined);
+  // The last preview that resolved, with the draft it resolved, shown while a later
+  // draft has problems or is still resolving.
+  const [resolved, setResolved] = useState<{ preview: TestPreview; draft: TestDraft }>();
   useEffect(() => {
-    if (preview.data) setShown(preview.data);
+    if (preview.data) setResolved(preview.data);
   }, [preview.data]);
+  const shown = resolved?.preview;
 
   const mutation = useMutation({
     mutationFn: (submitted: TestCreate) => createTest(submitted),
     onSuccess: async (test, submitted) => {
-      remember({ engine: submitted.dev.engine, preset: submitted.preset ?? null });
+      remember(me.username, { engine: submitted.dev.engine, preset: submitted.preset ?? null });
       await navigate({ to: "/tests/$testId", params: { testId: test.id } });
     },
   });
@@ -151,30 +155,31 @@ export function NewTest() {
     draft !== null &&
     JSON.stringify(mutation.variables) === JSON.stringify(creating(draft, title, description));
   const problems = fieldErrors(submittedNow ? mutation.error : preview.error);
-  const notices = noticesByField(preview.data?.notices ?? []);
-  // The settings shown are the last that resolved; the current draft's didn't.
-  const stale = preview.isError && shown !== undefined;
+  const notices = noticesByField(preview.data?.preview.notices ?? []);
+  // The settings shown are the last that resolved; the current draft's didn't, or
+  // haven't yet.
+  const failed = preview.isError && shown !== undefined;
+  const stale = failed || preview.isPlaceholderData;
 
   function pickEngine(side: Side, slug: string) {
-    const next = withEngine(sides, overrides, side, slug);
+    const next = withEngine(sides, edits, side, slug);
     setSides(next.sides);
-    setOverrides(next.overrides);
+    setEdits(next.edits);
     if (side === "base") return;
     // A Preset belongs to Dev's Engine.
     const engine = pickable.find((e) => e.slug === slug);
     const kept = engine?.presets.some((p) => p.name === preset) ? preset : null;
     setPresetChosen(kept);
-    remember({ engine: slug, preset: kept });
+    remember(me.username, { engine: slug, preset: kept });
   }
 
   function choosePreset(name: string | null) {
     setPresetChosen(name);
-    if (devEngine) remember({ engine: devEngine.slug, preset: name });
+    if (devEngine) remember(me.username, { engine: devEngine.slug, preset: name });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!devEngine || !baseEngine) return;
     // Enter in a Revision or Bench field submits before the field is left, so take
     // them as they stand.
     const form = new FormData(event.currentTarget);
@@ -186,19 +191,8 @@ export function NewTest() {
       });
     }
     setSides(typed);
-    mutation.mutate(
-      creating(
-        {
-          type,
-          dev: draftSide(typed.dev, devEngine.slug),
-          base: draftSide(typed.base, baseEngine.slug),
-          preset,
-          overrides: draftOverrides(overrides, type),
-        },
-        title,
-        description,
-      ),
-    );
+    const submitted = draftWith(typed);
+    if (submitted) mutation.mutate(creating(submitted, title, description));
   }
 
   if (engines.data && items.length === 0) {
@@ -219,7 +213,8 @@ export function NewTest() {
   // Still looking up the Engine the link names.
   if (engines.data && devEngine === undefined) return null;
 
-  const { changed, defaults } = splitRows(type, overrides, editing);
+  const { changed, defaults } = splitRows(type, edits, editing);
+  const overrides = overridesOf(edits, type);
   const shownPaths = new Set([
     ...changed.map((row) => row.path),
     ...defaults.map((row) => row.path),
@@ -237,17 +232,17 @@ export function NewTest() {
       editor={editorOf(row, type)}
       label={labelOf(row, type)}
       preview={shown}
-      overrides={applicableOverrides(overrides, type)}
+      overrides={overrides}
       profiles={profilesFor(row.path, devEngine, baseEngine)}
       editing={editing?.path === row.path}
       errors={problems.fields[row.path] ?? []}
       notices={notices[row.path] ?? []}
       onEdit={() => setEditing({ path: row.path, wasChanged: row.path in overrides })}
       onDone={(value) => {
-        if (value !== undefined) setOverrides(withOverride(overrides, row.path, value));
+        if (value !== undefined) setEdits(withOverride(edits, row.path, type, value));
         setEditing(null);
       }}
-      onReset={() => setOverrides(withoutOverride(overrides, row.path))}
+      onReset={() => setEdits(withoutOverride(edits, row.path, type))}
     />
   );
 
@@ -347,9 +342,7 @@ export function NewTest() {
             )}
           </Field>
           <Messages errors={problems.fields.description} />
-          {devEngine && baseEngine && shown && (
-            <EligibleWorkers dev={devEngine} base={baseEngine} preview={shown} stale={stale} />
-          )}
+          {resolved && <EligibleWorkers {...resolved} stale={stale} />}
           <Messages errors={[...problems.rest, ...elsewhere]} />
           <Button type="submit" disabled={mutation.isPending || draft === null}>
             Create test
@@ -363,11 +356,11 @@ export function NewTest() {
               <span className="text-muted-foreground text-xs">
                 Click a value to change it; Enter when done.
               </span>
-              {Object.keys(overrides).length > 0 && (
+              {Object.keys(edits).length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    setOverrides({});
+                    setEdits({});
                     setEditing(null);
                   }}
                   className="text-muted-foreground ml-auto text-xs hover:text-amber-600"
@@ -376,7 +369,7 @@ export function NewTest() {
                 </button>
               )}
             </div>
-            {stale && (
+            {failed && (
               <p className="border-b px-3 py-2 text-xs text-amber-600" role="status">
                 As the settings last resolved. Fix the problems marked to see them as they are now.
               </p>
@@ -497,6 +490,8 @@ function SideCard({
       </Field>
       <Messages errors={errors[`${side}.ref`]} />
       <BenchField
+        // Base's Bench goes with its Engine's commit when its Engine changes.
+        key={side === "base" ? engine.slug : side}
         label={`${name} bench`}
         name={`${side}_bench`}
         engine={engine.slug}
@@ -556,6 +551,7 @@ function BenchField({
         <Input
           id={id}
           type="number"
+          step="any"
           name={name}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
@@ -573,21 +569,20 @@ function BenchField({
  * when none could, with the requirements each of the others fails.
  */
 function EligibleWorkers({
-  dev,
-  base,
   preview,
+  draft,
   stale,
 }: {
-  dev: Engine;
-  base: Engine;
   preview: TestPreview;
+  // The draft the preview resolved, for its Engines.
+  draft: TestDraft;
   // Counted for the settings as they last resolved, not the current draft's.
   stale: boolean;
 }) {
   const { settings } = preview;
   const eligibility = useGetEligibility({
-    engine: dev.slug,
-    base_engine: base.slug === dev.slug ? null : base.slug,
+    engine: draft.dev.engine,
+    base_engine: draft.base.engine === draft.dev.engine ? null : draft.base.engine,
     dev_profile: settings.dev.profile,
     base_profile: settings.base.profile,
     dev_threads: settings.dev.threads,

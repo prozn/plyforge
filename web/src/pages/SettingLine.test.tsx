@@ -120,4 +120,19 @@ describe("a setting line", () => {
     act(() => none?.click());
     expect(onDone).toHaveBeenCalledWith(null);
   });
+
+  it("keeps the edit open when focus moves from the field to no maximum, as Tab does", () => {
+    const onDone = vi.fn();
+    render({ row: row("games"), label: "Maximum games", editing: true, onDone });
+    const field = container.querySelector("input");
+    const none = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "no maximum",
+    );
+    act(() => field?.focus());
+    act(() => none?.focus());
+    expect(onDone).not.toHaveBeenCalled();
+    // Leaving the editor altogether ends the edit, leaving the setting as it was.
+    act(() => none?.blur());
+    expect(onDone).toHaveBeenCalledWith(undefined);
+  });
 });

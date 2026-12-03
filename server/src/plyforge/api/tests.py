@@ -334,25 +334,37 @@ async def _checked_bench(
     """The bench of the commit's `Bench:` line, which a side must have when its Build
     profile checks benches and none was typed."""
     bench = await commit_bench(services, engine, source, sha)
+    commit = f"The {side.value.title()} commit {sha[:12]}"
     if bench is None:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "bench-missing",
-            f"The {side.value.title()} commit {sha[:12]} has no Bench: line. Type its bench.",
-        )
+        raise _bench_problem(side, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
     if bench > MAX_BENCH:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
+        raise _bench_problem(
+            side,
             "bench-out-of-range",
-            f"The {side.value.title()} commit {sha[:12]} says Bench: {bench}, more than "
-            f"{MAX_BENCH}. Type its bench.",
+            f"{commit} says Bench: {bench}, more than {MAX_BENCH}. Type its bench.",
         )
     return bench
 
 
-def _priority_forbidden() -> Problem:
+def _bench_problem(side: models.Side, type_: str, detail: str) -> Problem:
+    """A problem with a side's bench, located at the draft's Bench of that side."""
+    loc: list[str | int] = ["body", side.value, "bench"]
     return Problem(
-        HTTPStatus.FORBIDDEN, "priority-forbidden", "Only approvers may set a test's priority."
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        type_,
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+def _priority_forbidden(loc: list[str | int]) -> Problem:
+    """Located at the priority the request gave: an Override, or a live test's edit."""
+    detail = "Only approvers may set a test's priority."
+    return Problem(
+        HTTPStatus.FORBIDDEN,
+        "priority-forbidden",
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type="priority-forbidden")],
     )
 
 
@@ -429,7 +441,7 @@ def _check_priority(user: models.User, resolution: Resolution) -> None:
         return
     below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
     if not below or below[-1].value != resolved.value:
-        raise _priority_forbidden()
+        raise _priority_forbidden(["body", "overrides", "priority"])
 
 
 def _effective(draft: TestDraft | TestCreate, resolution: Resolution) -> EffectiveSettings:
@@ -810,7 +822,7 @@ async def update_test(
     may change the priority."""
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
         if body.priority is not None and not may_set_priority(auditor.actor):
-            raise _priority_forbidden()
+            raise _priority_forbidden(["body", "priority"])
         edited: dict[str, str] = {}
         if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority

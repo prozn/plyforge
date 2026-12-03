@@ -208,7 +208,13 @@ function SettingEditor({
     );
   }
   return (
-    <div className="flex items-center gap-2">
+    <fieldset
+      className="m-0 flex min-w-0 items-center gap-2 border-0 p-0"
+      // The edit ends when focus leaves the editor, not when it moves to the none button.
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) finish();
+      }}
+    >
       <Input
         aria-label={label}
         autoFocus
@@ -220,13 +226,13 @@ function SettingEditor({
           setTouched(true);
         }}
         onKeyDown={onKeyDown}
-        onBlur={finish}
         className="h-7 font-mono text-[13px]"
       />
       {editor.kind === "nullable" && (
         <button
           type="button"
-          // Keeps the field focused, so its blur doesn't end the edit before the click.
+          // Keeps the field focused where a click doesn't focus a button (Safari), so the
+          // edit doesn't end before the click.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onDone(null)}
           className="text-muted-foreground shrink-0 font-sans text-xs whitespace-nowrap hover:text-amber-600"
@@ -234,6 +240,6 @@ function SettingEditor({
           {editor.none}
         </button>
       )}
-    </div>
+    </fieldset>
   );
 }

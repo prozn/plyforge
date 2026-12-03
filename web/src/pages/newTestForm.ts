@@ -168,23 +168,40 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
   return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
 }
 
-/**
- * The author's Overrides by path. A path that is present is an Override, whatever its
- * value, even one equal to the default; `null` is an explicit none, such as "no
- * maximum".
- */
-export type Overrides = Readonly<Partial<Record<SettingPath, string | number | null>>>;
+type OverrideValue = string | number | null;
 
-export function withOverride(
-  overrides: Overrides,
-  path: SettingPath,
-  value: string | number | null,
-): Overrides {
-  return { ...overrides, [path]: value };
+/**
+ * The Overrides of a draft of one type, by path. A path that is present is an Override,
+ * whatever its value, even one equal to the default; `null` is an explicit none, such as
+ * "no maximum".
+ */
+export type Overrides = Readonly<Partial<Record<SettingPath, OverrideValue>>>;
+
+/**
+ * Where the form keeps an Override: by its path, but an SPRT's maximum games apart from
+ * a Fixed-games test's games, which mean different things. Switching type and back
+ * keeps each.
+ */
+type EditKey = SettingPath | "sprt:games";
+
+/** The author's Overrides of every type, as the form keeps them while the type changes. */
+export type Edits = Readonly<Partial<Record<EditKey, OverrideValue>>>;
+
+function keyOf(path: SettingPath, type: TestType): EditKey {
+  return path === "games" && type === "sprt" ? "sprt:games" : path;
 }
 
-export function withoutOverride(overrides: Overrides, path: SettingPath): Overrides {
-  const { [path]: _, ...rest } = overrides;
+export function withOverride(
+  edits: Edits,
+  path: SettingPath,
+  type: TestType,
+  value: OverrideValue,
+): Edits {
+  return { ...edits, [keyOf(path, type)]: value };
+}
+
+export function withoutOverride(edits: Edits, path: SettingPath, type: TestType): Edits {
+  const { [keyOf(path, type)]: _, ...rest } = edits;
   return rest;
 }
 
@@ -192,22 +209,19 @@ export function withoutOverride(overrides: Overrides, path: SettingPath): Overri
  * What changing one side's Engine does to the Overrides: the side's Build profile
  * belongs to its old Engine, so its Override goes. The others stay.
  */
-export function withEngineChanged(overrides: Overrides, side: Side): Overrides {
-  return withoutOverride(overrides, `${side}.profile`);
+export function withEngineChanged(edits: Edits, side: Side): Edits {
+  const { [`${side}.profile` as const]: _, ...rest } = edits;
+  return rest;
 }
 
-/**
- * The Overrides of settings a test of `type` has, leaving out an explicit none the type
- * can't have, such as an SPRT's "no maximum" on a Fixed-games test.
- */
-export function applicableOverrides(overrides: Overrides, type: TestType): Overrides {
-  const rows = new Map<string, SettingRow>(rowsOf(type).map((row) => [row.path, row]));
-  return Object.fromEntries(
-    Object.entries(overrides).filter(([path, value]) => {
-      const row = rows.get(path);
-      return row !== undefined && (value !== null || editorOf(row, type).kind === "nullable");
-    }),
-  );
+/** The Overrides a test of `type` has, by path: the edits of its settings. */
+export function overridesOf(edits: Edits, type: TestType): Overrides {
+  const overrides: Partial<Record<SettingPath, OverrideValue>> = {};
+  for (const row of rowsOf(type)) {
+    const value = edits[keyOf(row.path, type)];
+    if (value !== undefined) overrides[row.path] = value;
+  }
+  return overrides;
 }
 
 function numberAt(overrides: Overrides, path: SettingPath): number | undefined {
@@ -238,8 +252,8 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
  * The Overrides a draft of `type` sends: only those of settings the type has. A setting
  * left out inherits.
  */
-export function draftOverrides(overrides: Overrides, type: TestType): SidedSettings {
-  const given = applicableOverrides(overrides, type);
+export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
+  const given = overridesOf(edits, type);
   const sent: SidedSettings = {};
   const tc = stringAt(given, "tc");
   const games = nullableAt(given, "games");
@@ -336,10 +350,10 @@ export interface Editing {
  */
 export function splitRows(
   type: TestType,
-  overrides: Overrides,
+  edits: Edits,
   editing: Editing | null,
 ): { changed: SettingRow[]; defaults: SettingRow[] } {
-  const applicable = applicableOverrides(overrides, type);
+  const applicable = overridesOf(edits, type);
   const isChanged = (row: SettingRow) =>
     editing?.path === row.path ? editing.wasChanged : row.path in applicable;
   const rows = rowsOf(type);
@@ -432,22 +446,24 @@ export function withSide(sides: Sides, side: Side, change: Partial<SideInputs>):
 
 /**
  * Picking a side's Engine. Its Build profile Override belongs to the old Engine, so it
- * goes, as does Base's typed Revision; Base follows Dev's Engine until picked, so
+ * goes, as do Base's typed Revision and Bench; Base follows Dev's Engine until picked, so
  * picking Dev's does the same to Base then.
  */
 export function withEngine(
   sides: Sides,
-  overrides: Overrides,
+  edits: Edits,
   side: Side,
   slug: string,
-): { sides: Sides; overrides: Overrides } {
-  let next = withSide(sides, side, side === "base" ? { engine: slug, ref: "" } : { engine: slug });
-  let kept = withEngineChanged(overrides, side);
+): { sides: Sides; edits: Edits } {
+  // Base's Revision and Bench name a commit of its old Engine.
+  const blank = { ref: "", bench: "" };
+  let next = withSide(sides, side, side === "base" ? { engine: slug, ...blank } : { engine: slug });
+  let kept = withEngineChanged(edits, side);
   if (side === "dev" && sides.base.engine === null) {
-    next = withSide(next, "base", { ref: "" });
+    next = withSide(next, "base", blank);
     kept = withEngineChanged(kept, "base");
   }
-  return { sides: next, overrides: kept };
+  return { sides: next, edits: kept };
 }
 
 /** A side as a draft gives it: a blank Revision or Bench is left to the server. */
@@ -457,17 +473,22 @@ export function draftSide(inputs: SideInputs, engine: string): DraftSide {
   return { engine, ref: ref || null, bench: bench === "" ? null : Number(bench) };
 }
 
-/** The viewer's last Dev Engine and Preset, which the form starts on next time. */
+/**
+ * The viewer's last Dev Engine and Preset, which the form starts on next time. Kept
+ * per account, as people may share a browser.
+ */
 export interface Remembered {
   engine: string;
   preset: string | null;
 }
 
-const REMEMBERED_KEY = "plyforge.newTest.last";
+function rememberedKey(username: string): string {
+  return `plyforge.newTest.last.${username}`;
+}
 
-export function recall(): Remembered | null {
+export function recall(username: string): Remembered | null {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(REMEMBERED_KEY) ?? "null");
+    const stored: unknown = JSON.parse(localStorage.getItem(rememberedKey(username)) ?? "null");
     if (typeof stored !== "object" || stored === null) return null;
     const engine = "engine" in stored ? stored.engine : undefined;
     const preset = "preset" in stored ? stored.preset : undefined;
@@ -478,9 +499,9 @@ export function recall(): Remembered | null {
   }
 }
 
-export function remember(value: Remembered): void {
+export function remember(username: string, value: Remembered): void {
   try {
-    localStorage.setItem(REMEMBERED_KEY, JSON.stringify(value));
+    localStorage.setItem(rememberedKey(username), JSON.stringify(value));
   } catch {
     // Storage may be off; the form starts on the first Engine instead.
   }
