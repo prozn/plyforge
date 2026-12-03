@@ -56,6 +56,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "api_token.revoked": "API token revoked",
   "worker.registered": "Worker registered",
   "worker.pins_changed": "Engine pins changed",
+  "book.created": "Book added",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -67,6 +68,7 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   worker_token: "Worker tokens",
   api_token: "API tokens",
   worker: "Workers",
+  book: "Books",
 };
 
 const BLOCK_REASONS: Record<BlockReason, string> = {
@@ -85,6 +87,7 @@ const SETTING_LABELS: Record<string, string> = {
   github_sign_in: "GitHub sign-in",
   github_client_id: "GitHub client ID",
   github_client_secret: "GitHub client secret",
+  max_book_mb: "Book size cap in MB",
   role: "role",
   engines: "Engine pins",
   name: "name",
@@ -218,6 +221,15 @@ function apiToken(details: Record<string, unknown>): string {
   return `${scope}, ${expires}`;
 }
 
+const VARIANT_LABELS: Record<string, string> = { standard: "Standard", frc: "FRC" };
+
+/** A Book added: `PGN, 2 positions, FRC, from book.pgn`. */
+function bookAdded(details: Record<string, unknown>): string {
+  const positions = `${text(details.positions)} position${details.positions === 1 ? "" : "s"}`;
+  const variant = VARIANT_LABELS[text(details.variant)] ?? text(details.variant);
+  return `${text(details.format).toUpperCase()}, ${positions}, ${variant}, from ${text(details.source)}`;
+}
+
 function pins(value: unknown): string {
   return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
 }
@@ -277,6 +289,8 @@ export function entryDetail(entry: AuditEntry): string {
     case "preset.edited":
     case "preset.deleted":
       return presetChanges(details);
+    case "book.created":
+      return bookAdded(details);
     default:
       return "";
   }

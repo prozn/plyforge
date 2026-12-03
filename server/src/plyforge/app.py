@@ -9,6 +9,7 @@ from plyforge import problems, spa
 from plyforge.api import (
     api_tokens,
     audit,
+    books,
     browser,
     engines,
     github,
@@ -20,6 +21,7 @@ from plyforge.api import (
     worker_tokens,
     workers,
 )
+from plyforge.books import BookStore
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
@@ -61,6 +63,7 @@ def create_app(
         clock=clock or SystemClock(),
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
+        books=BookStore(settings.data_dir / "books"),
     )
 
     @asynccontextmanager
@@ -108,6 +111,7 @@ def create_app(
     app.include_router(users.router)
     app.include_router(invites.router)
     app.include_router(engines.router)
+    app.include_router(books.router)
     app.include_router(tests.router)
     app.include_router(worker_tokens.router)
     app.include_router(api_tokens.router)

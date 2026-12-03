@@ -126,6 +126,7 @@ export const AuditAction = {
   api_tokenrevoked: "api_token.revoked",
   workerregistered: "worker.registered",
   workerpins_changed: "worker.pins_changed",
+  bookcreated: "book.created",
 } as const;
 
 export interface JsonValue {}
@@ -146,6 +147,7 @@ export const AuditSubject = {
   worker_token: "worker_token",
   api_token: "api_token",
   worker: "worker",
+  book: "book",
 } as const;
 
 /**
@@ -215,6 +217,46 @@ export interface Block {
   side: Side | null;
   since: string;
   time_forfeits: number | null;
+}
+
+/**
+ * How fastchess reads a Book: one position per line, or one game per opening.
+ */
+export type BookFormat = (typeof BookFormat)[keyof typeof BookFormat];
+
+export const BookFormat = {
+  epd: "epd",
+  pgn: "pgn",
+} as const;
+
+export type BookVariant = (typeof BookVariant)[keyof typeof BookVariant];
+
+export const BookVariant = {
+  standard: "standard",
+  frc: "frc",
+} as const;
+
+/**
+ * An instance-wide set of openings, identified by the SHA-256 of its plain text.
+ */
+export interface Book {
+  added_at: string;
+  added_by: string;
+  filename: string | null;
+  format: BookFormat;
+  name: string;
+  plies: number | null;
+  positions: number;
+  sha256: string;
+  size: number;
+  variant: BookVariant;
+}
+
+export interface BookPage {
+  items: Book[];
+  limit: number;
+  offset: number;
+  total: number;
 }
 
 /**
@@ -737,6 +779,7 @@ export interface InstanceSettings {
   github_client_id: string | null;
   github_client_secret_set: boolean;
   github_sign_in: boolean;
+  max_book_mb: number;
   open_registration: boolean;
 }
 
@@ -744,6 +787,7 @@ export interface InstanceSettingsUpdate {
   github_client_id?: string | null;
   github_client_secret?: string | null;
   github_sign_in?: boolean | null;
+  max_book_mb?: number | null;
   open_registration?: boolean | null;
 }
 
@@ -1508,6 +1552,27 @@ export type ListAuditEntriesParams = {
   actor?: string | null;
   subject_type?: AuditSubject | null;
   subject_id?: string | null;
+};
+
+export type ListBooksParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type UploadBookParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  variant: BookVariant;
+  plies?: number | null;
+  filename?: string | null;
 };
 
 export type ListEnginesParams = {
