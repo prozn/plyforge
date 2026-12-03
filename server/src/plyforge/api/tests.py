@@ -75,10 +75,11 @@ from plyforge.api.schemas import (
     TestWorkerStatus,
     VerdictFilter,
 )
-from plyforge.audit import Auditor, history_of, of_test
+from plyforge.audit import Auditor, history_of, of_test, test_creation_details
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
+    SCHEDULING_SETTINGS,
     SIDED_SETTINGS,
     DefaultLayers,
     EngineLayer,
@@ -408,6 +409,8 @@ async def _resolution(
     creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
     invalid settings; otherwise a missing Preset passes the Engines' values through and
     the resolution carries its errors."""
+    if draft.clone_of is not None:
+        await _clone_source(db, draft.clone_of)
     dev_engine = await find_engine(db, draft.dev.engine)
     base_engine = await find_engine(db, draft.base.engine)
     if strict:
@@ -428,7 +431,9 @@ async def _resolution(
         base=_engine_layer(base_engine, draft.type),
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
-    resolution = resolve(draft.type, draft.overrides, loaded)
+    resolution = resolve(
+        draft.type, draft.overrides, loaded, use_instance_scheduling=draft.clone_of is not None
+    )
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
     resolution.settings["base.ref"] = _base_ref(draft, base_engine)
@@ -598,9 +603,10 @@ async def create_test(
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
 
 
-def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
-    """The original settings used for clone comparisons, including per-side values
-    from before the defaults stack and nullable snapshots such as legacy Hash."""
+async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, JsonValue]:
+    """The creation values used for clone comparisons. For edited priority or
+    throughput, read the original from the creation audit entry. Omit a setting
+    from the comparison if its original value is unavailable."""
     values: dict[str, JsonValue] = {
         "tc": test.tc,
         "games": None if test.pairs is None else test.pairs * 2,
@@ -615,6 +621,19 @@ def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
         "throughput": test.throughput,
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
+    edited = [
+        path
+        for path in SCHEDULING_SETTINGS
+        if test.setting_sources.get(path) == Source.EDITED.value
+    ]
+    if edited:
+        created = await test_creation_details(db, test.id)
+        for path in edited:
+            if path in created:
+                settings[path] = created[path]
+            else:
+                # An edited live value cannot stand in for a missing creation value.
+                del settings[path]
     settings.update(
         {
             "dev.profile": test.dev_profile_name,
@@ -652,14 +671,10 @@ async def _kept_bench(
     return bench if pinned == sha else None
 
 
-@router.get("/{test_id}/clone")
-async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
-    """A test's draft to create again: its Revisions, Preset and Overrides carried
-    over, resolved against the defaults as they are now, with each setting whose value
-    differs from the original's flagged. A typed bench carries over only while its
-    Revision names the same commit. Tests from before the defaults stack can't be
-    cloned."""
-    test = await _find_test(db, test_id)
+async def _clone_source(db: AsyncSession, test_id: int) -> models.Test:
+    test = await db.get(models.Test, test_id)
+    if test is None:
+        raise test_not_found(test_id)
     if not test.setting_sources:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -667,21 +682,34 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
             f"Test #{test.id} was created before tests recorded their defaults, "
             "so it can't be cloned.",
         )
+    return test
+
+
+@router.get("/{test_id}/clone")
+async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
+    """A test's draft to create again: its Revisions, Preset and Overrides other
+    than priority and throughput, resolved against today's defaults. Flag changes
+    from creation. Keep a typed Bench while its Revision names the same commit."""
+    test = await _clone_source(db, test_id)
     # Base's Revision carries over only if its author gave it; otherwise it comes from
     # its Engine's default Base ref as it is now.
     typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
+    overrides = {
+        key: value for key, value in test.overrides.items() if key not in SCHEDULING_SETTINGS
+    }
     draft = TestDraft(
         type=test.type,
         dev=DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref),
         base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
         preset=test.preset,
-        overrides=SIDED_SETTINGS.validate_python(test.overrides),
+        overrides=SIDED_SETTINGS.validate_python(overrides),
+        clone_of=test_id,
     )
     resolved = await _resolution(db, draft, strict=False)
     current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
     if "dev.profile" in current:
         current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])
-    original = _settings_by_path(test)
+    original = await _settings_by_path(db, test)
     base_ref = current["base.ref"]
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
     base_bench = await _kept_bench(

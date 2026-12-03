@@ -6,7 +6,15 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveInt,
+    StringConstraints,
+    model_validator,
+)
 
 from plyforge.defaults import (
     Hash,
@@ -911,6 +919,11 @@ class _DraftFields(Model):
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)
+    clone_of: PositiveInt | None = Field(
+        default=None,
+        description="Source test ID for a clone. Its priority and throughput start from "
+        "instance defaults unless the draft gives fresh Overrides.",
+    )
 
 
 class TestDraft(_DraftFields):
@@ -942,10 +955,10 @@ class ClonedSide(Model):
 
 
 class TestClone(Model):
-    """A test's draft, to create again: its type, Revisions, Preset and Overrides as
-    the original was given them, and its author's words. `original` holds each of the
-    original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
-    NPS: as created, but priority and throughput as since edited, if they were.
+    """A test's draft, to create again: its type, Revisions, Preset, Overrides other
+    than priority and throughput, and its author's words. `original` holds each of
+    the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+    NPS, as created.
     `changed` lists, in that order, those the draft resolves otherwise now."""
 
     model_config = LAYER_HOLDER_CONFIG

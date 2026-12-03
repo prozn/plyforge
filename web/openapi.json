@@ -3315,7 +3315,7 @@
         "type": "string"
       },
       "TestClone": {
-        "description": "A test's draft, to create again: its type, Revisions, Preset and Overrides as\nthe original was given them, and its author's words. `original` holds each of the\noriginal's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS: as created, but priority and throughput as since edited, if they were.\n`changed` lists, in that order, those the draft resolves otherwise now.",
+        "description": "A test's draft, to create again: its type, Revisions, Preset, Overrides other\nthan priority and throughput, and its author's words. `original` holds each of\nthe original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS, as created.\n`changed` lists, in that order, those the draft resolves otherwise now.",
         "properties": {
           "base": {
             "$ref": "#/components/schemas/ClonedSide"
@@ -3391,6 +3391,19 @@
           "base": {
             "$ref": "#/components/schemas/DraftSide"
           },
+          "clone_of": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides.",
+            "title": "Clone Of"
+          },
           "description": {
             "default": "",
             "maxLength": 10000,
@@ -3462,6 +3475,19 @@
         "properties": {
           "base": {
             "$ref": "#/components/schemas/DraftSide"
+          },
+          "clone_of": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides.",
+            "title": "Clone Of"
           },
           "dev": {
             "$ref": "#/components/schemas/DraftSide"
@@ -6929,7 +6955,7 @@
     },
     "/api/v1/tests/{test_id}/clone": {
       "get": {
-        "description": "A test's draft to create again: its Revisions, Preset and Overrides carried\nover, resolved against the defaults as they are now, with each setting whose value\ndiffers from the original's flagged. A typed bench carries over only while its\nRevision names the same commit. Tests from before the defaults stack can't be\ncloned.",
+        "description": "A test's draft to create again: its Revisions, Preset and Overrides other\nthan priority and throughput, resolved against today's defaults. Flag changes\nfrom creation. Keep a typed Bench while its Revision names the same commit.",
         "operationId": "clone_test",
         "parameters": [
           {

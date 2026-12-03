@@ -1247,10 +1247,10 @@ export interface Test {
 export type TestCloneOriginal = { [key: string]: JsonValue | null };
 
 /**
- * A test's draft, to create again: its type, Revisions, Preset and Overrides as
- * the original was given them, and its author's words. `original` holds each of the
- * original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
- * NPS: as created, but priority and throughput as since edited, if they were.
+ * A test's draft, to create again: its type, Revisions, Preset, Overrides other
+ * than priority and throughput, and its author's words. `original` holds each of
+ * the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+ * NPS, as created.
  * `changed` lists, in that order, those the draft resolves otherwise now.
  */
 export interface TestClone {
@@ -1272,6 +1272,8 @@ export interface TestClone {
  */
 export interface TestCreate {
   base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
   /** @maxLength 10000 */
   description?: string;
   dev: DevSide;
@@ -1297,6 +1299,8 @@ export interface TestDeleted {
  */
 export interface TestDraft {
   base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;
