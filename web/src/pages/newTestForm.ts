@@ -52,9 +52,6 @@ const ELO_MODEL_LABELS: Record<EloModel, string> = {
   logistic: "Logistic Elo",
 };
 
-const NO_MAXIMUM = "no maximum";
-const NO_TABLES = "none";
-
 function sideRows(side: Side): SettingRow[] {
   const name = side === "dev" ? "Dev" : "Base";
   return [
@@ -89,7 +86,7 @@ export const SETTING_ROWS: readonly SettingRow[] = [
     label: "Games",
     group: "Time & games",
     types: BOTH,
-    editor: { kind: "nullable", none: NO_MAXIMUM },
+    editor: { kind: "nullable", none: "no maximum" },
   },
   { path: "elo0", label: "Elo0", group: "Statistics", types: SPRT, editor: { kind: "number" } },
   { path: "elo1", label: "Elo1", group: "Statistics", types: SPRT, editor: { kind: "number" } },
@@ -134,7 +131,7 @@ export const SETTING_ROWS: readonly SettingRow[] = [
     label: "Syzygy tables",
     group: "Rules",
     types: BOTH,
-    editor: { kind: "nullable", none: NO_TABLES },
+    editor: { kind: "nullable", none: "none" },
   },
   ...sideRows("dev"),
   ...sideRows("base"),
@@ -184,9 +181,18 @@ export function withEngineChanged(overrides: Overrides, side: Side): Overrides {
 }
 
 /** The Overrides of settings a test of `type` has. */
+/**
+ * The Overrides of settings a test of `type` has, leaving out an explicit none the type
+ * can't have, such as an SPRT's "no maximum" on a Fixed-games test.
+ */
 export function applicableOverrides(overrides: Overrides, type: TestType): Overrides {
-  const paths = new Set(rowsOf(type).map((row) => row.path));
-  return Object.fromEntries(Object.entries(overrides).filter(([path]) => paths.has(path)));
+  const rows = new Map(rowsOf(type).map((row) => [row.path, row]));
+  return Object.fromEntries(
+    Object.entries(overrides).filter(([path, value]) => {
+      const row = rows.get(path);
+      return row !== undefined && (value !== null || editorOf(row, type).kind === "nullable");
+    }),
+  );
 }
 
 function numberAt(overrides: Overrides, path: string): number | undefined {
@@ -244,13 +250,9 @@ export function draftOverrides(overrides: Overrides, type: TestType): SidedSetti
 /** A setting's value as the settings list shows it. */
 export function formatValue(path: string, value: JsonValue | null | undefined): string {
   if (value === undefined) return "–";
-  if (value === null) {
-    if (path === "games") return NO_MAXIMUM;
-    if (path === "syzygy") return NO_TABLES;
-    return "–";
-  }
-  if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
   const row = SETTING_ROWS.find((r) => r.path === path);
+  if (value === null) return row?.editor.kind === "nullable" ? row.editor.none : "–";
+  if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
   if (row?.editor.kind === "choice") {
     const choice = row.editor.choices.find((c) => c.value === value);
     if (choice) return choice.label;
@@ -277,7 +279,7 @@ export function sourceTag(
   overridden: boolean,
 ): { source: SettingLayer["source"]; text: string } {
   if (overridden) return { source: "override", text: "Override" };
-  const top = layers && winner(layers.filter((layer) => layer.source !== "override"));
+  const top = layers && defaultLayer(layers);
   if (top === undefined) return { source: "instance", text: "–" };
   return { source: top.source, text: top.label };
 }
@@ -306,6 +308,12 @@ export function stackWith(
   ];
 }
 
+/** The setting being edited, and whether it was an Override when the edit began. */
+export interface Editing {
+  path: string;
+  wasChanged: boolean;
+}
+
 /**
  * The settings of `type` split as the form lists them: those changed from the
  * defaults, then the rest. A setting being edited stays where it was until the edit
@@ -314,10 +322,11 @@ export function stackWith(
 export function splitRows(
   type: TestType,
   overrides: Overrides,
-  editing: { path: string; wasChanged: boolean } | null,
+  editing: Editing | null,
 ): { changed: SettingRow[]; defaults: SettingRow[] } {
+  const applicable = applicableOverrides(overrides, type);
   const isChanged = (row: SettingRow) =>
-    editing?.path === row.path ? editing.wasChanged : row.path in overrides;
+    editing?.path === row.path ? editing.wasChanged : row.path in applicable;
   const rows = rowsOf(type);
   return { changed: rows.filter(isChanged), defaults: rows.filter((row) => !isChanged(row)) };
 }
@@ -330,13 +339,12 @@ export function grouped(rows: readonly SettingRow[]): [Group, SettingRow[]][] {
 }
 
 /**
- * An edit as typed, as the value of its Override: a number for a number, `null` for an
- * explicit none, or undefined when the text is blank or not a number, which leaves the
- * setting as it was.
+ * An edit as typed, as the value of its Override: a number for a number, or undefined
+ * when the text is blank or not a number, which leaves the setting as it was. An
+ * explicit none is its own button, never a blank field.
  */
-export function parseEdit(editor: Editor, text: string): string | number | null | undefined {
+export function parseEdit(editor: Editor, text: string): string | number | undefined {
   const trimmed = text.trim();
-  if (editor.kind === "nullable" && trimmed === "") return null;
   if (trimmed === "") return undefined;
   if (editor.kind === "number" || editor.kind === "nullable") {
     const value = Number(trimmed);

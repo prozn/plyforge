@@ -1,0 +1,239 @@
+import { type KeyboardEvent, useState } from "react";
+import type { TestPreview } from "@/api/generated/model";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
+import {
+  defaultLayer,
+  type Editor,
+  formatValue,
+  type Overrides,
+  parseEdit,
+  type SettingRow,
+  sourceTag,
+  stackTitle,
+  stackWith,
+} from "./newTestForm";
+
+const TAG_TONES = {
+  instance: "bg-muted text-muted-foreground ring-border",
+  engine: "bg-sky-500/10 text-sky-700 ring-sky-500/30 dark:text-sky-300",
+  preset: "bg-violet-500/10 text-violet-700 ring-violet-500/30 dark:text-violet-300",
+  override: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
+  edited: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
+};
+
+export function Messages({ errors, warning }: { errors: string[] | undefined; warning?: boolean }) {
+  if (!errors || errors.length === 0) return null;
+  return (
+    <div
+      role={warning ? "status" : "alert"}
+      className={cn("grid gap-0.5 text-xs", warning ? "text-amber-600" : "text-destructive")}
+    >
+      {errors.map((message) => (
+        <p key={message}>{message}</p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One setting: its effective value and the layer it comes from, with the whole stack on
+ * hover. Clicking the value edits it in place; an edit that finishes becomes an
+ * Override, even one equal to the default.
+ */
+export function SettingLine({
+  row,
+  editor,
+  label,
+  preview,
+  overrides,
+  profiles,
+  editing,
+  errors,
+  notices,
+  onEdit,
+  onDone,
+  onReset,
+}: {
+  row: SettingRow;
+  editor: Editor;
+  label: string;
+  preview: TestPreview | undefined;
+  overrides: Overrides;
+  profiles: string[];
+  editing: boolean;
+  errors: string[];
+  notices: string[];
+  onEdit: () => void;
+  onDone: (value: string | number | null | undefined) => void;
+  onReset: () => void;
+}) {
+  const overridden = row.path in overrides;
+  const layers = stackWith(preview, row.path, overrides);
+  const below = defaultLayer(layers);
+  const value = overridden ? overrides[row.path] : below?.value;
+  const tag = sourceTag(layers, overridden);
+  const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value);
+  const sameAsDefault =
+    overridden && below !== undefined && JSON.stringify(below.value) === JSON.stringify(value);
+  return (
+    <div
+      className={cn(
+        "group grid gap-1 px-3 py-1 font-mono text-[13px]",
+        overridden ? "bg-amber-500/5" : "hover:bg-muted/50",
+      )}
+      data-testid={`setting-${row.path}`}
+    >
+      <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
+        <span className="text-muted-foreground truncate">{label}</span>
+        {editing ? (
+          <SettingEditor
+            editor={editor}
+            label={label}
+            initial={value}
+            profiles={profiles}
+            onDone={onDone}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="truncate text-left"
+            aria-label={`${label}: ${shown}. Change`}
+          >
+            <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>
+              {shown}
+            </span>
+            {overridden && below !== undefined && (
+              <span className="text-muted-foreground ml-2">
+                {sameAsDefault ? (
+                  "(same as default)"
+                ) : (
+                  <span className="line-through">{formatValue(row.path, below.value)}</span>
+                )}
+              </span>
+            )}
+            <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
+              edit
+            </span>
+          </button>
+        )}
+        <span className="flex items-center gap-1">
+          <span
+            title={layers.length > 0 ? stackTitle(row.path, layers) : undefined}
+            className={cn(
+              "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
+              TAG_TONES[tag.source],
+            )}
+            data-testid="source-tag"
+          >
+            {tag.text}
+          </span>
+          {overridden && (
+            <button
+              type="button"
+              title="Back to the default"
+              aria-label={`Reset ${label}`}
+              onClick={onReset}
+              className="text-muted-foreground text-xs hover:text-amber-600"
+            >
+              ↺
+            </button>
+          )}
+        </span>
+      </div>
+      <div className="font-sans">
+        <Messages errors={errors} />
+        <Messages errors={notices} warning />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A setting's editor. Text and numbers finish on Enter or on leaving the field, if
+ * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
+ * once, even the default's own value, and so does an explicit none's button.
+ */
+function SettingEditor({
+  editor,
+  label,
+  initial,
+  profiles,
+  onDone,
+}: {
+  editor: Editor;
+  label: string;
+  initial: unknown;
+  profiles: string[];
+  onDone: (value: string | number | null | undefined) => void;
+}) {
+  const start = typeof initial === "string" || typeof initial === "number" ? String(initial) : "";
+  const [text, setText] = useState(start);
+  const [touched, setTouched] = useState(false);
+  const finish = () => onDone(touched ? parseEdit(editor, text) : undefined);
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finish();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onDone(undefined);
+    }
+  };
+  if (editor.kind === "choice" || editor.kind === "profile") {
+    const choices =
+      editor.kind === "choice"
+        ? editor.choices
+        : profiles.map((name) => ({ value: name, label: name }));
+    return (
+      <NativeSelect
+        aria-label={label}
+        autoFocus
+        value=""
+        onChange={(event) => onDone(event.target.value)}
+        onBlur={() => onDone(undefined)}
+        className="h-7 font-mono text-[13px]"
+      >
+        <option value="" disabled>
+          Choose…
+        </option>
+        {choices.map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {choice.label}
+          </option>
+        ))}
+      </NativeSelect>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <Input
+        aria-label={label}
+        autoFocus
+        type={editor.kind === "text" ? "text" : "number"}
+        step="any"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setTouched(true);
+        }}
+        onKeyDown={onKeyDown}
+        onBlur={finish}
+        className="h-7 font-mono text-[13px]"
+      />
+      {editor.kind === "nullable" && (
+        <button
+          type="button"
+          // Keeps the field focused, so its blur doesn't end the edit before the click.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onDone(null)}
+          className="text-muted-foreground shrink-0 font-sans text-xs whitespace-nowrap hover:text-amber-600"
+        >
+          {editor.none}
+        </button>
+      )}
+    </div>
+  );
+}

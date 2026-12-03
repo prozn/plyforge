@@ -1,0 +1,123 @@
+// @vitest-environment happy-dom
+import { act, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TestPreview } from "@/api/generated/model";
+import { SETTING_ROWS } from "./newTestForm";
+import { SettingLine } from "./SettingLine";
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const preview: TestPreview = {
+  settings: {
+    tc: "20+0.2",
+    games: 20000,
+    elo0: 0,
+    elo1: 2,
+    elo_model: "normalized",
+    alpha: 0.05,
+    beta: 0.05,
+    scale_method: "base",
+    syzygy: null,
+    priority: 0,
+    throughput: 100,
+    dev: { ref: null, profile: "default", threads: 1 },
+    base: { ref: "main", profile: "default", threads: 1 },
+  },
+  sources: { tc: "engine", games: "instance" },
+  stack: {
+    tc: [
+      { source: "instance", label: "Instance", value: "10+0.1", applied: true },
+      { source: "engine", label: "Stockfish", value: "20+0.2", applied: true },
+    ],
+    games: [{ source: "instance", label: "Instance", value: 20000, applied: true }],
+  },
+  notices: [],
+};
+
+function row(path: string) {
+  const found = SETTING_ROWS.find((r) => r.path === path);
+  if (!found) throw new Error(`no setting ${path}`);
+  return found;
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+type Props = ComponentProps<typeof SettingLine>;
+
+function render(props: Partial<Props> & Pick<Props, "row">) {
+  const all: Props = {
+    editor: props.row.editor,
+    label: props.row.label,
+    preview,
+    overrides: {},
+    profiles: [],
+    editing: false,
+    errors: [],
+    notices: [],
+    onEdit: () => {},
+    onDone: () => {},
+    onReset: () => {},
+    ...props,
+  };
+  act(() => root.render(<SettingLine {...all} />));
+}
+
+const tag = () => container.querySelector('[data-testid="source-tag"]');
+const button = (name: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name);
+
+describe("a setting line", () => {
+  it("tags a default with the layer it comes from and shows the whole stack on hover", () => {
+    render({ row: row("tc") });
+    expect(container.textContent).toContain("20+0.2");
+    expect(tag()?.textContent).toBe("Stockfish");
+    expect(tag()?.getAttribute("title")).toBe("Instance: 10+0.1\nStockfish: 20+0.2");
+  });
+
+  it("shows an Override equal to the default as an Override", () => {
+    render({ row: row("tc"), overrides: { tc: "20+0.2" } });
+    expect(tag()?.textContent).toBe("Override");
+    expect(container.textContent).toContain("(same as default)");
+  });
+
+  it("strikes through the default an Override replaces, and resets it", () => {
+    const onReset = vi.fn();
+    render({ row: row("tc"), overrides: { tc: "60+0.6" }, onReset });
+    expect(container.querySelector(".line-through")?.textContent).toBe("20+0.2");
+    act(() => button("Reset Time control")?.click());
+    expect(onReset).toHaveBeenCalledOnce();
+  });
+
+  it("shows the server's messages beside the setting they name", () => {
+    render({ row: row("tc"), errors: ["Override: String should match pattern."] });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Override: String should match pattern.",
+    );
+  });
+
+  it("chooses an explicit no maximum with its own button", () => {
+    const onDone = vi.fn();
+    render({ row: row("games"), label: "Maximum games", editing: true, onDone });
+    const none = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "no maximum",
+    );
+    act(() => none?.click());
+    expect(onDone).toHaveBeenCalledWith(null);
+  });
+});

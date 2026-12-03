@@ -121,8 +121,14 @@ describe("the draft's Overrides", () => {
     expect(games && editorOf(games, "fixed_games")).toEqual({ kind: "number" });
   });
 
-  it("read a blank no-maximum edit as none, and a blank number as no change", () => {
-    expect(parseEdit({ kind: "nullable", none: "no maximum" }, "")).toBeNull();
+  it("keep an SPRT's no maximum from a Fixed-games draft, for when SPRT comes back", () => {
+    expect(draftOverrides({ games: null }, "fixed_games")).toEqual({});
+    expect(splitRows("fixed_games", { games: null }, null).changed).toEqual([]);
+    expect(draftOverrides({ games: null }, "sprt")).toEqual({ games: null });
+  });
+
+  it("read a blank edit as no change, never as none", () => {
+    expect(parseEdit({ kind: "nullable", none: "no maximum" }, "")).toBeUndefined();
     expect(parseEdit({ kind: "nullable", none: "no maximum" }, "2000")).toBe(2000);
     expect(parseEdit({ kind: "number" }, " ")).toBeUndefined();
     // Limits are the server's to check.

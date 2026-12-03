@@ -1,6 +1,6 @@
 import { keepPreviousData, skipToken, useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import {
   createTest,
   getPreviewTestMutationKey,
@@ -21,29 +21,25 @@ import { eligibilitySummary } from "./eligibilityLabels";
 import { type LinkedEngine, startingEngine } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import {
-  defaultLayer,
+  applicableOverrides,
   draftOverrides,
-  type Editor,
+  type Editing,
   editorOf,
   fieldErrors,
   fieldOf,
-  formatValue,
   grouped,
   labelOf,
   type Overrides,
-  parseEdit,
   recall,
   remember,
   type SettingRow,
   type Side,
-  sourceTag,
   splitRows,
-  stackTitle,
-  stackWith,
   withEngineChanged,
   withOverride,
   withoutOverride,
 } from "./newTestForm";
+import { Messages, SettingLine } from "./SettingLine";
 
 const route = getRouteApi("/_app/tests/new");
 
@@ -55,14 +51,6 @@ const TYPES: { type: TestType; label: string }[] = [
 // The form's fields apart from the settings, which a server message may name.
 const SIDE_FIELDS = ["engine", "ref", "bench"];
 const OTHER_FIELDS = ["preset", "title", "description"];
-
-const TAG_TONES = {
-  instance: "bg-muted text-muted-foreground ring-border",
-  engine: "bg-sky-500/10 text-sky-700 ring-sky-500/30 dark:text-sky-300",
-  preset: "bg-violet-500/10 text-violet-700 ring-violet-500/30 dark:text-violet-300",
-  override: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
-  edited: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
-};
 
 const textareaClass =
   "placeholder:text-muted-foreground dark:bg-input/30 border-input w-full min-w-0 rounded-md border bg-transparent px-3 py-2 text-base shadow-xs outline-none md:text-sm focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]";
@@ -93,7 +81,7 @@ export function NewTest() {
   // Undefined until picked: the remembered one, if Dev's Engine still has it.
   const [presetChosen, setPresetChosen] = useState<string | null | undefined>(undefined);
   const [overrides, setOverrides] = useState<Overrides>({});
-  const [editing, setEditing] = useState<{ path: string; wasChanged: boolean } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
@@ -156,7 +144,8 @@ export function NewTest() {
   const body: TestDraft | null = draft && { ...draft, title, description };
   const mutation = useMutation({
     mutationFn: (submitted: TestDraft) => createTest(submitted),
-    onSuccess: async (test) => {
+    onSuccess: async (test, submitted) => {
+      remember({ engine: submitted.dev.engine, preset: submitted.preset ?? null });
       await navigate({ to: "/tests/$testId", params: { testId: test.id } });
     },
   });
@@ -165,6 +154,8 @@ export function NewTest() {
     mutation.isError && JSON.stringify(mutation.variables) === JSON.stringify(body);
   const problems = fieldErrors(submittedNow ? mutation.error : preview.error);
   const notices = noticesByField(preview.data?.notices ?? []);
+  // The settings shown are the last that resolved; the current draft's didn't.
+  const stale = preview.isError && shown !== undefined;
 
   function changeDevEngine(slug: string) {
     setChosen(slug);
@@ -234,7 +225,7 @@ export function NewTest() {
       editor={editorOf(row, type)}
       label={labelOf(row, type)}
       preview={shown}
-      overrides={overrides}
+      overrides={applicableOverrides(overrides, type)}
       profiles={profilesFor(row.path, devEngine, baseEngine)}
       editing={editing?.path === row.path}
       errors={problems.fields[row.path] ?? []}
@@ -357,7 +348,7 @@ export function NewTest() {
           </Field>
           <Messages errors={problems.fields.description} />
           {devEngine && baseEngine && shown && (
-            <EligibleWorkers dev={devEngine} base={baseEngine} preview={shown} />
+            <EligibleWorkers dev={devEngine} base={baseEngine} preview={shown} stale={stale} />
           )}
           <Messages errors={[...problems.rest, ...elsewhere]} />
           <Button type="submit" disabled={mutation.isPending || body === null}>
@@ -372,7 +363,7 @@ export function NewTest() {
               <span className="text-muted-foreground text-xs">
                 Click a value to change it; Enter when done.
               </span>
-              {changed.length > 0 && (
+              {Object.keys(overrides).length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -385,6 +376,11 @@ export function NewTest() {
                 </button>
               )}
             </div>
+            {stale && (
+              <p className="border-b px-3 py-2 text-xs text-amber-600" role="status">
+                As the settings last resolved. Fix the problems marked to see them as they are now.
+              </p>
+            )}
             {changed.length > 0 && (
               <section className="border-b border-amber-500/30" aria-label="Changed from defaults">
                 <h3 className="px-3 pt-2 pb-1 text-[11px] tracking-wide text-amber-600 uppercase">
@@ -429,20 +425,6 @@ function noticesByField(notices: TestPreview["notices"]): Record<string, string[
     if (field) byField[field] = [...(byField[field] ?? []), notice.msg];
   }
   return byField;
-}
-
-function Messages({ errors, warning }: { errors: string[] | undefined; warning?: boolean }) {
-  if (!errors || errors.length === 0) return null;
-  return (
-    <div
-      role={warning ? "status" : "alert"}
-      className={cn("grid gap-0.5 text-xs", warning ? "text-amber-600" : "text-destructive")}
-    >
-      {errors.map((message) => (
-        <p key={message}>{message}</p>
-      ))}
-    </div>
-  );
 }
 
 /** A side's Engine, Revision and optional Bench, none of which is a default. */
@@ -578,210 +560,6 @@ function BenchField({
 }
 
 /**
- * One setting: its effective value and the layer it comes from, with the whole stack on
- * hover. Clicking the value edits it in place; an edit that finishes becomes an
- * Override, even one equal to the default.
- */
-function SettingLine({
-  row,
-  editor,
-  label,
-  preview,
-  overrides,
-  profiles,
-  editing,
-  errors,
-  notices,
-  onEdit,
-  onDone,
-  onReset,
-}: {
-  row: SettingRow;
-  editor: Editor;
-  label: string;
-  preview: TestPreview | undefined;
-  overrides: Overrides;
-  profiles: string[];
-  editing: boolean;
-  errors: string[];
-  notices: string[];
-  onEdit: () => void;
-  onDone: (value: string | number | null | undefined) => void;
-  onReset: () => void;
-}) {
-  const overridden = row.path in overrides;
-  const layers = stackWith(preview, row.path, overrides);
-  const below = defaultLayer(layers);
-  const value = overridden ? overrides[row.path] : below?.value;
-  const tag = sourceTag(layers, overridden);
-  const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value);
-  const sameAsDefault =
-    overridden && below !== undefined && JSON.stringify(below.value) === JSON.stringify(value);
-  return (
-    <div
-      className={cn(
-        "group grid gap-1 px-3 py-1 font-mono text-[13px]",
-        overridden ? "bg-amber-500/5" : "hover:bg-muted/50",
-      )}
-      data-testid={`setting-${row.path}`}
-    >
-      <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
-        <span className="text-muted-foreground truncate">{label}</span>
-        {editing ? (
-          <SettingEditor
-            editor={editor}
-            label={label}
-            initial={value}
-            profiles={profiles}
-            onDone={onDone}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={onEdit}
-            className="truncate text-left"
-            aria-label={`${label}: ${shown}. Change`}
-          >
-            <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>
-              {shown}
-            </span>
-            {overridden && below !== undefined && (
-              <span className="text-muted-foreground ml-2">
-                {sameAsDefault ? (
-                  "(same as default)"
-                ) : (
-                  <span className="line-through">{formatValue(row.path, below.value)}</span>
-                )}
-              </span>
-            )}
-            <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
-              edit
-            </span>
-          </button>
-        )}
-        <span className="flex items-center gap-1">
-          <span
-            title={layers.length > 0 ? stackTitle(row.path, layers) : undefined}
-            className={cn(
-              "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
-              TAG_TONES[tag.source],
-            )}
-            data-testid="source-tag"
-          >
-            {tag.text}
-          </span>
-          {overridden && (
-            <button
-              type="button"
-              title="Back to the default"
-              aria-label={`Reset ${label}`}
-              onClick={onReset}
-              className="text-muted-foreground text-xs hover:text-amber-600"
-            >
-              ↺
-            </button>
-          )}
-        </span>
-      </div>
-      <div className="font-sans">
-        <Messages errors={errors} />
-        <Messages errors={notices} warning />
-      </div>
-    </div>
-  );
-}
-
-/**
- * A setting's editor. Text and numbers finish on Enter or on leaving the field, if
- * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
- * once, even the default's own value.
- */
-function SettingEditor({
-  editor,
-  label,
-  initial,
-  profiles,
-  onDone,
-}: {
-  editor: Editor;
-  label: string;
-  initial: unknown;
-  profiles: string[];
-  onDone: (value: string | number | null | undefined) => void;
-}) {
-  const start = typeof initial === "string" || typeof initial === "number" ? String(initial) : "";
-  const [text, setText] = useState(start);
-  const [touched, setTouched] = useState(false);
-  const finish = () => onDone(touched ? parseEdit(editor, text) : undefined);
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      finish();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      onDone(undefined);
-    }
-  };
-  if (editor.kind === "choice" || editor.kind === "profile") {
-    const choices =
-      editor.kind === "choice"
-        ? editor.choices
-        : profiles.map((name) => ({ value: name, label: name }));
-    return (
-      <NativeSelect
-        aria-label={label}
-        autoFocus
-        value=""
-        onChange={(event) => onDone(event.target.value)}
-        onBlur={() => onDone(undefined)}
-        className="h-7 font-mono text-[13px]"
-      >
-        <option value="" disabled>
-          Choose…
-        </option>
-        {choices.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </NativeSelect>
-    );
-  }
-  return (
-    <div className="flex items-center gap-2">
-      <Input
-        aria-label={label}
-        autoFocus
-        type={editor.kind === "text" ? "text" : "number"}
-        step="any"
-        value={text}
-        placeholder={editor.kind === "nullable" ? editor.none : undefined}
-        onChange={(event) => {
-          setText(event.target.value);
-          setTouched(true);
-        }}
-        onKeyDown={onKeyDown}
-        onBlur={(event) => {
-          // Leaving for the none button lets it finish the edit.
-          if (!event.relatedTarget?.hasAttribute("data-none")) finish();
-        }}
-        className="h-7 font-mono text-[13px]"
-      />
-      {editor.kind === "nullable" && (
-        <button
-          type="button"
-          data-none=""
-          onClick={() => onDone(null)}
-          className="text-muted-foreground shrink-0 font-sans text-xs whitespace-nowrap hover:text-amber-600"
-        >
-          {editor.none}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/**
  * How many active workers could play the test as it resolves, warning (not blocking)
  * when none could, with the requirements each of the others fails.
  */
@@ -789,10 +567,13 @@ function EligibleWorkers({
   dev,
   base,
   preview,
+  stale,
 }: {
   dev: Engine;
   base: Engine;
   preview: TestPreview;
+  // Counted for the settings as they last resolved, not the current draft's.
+  stale: boolean;
 }) {
   const { settings } = preview;
   const eligibility = useGetEligibility({
@@ -808,7 +589,7 @@ function EligibleWorkers({
   const summary = eligibilitySummary(eligibility.data);
   const others = eligibility.data.workers.filter((worker) => worker.unmet.length > 0);
   return (
-    <div className="grid gap-2 text-sm" role="status">
+    <div className={cn("grid gap-2 text-sm", stale && "opacity-60")} role="status">
       <p className={summary.warning ? "text-amber-600" : "text-muted-foreground"}>{summary.text}</p>
       {others.length > 0 && (
         <details>
