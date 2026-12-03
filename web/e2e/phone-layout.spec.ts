@@ -55,7 +55,7 @@ test("on a phone every page fits the screen", async ({ page }) => {
     await expectToFitTheScreen(page);
   }
   await page.getByRole("link", { name: "New test" }).click();
-  await expect(page.getByLabel("Games")).toBeVisible();
+  await expect(page.getByTestId("setting-games")).toBeVisible();
   await expectToFitTheScreen(page);
 });
 

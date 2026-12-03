@@ -361,3 +361,23 @@ async def test_the_form_counts_workers_against_the_chosen_build_profiles(
     assert default.json()["qualifying"] == 1
     assert mac.json()["qualifying"] == 0
     assert [u["requirement"] for u in mac.json()["workers"][0]["unmet"]] == ["os"]
+
+
+async def test_the_form_counts_workers_against_each_sides_engine(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await engine_and_test(instance, stub_engine)
+    await instance.register_engine(stub_engine.url, name="Other")
+    pinned_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 2, pinned_id, hello_body=hello(2, name="pinned")):
+        response = await instance.client.put(
+            f"/api/v1/workers/{pinned_id}/pins", json={"engines": ["stub"]}
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        mixed = await instance.client.get(
+            "/api/v1/workers/eligibility", params={"engine": "stub", "base_engine": "other"}
+        )
+
+    assert mixed.status_code == HTTPStatus.OK, mixed.text
+    assert [u["detail"] for u in mixed.json()["workers"][0]["unmet"]] == ["Pinned to stub."]

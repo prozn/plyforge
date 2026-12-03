@@ -31,15 +31,18 @@ router = APIRouter(prefix="/api/v1/workers", tags=["workers"], responses=RESPONS
 async def get_eligibility(
     query: EligibilityQuery, _: CurrentUser, db: Db, services: ServicesDep
 ) -> Eligibility:
-    """Which active workers could play a test of the Engine with these settings, and the
+    """Which active workers could play a test of the Engines with these settings, and the
     requirements each of the others fails."""
-    engine = await find_engine(db, query.engine)
+    dev_engine = await find_engine(db, query.engine)
+    base_engine = (
+        dev_engine if query.base_engine is None else await find_engine(db, query.base_engine)
+    )
     builds = [
-        BuildSnapshot.of(profile_named(engine, query.dev_profile)),
-        BuildSnapshot.of(profile_named(engine, query.base_profile)),
+        BuildSnapshot.of(profile_named(dev_engine, query.dev_profile)),
+        BuildSnapshot.of(profile_named(base_engine, query.base_profile)),
     ]
     requirements = Requirements.build(
-        [engine], builds, [query.dev_threads, query.base_threads], query.syzygy
+        [dev_engine, base_engine], builds, [query.dev_threads, query.base_threads], query.syzygy
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)

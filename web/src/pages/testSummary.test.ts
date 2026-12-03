@@ -48,6 +48,8 @@ const finished: Test = {
   sources: {},
   overrides: {},
   preset: null,
+  title: "",
+  description: "",
   actions: [],
   created_at: "2026-11-29T10:00:00Z",
   finished_at: "2026-11-29T10:05:00Z",

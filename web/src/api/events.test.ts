@@ -104,6 +104,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     sources: {},
     overrides: {},
     preset: null,
+    title: "",
+    description: "",
     actions: [],
     created_at: "2026-01-01T12:00:00Z",
     finished_at: null,

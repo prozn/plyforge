@@ -339,7 +339,7 @@ export const getGetEligibilityUrl = (params: GetEligibilityParams) => {
 };
 
 /**
- * Which active workers could play a test of the Engine with these settings, and the
+ * Which active workers could play a test of the Engines with these settings, and the
  * requirements each of the others fails.
  * @summary Get Eligibility
  */
@@ -385,7 +385,7 @@ export type GetEligibilityQueryResult = NonNullable<Awaited<ReturnType<typeof ge
 export type GetEligibilityQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
- * Which active workers could play a test of the Engine with these settings, and the
+ * Which active workers could play a test of the Engines with these settings, and the
  * requirements each of the others fails.
  * @summary Get Eligibility
  */
@@ -409,7 +409,7 @@ export function useGetEligibility<
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Which active workers could play a test of the Engine with these settings, and the
+ * Which active workers could play a test of the Engines with these settings, and the
  * requirements each of the others fails.
  * @summary Get Eligibility
  */
@@ -433,7 +433,7 @@ export function useGetEligibility<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Which active workers could play a test of the Engine with these settings, and the
+ * Which active workers could play a test of the Engines with these settings, and the
  * requirements each of the others fails.
  * @summary Get Eligibility
  */
@@ -449,7 +449,7 @@ export function useGetEligibility<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Which active workers could play a test of the Engine with these settings, and the
+ * Which active workers could play a test of the Engines with these settings, and the
  * requirements each of the others fails.
  * @summary Get Eligibility
  */

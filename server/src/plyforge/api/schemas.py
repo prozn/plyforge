@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from plyforge.defaults import (
     PresetSettings,
@@ -19,6 +19,7 @@ from plyforge.defaults import (
 )
 from plyforge.eligibility import Requirement
 from plyforge.models import (
+    TITLE_LENGTH,
     AuditAction,
     AuditSubject,
     BlockReason,
@@ -268,6 +269,8 @@ Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")
 # A bench's node count, which a commit's `Bench:` line gives.
 Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 PresetName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")]
+TestTitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=TITLE_LENGTH)]
+TestDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=10_000)]
 
 # Nodes per second, as a bench reports them.
 Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -660,6 +663,9 @@ class Test(Model):
     sources: dict[str, Source]
     overrides: SidedSettings
     preset: str | None
+    # The author's own words; empty if they gave none.
+    title: str
+    description: str
     # What its state allows, in the order the test page shows them. Each also needs the
     # viewer to be its author or an approver, and `edit` of priority an approver.
     actions: list[TestAction]
@@ -800,10 +806,18 @@ TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
 
 
 class SideValues(Model):
-    # The Revision as typed or, for Base, from its Engine's default Base ref.
-    ref: str
     profile: str
     threads: int
+
+
+class DevValues(SideValues):
+    # The Revision as typed; None in a preview of a draft without one.
+    ref: str | None
+
+
+class BaseValues(SideValues):
+    # The Revision as typed, or its Engine's default Base ref.
+    ref: str
 
 
 class EffectiveSettings(Model):
@@ -821,8 +835,8 @@ class EffectiveSettings(Model):
     syzygy: int | None
     priority: int
     throughput: int
-    dev: SideValues
-    base: SideValues
+    dev: DevValues
+    base: BaseValues
 
 
 class SettingLayer(Model):
@@ -831,7 +845,9 @@ class SettingLayer(Model):
     source: Source
     # "Instance", the Engine's name, the Preset's name, or "Override".
     label: str
-    value: JsonValue
+    # Null where a setting allows none, such as "no maximum" games. JsonValue allows
+    # null already; saying so puts it in the schema, so clients expect it.
+    value: JsonValue | None
     # False for a Preset's Build profile that the side's Engine doesn't have, which that
     # side passes over for the layers below.
     applied: bool
@@ -867,9 +883,10 @@ class _SideOfDraft(Model):
 
 class DraftSide(_SideOfDraft):
     """The Dev side of a draft: its Engine by slug, its Revision, and optionally its
-    Bench, which no layer ever gives. The Dev Revision is never a default."""
+    Bench, which no layer ever gives. The Dev Revision is never a default: a draft
+    previews without one, but creating a test needs it."""
 
-    ref: Ref
+    ref: Ref | None = None
 
 
 class BaseDraftSide(_SideOfDraft):
@@ -892,6 +909,9 @@ class TestDraft(Model):
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)
+    # The author's own words, which no layer gives.
+    title: TestTitle = ""
+    description: TestDescription = ""
 
 
 class TestUpdate(Model):
@@ -965,10 +985,12 @@ ApiTokenFiltersQuery = Annotated[ApiTokenFilters, Query()]
 
 
 class EligibilityFilters(BaseModel):
-    """A test's requirements, as the test form would create it: each side's Build
-    profile, the Engine's default unless given."""
+    """A test's requirements, as the test form would create it: each side's Engine and
+    Build profile, the Engine's default unless given."""
 
+    # Dev's Engine, and Base's when it differs.
     engine: str
+    base_engine: str | None = None
     dev_profile: str | None = None
     base_profile: str | None = None
     dev_threads: Threads = 1

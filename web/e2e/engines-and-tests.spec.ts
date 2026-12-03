@@ -22,10 +22,17 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
 
   await page.getByRole("link", { name: "Tests" }).click();
   await page.getByRole("link", { name: "New test" }).click();
-  await expect(page.getByLabel("Engine")).toHaveValue("stub");
-  await expect(page.getByLabel("Base Revision")).toHaveValue("main");
+  await expect(page.getByLabel("Dev Engine")).toHaveValue("stub");
+  await expect(page.getByLabel("Base Revision")).toHaveAttribute("placeholder", "main");
   await page.getByLabel("Dev Revision").fill("main");
-  await page.getByLabel("Games").fill("100");
+  // Settings come from the defaults; changing one makes it an Override.
+  const games = page.getByTestId("setting-games");
+  await expect(games.getByTestId("source-tag")).toHaveText("Instance");
+  await games.getByRole("button", { name: /^Games: 1,?000/ }).click();
+  await page.getByLabel("Games", { exact: true }).fill("100");
+  await page.getByLabel("Games", { exact: true }).press("Enter");
+  await expect(page.getByText("Changed from defaults (1)")).toBeVisible();
+  await expect(games.getByTestId("source-tag")).toHaveText("Override");
   await page.getByRole("button", { name: "Create test" }).click();
 
   await expect(page).toHaveURL(/\/tests\/\d+$/);

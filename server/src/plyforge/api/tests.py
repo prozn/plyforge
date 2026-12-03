@@ -271,6 +271,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         sources={path: Source(source) for path, source in test.setting_sources.items()},
         overrides=SIDED_SETTINGS.validate_python(test.overrides),
         preset=test.preset,
+        title=test.title,
+        description=test.description,
         actions=list(models.ACTIONS[test.state]),
         created_at=test.created_at,
         finished_at=test.finished_at,
@@ -381,9 +383,15 @@ def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLa
     )
 
 
-async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
+def _dev_ref_required() -> ValidationIssue:
+    return ValidationIssue(loc=["body", "dev", "ref"], msg="Field required", type="missing")
+
+
+async def _resolved(
+    db: AsyncSession, draft: TestDraft, issues: list[ValidationIssue] | None = None
+) -> _Draft:
     """Load what `draft` resolves against and resolve it, refusing it if any setting is
-    invalid."""
+    invalid, along with any `issues` its caller found."""
     dev_engine = await find_engine(db, draft.dev.engine)
     base_engine = await find_engine(db, draft.base.engine)
     refuse_archived(dev_engine)
@@ -394,7 +402,10 @@ async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
         if preset is None:
             message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
             raise Invalid(
-                [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
+                [
+                    *(issues or []),
+                    ValidationIssue(loc=["body", "preset"], msg=message, type="value_error"),
+                ]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
     loaded = DefaultLayers(
@@ -404,8 +415,9 @@ async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
     resolution = resolve(draft.type, draft.overrides, loaded)
-    if resolution.errors:
-        raise Invalid(resolution.errors)
+    errors = [*(issues or []), *resolution.errors]
+    if errors:
+        raise Invalid(errors)
     resolution.settings["base.ref"] = _base_ref(draft, base_engine)
     return _Draft(dev_engine, base_engine, resolution)
 
@@ -469,7 +481,12 @@ async def create_test(
     layer that gave it, and the Overrides as given. Only approvers may override the
     priority the defaults give."""
     user = auditor.actor
-    draft = await _resolved(db, body)
+    missing = [] if body.dev.ref is not None else [_dev_ref_required()]
+    draft = await _resolved(db, body, missing)
+    dev_ref = body.dev.ref
+    if dev_ref is None:
+        # Refused above already, along with the draft's other problems.
+        raise Invalid(missing)
     resolution = draft.resolution
     _check_priority(user, resolution)
     settings = _effective(body, resolution)
@@ -480,7 +497,7 @@ async def create_test(
     # worker's report.
     pinned: dict[models.Side, _Pinned] = {}
     for side, engine, profile, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, dev_profile, settings.dev.ref, body.dev.bench),
+        (models.Side.DEV, draft.dev_engine, dev_profile, dev_ref, body.dev.bench),
         (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
     ):
         fork_of = user if side == models.Side.DEV else None
@@ -499,7 +516,7 @@ async def create_test(
         dev_engine=draft.dev_engine,
         dev_profile=dev_profile,
         dev_profile_name=dev_profile.name,
-        dev_ref=settings.dev.ref,
+        dev_ref=dev_ref,
         dev_sha=dev.sha,
         dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),
@@ -534,6 +551,8 @@ async def create_test(
         },
         overrides=SIDED_SETTINGS.dump_python(body.overrides, mode="json"),
         preset=body.preset,
+        title=body.title,
+        description=body.description,
         batches=[],
     )
     db.add(test)

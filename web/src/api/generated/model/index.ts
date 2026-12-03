@@ -183,6 +183,12 @@ export interface BaseDraftSide {
   ref?: string | null;
 }
 
+export interface BaseValues {
+  profile: string;
+  ref: string;
+  threads: number;
+}
+
 export type BlockReason = (typeof BlockReason)[keyof typeof BlockReason];
 
 export const BlockReason = {
@@ -331,25 +337,21 @@ export interface CredentialSet {
   credential: string;
 }
 
+export interface DevValues {
+  profile: string;
+  ref: string | null;
+  threads: number;
+}
+
 /**
  * The Dev side of a draft: its Engine by slug, its Revision, and optionally its
- * Bench, which no layer ever gives. The Dev Revision is never a default.
+ * Bench, which no layer ever gives. The Dev Revision is never a default: a draft
+ * previews without one, but creating a test needs it.
  */
 export interface DraftSide {
   bench?: number | null;
   engine: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   * @pattern ^[^\s-]\S*$
-   */
-  ref: string;
-}
-
-export interface SideValues {
-  profile: string;
-  ref: string;
-  threads: number;
+  ref?: string | null;
 }
 
 export type EloModel = (typeof EloModel)[keyof typeof EloModel];
@@ -376,9 +378,9 @@ export const ScaleMethod = {
  */
 export interface EffectiveSettings {
   alpha: number | null;
-  base: SideValues;
+  base: BaseValues;
   beta: number | null;
-  dev: SideValues;
+  dev: DevValues;
   elo0: number | null;
   elo1: number | null;
   elo_model: EloModel | null;
@@ -1022,7 +1024,7 @@ export interface SettingLayer {
   applied: boolean;
   label: string;
   source: Source;
-  value: JsonValue;
+  value: JsonValue | null;
 }
 
 export interface SetupRequest {
@@ -1167,6 +1169,7 @@ export interface Test {
   base_threads: number;
   build_failing: boolean;
   created_at: string;
+  description: string;
   dev: Revision;
   dev_profile: string;
   dev_threads: number;
@@ -1190,6 +1193,7 @@ export interface Test {
   syzygy: number | null;
   tc: string;
   throughput: number;
+  title: string;
   type: TestType;
   verdict: Verdict | null;
   workers: number;
@@ -1211,9 +1215,13 @@ export interface TestDeleted {
  */
 export interface TestDraft {
   base: BaseDraftSide;
+  /** @maxLength 10000 */
+  description?: string;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;
+  /** @maxLength 120 */
+  title?: string;
   type?: TestType;
 }
 
@@ -1498,6 +1506,7 @@ export type ListWorkerTokensParams = {
 
 export type GetEligibilityParams = {
   engine: string;
+  base_engine?: string | null;
   dev_profile?: string | null;
   base_profile?: string | null;
   /**

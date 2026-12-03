@@ -375,6 +375,29 @@
         "title": "BaseDraftSide",
         "type": "object"
       },
+      "BaseValues": {
+        "properties": {
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile",
+          "threads",
+          "ref"
+        ],
+        "title": "BaseValues",
+        "type": "object"
+      },
       "Block": {
         "description": "Why a worker is shut out of a test, until it restarts or someone retries it.",
         "properties": {
@@ -870,9 +893,39 @@
         "title": "CredentialSet",
         "type": "object"
       },
+      "DevValues": {
+        "properties": {
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile",
+          "threads",
+          "ref"
+        ],
+        "title": "DevValues",
+        "type": "object"
+      },
       "DraftSide": {
         "additionalProperties": false,
-        "description": "The Dev side of a draft: its Engine by slug, its Revision, and optionally its\nBench, which no layer ever gives. The Dev Revision is never a default.",
+        "description": "The Dev side of a draft: its Engine by slug, its Revision, and optionally its\nBench, which no layer ever gives. The Dev Revision is never a default: a draft\npreviews without one, but creating a test needs it.",
         "properties": {
           "bench": {
             "anyOf": [
@@ -892,16 +945,22 @@
             "type": "string"
           },
           "ref": {
-            "maxLength": 255,
-            "minLength": 1,
-            "pattern": "^[^\\s-]\\S*$",
-            "title": "Ref",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[^\\s-]\\S*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
           }
         },
         "required": [
-          "engine",
-          "ref"
+          "engine"
         ],
         "title": "DraftSide",
         "type": "object"
@@ -921,7 +980,7 @@
             "title": "Alpha"
           },
           "base": {
-            "$ref": "#/components/schemas/SideValues"
+            "$ref": "#/components/schemas/BaseValues"
           },
           "beta": {
             "anyOf": [
@@ -935,7 +994,7 @@
             "title": "Beta"
           },
           "dev": {
-            "$ref": "#/components/schemas/SideValues"
+            "$ref": "#/components/schemas/DevValues"
           },
           "elo0": {
             "anyOf": [
@@ -2569,7 +2628,14 @@
             "$ref": "#/components/schemas/Source"
           },
           "value": {
-            "$ref": "#/components/schemas/JsonValue"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2636,29 +2702,6 @@
           }
         },
         "title": "SideSettings",
-        "type": "object"
-      },
-      "SideValues": {
-        "properties": {
-          "profile": {
-            "title": "Profile",
-            "type": "string"
-          },
-          "ref": {
-            "title": "Ref",
-            "type": "string"
-          },
-          "threads": {
-            "title": "Threads",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ref",
-          "profile",
-          "threads"
-        ],
-        "title": "SideValues",
         "type": "object"
       },
       "SidedSettings": {
@@ -2950,6 +2993,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
           "dev": {
             "$ref": "#/components/schemas/Revision"
           },
@@ -3097,6 +3144,10 @@
             "title": "Throughput",
             "type": "integer"
           },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
           "type": {
             "$ref": "#/components/schemas/TestType"
           },
@@ -3147,6 +3198,8 @@
           "sources",
           "overrides",
           "preset",
+          "title",
+          "description",
           "actions",
           "created_at",
           "finished_at"
@@ -3195,6 +3248,12 @@
           "base": {
             "$ref": "#/components/schemas/BaseDraftSide"
           },
+          "description": {
+            "default": "",
+            "maxLength": 10000,
+            "title": "Description",
+            "type": "string"
+          },
           "dev": {
             "$ref": "#/components/schemas/DraftSide"
           },
@@ -3214,6 +3273,12 @@
               }
             ],
             "title": "Preset"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Title",
+            "type": "string"
           },
           "type": {
             "$ref": "#/components/schemas/TestType",
@@ -7498,7 +7563,7 @@
     },
     "/api/v1/workers/eligibility": {
       "get": {
-        "description": "Which active workers could play a test of the Engine with these settings, and the\nrequirements each of the others fails.",
+        "description": "Which active workers could play a test of the Engines with these settings, and the\nrequirements each of the others fails.",
         "operationId": "get_eligibility",
         "parameters": [
           {
@@ -7508,6 +7573,22 @@
             "schema": {
               "title": "Engine",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_engine",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base Engine"
             }
           },
           {

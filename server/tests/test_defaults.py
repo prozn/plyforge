@@ -586,3 +586,32 @@ async def test_the_base_revision_defaults_to_its_engines_default_base_ref(
     assert test["base"]["ref"] == "main"
     assert test["base"]["sha"] == other_main.json()["sha"]
     assert test["sources"]["base.ref"] == "engine"
+
+
+async def test_a_test_keeps_its_title_and_description_outside_the_stack(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    draft = {**MIXED_DRAFT, "title": "Faster movegen", "description": "Unrolls the loop."}
+
+    test = await _create(instance, draft)
+    untitled = await _create(instance, MIXED_DRAFT)
+
+    assert (test["title"], test["description"]) == ("Faster movegen", "Unrolls the loop.")
+    assert "title" not in test["sources"]
+    assert (untitled["title"], untitled["description"]) == ("", "")
+
+
+async def test_a_draft_previews_before_its_dev_revision_is_typed(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    draft = {**MIXED_DRAFT, "dev": {"engine": "stub"}}
+
+    preview = await _preview(instance, draft)
+    refused = await instance.client.post("/api/v1/tests", json=draft)
+
+    assert preview["settings"]["dev"]["ref"] is None
+    assert preview["settings"]["tc"] == "10+0.1"
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in refused.json()["errors"]] == [["body", "dev", "ref"]]
