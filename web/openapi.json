@@ -391,6 +391,17 @@
             ],
             "title": "Expected"
           },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
           "games": {
             "anyOf": [
               {
@@ -463,6 +474,7 @@
           "expected",
           "reported",
           "detail",
+          "file",
           "nps_factor",
           "time_forfeits",
           "games",
@@ -477,7 +489,8 @@
           "bench_failed",
           "too_slow",
           "build_failed",
-          "time_losses"
+          "time_losses",
+          "file_failed"
         ],
         "title": "BlockReason",
         "type": "string"

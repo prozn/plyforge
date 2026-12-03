@@ -1109,6 +1109,7 @@ def _block_of(block: models.TestBlock) -> Block:
         detail=block.detail,
         time_forfeits=block.time_forfeits,
         games=block.games,
+        file=block.file,
         since=block.created_at,
     )
 

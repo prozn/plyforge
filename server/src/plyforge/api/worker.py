@@ -3,21 +3,42 @@
 It is kept out of the public OpenAPI schema and the generated client.
 """
 
-from fastapi import APIRouter
+import re
+import zlib
+from collections.abc import AsyncIterator
+from http import HTTPStatus
+from pathlib import Path as FilePath
+from typing import Annotated
+
+import anyio
+from fastapi import APIRouter, Depends, Path, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.responses import Response
 
 from plyforge import models
-from plyforge.api.deps import CurrentWorker, CurrentWorkerToken, Db, ServicesDep, WorkerId
+from plyforge.api.deps import (
+    CurrentWorker,
+    CurrentWorkerToken,
+    Db,
+    ServicesDep,
+    WorkerId,
+    check_worker,
+)
 from plyforge.api.tests import publish_test
+from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
 from plyforge_protocol import (
+    FILE_SIZE_HEADER,
+    SHA256_PATTERN,
     BatchOffer,
     BenchFailure,
     BenchReply,
     BenchReport,
-    BuildFailure,
+    Failure,
     Hello,
+    ProblemType,
     Report,
     ReportReply,
     StopBatch,
@@ -25,6 +46,11 @@ from plyforge_protocol import (
 )
 
 router = APIRouter(prefix="/worker", include_in_schema=False)
+
+# How much of a file is read, and gzip-compressed, at a time.
+_CHUNK_BYTES = 1024 * 1024
+# Fast, and still small for plain-text Books.
+_GZIP_LEVEL = 5
 
 
 async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: int) -> None:
@@ -68,7 +94,11 @@ async def bench(
 
 @router.post("/batch/{batch_id}/failure")
 async def failure(
-    batch_id: int, body: BuildFailure, worker: CurrentWorker, db: Db, services: ServicesDep
+    batch_id: int,
+    body: Failure,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
 ) -> StopBatch:
     reply = await record_failure(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
@@ -82,3 +112,80 @@ async def report(
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
+
+
+def _stored_file(services: Services, sha256: str) -> FilePath:
+    """Where the instance keeps the file named `sha256`: only Books so far."""
+    path = services.books.path(sha256)
+    if not path.is_file():
+        raise Problem(
+            HTTPStatus.NOT_FOUND, ProblemType.FILE_NOT_FOUND, "The instance holds no such file."
+        )
+    return path
+
+
+def _accepts_gzip(request: Request) -> bool:
+    """Whether `Accept-Encoding` takes gzip: listed with no `q`, or a `q` above 0."""
+    for part in request.headers.get("accept-encoding", "").split(","):
+        coding, *params = (piece.strip().lower() for piece in part.split(";"))
+        if coding != "gzip":
+            continue
+        weights = [p.removeprefix("q=") for p in params if p.startswith("q=")]
+        try:
+            return not weights or float(weights[0]) > 0
+        except ValueError:
+            return False
+    return False
+
+
+async def _gzipped(path: FilePath) -> AsyncIterator[bytes]:
+    compressor = zlib.compressobj(_GZIP_LEVEL, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    async with await anyio.open_file(path, "rb") as file:
+        while chunk := await file.read(_CHUNK_BYTES):
+            if compressed := await anyio.to_thread.run_sync(compressor.compress, chunk):
+                yield compressed
+    yield compressor.flush()
+
+
+_RANGE = re.compile(r"^bytes=(?P<start>\d+)-(?P<end>\d*)$")
+
+
+def _check_range(header: str, size: int) -> None:
+    """Refuse, as problem details, a `Range` that isn't one range of bytes starting
+    inside the file: the only kind a worker asks for."""
+    match = _RANGE.match(header.strip())
+    start = int(match["start"]) if match else size
+    end = match["end"] if match else ""
+    if start >= size or (end and int(end) < start):
+        raise Problem(
+            HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+            ProblemType.RANGE_NOT_SATISFIABLE,
+            f"Ask for one range of bytes, such as bytes=0-, inside the file's {size} bytes.",
+            headers={"Content-Range": f"bytes */{size}", FILE_SIZE_HEADER: str(size)},
+        )
+
+
+@router.get("/files/{sha256}", dependencies=[Depends(check_worker)])
+async def download_file(
+    sha256: Annotated[str, Path(pattern=SHA256_PATTERN)], request: Request, services: ServicesDep
+) -> Response:
+    """A file a Batch needs, by SHA-256. A `Range` request gets those bytes of the file
+    itself, never gzip-encoded, so offsets always count the file's own bytes; a whole
+    file is gzip-encoded for a worker that accepts it."""
+    path = _stored_file(services, sha256)
+    size = path.stat().st_size
+    headers = {
+        "Accept-Ranges": "bytes",
+        "ETag": f'"{sha256}"',
+        "Vary": "Accept-Encoding",
+        FILE_SIZE_HEADER: str(size),
+    }
+    if (wanted := request.headers.get("range")) is not None:
+        _check_range(wanted, size)
+    if wanted is not None or not _accepts_gzip(request):
+        return FileResponse(path, media_type="application/octet-stream", headers=headers)
+    return StreamingResponse(
+        _gzipped(path),
+        media_type="application/octet-stream",
+        headers={**headers, "Content-Encoding": "gzip"},
+    )

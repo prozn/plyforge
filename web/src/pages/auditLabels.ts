@@ -79,6 +79,7 @@ const BLOCK_REASONS: Record<BlockReason, string> = {
   too_slow: "too slow",
   build_failed: "build failed",
   time_losses: "too many time losses",
+  file_failed: "file failed",
 };
 
 // As they read mid-sentence; the first in a line is capitalised.

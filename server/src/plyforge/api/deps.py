@@ -359,3 +359,13 @@ async def get_worker(token: CurrentWorkerToken, worker_id: WorkerId, db: Db) -> 
 
 
 CurrentWorker = Annotated[Worker, Depends(get_worker)]
+
+
+async def check_worker(request: Request, services: ServicesDep) -> None:
+    """Check the call comes from a worker that said hello, as `CurrentWorker` does, but
+    in a session of its own that ends before the reply is sent: a file download may
+    take minutes, and must not hold a database connection all that time."""
+    async with services.database.session() as db:
+        token = await get_worker_token(request, db, services)
+        await get_worker(token, get_worker_id(request), db)
+        await db.commit()  # the token's last use

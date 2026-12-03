@@ -338,6 +338,7 @@ async def test_the_workers_table_lists_blocked_workers_first_with_the_reason(
         "detail": None,
         "time_forfeits": None,
         "games": None,
+        "file": None,
         "since": instance.clock.now().isoformat().replace("+00:00", "Z"),
     }
     assert workers[0]["last_report_at"] is None

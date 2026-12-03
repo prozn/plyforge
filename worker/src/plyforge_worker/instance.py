@@ -1,5 +1,7 @@
 """The worker's side of the worker protocol: one method per call."""
 
+import contextlib
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
@@ -12,7 +14,7 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
-    BuildFailure,
+    Failure,
     Hello,
     Report,
     ReportReply,
@@ -21,6 +23,8 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     import httpx2
 
     from plyforge_worker.config import WorkerConfig
@@ -64,7 +68,7 @@ class InstanceClient:
             await self._post(f"/worker/batch/{batch_id}/bench", body)
         )
 
-    async def failure(self, batch_id: int, failure: BuildFailure) -> StopBatch:
+    async def failure(self, batch_id: int, failure: Failure) -> StopBatch:
         body = failure.model_dump(mode="json")
         return StopBatch.model_validate(await self._post(f"/worker/batch/{batch_id}/failure", body))
 
@@ -74,16 +78,35 @@ class InstanceClient:
             await self._post(f"/worker/batch/{batch_id}/report", body)
         )
 
+    @contextlib.asynccontextmanager
+    async def file(self, sha256: str, offset: int = 0) -> AsyncGenerator[httpx2.Response]:
+        """The streamed reply to `GET /worker/files/{sha256}`, from byte `offset` of the
+        file on, or gzip-encoded from the start. Raises InstanceProblem for an error."""
+        headers = {**self._headers, "Accept-Encoding": "gzip"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        async with self._http.stream("GET", f"/worker/files/{sha256}", headers=headers) as reply:
+            if reply.status_code not in {HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT}:
+                await reply.aread()  # an error, or a redirect, which is no file either
+                raise _problem(reply)
+            yield reply
+
     async def _post(self, path: str, body: object) -> object:
         response = await self._http.post(path, json=body, headers=self._headers)
         if response.is_error:
-            try:
-                problem = response.json()
-            except ValueError:
-                problem = {}
-            raise InstanceProblem(
-                response.status_code,
-                str(problem.get("type", "about:blank")),
-                str(problem.get("detail") or response.reason_phrase),
-            )
+            raise _problem(response)
         return response.json()
+
+
+def _problem(response: httpx2.Response) -> InstanceProblem:
+    try:
+        problem = response.json()
+    except ValueError:
+        problem = {}
+    if not isinstance(problem, dict):
+        problem = {}
+    return InstanceProblem(
+        response.status_code,
+        str(problem.get("type", "about:blank")),
+        str(problem.get("detail") or response.reason_phrase),
+    )

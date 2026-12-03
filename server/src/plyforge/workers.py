@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import audit, fairness, models, pace, stats
+from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.credentials import credential_for
 from plyforge.eligibility import Requirements, concurrency, pins_of, unmet
@@ -26,10 +27,11 @@ from plyforge_protocol import (
     BenchReply,
     BenchReport,
     BenchResult,
-    BuildFailure,
     BuildSpec,
     Capabilities,
     Compiled,
+    Failure,
+    FileFailure,
     Hello,
     PlayBatch,
     ProblemType,
@@ -193,6 +195,11 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
     )
 
 
+def batch_files(test: models.Test) -> list[str]:
+    """The SHA-256 of each file the test's snapshot plays with: its Book, if it has one."""
+    return [] if test.book is None else [BookSnapshot.stored(test.book).sha256]
+
+
 def _batch_pairs(batch: models.Batch) -> range:
     return range(batch.pair_start, batch.pair_start + batch.pair_count)
 
@@ -351,6 +358,7 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),
         base=_build_spec(test.base_engine, models.Side.BASE, test),
         lease_seconds=LEASE.total_seconds(),
+        files=batch_files(test),
     )
     await db.commit()
     return BatchOffer(batch=offer)
@@ -645,26 +653,35 @@ async def record_failure(
     services: Services,
     worker: models.Worker,
     batch_id: int,
-    failure: BuildFailure,
+    failure: Failure,
 ) -> StopBatch:
     """Block the worker from the Batch's test because an engine failed to build, keeping
-    the end of the build log. Its pairs go back to the test for other workers.
+    the end of the build log, or because it couldn't fetch or verify a file the test
+    plays with. Its pairs go back to the test for other workers.
 
-    A build may outlast the Batch's lease, so this needs no live lease: the worker is
-    Blocked all the same, and never builds the same revision for the test again."""
+    A build or a download may outlast the Batch's lease, so this needs no live lease:
+    the worker is Blocked all the same, and never tries the same build or file for the
+    test again."""
     batch, test, now = await _workers_batch(db, services, worker, batch_id)
     if test.state in models.CLOSED_STATES:
         # Ended while the worker built: nothing to play, nothing to Block. A paused test
         # still Blocks it, so it isn't handed the same build once the test resumes.
         await _end_lease(db, batch, now)
         return StopBatch()
-    _record_compilers(batch, failure)
-    block = models.TestBlock(
-        reason=models.BlockReason.BUILD_FAILED,
-        side=models.Side(failure.failed),
-        detail=failure.error,
-        log=failure.log,
-    )
+    if isinstance(failure, FileFailure):
+        if failure.file not in batch_files(test):
+            raise _invalid("The failed file is not one of the Batch's files.")
+        block = models.TestBlock(
+            reason=models.BlockReason.FILE_FAILED, file=failure.file, detail=failure.error
+        )
+    else:
+        _record_compilers(batch, failure)
+        block = models.TestBlock(
+            reason=models.BlockReason.BUILD_FAILED,
+            side=models.Side(failure.failed),
+            detail=failure.error,
+            log=failure.log,
+        )
     await _block(db, worker, batch, block, now)
     return StopBatch()
 

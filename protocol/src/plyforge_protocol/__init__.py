@@ -5,6 +5,18 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
    counts as a restart: it clears every Block the worker had.
 2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
+   Before building, fetch each of the Batch's `files` the worker doesn't have from
+   `GET /worker/files/{sha256}`. The instance sends the file gzip-encoded when the
+   request accepts gzip, and honours one `Range` such as `bytes=1024-`. A range is
+   always of the file's own bytes and its reply never gzip-encoded, so a worker resumes
+   from the bytes it has written, however the earlier reply was encoded. Every reply
+   carries the file's size in `FILE_SIZE_HEADER`; a range that starts past the end, or
+   isn't one range of bytes, gets `range-not-satisfiable`. A transfer
+   that breaks off, or an instance that is busy or out of reach, it retries with
+   backoff while the Batch's reports keep its lease. A file whose SHA-256 doesn't
+   match, or that the instance answers with `file-not-found`, it tries once more, then
+   sends a `FileFailure` to `POST /worker/batch/{id}/failure`: like a failed build,
+   that Blocks it from the test and the reply is a `StopBatch`.
 3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
@@ -58,9 +70,12 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
+# On every file the instance sends, the file's own size in bytes, however it is encoded:
+# a worker that has fewer bytes when the reply ends resumes rather than checking the hash.
+FILE_SIZE_HEADER = "X-Plyforge-File-Size"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
 WORKER_TOKEN_PREFIX = "plfw_"  # noqa: S105  # a public prefix, not a secret
 
@@ -76,6 +91,8 @@ class ProblemType(enum.StrEnum):
     REPORT_INVALID = "report-invalid"
     BENCH_REQUIRED = "bench-required"
     BENCH_INVALID = "bench-invalid"
+    FILE_NOT_FOUND = "file-not-found"
+    RANGE_NOT_SATISFIABLE = "range-not-satisfiable"
     WORKER_ID_MISSING = "worker-id-missing"
 
 
@@ -90,6 +107,9 @@ Side = Literal["dev", "base"]
 MAX_BENCH = 2**31 - 1
 # A bench's node count.
 Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
+# A file's SHA-256, in lowercase hex: how the instance and its workers name a file.
+SHA256_PATTERN = r"^[0-9a-f]{64}$"
+Sha256 = Annotated[str, Field(pattern=SHA256_PATTERN)]
 
 
 def _inside_the_repo(path: str) -> str:
@@ -337,6 +357,9 @@ class Batch(Message):
     dev: BuildSpec
     base: BuildSpec
     lease_seconds: float
+    # The files the test plays with, such as its Book, by SHA-256: fetch them from
+    # `GET /worker/files/{sha256}` before building.
+    files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
 
 
 class BatchOffer(Message):
@@ -425,6 +448,20 @@ class BuildFailure(Compiled):
     ]
 
 
+class FileFailure(Message):
+    """A file the Batch needs had a SHA-256 that didn't match, or the instance didn't
+    hold it, after one retry. The worker is Blocked from the test, and keeps no copy of
+    the file. A transfer that breaks off is retried, never sent as a failure."""
+
+    file: Sha256
+    # What went wrong, such as `SHA-256 mismatch: got 1a2b3c...`.
+    error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
+
+
+# What `POST /worker/batch/{id}/failure` takes: either Blocks the worker from the test.
+Failure = BuildFailure | FileFailure
+
+
 class PlayBatch(Message):
     """Play the Batch at `tc`: the test's time control scaled by `nps_factor`."""
 
@@ -486,6 +523,7 @@ class ReportReply(Message):
 __all__ = [
     "COMPANIONS",
     "CPU_FLAG_MACROS",
+    "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
     "MAX_MAKE_ARGS",
@@ -495,6 +533,7 @@ __all__ = [
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "RESERVED_MAKE_VARIABLES",
+    "SHA256_PATTERN",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",
     "AcceptedCompiler",
@@ -512,6 +551,8 @@ __all__ = [
     "Compiled",
     "Compiler",
     "CpuFlag",
+    "Failure",
+    "FileFailure",
     "Hello",
     "MakeArg",
     "OperatingSystem",
@@ -520,6 +561,7 @@ __all__ = [
     "ProblemType",
     "Report",
     "ReportReply",
+    "Sha256",
     "Side",
     "StopBatch",
     "SyzygyPieces",

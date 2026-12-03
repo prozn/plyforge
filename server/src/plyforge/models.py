@@ -806,6 +806,7 @@ class BlockReason(enum.StrEnum):
     TOO_SLOW = "too_slow"
     BUILD_FAILED = "build_failed"
     TIME_LOSSES = "time_losses"
+    FILE_FAILED = "file_failed"
 
 
 class Side(enum.StrEnum):
@@ -819,7 +820,8 @@ class TestBlock(Base):
     A bench mismatch records the side, the bench expected and the bench reported; a
     failed bench, the side and what went wrong; a worker too slow for the test, its
     NPS factor; a failed build, the side, what went wrong and the end of the build log;
-    too many time losses, the worker's time forfeits and games on the test.
+    too many time losses, the worker's time forfeits and games on the test; a file the
+    worker couldn't fetch or verify, its SHA-256 and what went wrong.
     """
 
     __tablename__ = "test_blocks"
@@ -841,6 +843,8 @@ class TestBlock(Base):
     log: Mapped[str | None] = mapped_column(Text)
     time_forfeits: Mapped[int | None]
     games: Mapped[int | None]
+    # The SHA-256 of a file the worker couldn't fetch or verify.
+    file: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime]
 
 

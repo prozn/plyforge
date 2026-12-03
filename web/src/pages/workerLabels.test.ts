@@ -37,6 +37,7 @@ describe("workerStatusLabel", () => {
         detail: null,
         time_forfeits: null,
         games: null,
+        file: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
@@ -55,6 +56,7 @@ describe("workerStatusLabel", () => {
         detail: null,
         time_forfeits: null,
         games: null,
+        file: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
@@ -71,6 +73,7 @@ describe("workerStatusLabel", () => {
       detail: "stub-1234 bench exited with 1",
       time_forfeits: null,
       games: null,
+      file: null,
       since: "2026-01-01T12:00:00Z",
     };
     expect(workerStatusLabel(worker({ status: "blocked", block }))).toBe(
@@ -90,6 +93,7 @@ describe("workerStatusLabel", () => {
         detail: null,
         time_forfeits: null,
         games: null,
+        file: null,
         since: "2026-01-01T12:00:00Z",
       },
     });
@@ -107,6 +111,7 @@ describe("workerStatusLabel for failed builds and time losses", () => {
     detail: "make -j exited with 2",
     time_forfeits: null,
     games: null,
+    file: null,
     since: "2026-01-01T12:00:00Z",
   };
 
@@ -127,6 +132,24 @@ describe("workerStatusLabel for failed builds and time losses", () => {
     };
     expect(workerStatusLabel(worker({ status: "blocked", block: losses }))).toBe(
       "Blocked: 3 time forfeits in 42 games (7.1%)",
+    );
+  });
+
+  it("names the file a worker couldn't fetch or verify, and what went wrong", () => {
+    const block: Block = {
+      reason: "file_failed",
+      side: null,
+      expected: null,
+      reported: null,
+      nps_factor: null,
+      detail: "SHA-256 mismatch: got 0f1e2d",
+      time_forfeits: null,
+      games: null,
+      file: "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+      since: "2026-01-01T12:00:00Z",
+    };
+    expect(workerStatusLabel(worker({ status: "blocked", block }))).toBe(
+      "Blocked: file 3a7bd3e2360a failed: SHA-256 mismatch: got 0f1e2d",
     );
   });
 });

@@ -11,6 +11,8 @@ import httpx2
 
 from plyforge_protocol import (
     BuildFailure,
+    Failure,
+    FileFailure,
     Hello,
     PlayBatch,
     ProblemType,
@@ -21,6 +23,7 @@ from plyforge_protocol import (
 from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, build_engine
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
+from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 
@@ -79,7 +82,7 @@ def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
 
 
 class Worker:
-    def __init__(
+    def __init__(  # noqa: PLR0913  # the last three are keyword-only, with defaults
         self,
         config: WorkerConfig,
         *,
@@ -87,9 +90,10 @@ class Worker:
         home: Path,
         probe: Callable[[], Awaitable[Machine]],
         fastchess: Path | None = None,
+        file_cache_bytes: int = DEFAULT_FILE_CACHE_BYTES,
     ) -> None:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
-        of the pinned release."""
+        of the pinned release. The file cache holds at most `file_cache_bytes`."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
@@ -100,6 +104,7 @@ class Worker:
         # How often to probe the machine again between Batches.
         self.reprobe_seconds = REPROBE_SECONDS
         self._fastchess = fastchess
+        self._files = FileCache(file_cache_dir(home), file_cache_bytes)
         self._retry_after = _RETRY_SECONDS
 
     async def _probe_machine(self) -> Machine:
@@ -199,9 +204,22 @@ class Worker:
             raise failure
 
     async def _build_and_play(self, batch: Batch, tally: PairTally, stop: anyio.Event) -> bool:
-        """Build both engines, bench them and play the Batch at the time control the
-        instance scales to the bench. Returns False when the Batch is no longer this
-        worker's: it is Blocked from the test, or the lease ran out."""
+        """Fetch the Batch's files, build both engines, bench them and play the Batch at
+        the time control the instance scales to the bench. Returns False when the Batch
+        is no longer this worker's: it is Blocked from the test, or the lease ran out."""
+        if batch.files:
+            failure = await self._fetch_files(batch, stop)
+            if failure is not None:
+                await self._send_failure(batch, "file failure", failure)
+                return False
+            if stop.is_set():  # a report during the download said stop
+                return True
+        return await self._build_bench_and_play(batch, tally, stop)
+
+    async def _build_bench_and_play(
+        self, batch: Batch, tally: PairTally, stop: anyio.Event
+    ) -> bool:
+        """`_build_and_play` once the Batch's files are in the cache."""
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
@@ -266,10 +284,7 @@ class Worker:
     ) -> Path | None:
         """Build one side's engine with the first compiler its Build profile accepts that
         this worker has. When the build fails, tell the instance, which Blocks this worker
-        from the test, and return None: the build is never retried here.
-
-        The failure is sent until the instance takes it, before the worker asks for any
-        other work: otherwise it could be handed the same build again."""
+        from the test, and return None: the build is never retried here."""
         spec = batch.dev if side == "dev" else batch.base
         compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
         try:
@@ -283,11 +298,43 @@ class Worker:
             failure = BuildFailure(
                 failed=side, error=str(error)[:500], log=error.log, **_compiled(compilers)
             )
-        if await self._deliver(
-            batch, "build failure", lambda: self._instance.failure(batch.id, failure)
-        ):
-            logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
+        await self._send_failure(batch, "build failure", failure)
         return None
+
+    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> FileFailure | None:
+        """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
+        set: the test stopped or the lease ran out. A part-downloaded file is resumed
+        next time. Returns what went wrong if a file's hash didn't match or the instance
+        doesn't hold it; a transfer that breaks off is retried until it is done.
+        Raises InstanceProblem when the instance refuses the worker itself."""
+        failure: FileFailure | None = None
+        refused: InstanceProblem | None = None
+        async with anyio.create_task_group() as tasks:
+
+            async def give_up_on_stop() -> None:
+                await stop.wait()
+                tasks.cancel_scope.cancel()
+
+            tasks.start_soon(give_up_on_stop)
+            try:
+                await self._files.fetch(batch.files, self._instance)
+            except FileError as error:
+                logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
+                detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
+                failure = FileFailure(file=error.sha256, error=detail)
+            except InstanceProblem as problem:  # raised below, outside the task group
+                refused = problem
+            tasks.cancel_scope.cancel()
+        if refused is not None:
+            raise refused
+        return failure
+
+    async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
+        """Tell the instance, which Blocks this worker from the test. The failure is sent
+        until the instance takes it, before the worker asks for any other work:
+        otherwise it could be handed the same Batch again."""
+        if await self._deliver(batch, what, lambda: self._instance.failure(batch.id, failure)):
+            logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
 
     @staticmethod
     def _drop(batch: Batch, problem: InstanceProblem) -> None:
