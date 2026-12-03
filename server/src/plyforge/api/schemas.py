@@ -6,7 +6,15 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveInt,
+    StringConstraints,
+    model_validator,
+)
 
 from plyforge.defaults import (
     Hash,
@@ -911,8 +919,11 @@ class _DraftFields(Model):
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)
-    # Clones take priority and throughput from the instance unless edited in the draft.
-    use_instance_scheduling: bool = False
+    clone_of: PositiveInt | None = Field(
+        default=None,
+        description="Source test ID for a clone. Its priority and throughput start from "
+        "instance defaults unless the draft gives fresh Overrides.",
+    )
 
 
 class TestDraft(_DraftFields):
@@ -957,7 +968,6 @@ class TestClone(Model):
     base: ClonedSide
     preset: str | None
     overrides: SidedSettings
-    use_instance_scheduling: Literal[True] = True
     title: str
     description: str
     original: dict[str, JsonValue | None]

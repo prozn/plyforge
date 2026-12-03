@@ -5,6 +5,7 @@ otherwise than the original flagged."""
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from sqlalchemy import text
 from stub_engine import StubEngineRepo
 
 if TYPE_CHECKING:
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import httpx2
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
     from conftest import Instance
 
@@ -58,7 +60,7 @@ DRAFT = {
     "title": "Faster movegen",
     "description": "Unrolls the loop.",
 }
-DRAFT_FIELDS = ("type", "dev", "base", "preset", "overrides", "use_instance_scheduling")
+DRAFT_FIELDS = ("type", "dev", "base", "preset", "overrides")
 
 
 async def test_a_clone_carries_the_draft_and_flags_what_resolves_otherwise_now(
@@ -97,7 +99,7 @@ async def test_a_clone_carries_the_draft_and_flags_what_resolves_otherwise_now(
     # The draft previews as the clone resolved it.
     preview = await bob.post(
         "/api/v1/tests/preview",
-        json={key: body[key] for key in DRAFT_FIELDS},
+        json={**{key: body[key] for key in DRAFT_FIELDS}, "clone_of": test["id"]},
     )
     assert preview.status_code == HTTPStatus.OK, preview.text
     assert (preview.json()["settings"]["tc"], preview.json()["settings"]["elo1"]) == (
@@ -141,7 +143,18 @@ async def test_a_clone_takes_instance_scheduling_and_compares_with_creation(
     assert (body["original"]["priority"], body["original"]["throughput"]) == (20, 250)
     # Live edits would give both the wrong flag for priority and miss the throughput change.
     assert body["changed"] == ["throughput"]
-    draft = {key: body[key] for key in DRAFT_FIELDS}
+    regular = {key: body[key] for key in DRAFT_FIELDS}
+    ordinary = await bob.post("/api/v1/tests/preview", json=regular)
+    assert ordinary.status_code == HTTPStatus.OK, ordinary.text
+    assert (ordinary.json()["settings"]["priority"], ordinary.json()["settings"]["throughput"]) == (
+        10,
+        200,
+    )
+    assert ordinary.json()["sources"]["throughput"] == "preset"
+    for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
+        missing = await bob.post(endpoint, json={**regular, "clone_of": test["id"] + 1000})
+        assert missing.status_code == HTTPStatus.NOT_FOUND, missing.text
+    draft = {**regular, "clone_of": test["id"]}
 
     preview = await bob.post("/api/v1/tests/preview", json=draft)
     assert preview.status_code == HTTPStatus.OK, preview.text
@@ -165,6 +178,32 @@ async def test_a_clone_takes_instance_scheduling_and_compares_with_creation(
         "override",
         "override",
     )
+
+
+async def test_a_clone_omits_an_edited_setting_without_a_creation_value(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    tmp_path: Path,
+    connection: AsyncConnection,
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    test = await _create(instance, DRAFT)
+    path = f"/api/v1/tests/{test['id']}"
+    edited = await instance.client.patch(path, json={"throughput": 300})
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    # Simulate a test whose creation history is unavailable.
+    await connection.execute(
+        text(
+            "DELETE FROM audit_entries WHERE subject_type = 'test' "
+            "AND subject_id = :test_id AND action = 'test.created'"
+        ),
+        {"test_id": str(test["id"])},
+    )
+
+    clone = await instance.client.get(f"{path}/clone")
+    assert clone.status_code == HTTPStatus.OK, clone.text
+    assert "throughput" not in clone.json()["original"]
+    assert "throughput" not in clone.json()["changed"]
 
 
 async def test_a_clone_keeps_a_typed_bench_only_for_the_same_commit(
@@ -230,7 +269,7 @@ async def test_a_clone_flags_a_reference_nps_that_changed_since(
     body = clone.json()
     preview = await instance.client.post(
         "/api/v1/tests/preview",
-        json={key: body[key] for key in DRAFT_FIELDS},
+        json={**{key: body[key] for key in DRAFT_FIELDS}, "clone_of": test["id"]},
     )
 
     assert body["original"]["reference_nps"] == before

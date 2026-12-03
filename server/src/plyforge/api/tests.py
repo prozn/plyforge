@@ -75,7 +75,7 @@ from plyforge.api.schemas import (
     TestWorkerStatus,
     VerdictFilter,
 )
-from plyforge.audit import Auditor, history_of, of_test
+from plyforge.audit import Auditor, history_of, of_test, test_creation_details
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
@@ -409,6 +409,8 @@ async def _resolution(
     creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
     invalid settings; otherwise a missing Preset passes the Engines' values through and
     the resolution carries its errors."""
+    if draft.clone_of is not None:
+        await _clone_source(db, draft.clone_of)
     dev_engine = await find_engine(db, draft.dev.engine)
     base_engine = await find_engine(db, draft.base.engine)
     if strict:
@@ -430,7 +432,7 @@ async def _resolution(
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
     resolution = resolve(
-        draft.type, draft.overrides, loaded, use_instance_scheduling=draft.use_instance_scheduling
+        draft.type, draft.overrides, loaded, use_instance_scheduling=draft.clone_of is not None
     )
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
@@ -602,8 +604,9 @@ async def create_test(
 
 
 async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, JsonValue]:
-    """The original settings used for clone comparisons, including per-side values
-    from before the defaults stack and nullable snapshots such as legacy Hash."""
+    """The creation values used for clone comparisons. For edited priority or
+    throughput, read the original from the creation audit entry. Omit a setting
+    from the comparison if its original value is unavailable."""
     values: dict[str, JsonValue] = {
         "tc": test.tc,
         "games": None if test.pairs is None else test.pairs * 2,
@@ -619,17 +622,14 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
     edited = [
-        path for path in SCHEDULING_SETTINGS if test.setting_sources.get(path) == Source.EDITED
+        path
+        for path in SCHEDULING_SETTINGS
+        if test.setting_sources.get(path) == Source.EDITED.value
     ]
     if edited:
-        created = await db.scalar(
-            select(models.AuditEntry.details)
-            .where(*history_of(test.id), models.AuditEntry.action == AuditAction.TEST_CREATED)
-            .order_by(models.AuditEntry.id)
-            .limit(1)
-        )
+        created = await test_creation_details(db, test.id)
         for path in edited:
-            if created is not None and path in created:
+            if path in created:
                 settings[path] = created[path]
             else:
                 # An edited live value cannot stand in for a missing creation value.
@@ -671,14 +671,10 @@ async def _kept_bench(
     return bench if pinned == sha else None
 
 
-@router.get("/{test_id}/clone")
-async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
-    """A test's draft to create again: its Revisions, Preset and Overrides carried
-    over, resolved against the defaults as they are now, with each setting whose value
-    differs from the original's flagged. A typed bench carries over only while its
-    Revision names the same commit. Tests from before the defaults stack can't be
-    cloned."""
-    test = await _find_test(db, test_id)
+async def _clone_source(db: AsyncSession, test_id: int) -> models.Test:
+    test = await db.get(models.Test, test_id)
+    if test is None:
+        raise test_not_found(test_id)
     if not test.setting_sources:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -686,6 +682,15 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
             f"Test #{test.id} was created before tests recorded their defaults, "
             "so it can't be cloned.",
         )
+    return test
+
+
+@router.get("/{test_id}/clone")
+async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
+    """A test's draft to create again: its Revisions, Preset and Overrides other
+    than priority and throughput, resolved against today's defaults. Flag changes
+    from creation. Keep a typed Bench while its Revision names the same commit."""
+    test = await _clone_source(db, test_id)
     # Base's Revision carries over only if its author gave it; otherwise it comes from
     # its Engine's default Base ref as it is now.
     typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
@@ -698,7 +703,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
         preset=test.preset,
         overrides=SIDED_SETTINGS.validate_python(overrides),
-        use_instance_scheduling=True,
+        clone_of=test_id,
     )
     resolved = await _resolution(db, draft, strict=False)
     current = {path: entry.value for path, entry in resolved.resolution.settings.items()}

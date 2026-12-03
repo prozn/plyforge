@@ -3368,12 +3368,6 @@
           },
           "type": {
             "$ref": "#/components/schemas/TestType"
-          },
-          "use_instance_scheduling": {
-            "const": true,
-            "default": true,
-            "title": "Use Instance Scheduling",
-            "type": "boolean"
           }
         },
         "required": [
@@ -3396,6 +3390,19 @@
         "properties": {
           "base": {
             "$ref": "#/components/schemas/DraftSide"
+          },
+          "clone_of": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides.",
+            "title": "Clone Of"
           },
           "description": {
             "default": "",
@@ -3432,11 +3439,6 @@
           "type": {
             "$ref": "#/components/schemas/TestType",
             "default": "fixed_games"
-          },
-          "use_instance_scheduling": {
-            "default": false,
-            "title": "Use Instance Scheduling",
-            "type": "boolean"
           }
         },
         "required": [
@@ -3474,6 +3476,19 @@
           "base": {
             "$ref": "#/components/schemas/DraftSide"
           },
+          "clone_of": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides.",
+            "title": "Clone Of"
+          },
           "dev": {
             "$ref": "#/components/schemas/DraftSide"
           },
@@ -3497,11 +3512,6 @@
           "type": {
             "$ref": "#/components/schemas/TestType",
             "default": "fixed_games"
-          },
-          "use_instance_scheduling": {
-            "default": false,
-            "title": "Use Instance Scheduling",
-            "type": "boolean"
           }
         },
         "required": [
@@ -6945,7 +6955,7 @@
     },
     "/api/v1/tests/{test_id}/clone": {
       "get": {
-        "description": "A test's draft to create again: its Revisions, Preset and Overrides carried\nover, resolved against the defaults as they are now, with each setting whose value\ndiffers from the original's flagged. A typed bench carries over only while its\nRevision names the same commit. Tests from before the defaults stack can't be\ncloned.",
+        "description": "A test's draft to create again: its Revisions, Preset and Overrides other\nthan priority and throughput, resolved against today's defaults. Flag changes\nfrom creation. Keep a typed Bench while its Revision names the same commit.",
         "operationId": "clone_test",
         "parameters": [
           {

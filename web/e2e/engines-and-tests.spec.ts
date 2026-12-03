@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "./admin";
+import { CSRF } from "./fixtures";
 
 test("a member registers an Engine and creates a Fixed-games test", async ({ page }) => {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
@@ -68,6 +69,24 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
     /Test paused/,
     /Test created/,
   ]);
+
+  // A clone uses instance throughput even when its Engine supplies another default.
+  const defaults = "/api/v1/engines/stub/defaults/fixed_games";
+  await expect(
+    await page.request.put(defaults, { headers: CSRF, data: { throughput: 175 } }),
+  ).toBeOK();
+  await page.getByRole("link", { name: "Clone", exact: true }).click();
+  await expect(page.getByTestId("clone-note")).toBeVisible();
+  const throughput = page.getByTestId("setting-throughput");
+  await expect(throughput.getByTestId("source-tag")).toHaveText("Instance");
+  await expect(throughput.getByRole("button", { name: /^Throughput: 100/ })).toBeVisible();
+  await page.getByRole("button", { name: "Create test" }).click();
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  await expect(page.getByTestId("throughput")).toHaveText("100");
+  const clonePath = new URL(page.url()).pathname;
+  await expect(await page.request.delete(`/api/v1${clonePath}`, { headers: CSRF })).toBeOK();
+  await expect(await page.request.put(defaults, { headers: CSRF, data: {} })).toBeOK();
+  await page.goto(`/tests/${testId}`);
 
   page.once("dialog", (dialog) => dialog.accept());
   await actions.getByRole("button", { name: "Delete" }).click();

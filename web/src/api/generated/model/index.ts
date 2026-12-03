@@ -1263,7 +1263,6 @@ export interface TestClone {
   preset: string | null;
   title: string;
   type: TestType;
-  use_instance_scheduling?: true;
 }
 
 /**
@@ -1273,6 +1272,8 @@ export interface TestClone {
  */
 export interface TestCreate {
   base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
   /** @maxLength 10000 */
   description?: string;
   dev: DevSide;
@@ -1281,7 +1282,6 @@ export interface TestCreate {
   /** @maxLength 120 */
   title?: string;
   type?: TestType;
-  use_instance_scheduling?: boolean;
 }
 
 /**
@@ -1299,11 +1299,12 @@ export interface TestDeleted {
  */
 export interface TestDraft {
   base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;
   type?: TestType;
-  use_instance_scheduling?: boolean;
 }
 
 /**

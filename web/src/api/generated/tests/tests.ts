@@ -983,11 +983,9 @@ export const getCloneTestUrl = (testId: number) => {
 };
 
 /**
- * A test's draft to create again: its Revisions, Preset and Overrides carried
- * over, resolved against the defaults as they are now, with each setting whose value
- * differs from the original's flagged. A typed bench carries over only while its
- * Revision names the same commit. Tests from before the defaults stack can't be
- * cloned.
+ * A test's draft to create again: its Revisions, Preset and Overrides other
+ * than priority and throughput, resolved against today's defaults. Flag changes
+ * from creation. Keep a typed Bench while its Revision names the same commit.
  * @summary Clone Test
  */
 export const cloneTest = async (
@@ -1035,11 +1033,9 @@ export type CloneTestQueryResult = NonNullable<Awaited<ReturnType<typeof cloneTe
 export type CloneTestQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
- * A test's draft to create again: its Revisions, Preset and Overrides carried
- * over, resolved against the defaults as they are now, with each setting whose value
- * differs from the original's flagged. A typed bench carries over only while its
- * Revision names the same commit. Tests from before the defaults stack can't be
- * cloned.
+ * A test's draft to create again: its Revisions, Preset and Overrides other
+ * than priority and throughput, resolved against today's defaults. Flag changes
+ * from creation. Keep a typed Bench while its Revision names the same commit.
  * @summary Clone Test
  */
 export function useCloneTest<
@@ -1062,11 +1058,9 @@ export function useCloneTest<
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * A test's draft to create again: its Revisions, Preset and Overrides carried
- * over, resolved against the defaults as they are now, with each setting whose value
- * differs from the original's flagged. A typed bench carries over only while its
- * Revision names the same commit. Tests from before the defaults stack can't be
- * cloned.
+ * A test's draft to create again: its Revisions, Preset and Overrides other
+ * than priority and throughput, resolved against today's defaults. Flag changes
+ * from creation. Keep a typed Bench while its Revision names the same commit.
  * @summary Clone Test
  */
 export function useCloneTest<
@@ -1089,11 +1083,9 @@ export function useCloneTest<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * A test's draft to create again: its Revisions, Preset and Overrides carried
- * over, resolved against the defaults as they are now, with each setting whose value
- * differs from the original's flagged. A typed bench carries over only while its
- * Revision names the same commit. Tests from before the defaults stack can't be
- * cloned.
+ * A test's draft to create again: its Revisions, Preset and Overrides other
+ * than priority and throughput, resolved against today's defaults. Flag changes
+ * from creation. Keep a typed Bench while its Revision names the same commit.
  * @summary Clone Test
  */
 export function useCloneTest<
@@ -1108,11 +1100,9 @@ export function useCloneTest<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * A test's draft to create again: its Revisions, Preset and Overrides carried
- * over, resolved against the defaults as they are now, with each setting whose value
- * differs from the original's flagged. A typed bench carries over only while its
- * Revision names the same commit. Tests from before the defaults stack can't be
- * cloned.
+ * A test's draft to create again: its Revisions, Preset and Overrides other
+ * than priority and throughput, resolved against today's defaults. Flag changes
+ * from creation. Keep a typed Bench while its Revision names the same commit.
  * @summary Clone Test
  */
 export function useCloneTest<

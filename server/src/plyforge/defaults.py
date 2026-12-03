@@ -127,6 +127,8 @@ PRESET_SETTINGS = TypeAdapter(PresetSettings)
 
 # The priority a test gets unless an approver gives another.
 DEFAULT_PRIORITY = 0
+
+# Clones take these settings from instance defaults unless the author overrides them.
 SCHEDULING_SETTINGS = ("priority", "throughput")
 
 
