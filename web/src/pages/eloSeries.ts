@@ -1,4 +1,4 @@
-import type { ResultsPoint } from "@/api/generated/plyforge";
+import type { ResultsPoint } from "@/api/generated/model";
 
 /** The Elo chart's line and the edges of its 95% band, by pairs played. */
 export interface EloSeries {

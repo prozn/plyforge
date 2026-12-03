@@ -6,15 +6,13 @@ import { ApiProblem } from "@/api/fetcher";
 import {
   getGetTestWorkersQueryKey,
   retryWorker,
-  type Test,
-  type TestWorker,
-  type TestWorkers,
   useGetEngine,
   useGetTest,
   useGetTestHistory,
   useGetTestWorkers,
   useListTestAuditEntries,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { Test, TestWorker, TestWorkers } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import {
   Table,

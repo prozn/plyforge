@@ -2,15 +2,8 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { useLiveTests } from "@/api/events";
-import {
-  type ListTestsParams,
-  type Test,
-  useGetInstanceTotals,
-  useListEngines,
-  useListTests,
-  useListUsers,
-  type VerdictFilter,
-} from "@/api/generated/plyforge";
+import { useGetInstanceTotals, useListEngines, useListTests, useListUsers } from "@/api/generated";
+import type { ListTestsParams, Test, VerdictFilter } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";

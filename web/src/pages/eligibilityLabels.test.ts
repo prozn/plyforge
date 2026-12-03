@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Eligibility, WorkerEligibility } from "@/api/generated/plyforge";
+import type { Eligibility, WorkerEligibility } from "@/api/generated/model";
 import { eligibilitySummary } from "./eligibilityLabels";
 
 function worker(name: string, unmet: WorkerEligibility["unmet"] = []): WorkerEligibility {

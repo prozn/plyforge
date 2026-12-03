@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GameEndings } from "@/api/generated/plyforge";
+import type { GameEndings } from "@/api/generated/model";
 import { gameEndingRows } from "./gameEndings";
 
 const NONE: GameEndings = {

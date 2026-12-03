@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate, useRouter } from "@tanstack/react-router";
-import { getGetMeQueryOptions, signOut } from "@/api/generated/plyforge";
+import { getGetMeQueryOptions, signOut } from "@/api/generated";
 import { Button } from "@/components/ui/button";
 import { AuthCard } from "./AuthCard";
 

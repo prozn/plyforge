@@ -1,11 +1,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { useState } from "react";
-import {
-  AuditAction,
-  AuditSubject,
-  type ListAuditEntriesParams,
-  useListAuditEntries,
-} from "@/api/generated/plyforge";
+import { useListAuditEntries } from "@/api/generated";
+import { AuditAction, AuditSubject, type ListAuditEntriesParams } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { AuditPager, AuditTable } from "./AuditEntries";

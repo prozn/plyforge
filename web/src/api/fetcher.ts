@@ -1,5 +1,5 @@
 // The fetch function every generated API call goes through.
-import type { ProblemDetail, ValidationIssue } from "./generated/plyforge";
+import type { ProblemDetail, ValidationIssue } from "./generated/model";
 
 /** An error response from the server, carrying its RFC 9457 problem details. */
 export class ApiProblem extends Error implements ProblemDetail {

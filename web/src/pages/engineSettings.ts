@@ -6,7 +6,7 @@ import type {
   EngineTests,
   ScaleMethod,
   User,
-} from "@/api/generated/plyforge";
+} from "@/api/generated/model";
 
 /** The Engine's Build profile called `name`, or its default one when `name` is null. */
 export function profileNamed(engine: Engine, name: string | null): BuildProfile | undefined {

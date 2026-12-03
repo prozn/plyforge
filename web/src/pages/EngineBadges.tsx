@@ -1,4 +1,4 @@
-import type { Engine } from "@/api/generated/plyforge";
+import type { Engine } from "@/api/generated/model";
 
 /** The badges an Engine shows in the list and on its page. */
 export function EngineBadges({ engine }: { engine: Engine }) {

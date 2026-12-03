@@ -7,18 +7,15 @@ import {
   getGetInstanceSettingsQueryKey,
   getListInvitesQueryKey,
   getListUsersQueryKey,
-  type InstanceSettingsUpdate,
-  type InviteCreate,
   rejectUser,
   revokeInvite,
-  type User,
-  type UserUpdate,
   updateInstanceSettings,
   updateUser,
   useGetInstanceSettings,
   useListInvites,
   useListUsers,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
+import type { InstanceSettingsUpdate, InviteCreate, User, UserUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

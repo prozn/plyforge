@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { useGetBuildLog } from "@/api/generated/plyforge";
+import { useGetBuildLog } from "@/api/generated";
 import { PageHeader } from "./Field";
 
 const route = getRouteApi("/_app/tests/$testId/workers/$workerId/build-log");

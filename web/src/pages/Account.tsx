@@ -6,7 +6,7 @@ import {
   unlinkGithub,
   useGetRegistration,
   useGetSignInMethods,
-} from "@/api/generated/plyforge";
+} from "@/api/generated";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FormError } from "./AuthCard";

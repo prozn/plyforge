@@ -1,4 +1,4 @@
-import type { Test, TestAction, User } from "@/api/generated/plyforge";
+import type { Test, TestAction, User } from "@/api/generated/model";
 import { count } from "@/lib/format";
 
 const MINUTE = 60;

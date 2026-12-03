@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ResultsPoint } from "@/api/generated/plyforge";
+import type { ResultsPoint } from "@/api/generated/model";
 import { eloSeries } from "./eloSeries";
 
 const AT = "2026-11-29T10:00:00Z";

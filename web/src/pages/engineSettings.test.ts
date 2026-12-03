@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
-import type { BuildProfile, Engine } from "@/api/generated/plyforge";
+import type { BuildProfile, Engine } from "@/api/generated/model";
 import {
   checksBench,
   compilersLabel,

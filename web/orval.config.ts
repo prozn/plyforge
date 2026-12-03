@@ -10,11 +10,13 @@ export default defineConfig({
       override: { transformer: stripItemSchema },
     },
     output: {
-      target: "./src/api/generated/plyforge.ts",
+      target: "./src/api/generated",
+      schemas: { path: "./src/api/generated/model", mode: "single" },
       client: "react-query",
       httpClient: "fetch",
-      mode: "single",
+      mode: "tags-split",
       clean: true,
+      formatter: "biome",
       override: {
         mutator: { path: "./src/api/fetcher.ts", name: "apiFetch" },
         fetch: { includeHttpResponseReturnType: false },

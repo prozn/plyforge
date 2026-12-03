@@ -1,4 +1,4 @@
-import type { TestWorker } from "@/api/generated/plyforge";
+import type { TestWorker } from "@/api/generated/model";
 import { count, share } from "@/lib/format";
 
 const SIDES = { dev: "Dev", base: "Base" };

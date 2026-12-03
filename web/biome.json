@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!src/api/generated", "!openapi.json"]
+    "includes": ["**", "!openapi.json"]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 100 },
   "css": { "parser": { "tailwindDirectives": true } },
@@ -22,5 +22,11 @@
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["src/api/generated/**"],
+      "linter": { "enabled": false }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }
