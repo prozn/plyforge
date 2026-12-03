@@ -9,7 +9,7 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import drawn_pairs, raw_worker, setup_test
+from conftest import draft, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -334,7 +334,9 @@ async def test_a_time_control_with_no_time_is_refused(
     replies = [
         await instance.client.post(
             "/api/v1/tests",
-            json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": tc, "games": 2},
+            json=draft(
+                {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": tc, "games": 2}
+            ),
         )
         for tc in ("0", "0+0", "0/10", "40/0")
     ]

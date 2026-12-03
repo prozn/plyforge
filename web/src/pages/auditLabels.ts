@@ -30,10 +30,15 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "engine.fork_removed": "Fork removed",
   "engine.owner_added": "Owner added",
   "engine.owner_removed": "Owner removed",
+  "engine.defaults_changed": "Engine test defaults changed",
+  "preset.created": "Preset added",
+  "preset.edited": "Preset edited",
+  "preset.deleted": "Preset deleted",
   "build_profile.created": "Build profile added",
   "build_profile.edited": "Build profile edited",
   "build_profile.deleted": "Build profile deleted",
   "instance.settings_changed": "Settings changed",
+  "instance.defaults_changed": "Test defaults changed",
   "user.registered": "Account created",
   "user.approved": "Account approved",
   "user.rejected": "Account rejected",
@@ -97,7 +102,24 @@ const SETTING_LABELS: Record<string, string> = {
   default_profile: "default profile",
   credential: "credential",
   fork: "fork",
+  tc: "time control",
+  games: "games",
+  elo0: "Elo0",
+  elo1: "Elo1",
+  elo_model: "Elo model",
+  alpha: "α",
+  beta: "β",
+  scale_method: "scale method",
+  syzygy: "Syzygy tables",
+  threads: "threads",
+  profile: "Build profile",
+  "dev.threads": "Dev threads",
+  "base.threads": "Base threads",
+  "dev.profile": "Dev Build profile",
+  "base.profile": "Base Build profile",
 };
+
+const TEST_TYPE_LABELS: Record<string, string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
 
 /** Who made the change: an account, perhaps with a write token, or the instance. */
 export function actorLabel(entry: AuditEntry): string {
@@ -143,8 +165,22 @@ function compilerText(value: unknown): string {
 
 /** A Build profile's changes, after the profile's name. */
 function profileChanges(details: Record<string, unknown>): string {
-  const { profile, ...rest } = details;
-  return `${text(profile)}: ${changes(rest)}`;
+  const { profile, renamed_in, ...rest } = details;
+  const line = `${text(profile)}: ${changes(rest)}`;
+  // The defaults and Presets a rename carried the new name into, by label.
+  return isRecord(renamed_in) ? `${line}, also in ${Object.keys(renamed_in).join(", ")}` : line;
+}
+
+/** A test type's defaults, `SPRT: Time control 10+0.1 → 60+0.6`. */
+function defaultsChanges(details: Record<string, unknown>): string {
+  const { type, ...rest } = details;
+  return `${TEST_TYPE_LABELS[text(type)] ?? text(type)}: ${changes(rest)}`;
+}
+
+/** A Preset by name, with what was set or changed in it, if anything. */
+function presetChanges(details: Record<string, unknown>): string {
+  const { preset, ...rest } = details;
+  return Object.keys(rest).length === 0 ? text(preset) : `${text(preset)}: ${changes(rest)}`;
 }
 
 /** Each changed setting, `Name old → new`, or `Name set` for a credential. */
@@ -232,6 +268,13 @@ export function entryDetail(entry: AuditEntry): string {
       return text(details.name ?? details.profile);
     case "build_profile.edited":
       return profileChanges(details);
+    case "instance.defaults_changed":
+    case "engine.defaults_changed":
+      return defaultsChanges(details);
+    case "preset.created":
+    case "preset.edited":
+    case "preset.deleted":
+      return presetChanges(details);
     default:
       return "";
   }

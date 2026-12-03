@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from stub_engine import StubEngineRepo
 
-from conftest import raw_worker
+from conftest import draft, raw_worker
 
 # The Reference NPS of the stub engine's tuning profile.
 TUNE_NPS = 750_000
@@ -45,6 +45,7 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
                 "oses": [],
             }
         ],
+        "presets": [],
         "owners": ["ada"],
         "forks": [],
         "credential_set_at": None,
@@ -67,8 +68,18 @@ async def test_revisions_resolve_to_pinned_commits(
 
     for dev_ref in ("patch", dev_sha, dev_sha[:7]):
         test = await instance.create_test("stub", dev_ref=dev_ref, base_ref="v1")
-        assert test["dev"] == {"ref": dev_ref, "sha": dev_sha, "bench": 7654321}
-        assert test["base"] == {"ref": "v1", "sha": base_sha, "bench": 1234567}
+        assert test["dev"] == {
+            "ref": dev_ref,
+            "sha": dev_sha,
+            "bench": 7654321,
+            "bench_typed": False,
+        }
+        assert test["base"] == {
+            "ref": "v1",
+            "sha": base_sha,
+            "bench": 1234567,
+            "bench_typed": False,
+        }
 
 
 async def test_revisions_resolve_against_the_latest_commits(
@@ -92,13 +103,15 @@ async def test_an_unknown_revision_is_refused(
 
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "no-such-branch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 12,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "no-such-branch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 12,
+            }
+        ),
     )
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
@@ -330,7 +343,9 @@ async def test_an_archived_engine_is_read_only_and_takes_no_tests_until_unarchiv
     assert edit.json()["type"] == "engine-archived"
     test = await instance.client.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
     assert test.json()["type"] == "engine-archived"
     live = await instance.client.get("/api/v1/engines", params={"archived": False})
@@ -377,7 +392,9 @@ async def test_a_members_dev_revisions_come_from_their_fork(
     assert resolved.json() == {"ref": "idea", "sha": fork_sha, "bench": 2222222, "from_fork": True}
     created = await bob.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
     assert created.status_code == HTTPStatus.CREATED, created.text
     assert created.json()["dev"]["sha"] == fork_sha
@@ -385,7 +402,9 @@ async def test_a_members_dev_revisions_come_from_their_fork(
     assert created.json()["base"]["sha"] == stub_engine.sha("main")
     theirs = await instance.client.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
     assert theirs.json()["type"] == "revision-not-found"
     token = (await instance.new_worker_token())["token"]
@@ -455,14 +474,16 @@ async def test_a_build_profile_tests_were_built_with_stays(
     await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
     await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "dev_profile": "tune",
-            "tc": "10+0.1",
-            "games": 2,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "dev_profile": "tune",
+                "tc": "10+0.1",
+                "games": 2,
+            }
+        ),
     )
 
     response = await instance.client.delete("/api/v1/engines/stub/profiles/tune")
@@ -493,19 +514,21 @@ async def test_each_side_builds_with_its_chosen_profile(
 
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "wip",
-            "base_ref": "main",
-            "dev_profile": "tune",
-            "tc": "10+0.1",
-            "games": 2,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "wip",
+                "base_ref": "main",
+                "dev_profile": "tune",
+                "tc": "10+0.1",
+                "games": 2,
+            }
+        ),
     )
 
     assert response.status_code == HTTPStatus.CREATED, response.text
     test = response.json()
-    assert test["dev"] == {"ref": "wip", "sha": unbenched, "bench": None}
+    assert test["dev"] == {"ref": "wip", "sha": unbenched, "bench": None, "bench_typed": False}
     assert test["reference_nps"] == TUNE_NPS
     token = (await instance.new_worker_token())["token"]
     async with raw_worker(instance, token, threads=1) as worker:

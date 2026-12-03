@@ -9,10 +9,11 @@ import {
   useResolveRevision,
 } from "@/api/generated";
 import {
+  type BuildProfile,
   EloModel,
   ScaleMethod,
-  type SprtCreate,
-  type TestCreate,
+  type SidedSettings,
+  type TestDraft,
   TestType,
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
@@ -40,21 +41,17 @@ const DEFAULT_GAMES = 1000;
 // The server names a rejected field by its key; the form shows it by its label.
 const FIELD_LABELS = {
   engine: "Engine",
-  dev_ref: "Dev Revision",
-  base_ref: "Base Revision",
+  ref: "Revision",
   tc: "Time control",
   elo0: "Elo0",
   elo1: "Elo1",
-  model: "Bounds in",
+  elo_model: "Bounds in",
   alpha: "α",
   beta: "β",
-  dev_profile: "Dev Build profile",
-  base_profile: "Base Build profile",
-  dev_bench: "Dev bench",
-  base_bench: "Base bench",
+  profile: "Build profile",
+  bench: "Bench",
   scale_method: "Scale by",
-  dev_threads: "Threads",
-  base_threads: "Threads",
+  threads: "Threads",
   syzygy: "Syzygy tables",
 };
 
@@ -75,15 +72,25 @@ function benchOf(value: FormDataEntryValue | null): number | null {
   return value ? Number(value) : null;
 }
 
-function sprtOf(form: FormData): SprtCreate {
+/** An SPRT's hypotheses and error rates, as Overrides. */
+function sprtOf(form: FormData): SidedSettings {
   const model = String(form.get("model"));
   return {
     elo0: Number(form.get("elo0")),
     elo1: Number(form.get("elo1")),
-    model: Object.values(EloModel).find((m) => m === model) ?? EloModel.normalized,
+    elo_model: Object.values(EloModel).find((m) => m === model) ?? EloModel.normalized,
     alpha: Number(form.get("alpha")),
     beta: Number(form.get("beta")),
   };
+}
+
+/**
+ * The Build profile the side's picker shows, as an Override, so the test builds with
+ * the profile the form's Bench fields and eligible workers went by, whatever the
+ * Engine's defaults name.
+ */
+function profileOf(profile: BuildProfile | undefined): { profile?: string } {
+  return profile === undefined ? {} : { profile: profile.name };
 }
 
 /** Creating a Fixed-games or SPRT test between two Revisions of one Engine. */
@@ -107,7 +114,7 @@ export function NewTest() {
   const [threads, setThreads] = useState(1);
   const [syzygy, setSyzygy] = useState<number | null>(null);
   const mutation = useMutation({
-    mutationFn: (body: TestCreate) => createTest(body),
+    mutationFn: (body: TestDraft) => createTest(body),
     onSuccess: async (test) => {
       await navigate({ to: "/tests/$testId", params: { testId: test.id } });
     },
@@ -133,23 +140,31 @@ export function NewTest() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const engineSlug = String(form.get("engine"));
+    // Every setting the form shows goes as an Override, until the form shows the
+    // defaults it would resolve to.
     mutation.mutate({
       type,
-      engine: String(form.get("engine")),
-      dev_ref: String(form.get("dev_ref")),
-      base_ref: String(form.get("base_ref")),
-      dev_profile: devProfileName,
-      base_profile: baseProfileName,
-      tc: String(form.get("tc")),
-      // Blank only for an SPRT test with no maximum.
-      games: form.get("games") ? Number(form.get("games")) : null,
-      sprt: type === "sprt" ? sprtOf(form) : null,
-      dev_bench: benchOf(form.get("dev_bench")),
-      base_bench: benchOf(form.get("base_bench")),
-      scale_method: scaleMethodOf(String(form.get("scale_method"))),
-      dev_threads: threads,
-      base_threads: threads,
-      syzygy,
+      dev: {
+        engine: engineSlug,
+        ref: String(form.get("dev_ref")),
+        bench: benchOf(form.get("dev_bench")),
+      },
+      base: {
+        engine: engineSlug,
+        ref: String(form.get("base_ref")),
+        bench: benchOf(form.get("base_bench")),
+      },
+      overrides: {
+        tc: String(form.get("tc")),
+        // Blank only for an SPRT test with no maximum.
+        games: form.get("games") ? Number(form.get("games")) : null,
+        ...(type === "sprt" ? sprtOf(form) : {}),
+        scale_method: scaleMethodOf(String(form.get("scale_method"))),
+        syzygy,
+        dev: { threads, ...profileOf(devProfile) },
+        base: { threads, ...profileOf(baseProfile) },
+      },
     });
   }
 

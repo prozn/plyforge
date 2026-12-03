@@ -5,8 +5,10 @@ import secrets
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterable, Iterable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
+from typing import NamedTuple
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
@@ -29,34 +31,37 @@ from plyforge.api.deps import (
     test_not_found,
 )
 from plyforge.api.engines import (
-    Source,
+    RepoSource,
     commit_bench,
     pin_revision,
     profile_named,
     refuse_archived,
 )
 from plyforge.api.schemas import (
-    DEFAULT_PRIORITY,
     AuditPage,
     Block,
     BuildLog,
+    EffectiveSettings,
     Estimate,
     GameEndings,
     Interval,
+    Notice,
     PagingQuery,
     ResultsPoint,
     Revision,
+    SettingLayer,
     SprtEta,
     SprtSettings,
     SprtStats,
     Test,
-    TestCreate,
     TestDeleted,
+    TestDraft,
     TestEvent,
     TestFilters,
     TestFiltersQuery,
     TestHistory,
     TestPage,
+    TestPreview,
     TestResults,
     TestStats,
     TestUpdate,
@@ -68,9 +73,21 @@ from plyforge.api.schemas import (
 )
 from plyforge.audit import Auditor, history_of, of_test
 from plyforge.builds import BuildSnapshot
+from plyforge.defaults import (
+    DEFAULT_PRIORITY,
+    SIDED_SETTINGS,
+    DefaultLayers,
+    EngineLayer,
+    PresetLayer,
+    Resolution,
+    Resolved,
+    Source,
+    StackEntry,
+    resolve,
+)
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_priority
-from plyforge.problems import RESPONSES, Problem
+from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import reset_time_loss_counts
 from plyforge_protocol import MAX_BENCH, Capabilities, Termination
@@ -211,9 +228,22 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         type=test.type,
         state=test.state,
         engine=test.dev_engine.slug,
+        base_engine=test.base_engine.slug,
         author=author,
-        dev=Revision(ref=test.dev_ref, sha=test.dev_sha, bench=test.dev_bench),
-        base=Revision(ref=test.base_ref, sha=test.base_sha, bench=test.base_bench),
+        dev=Revision(
+            ref=test.dev_ref,
+            sha=test.dev_sha,
+            bench=test.dev_bench,
+            bench_typed=test.dev_bench_typed,
+        ),
+        base=Revision(
+            ref=test.base_ref,
+            sha=test.base_sha,
+            bench=test.base_bench,
+            bench_typed=test.base_bench_typed,
+        ),
+        dev_profile=test.dev_profile_name,
+        base_profile=test.base_profile_name,
         tc=test.tc,
         reference_nps=test.reference_nps,
         scale_method=test.scale_method,
@@ -238,6 +268,9 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
+        sources={path: Source(source) for path, source in test.setting_sources.items()},
+        overrides=SIDED_SETTINGS.validate_python(test.overrides),
+        preset=test.preset,
         actions=list(models.ACTIONS[test.state]),
         created_at=test.created_at,
         finished_at=test.finished_at,
@@ -293,7 +326,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
 
 
 async def _checked_bench(
-    services: Services, engine: models.Engine, side: models.Side, source: Source, sha: str
+    services: Services, engine: models.Engine, side: models.Side, source: RepoSource, sha: str
 ) -> int:
     """The bench of the commit's `Bench:` line, which a side must have when its Build
     profile checks benches and none was typed."""
@@ -320,62 +353,187 @@ def _priority_forbidden() -> Problem:
     )
 
 
+class _Pinned(NamedTuple):
+    """One side's Revision pinned to a commit, where it came from, and the bench its
+    workers must report."""
+
+    sha: str
+    source: RepoSource
+    bench: int | None
+
+
+@dataclass(frozen=True)
+class _Draft:
+    """A draft with what it resolves against loaded, and how it resolved."""
+
+    dev_engine: models.Engine
+    base_engine: models.Engine
+    resolution: Resolution
+
+
+def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLayer:
+    row = engine.defaults_for(test_type)
+    return EngineLayer(
+        name=engine.name,
+        defaults={} if row is None else row.settings,
+        profiles=engine.profile_names,
+        default_profile=profile_named(engine, None).name,
+    )
+
+
+async def _resolved(db: AsyncSession, draft: TestDraft) -> _Draft:
+    """Load what `draft` resolves against and resolve it, refusing it if any setting is
+    invalid."""
+    dev_engine = await find_engine(db, draft.dev.engine)
+    base_engine = await find_engine(db, draft.base.engine)
+    refuse_archived(dev_engine)
+    refuse_archived(base_engine)
+    preset = None
+    if draft.preset is not None:
+        preset = dev_engine.preset_named(draft.preset)
+        if preset is None:
+            message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
+            raise Invalid(
+                [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
+            )
+    instance = await db.get_one(models.InstanceDefaults, draft.type)
+    loaded = DefaultLayers(
+        instance=instance.settings,
+        dev=_engine_layer(dev_engine, draft.type),
+        base=_engine_layer(base_engine, draft.type),
+        preset=None if preset is None else PresetLayer(preset.name, preset.settings),
+    )
+    resolution = resolve(draft.type, draft.overrides, loaded)
+    if resolution.errors:
+        raise Invalid(resolution.errors)
+    resolution.settings["base.ref"] = _base_ref(draft, base_engine)
+    return _Draft(dev_engine, base_engine, resolution)
+
+
+def _base_ref(draft: TestDraft, base_engine: models.Engine) -> Resolved:
+    """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
+    other settings, no other layer gives one, and the Dev Revision is never a default."""
+    stack = [StackEntry(Source.ENGINE, base_engine.name, base_engine.default_base_ref)]
+    if draft.base.ref is not None:
+        stack.append(StackEntry(Source.OVERRIDE, "Override", draft.base.ref))
+    return Resolved(stack[-1].value, stack[-1].source, tuple(stack))
+
+
+def _check_priority(user: models.User, resolution: Resolution) -> None:
+    """Only an approver may choose a priority other than the one the defaults give."""
+    resolved = resolution.settings["priority"]
+    if resolved.source != Source.OVERRIDE or may_set_priority(user):
+        return
+    below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
+    if not below or below[-1].value != resolved.value:
+        raise _priority_forbidden()
+
+
+def _effective(draft: TestDraft, resolution: Resolution) -> EffectiveSettings:
+    values: dict[str, JsonValue] = {"dev": {"ref": draft.dev.ref}, "base": {}}
+    for path, resolved in resolution.settings.items():
+        side, _, name = path.rpartition(".")
+        target = values[side] if side else values
+        if isinstance(target, dict):
+            target[name or path] = resolved.value
+    return EffectiveSettings.model_validate(values)
+
+
+@router.post("/preview")
+async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPreview:
+    """Resolve a draft as creating it now would, without pinning its Revisions: each
+    setting's effective value, the layer that gave it and every layer that gave one."""
+    draft = await _resolved(db, body)
+    _check_priority(user, draft.resolution)
+    settings = draft.resolution.settings
+    return TestPreview(
+        settings=_effective(body, draft.resolution),
+        sources={path: resolved.source for path, resolved in settings.items()},
+        stack={
+            path: [
+                SettingLayer(source=e.source, label=e.label, value=e.value, applied=e.applied)
+                for e in resolved.stack
+            ]
+            for path, resolved in settings.items()
+        },
+        notices=[Notice.model_validate(n, from_attributes=True) for n in draft.resolution.notices],
+    )
+
+
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(
-    body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
+    body: TestDraft, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Test:
-    """Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
-    approvers may give a priority other than the default."""
+    """Create a test from a draft, resolved against the defaults as they are now, pinning
+    both Revisions to commits. The test keeps each setting's effective value and the
+    layer that gave it, and the Overrides as given. Only approvers may override the
+    priority the defaults give."""
     user = auditor.actor
-    if body.priority != DEFAULT_PRIORITY and not may_set_priority(user):
-        raise _priority_forbidden()
-    engine = await find_engine(db, body.engine)
-    refuse_archived(engine)
-    dev_profile = profile_named(engine, body.dev_profile)
-    base_profile = profile_named(engine, body.base_profile)
-    sprt = body.sprt
-    dev_sha, dev_source = await pin_revision(services, engine, body.dev_ref, fork_of=user)
-    base_sha, base_source = await pin_revision(services, engine, body.base_ref)
-    # A typed bench wins. Unchecked, an untyped one is left to the first worker's report.
-    dev_bench, base_bench = body.dev_bench, body.base_bench
-    if dev_bench is None and dev_profile.check_bench:
-        dev_bench = await _checked_bench(services, engine, models.Side.DEV, dev_source, dev_sha)
-    if base_bench is None and base_profile.check_bench:
-        base_bench = await _checked_bench(services, engine, models.Side.BASE, base_source, base_sha)
+    draft = await _resolved(db, body)
+    resolution = draft.resolution
+    _check_priority(user, resolution)
+    settings = _effective(body, resolution)
+    dev_profile = profile_named(draft.dev_engine, settings.dev.profile)
+    base_profile = profile_named(draft.base_engine, settings.base.profile)
+    # Each side's commit and the bench its workers must report: the typed one, else
+    # its commit's when its Build profile checks benches, else None until the first
+    # worker's report.
+    pinned: dict[models.Side, _Pinned] = {}
+    for side, engine, profile, ref, typed_bench in (
+        (models.Side.DEV, draft.dev_engine, dev_profile, settings.dev.ref, body.dev.bench),
+        (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
+    ):
+        fork_of = user if side == models.Side.DEV else None
+        sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
+        bench = typed_bench
+        if bench is None and profile.check_bench:
+            bench = await _checked_bench(services, engine, side, source, sha)
+        pinned[side] = _Pinned(sha, source, bench)
+    dev, base = pinned[models.Side.DEV], pinned[models.Side.BASE]
+    sprt = body.type == models.TestType.SPRT
     test = models.Test(
         type=body.type,
         state=models.TestState.PENDING,
         author_id=user.id,
         created_at=services.clock.now(),
-        dev_engine=engine,
+        dev_engine=draft.dev_engine,
         dev_profile=dev_profile,
-        dev_ref=body.dev_ref,
-        dev_sha=dev_sha,
-        dev_repo_url=dev_source.url,
+        dev_profile_name=dev_profile.name,
+        dev_ref=settings.dev.ref,
+        dev_sha=dev.sha,
+        dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),
-        dev_bench=dev_bench,
-        base_engine=engine,
+        dev_bench=dev.bench,
+        dev_bench_typed=body.dev.bench is not None,
+        base_engine=draft.base_engine,
         base_profile=base_profile,
-        base_ref=body.base_ref,
-        base_sha=base_sha,
-        base_repo_url=base_source.url,
+        base_profile_name=base_profile.name,
+        base_ref=settings.base.ref,
+        base_sha=base.sha,
+        base_repo_url=base.source.url,
         base_build=BuildSnapshot.of(base_profile).to_stored(),
-        base_bench=base_bench,
-        dev_threads=body.dev_threads,
-        base_threads=body.base_threads,
-        syzygy=body.syzygy,
-        priority=body.priority,
-        throughput=body.throughput,
-        tc=body.tc,
-        pairs=None if body.games is None else body.games // 2,
+        base_bench=base.bench,
+        base_bench_typed=body.base.bench is not None,
+        dev_threads=settings.dev.threads,
+        base_threads=settings.base.threads,
+        syzygy=settings.syzygy,
+        priority=settings.priority,
+        throughput=settings.throughput,
+        tc=settings.tc,
+        pairs=None if settings.games is None else settings.games // 2,
         opening_seed=secrets.randbelow(2**31),
-        reference_nps=dev_profile.resolved_reference_nps(engine),
-        scale_method=body.scale_method,
-        elo0=None if sprt is None else sprt.elo0,
-        elo1=None if sprt is None else sprt.elo1,
-        elo_model=None if sprt is None else sprt.model,
-        alpha=None if sprt is None else sprt.alpha,
-        beta=None if sprt is None else sprt.beta,
+        reference_nps=dev_profile.resolved_reference_nps(draft.dev_engine),
+        scale_method=settings.scale_method,
+        elo0=settings.elo0 if sprt else None,
+        elo1=settings.elo1 if sprt else None,
+        elo_model=settings.elo_model if sprt else None,
+        alpha=settings.alpha if sprt else None,
+        beta=settings.beta if sprt else None,
+        setting_sources={
+            path: resolved.source.value for path, resolved in resolution.settings.items()
+        },
+        overrides=SIDED_SETTINGS.dump_python(body.overrides, mode="json"),
+        preset=body.preset,
         batches=[],
     )
     db.add(test)
@@ -645,10 +803,18 @@ async def update_test(
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
         if body.priority is not None and not may_set_priority(auditor.actor):
             raise _priority_forbidden()
-        if body.priority is not None:
+        edited: dict[str, str] = {}
+        if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority
-        if body.throughput is not None:
+            edited["priority"] = Source.EDITED.value
+        if body.throughput is not None and body.throughput != test.throughput:
             test.throughput = body.throughput
+            edited["throughput"] = Source.EDITED.value
+        # Its sources say where each value came from, so a changed one is now the
+        # editor's; the Overrides stay as the author gave them. Tests from before the
+        # defaults stack have no sources to mark.
+        if edited and test.setting_sources:
+            test.setting_sources = {**test.setting_sources, **edited}
     return await _test_view(db, services, test_id)
 
 

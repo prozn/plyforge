@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from conftest import draft
+
 if TYPE_CHECKING:
     import httpx2
     from stub_engine import StubEngineRepo
@@ -48,7 +50,7 @@ async def team(instance: Instance, stub_engine: StubEngineRepo) -> Team:
 
 
 async def _create_test(browser: httpx2.AsyncClient, **settings: object) -> int:
-    response = await browser.post("/api/v1/tests", json={**TEST, **settings})
+    response = await browser.post("/api/v1/tests", json=draft({**TEST, **settings}))
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]
 
@@ -90,7 +92,7 @@ async def test_the_author_and_approvers_control_a_test(team: Team, who: str) -> 
 
 
 async def test_a_member_cant_create_a_test_with_a_priority(team: Team) -> None:
-    response = await team.bob.post("/api/v1/tests", json={**TEST, "priority": HIGH})
+    response = await team.bob.post("/api/v1/tests", json=draft({**TEST, "priority": HIGH}))
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "priority-forbidden"
@@ -209,7 +211,7 @@ async def test_an_account_awaiting_approval_may_only_wait(instance: Instance, te
         await pending.get("/api/v1/workers/eligibility", params={"engine": "stub"}),
         await pending.get("/api/v1/worker-tokens"),
         await pending.post("/api/v1/worker-tokens", json={"label": "home"}),
-        await pending.post("/api/v1/tests", json=TEST),
+        await pending.post("/api/v1/tests", json=draft(TEST)),
     ]
 
     test_id = await _create_test(team.bob)

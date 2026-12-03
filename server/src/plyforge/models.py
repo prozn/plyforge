@@ -203,6 +203,13 @@ class Engine(Base):
     forks: Mapped[list[EngineFork]] = relationship(
         order_by="EngineFork.id", lazy="selectin", cascade="all, delete-orphan"
     )
+    # Its defaults for each test type it has any for.
+    defaults: Mapped[list[EngineDefaults]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan"
+    )
+    presets: Mapped[list[Preset]] = relationship(
+        order_by="Preset.name", lazy="selectin", cascade="all, delete-orphan"
+    )
 
     @property
     def owners(self) -> list[User]:
@@ -215,6 +222,16 @@ class Engine(Base):
 
     def fork_of(self, user_id: int) -> EngineFork | None:
         return next((fork for fork in self.forks if fork.user_id == user_id), None)
+
+    @property
+    def profile_names(self) -> frozenset[str]:
+        return frozenset(profile.name for profile in self.build_profiles)
+
+    def defaults_for(self, test_type: TestType) -> EngineDefaults | None:
+        return next((row for row in self.defaults if row.type == test_type), None)
+
+    def preset_named(self, name: str) -> Preset | None:
+        return next((preset for preset in self.presets if preset.name == name), None)
 
 
 class EngineSlug(Base):
@@ -315,6 +332,41 @@ class ScaleMethod(enum.StrEnum):
     MEAN = "mean"
 
 
+class InstanceDefaults(Base):
+    """The instance's test defaults for one test type: a `defaults.InstanceDefaults`,
+    which gives every setting of the type."""
+
+    __tablename__ = "instance_defaults"
+
+    type: Mapped[TestType] = mapped_column(_enum(TestType, "test_type"), primary_key=True)
+    settings: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
+class EngineDefaults(Base):
+    """An Engine's test defaults for one test type: a sparse `defaults.SidedSettings`."""
+
+    __tablename__ = "engine_defaults"
+
+    engine_id: Mapped[int] = mapped_column(
+        ForeignKey("engines.id", ondelete="CASCADE"), primary_key=True
+    )
+    type: Mapped[TestType] = mapped_column(_enum(TestType, "test_type"), primary_key=True)
+    settings: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
+class Preset(Base):
+    """A named set of test defaults on an Engine, applied on top of its defaults: a
+    sparse `defaults.PresetSettings`."""
+
+    __tablename__ = "presets"
+    __table_args__ = (UniqueConstraint("engine_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    settings: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+
+
 class TestState(enum.StrEnum):
     """Where a test is in its life. Pending and running tests take new Batches; a paused
     one waits to be resumed. Finished and cancelled tests are closed: they take no more
@@ -388,6 +440,10 @@ class Test(Base):
 
     dev_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
     dev_profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
+    # Each side's Build profile by its name at creation, the effective value of its
+    # `profile` setting, which a later rename of the profile leaves as it was.
+    dev_profile_name: Mapped[str] = mapped_column(String(64))
+    base_profile_name: Mapped[str] = mapped_column(String(64))
     dev_ref: Mapped[str] = mapped_column(String(255))
     dev_sha: Mapped[str] = mapped_column(String(40))
     base_engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
@@ -406,6 +462,10 @@ class Test(Base):
     # one, for a side whose Build profile doesn't check the bench against the commit.
     dev_bench: Mapped[int | None]
     base_bench: Mapped[int | None]
+    # Whether the author typed each side's bench, rather than it coming from the commit
+    # or the first worker's report. A clone keeps a typed one only for the same commit.
+    dev_bench_typed: Mapped[bool] = mapped_column(server_default=text("false"))
+    base_bench_typed: Mapped[bool] = mapped_column(server_default=text("false"))
     # Each side's engine's `Threads` UCI option, so the threads one game takes.
     dev_threads: Mapped[int] = mapped_column(server_default=text("1"))
     base_threads: Mapped[int] = mapped_column(server_default=text("1"))
@@ -429,6 +489,14 @@ class Test(Base):
     scale_method: Mapped[ScaleMethod] = mapped_column(
         _enum(ScaleMethod, "scale_method"), server_default=ScaleMethod.BASE.value
     )
+
+    # The defaults stack as it resolved at creation: the layer that gave each setting,
+    # by path (`tc`, `dev.threads`), as a `defaults.Source`; the author's Overrides as
+    # given, a `defaults.SidedSettings`, even those equal to the default; and the Preset
+    # chosen, by its name then. Empty for tests created before the stack.
+    setting_sources: Mapped[dict[str, str]] = mapped_column(JSONB, server_default="{}")
+    overrides: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, server_default="{}")
+    preset: Mapped[str | None] = mapped_column(String(64))
 
     # SPRT only: H0 Elo = elo0, H1 Elo = elo1 in `elo_model`, and the error rates.
     elo0: Mapped[float | None] = mapped_column(Float)
@@ -727,10 +795,15 @@ class AuditAction(enum.StrEnum):
     ENGINE_FORK_REMOVED = "engine.fork_removed"
     ENGINE_OWNER_ADDED = "engine.owner_added"
     ENGINE_OWNER_REMOVED = "engine.owner_removed"
+    ENGINE_DEFAULTS_CHANGED = "engine.defaults_changed"
+    PRESET_CREATED = "preset.created"
+    PRESET_EDITED = "preset.edited"
+    PRESET_DELETED = "preset.deleted"
     BUILD_PROFILE_CREATED = "build_profile.created"
     BUILD_PROFILE_EDITED = "build_profile.edited"
     BUILD_PROFILE_DELETED = "build_profile.deleted"
     INSTANCE_SETTINGS_CHANGED = "instance.settings_changed"
+    INSTANCE_DEFAULTS_CHANGED = "instance.defaults_changed"
     USER_REGISTERED = "user.registered"
     USER_APPROVED = "user.approved"
     USER_REJECTED = "user.rejected"

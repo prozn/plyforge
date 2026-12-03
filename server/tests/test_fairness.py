@@ -11,7 +11,7 @@ import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import drawn_pairs, hello, raw_worker
+from conftest import draft, drawn_pairs, hello, raw_worker
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -35,14 +35,16 @@ async def new_test(
     """Create a Fixed-games test of `patch` against `main` with `settings`; returns its ID."""
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": engine,
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": games,
-            **settings,
-        },
+        json=draft(
+            {
+                "engine": engine,
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": games,
+                **settings,
+            }
+        ),
     )
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]

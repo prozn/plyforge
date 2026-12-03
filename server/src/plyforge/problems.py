@@ -53,6 +53,18 @@ class Problem(Exception):  # named after the RFC 9457 concept it carries
         self.headers = headers
 
 
+class Invalid(Problem):
+    """Raise to answer, as a request that failed validation does, with each issue
+    located at the field it names."""
+
+    def __init__(self, issues: list[ValidationIssue]) -> None:
+        status = HTTPStatus.UNPROCESSABLE_CONTENT
+        super().__init__(status, "validation-error")
+        self.body = ValidationProblemDetail(
+            type="validation-error", title=status.phrase, status=status, errors=issues
+        )
+
+
 def problem_response(body: ProblemDetail, headers: Mapping[str, str] | None = None) -> JSONResponse:
     return JSONResponse(
         body.model_dump(mode="json", exclude_none=True),

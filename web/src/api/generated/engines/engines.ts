@@ -32,9 +32,13 @@ import type {
   ForkSet,
   ListEnginesParams,
   OwnerAdd,
+  PresetCreate,
+  PresetUpdate,
   ProblemDetail,
   ResolvedRevision,
   ResolveRevisionParams,
+  SidedSettings,
+  TestType,
   ValidationProblemDetail,
 } from "../model/index";
 
@@ -815,6 +819,260 @@ export const useSetCredential = <
 > => {
   return useMutation(getSetCredentialMutationOptions(options), queryClient);
 };
+export const getGetEngineDefaultsUrl = (slug: string, testType: TestType) => {
+  return `/api/v1/engines/${slug}/defaults/${testType}`;
+};
+
+/**
+ * The Engine's test defaults for a test type. Its test-wide values apply to tests
+ * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+ * passes the instance's default through.
+ * @summary Get Engine Defaults
+ */
+export const getEngineDefaults = async (
+  slug: string,
+  testType: TestType,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SidedSettings> => {
+  return apiFetch<SidedSettings>(getGetEngineDefaultsUrl(slug, testType), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetEngineDefaultsQueryKey = (slug: string, testType: TestType) => {
+  return [`/api/v1/engines/${slug}/defaults/${testType}`] as const;
+};
+
+export const getGetEngineDefaultsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getEngineDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetEngineDefaultsQueryKey(slug, testType);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getEngineDefaults>>> = ({ signal }) =>
+    getEngineDefaults(slug, testType, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: slug !== null && slug !== undefined && testType !== null && testType !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetEngineDefaultsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getEngineDefaults>>
+>;
+export type GetEngineDefaultsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The Engine's test defaults for a test type. Its test-wide values apply to tests
+ * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+ * passes the instance's default through.
+ * @summary Get Engine Defaults
+ */
+export function useGetEngineDefaults<
+  TData = Awaited<ReturnType<typeof getEngineDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngineDefaults>>,
+          TError,
+          Awaited<ReturnType<typeof getEngineDefaults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's test defaults for a test type. Its test-wide values apply to tests
+ * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+ * passes the instance's default through.
+ * @summary Get Engine Defaults
+ */
+export function useGetEngineDefaults<
+  TData = Awaited<ReturnType<typeof getEngineDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngineDefaults>>,
+          TError,
+          Awaited<ReturnType<typeof getEngineDefaults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's test defaults for a test type. Its test-wide values apply to tests
+ * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+ * passes the instance's default through.
+ * @summary Get Engine Defaults
+ */
+export function useGetEngineDefaults<
+  TData = Awaited<ReturnType<typeof getEngineDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's test defaults for a test type. Its test-wide values apply to tests
+ * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+ * passes the instance's default through.
+ * @summary Get Engine Defaults
+ */
+export function useGetEngineDefaults<
+  TData = Awaited<ReturnType<typeof getEngineDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaults>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetEngineDefaultsQueryOptions(slug, testType, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getSetEngineDefaultsUrl = (slug: string, testType: TestType) => {
+  return `/api/v1/engines/${slug}/defaults/${testType}`;
+};
+
+/**
+ * Replace the Engine's test defaults for a test type. Its Owners and approvers may;
+ * a default priority is an approver's. Tests already created keep their settings.
+ * @summary Set Engine Defaults
+ */
+export const setEngineDefaults = async (
+  slug: string,
+  testType: TestType,
+  sidedSettings: SidedSettings,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SidedSettings> => {
+  return apiFetch<SidedSettings>(getSetEngineDefaultsUrl(slug, testType), {
+    ...options,
+    method: "PUT",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(sidedSettings),
+  });
+};
+
+export const getSetEngineDefaultsMutationKey = () => ["setEngineDefaults"] as const;
+
+export const getSetEngineDefaultsMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setEngineDefaults>>,
+    TError,
+    SetEngineDefaultsMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setEngineDefaults>>,
+  TError,
+  SetEngineDefaultsMutationVariables,
+  TContext
+> => {
+  const mutationKey = getSetEngineDefaultsMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setEngineDefaults>>,
+    SetEngineDefaultsMutationVariables
+  > = (props) => {
+    const { slug, testType, data } = props ?? {};
+
+    return setEngineDefaults(slug, testType, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetEngineDefaultsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setEngineDefaults>>
+>;
+export type SetEngineDefaultsMutationBody = SidedSettings;
+export type SetEngineDefaultsMutationError = ValidationProblemDetail | ProblemDetail;
+export type SetEngineDefaultsMutationVariables = {
+  slug: string;
+  testType: TestType;
+  data: SidedSettings;
+};
+
+/**
+ * Replace the Engine's test defaults for a test type. Its Owners and approvers may;
+ * a default priority is an approver's. Tests already created keep their settings.
+ * @summary Set Engine Defaults
+ */
+export const useSetEngineDefaults = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof setEngineDefaults>>,
+      TError,
+      SetEngineDefaultsMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof setEngineDefaults>>,
+  TError,
+  SetEngineDefaultsMutationVariables,
+  TContext
+> => {
+  return useMutation(getSetEngineDefaultsMutationOptions(options), queryClient);
+};
 export const getRemoveForkUrl = (slug: string) => {
   return `/api/v1/engines/${slug}/fork`;
 };
@@ -1164,6 +1422,277 @@ export const useRemoveOwner = <
   TContext
 > => {
   return useMutation(getRemoveOwnerMutationOptions(options), queryClient);
+};
+export const getCreatePresetUrl = (slug: string) => {
+  return `/api/v1/engines/${slug}/presets`;
+};
+
+/**
+ * Add a Preset, from its settings or from a test draft's Overrides ("Save as
+ * Preset"). The Engine's Owners and approvers may; a priority is an approver's.
+ * @summary Create Preset
+ */
+export const createPreset = async (
+  slug: string,
+  presetCreate: PresetCreate,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Engine> => {
+  return apiFetch<Engine>(getCreatePresetUrl(slug), {
+    ...options,
+    method: "POST",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(presetCreate),
+  });
+};
+
+export const getCreatePresetMutationKey = () => ["createPreset"] as const;
+
+export const getCreatePresetMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createPreset>>,
+    TError,
+    CreatePresetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createPreset>>,
+  TError,
+  CreatePresetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCreatePresetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createPreset>>,
+    CreatePresetMutationVariables
+  > = (props) => {
+    const { slug, data } = props ?? {};
+
+    return createPreset(slug, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreatePresetMutationResult = NonNullable<Awaited<ReturnType<typeof createPreset>>>;
+export type CreatePresetMutationBody = PresetCreate;
+export type CreatePresetMutationError = ValidationProblemDetail | ProblemDetail;
+export type CreatePresetMutationVariables = { slug: string; data: PresetCreate };
+
+/**
+ * Add a Preset, from its settings or from a test draft's Overrides ("Save as
+ * Preset"). The Engine's Owners and approvers may; a priority is an approver's.
+ * @summary Create Preset
+ */
+export const useCreatePreset = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof createPreset>>,
+      TError,
+      CreatePresetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof createPreset>>,
+  TError,
+  CreatePresetMutationVariables,
+  TContext
+> => {
+  return useMutation(getCreatePresetMutationOptions(options), queryClient);
+};
+export const getDeletePresetUrl = (slug: string, name: string) => {
+  return `/api/v1/engines/${slug}/presets/${name}`;
+};
+
+/**
+ * Delete a Preset. Tests created with it keep their settings and its name.
+ * @summary Delete Preset
+ */
+export const deletePreset = async (
+  slug: string,
+  name: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Engine> => {
+  return apiFetch<Engine>(getDeletePresetUrl(slug, name), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeletePresetMutationKey = () => ["deletePreset"] as const;
+
+export const getDeletePresetMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deletePreset>>,
+    TError,
+    DeletePresetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deletePreset>>,
+  TError,
+  DeletePresetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeletePresetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deletePreset>>,
+    DeletePresetMutationVariables
+  > = (props) => {
+    const { slug, name } = props ?? {};
+
+    return deletePreset(slug, name, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeletePresetMutationResult = NonNullable<Awaited<ReturnType<typeof deletePreset>>>;
+
+export type DeletePresetMutationError = ValidationProblemDetail | ProblemDetail;
+export type DeletePresetMutationVariables = { slug: string; name: string };
+
+/**
+ * Delete a Preset. Tests created with it keep their settings and its name.
+ * @summary Delete Preset
+ */
+export const useDeletePreset = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deletePreset>>,
+      TError,
+      DeletePresetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deletePreset>>,
+  TError,
+  DeletePresetMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeletePresetMutationOptions(options), queryClient);
+};
+export const getUpdatePresetUrl = (slug: string, name: string) => {
+  return `/api/v1/engines/${slug}/presets/${name}`;
+};
+
+/**
+ * Rename a Preset or replace its settings. Tests already created keep theirs.
+ * @summary Update Preset
+ */
+export const updatePreset = async (
+  slug: string,
+  name: string,
+  presetUpdate: PresetUpdate,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Engine> => {
+  return apiFetch<Engine>(getUpdatePresetUrl(slug, name), {
+    ...options,
+    method: "PATCH",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(presetUpdate),
+  });
+};
+
+export const getUpdatePresetMutationKey = () => ["updatePreset"] as const;
+
+export const getUpdatePresetMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePreset>>,
+    TError,
+    UpdatePresetMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updatePreset>>,
+  TError,
+  UpdatePresetMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUpdatePresetMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updatePreset>>,
+    UpdatePresetMutationVariables
+  > = (props) => {
+    const { slug, name, data } = props ?? {};
+
+    return updatePreset(slug, name, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdatePresetMutationResult = NonNullable<Awaited<ReturnType<typeof updatePreset>>>;
+export type UpdatePresetMutationBody = PresetUpdate;
+export type UpdatePresetMutationError = ValidationProblemDetail | ProblemDetail;
+export type UpdatePresetMutationVariables = { slug: string; name: string; data: PresetUpdate };
+
+/**
+ * Rename a Preset or replace its settings. Tests already created keep theirs.
+ * @summary Update Preset
+ */
+export const useUpdatePreset = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof updatePreset>>,
+      TError,
+      UpdatePresetMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof updatePreset>>,
+  TError,
+  UpdatePresetMutationVariables,
+  TContext
+> => {
+  return useMutation(getUpdatePresetMutationOptions(options), queryClient);
 };
 export const getCreateBuildProfileUrl = (slug: string) => {
   return `/api/v1/engines/${slug}/profiles`;

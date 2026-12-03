@@ -1,0 +1,539 @@
+"""The test defaults stack and its resolver.
+
+Every setting of a test but its title, description, Dev Revision and Bench is resolved
+through four layers, per setting: the instance's defaults for the test type, then the
+Engine's defaults for the test type, then the chosen Preset, then the author's
+Overrides. A layer that leaves a setting out passes the lower value through. Test-wide
+settings resolve against Dev's Engine; per-side settings against each side's own
+Engine, and a Preset's per-side value applies to both sides.
+
+The rules of each setting live here, in `SETTINGS` and the layer shapes, so a new
+setting extends the resolver in one place. The resolver itself is pure: its callers
+load the layers, pin the Revisions and handle Bench.
+"""
+
+import enum
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from functools import cache
+from typing import Annotated, TypedDict, get_type_hints
+
+from pydantic import (
+    AfterValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    with_config,
+)
+
+from plyforge.models import ScaleMethod, Side, TestType
+from plyforge.problems import ValidationIssue
+from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
+from plyforge.time_control import TIME_CONTROL, checked_time_control
+from plyforge_protocol import SyzygyPieces  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
+
+# A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
+TimeControl = Annotated[
+    str,
+    Field(max_length=64, pattern=TIME_CONTROL.pattern),
+    AfterValidator(checked_time_control),
+]
+ProfileName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")]
+# Games are played in pairs.
+Games = Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
+# The threads one engine searches with in each game.
+Threads = Annotated[int, Field(ge=1, le=1024)]
+Priority = Annotated[int, Field(ge=-1000, le=1000)]
+# Relative: a test with throughput 200 gets twice the threads of one with 100.
+Throughput = Annotated[int, Field(ge=1, le=10_000)]
+# Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
+# such extreme hypotheses in every model.
+ELO_BOUND_LIMIT = 200
+EloBound = Annotated[float, Field(ge=-ELO_BOUND_LIMIT, le=ELO_BOUND_LIMIT)]
+# Error rates and bound gaps below these give infinite Wald bounds, or hypotheses the
+# LLR maths can't tell apart.
+ErrorRate = Annotated[float, Field(ge=0.001, lt=0.5)]
+MIN_BOUND_GAP = 0.01
+
+
+# The layers. Each is sparse: a setting left out passes the lower layer's value
+# through. A null is a value, where a setting allows one: `games: null` is "no
+# maximum", which lifts a lower layer's maximum for an SPRT test, and `syzygy: null`
+# needs no tables.
+
+
+@with_config(ConfigDict(extra="forbid"))
+class SideSettings(TypedDict, total=False):
+    """Settings each side of a test has its own value of."""
+
+    # A Build profile of the side's Engine, by name; its default one if no layer names one.
+    profile: ProfileName
+    threads: Threads
+
+
+@with_config(ConfigDict(extra="forbid"))
+class TestWideSettings(TypedDict, total=False):
+    """Settings of the test as a whole. The SPRT ones apply only to SPRT tests."""
+
+    # The time control at Reference NPS.
+    tc: TimeControl
+    # Every game a Fixed-games test plays, or the most an SPRT test may play; null for
+    # no maximum, which only an SPRT test may have.
+    games: Games | None
+    elo0: EloBound
+    elo1: EloBound
+    elo_model: EloModel
+    alpha: ErrorRate
+    beta: ErrorRate
+    scale_method: ScaleMethod
+    # The pieces of Syzygy tables a worker needs; null for none.
+    syzygy: SyzygyPieces | None
+    priority: Priority
+    throughput: Throughput
+
+
+@with_config(ConfigDict(extra="forbid"))
+class InstanceDefaults(TestWideSettings, total=False):
+    """The instance's defaults for one test type, at the bottom of the stack. They give
+    every setting of the type; `threads` applies to both sides."""
+
+    threads: Threads
+
+
+@with_config(ConfigDict(extra="forbid"))
+class SidedSettings(TestWideSettings, total=False):
+    """An Engine's defaults for one test type, or a test's Overrides: test-wide
+    settings, and each side's own. An Engine's `dev` values apply when it plays Dev,
+    its `base` values when it plays Base, and its test-wide ones when it plays Dev."""
+
+    dev: SideSettings
+    base: SideSettings
+
+
+@with_config(ConfigDict(extra="forbid"))
+class PresetSettings(TestWideSettings, SideSettings, total=False):
+    """A Preset's settings. Its per-side values apply to both sides."""
+
+
+INSTANCE_DEFAULTS = TypeAdapter(InstanceDefaults)
+SIDED_SETTINGS = TypeAdapter(SidedSettings)
+PRESET_SETTINGS = TypeAdapter(PresetSettings)
+
+# The priority a test gets unless an approver gives another.
+DEFAULT_PRIORITY = 0
+
+
+class Scope(enum.StrEnum):
+    TEST = "test"
+    SIDE = "side"
+
+
+BOTH_TYPES = frozenset(TestType)
+SPRT_ONLY = frozenset({TestType.SPRT})
+
+
+@dataclass(frozen=True)
+class Setting:
+    name: str
+    scope: Scope
+    # The test types it applies to.
+    types: frozenset[TestType]
+    # Its name in messages.
+    label: str
+    # Whether the instance's defaults give it. A Build profile belongs to an Engine.
+    in_instance: bool = True
+
+
+# Every setting the stack resolves, in the order a test's settings list them.
+SETTINGS = (
+    Setting("tc", Scope.TEST, BOTH_TYPES, "Time control"),
+    Setting("games", Scope.TEST, BOTH_TYPES, "Games"),
+    Setting("elo0", Scope.TEST, SPRT_ONLY, "Elo0"),
+    Setting("elo1", Scope.TEST, SPRT_ONLY, "Elo1"),
+    Setting("elo_model", Scope.TEST, SPRT_ONLY, "Elo model"),
+    Setting("alpha", Scope.TEST, SPRT_ONLY, "Alpha"),
+    Setting("beta", Scope.TEST, SPRT_ONLY, "Beta"),
+    Setting("scale_method", Scope.TEST, BOTH_TYPES, "Scale method"),
+    Setting("syzygy", Scope.TEST, BOTH_TYPES, "Syzygy tables"),
+    Setting("priority", Scope.TEST, BOTH_TYPES, "Priority"),
+    Setting("throughput", Scope.TEST, BOTH_TYPES, "Throughput"),
+    Setting("profile", Scope.SIDE, BOTH_TYPES, "Build profile", in_instance=False),
+    Setting("threads", Scope.SIDE, BOTH_TYPES, "Threads"),
+)
+SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
+
+
+def applicable(test_type: TestType) -> list[Setting]:
+    return [setting for setting in SETTINGS if test_type in setting.types]
+
+
+@cache
+def _adapter(name: str) -> TypeAdapter[object]:
+    """Checks one setting's value, as the layer shapes do."""
+    hints = {
+        **get_type_hints(TestWideSettings, include_extras=True),
+        **get_type_hints(SideSettings, include_extras=True),
+    }
+    return TypeAdapter(hints[name])
+
+
+def _sprt_only(setting: Setting) -> str:
+    return f"{setting.label} applies only to SPRT tests."
+
+
+class Source(enum.StrEnum):
+    """The layer a setting's value came from."""
+
+    INSTANCE = "instance"
+    ENGINE = "engine"
+    PRESET = "preset"
+    OVERRIDE = "override"
+    # Changed on the live test after creation, as priority and throughput may be.
+    EDITED = "edited"
+
+
+# A layer as stored. The resolver checks each value it gives, so one stored before a
+# limit changed is reported where it applies rather than refused when loaded.
+type RawLayer = Mapping[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class EngineLayer:
+    """One side's Engine, as the resolver needs it."""
+
+    name: str
+    # Its defaults for the test type, a `SidedSettings`.
+    defaults: RawLayer
+    profiles: frozenset[str]
+    default_profile: str
+
+
+@dataclass(frozen=True)
+class PresetLayer:
+    name: str
+    # A `PresetSettings`.
+    settings: RawLayer
+
+
+@dataclass(frozen=True)
+class DefaultLayers:
+    """The defaults a draft resolves against: those of its type, of each side's Engine
+    and of its Preset, if it chose one."""
+
+    # An `InstanceDefaults`.
+    instance: RawLayer
+    dev: EngineLayer
+    base: EngineLayer
+    preset: PresetLayer | None
+
+    def engine(self, side: Side) -> EngineLayer:
+        return self.dev if side == Side.DEV else self.base
+
+
+@dataclass(frozen=True)
+class StackEntry:
+    source: Source
+    # The instance, the Engine's name, the Preset's name or the test.
+    label: str
+    value: JsonValue
+    # False for a Preset's Build profile that the side's Engine doesn't have, which
+    # that side passes over.
+    applied: bool = True
+
+
+@dataclass(frozen=True)
+class Resolved:
+    value: JsonValue
+    source: Source
+    # Every layer that gave a value, lowest first; the last one applied wins.
+    stack: tuple[StackEntry, ...]
+
+
+@dataclass(frozen=True)
+class Resolution:
+    # By path: a test-wide setting's name, or `dev.threads` for a side's.
+    settings: dict[str, Resolved]
+    # Any invalid value, located at `settings` and the setting's path.
+    errors: list[ValidationIssue]
+    # What resolved otherwise than the layers say, without stopping the test: a
+    # Preset's Build profile that a side's Engine doesn't have.
+    notices: list[ValidationIssue]
+
+
+SIDES = (Side.DEV, Side.BASE)
+
+
+def _side_label(side: Side) -> str:
+    return side.value.title()
+
+
+def _issue(loc: tuple[str | int, ...], msg: str, type_: str) -> ValidationIssue:
+    return ValidationIssue(loc=list(loc), msg=msg, type=type_)
+
+
+def _value_issues(
+    name: str, value: JsonValue, loc: tuple[str | int, ...], prefix: str = ""
+) -> list[ValidationIssue]:
+    try:
+        _adapter(name).validate_python(value)
+    except ValidationError as error:
+        return [_issue(loc, f"{prefix}{e['msg']}", e["type"]) for e in error.errors()]
+    return []
+
+
+def _side_values(layer: RawLayer, side: Side) -> RawLayer:
+    values = layer.get(side.value)
+    return values if isinstance(values, dict) else {}
+
+
+def _test_values(layer: RawLayer) -> RawLayer:
+    return {key: value for key, value in layer.items() if key not in SIDES}
+
+
+def _layers(
+    side: Side | None, overrides: RawLayer, loaded: DefaultLayers
+) -> list[tuple[Source, str, RawLayer]]:
+    """The layers that may give a setting of `side`, or a test-wide one, lowest first."""
+    if side is None:
+        engine = loaded.dev
+        engine_values = _test_values(engine.defaults)
+        override_values = _test_values(overrides)
+    else:
+        engine = loaded.engine(side)
+        engine_values = {
+            "profile": engine.default_profile,
+            **_side_values(engine.defaults, side),
+        }
+        override_values = _side_values(overrides, side)
+    layers: list[tuple[Source, str, RawLayer]] = [
+        (Source.INSTANCE, "Instance", loaded.instance),
+        (Source.ENGINE, engine.name, engine_values),
+    ]
+    if loaded.preset is not None:
+        layers.append((Source.PRESET, loaded.preset.name, loaded.preset.settings))
+    layers.append((Source.OVERRIDE, "Override", override_values))
+    return layers
+
+
+def _applies(entry: StackEntry, setting: Setting, engine: EngineLayer) -> bool:
+    """Whether a side takes the entry's value. A Build profile belongs to one Engine, so
+    a Preset's applies only to the sides whose Engine has a profile of that name."""
+    return not (
+        setting.name == "profile"
+        and entry.source == Source.PRESET
+        and entry.value not in engine.profiles
+    )
+
+
+def resolve(test_type: TestType, overrides: SidedSettings, loaded: DefaultLayers) -> Resolution:
+    """Resolve each setting that applies to `test_type` through the stack, then check
+    the values each layer gave and the resolved settings together. Every problem is
+    reported at once: a check of settings together is left out only where a setting it
+    needs is itself invalid."""
+    settings: dict[str, Resolved] = {}
+    errors: list[ValidationIssue] = []
+    notices: list[ValidationIssue] = []
+    invalid: set[str] = set()
+    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    for setting in applicable(test_type):
+        sides: tuple[Side | None, ...] = SIDES if setting.scope == Scope.SIDE else (None,)
+        for side in sides:
+            path = setting.name if side is None else f"{side.value}.{setting.name}"
+            loc: tuple[str | int, ...] = ("settings", *path.split("."))
+            stack = [
+                StackEntry(source, label, values[setting.name])
+                for source, label, values in _layers(side, given, loaded)
+                if setting.name in values
+            ]
+            if side is not None:
+                engine = loaded.engine(side)
+                for index, entry in enumerate(stack):
+                    if not _applies(entry, setting, engine):
+                        stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
+                        notices.append(
+                            _issue(
+                                loc,
+                                f"{_side_label(side)}'s Engine {engine.name} has no Build "
+                                f"profile called {entry.value}, so {entry.label}'s doesn't "
+                                f"apply to {_side_label(side)}.",
+                                "preset_profile_skipped",
+                            )
+                        )
+            applied = [entry for entry in stack if entry.applied]
+            if not applied:
+                errors.append(_issue(loc, f"No default gives a {setting.label}.", "missing"))
+                invalid.add(path)
+                continue
+            found = [
+                issue
+                for entry in applied
+                for issue in _value_issues(setting.name, entry.value, loc, f"{entry.label}: ")
+            ]
+            winner = applied[-1]
+            if setting.name == "profile" and side is not None:
+                engine = loaded.engine(side)
+                if winner.value not in engine.profiles:
+                    found.append(
+                        _issue(
+                            loc,
+                            f"{_side_label(side)}'s Engine {engine.name} has no Build "
+                            f"profile called {winner.value} ({winner.label}).",
+                            "profile_not_found",
+                        )
+                    )
+            if found:
+                errors += found
+                invalid.add(path)
+            settings[path] = Resolved(winner.value, winner.source, tuple(stack))
+    values = {path: resolved.value for path, resolved in settings.items()}
+    errors += resolved_issues(test_type, values, ("settings",), skip=invalid)
+    return Resolution(settings, errors, notices)
+
+
+def resolved_issues(
+    test_type: TestType,
+    values: Mapping[str, JsonValue],
+    at: tuple[str | int, ...],
+    skip: Collection[str] = (),
+) -> list[ValidationIssue]:
+    """What is wrong with resolved settings taken together, leaving out the checks that
+    need a setting in `skip`, one already reported as invalid or missing."""
+    issues: list[ValidationIssue] = []
+    if test_type == TestType.FIXED_GAMES and "games" not in skip and values.get("games") is None:
+        issues.append(
+            _issue((*at, "games"), "A Fixed-games test needs a number of games.", "value_error")
+        )
+    if test_type == TestType.SPRT and not {"elo0", "elo1"} & set(skip):
+        elo0, elo1 = values.get("elo0"), values.get("elo1")
+        if (
+            isinstance(elo0, int | float)
+            and isinstance(elo1, int | float)
+            and elo1 - elo0 < MIN_BOUND_GAP
+        ):
+            issues.append(
+                _issue(
+                    (*at, "elo1"),
+                    f"Elo1 must be at least {MIN_BOUND_GAP} greater than Elo0.",
+                    "value_error",
+                )
+            )
+    return issues
+
+
+def _not_applicable(
+    test_type: TestType, keys: object, at: tuple[str | int, ...]
+) -> list[ValidationIssue]:
+    if not isinstance(keys, Mapping):
+        return []
+    return [
+        _issue((*at, key), _sprt_only(SETTINGS_BY_NAME[key]), "not_applicable")
+        for key in keys
+        if key in SETTINGS_BY_NAME and test_type not in SETTINGS_BY_NAME[key].types
+    ]
+
+
+def instance_issues(test_type: TestType, defaults: InstanceDefaults) -> list[ValidationIssue]:
+    """What is wrong with instance defaults for `test_type`: they must give every
+    setting of the type and nothing else, and make a valid test on their own."""
+    at = ("body",)
+    missing = [
+        setting.name
+        for setting in applicable(test_type)
+        if setting.in_instance and setting.name not in defaults
+    ]
+    issues = [_issue((*at, name), "Field required", "missing") for name in missing]
+    issues += _not_applicable(test_type, defaults, at)
+    values = INSTANCE_DEFAULTS.dump_python(defaults, mode="json")
+    return issues + resolved_issues(test_type, values, at, skip=missing)
+
+
+def engine_issues(
+    test_type: TestType, defaults: SidedSettings, profiles: frozenset[str]
+) -> list[ValidationIssue]:
+    """What is wrong with an Engine's defaults for `test_type`: settings of other
+    types, and Build profiles it doesn't have."""
+    at = ("body",)
+    issues = _not_applicable(test_type, defaults, at)
+    for side in SIDES:
+        profile = defaults.get(side, {}).get("profile")
+        if profile is not None and profile not in profiles:
+            issues.append(_profile_missing((*at, side.value, "profile"), profile))
+    return issues
+
+
+def preset_issues(
+    settings: PresetSettings, profiles: frozenset[str], at: tuple[str | int, ...]
+) -> list[ValidationIssue]:
+    """What is wrong with a Preset's settings: a Build profile its Engine doesn't have."""
+    profile = settings.get("profile")
+    if profile is not None and profile not in profiles:
+        return [_profile_missing((*at, "profile"), profile)]
+    return []
+
+
+def _profile_missing(loc: tuple[str | int, ...], name: str) -> ValidationIssue:
+    return _issue(loc, f"There is no Build profile called {name}.", "profile_not_found")
+
+
+def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
+    """A test's Overrides as a Preset of Dev's Engine: its test-wide values and Dev's
+    per-side ones. A Preset can't hold separate Base values, so those are left out."""
+    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    return PRESET_SETTINGS.validate_python({**_test_values(given), **_side_values(given, Side.DEV)})
+
+
+TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT"}
+
+
+def _profile_paths(layer: RawLayer, name: str) -> list[str]:
+    """Where an Engine's defaults or a Preset name the Build profile `name`: `profile`
+    in a Preset, `dev.profile` or `base.profile` in an Engine's defaults."""
+    paths = ["profile"] if layer.get("profile") == name else []
+    return paths + [
+        f"{side.value}.profile"
+        for side in SIDES
+        if _side_values(layer, side).get("profile") == name
+    ]
+
+
+def names_profile(layer: RawLayer, name: str) -> bool:
+    """Whether an Engine's defaults or a Preset name the Build profile `name`."""
+    return bool(_profile_paths(layer, name))
+
+
+def with_profile_renamed(layer: RawLayer, old: str, new: str) -> dict[str, JsonValue]:
+    """An Engine's defaults or a Preset with the Build profile `old` called `new`."""
+    renamed = dict(layer)
+    for path in _profile_paths(layer, old):
+        side, _, _ = path.rpartition(".")
+        if side:
+            renamed[side] = {**_side_values(layer, Side(side)), "profile": new}
+        else:
+            renamed["profile"] = new
+    return renamed
+
+
+def flat(settings: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """A layer's values by path: `dev.threads` for a side's."""
+    paths: dict[str, JsonValue] = {}
+    for key, value in settings.items():
+        if key in SIDES and isinstance(value, Mapping):
+            paths.update({f"{key}.{name}": side_value for name, side_value in value.items()})
+        else:
+            paths[key] = value
+    return paths
+
+
+def layer_changes(
+    before: Mapping[str, JsonValue], after: Mapping[str, JsonValue]
+) -> dict[str, JsonValue]:
+    """What changed between two layers, by path, for the audit log; a setting left out
+    is null."""
+    old, new = flat(before), flat(after)
+    return {
+        path: {"from": old.get(path), "to": new.get(path)}
+        for path in dict.fromkeys([*old, *new])
+        if old.get(path) != new.get(path) or (path in old) != (path in new)
+    }

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from stub_engine import DEFAULT_BENCH
 
-from conftest import CPU_FLAGS, PATCH_BENCH, TOOLS, hello, raw_worker
+from conftest import CPU_FLAGS, PATCH_BENCH, TOOLS, draft, hello, raw_worker
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -43,14 +43,16 @@ async def engine_and_test(
     assert response.status_code == HTTPStatus.CREATED, response.text
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 200,
-            **test,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 200,
+                **test,
+            }
+        ),
     )
     assert response.status_code == HTTPStatus.CREATED, response.text
     return (await instance.new_worker_token())["token"]

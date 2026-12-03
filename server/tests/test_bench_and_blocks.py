@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 from stub_engine import DEFAULT_BENCH
 
-from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker
+from conftest import PATCH_BENCH, draft, drawn_pairs, hello, raw_worker
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -70,14 +70,16 @@ async def stub_test(
     assert response.status_code == HTTPStatus.CREATED, response.text
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 2000,
-            **test,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 2000,
+                **test,
+            }
+        ),
     )
     assert response.status_code == HTTPStatus.CREATED, response.text
     token = (await instance.new_worker_token())["token"]
@@ -203,8 +205,10 @@ async def test_with_the_check_on_a_side_with_no_bench_is_refused(
     await instance.register_engine(stub_engine.url)
     test = {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2}
 
-    refused = await instance.client.post("/api/v1/tests", json=test)
-    typed = await instance.client.post("/api/v1/tests", json={**test, "dev_bench": PATCH_BENCH})
+    refused = await instance.client.post("/api/v1/tests", json=draft(test))
+    typed = await instance.client.post(
+        "/api/v1/tests", json=draft({**test, "dev_bench": PATCH_BENCH})
+    )
 
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert refused.json()["type"] == "bench-missing"
@@ -564,14 +568,16 @@ async def test_a_bench_after_the_test_finished_says_stop(
     await instance.register_stub_engine(stub_engine)
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "type": "sprt",
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "sprt": {"elo0": 0, "elo1": 20},
-        },
+        json=draft(
+            {
+                "type": "sprt",
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "sprt": {"elo0": 0, "elo1": 20},
+            }
+        ),
     )
     test_id = response.json()["id"]
     token = (await instance.new_worker_token())["token"]
@@ -614,7 +620,9 @@ async def test_a_commit_bench_out_of_range_is_refused(
 
     response = await instance.client.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT

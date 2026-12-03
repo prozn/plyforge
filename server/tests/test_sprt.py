@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from conftest import drawn_pairs, raw_worker
+from conftest import draft, drawn_pairs, raw_worker
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -39,7 +39,7 @@ async def create_sprt_test(
 ) -> int:
     """Create an SPRT test of the stub engine's `patch` against `main`; returns its ID."""
     await instance.register_stub_engine(stub_engine)
-    response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, games))
+    response = await instance.client.post("/api/v1/tests", json=draft(sprt_test(sprt, games)))
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]
 
@@ -61,7 +61,7 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
 
     response = await instance.client.post(
         "/api/v1/tests",
-        json=sprt_test({"elo0": 0, "elo1": 2, "alpha": 0.05, "beta": 0.1}, games=20_000),
+        json=draft(sprt_test({"elo0": 0, "elo1": 2, "alpha": 0.05, "beta": 0.1}, games=20_000)),
     )
 
     assert response.status_code == HTTPStatus.CREATED, response.text
@@ -86,8 +86,6 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
 @pytest.mark.parametrize(
     ("type_", "sprt"),
     [
-        pytest.param("sprt", None, id="sprt-without-hypotheses"),
-        pytest.param("fixed_games", {"elo0": 0, "elo1": 2}, id="hypotheses-without-sprt"),
         pytest.param("sprt", {"elo0": 2, "elo1": 2}, id="elo1-not-above-elo0"),
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "alpha": 0}, id="alpha-zero"),
         pytest.param("sprt", {"elo0": 0, "elo1": 2, "beta": 0.5}, id="beta-a-coin-toss"),
@@ -103,7 +101,7 @@ async def test_an_sprt_test_needs_sound_hypotheses(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
 
-    response = await instance.client.post("/api/v1/tests", json=sprt_test(sprt, type_=type_))
+    response = await instance.client.post("/api/v1/tests", json=draft(sprt_test(sprt, type_=type_)))
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert response.json()["type"] == "validation-error"
@@ -133,11 +131,13 @@ async def test_a_rejected_sprt_says_what_is_wrong(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
 
-    response = await instance.client.post("/api/v1/tests", json=sprt_test({"elo0": 2, "elo1": 2}))
+    response = await instance.client.post(
+        "/api/v1/tests", json=draft(sprt_test({"elo0": 2, "elo1": 2}))
+    )
 
     assert response.json()["errors"] == [
         {
-            "loc": ["body", "sprt"],
+            "loc": ["settings", "elo1"],
             "msg": "Elo1 must be at least 0.01 greater than Elo0.",
             "type": "value_error",
         }

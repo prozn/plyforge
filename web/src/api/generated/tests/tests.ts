@@ -28,9 +28,10 @@ import type {
   ListTestsParams,
   ProblemDetail,
   Test,
-  TestCreate,
+  TestDraft,
   TestHistory,
   TestPage,
+  TestPreview,
   TestUpdate,
   TestWorkers,
   ValidationProblemDetail,
@@ -233,19 +234,21 @@ export const getCreateTestUrl = () => {
 };
 
 /**
- * Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
- * approvers may give a priority other than the default.
+ * Create a test from a draft, resolved against the defaults as they are now, pinning
+ * both Revisions to commits. The test keeps each setting's effective value and the
+ * layer that gave it, and the Overrides as given. Only approvers may override the
+ * priority the defaults give.
  * @summary Create Test
  */
 export const createTest = async (
-  testCreate: TestCreate,
+  testDraft: TestDraft,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<Test> => {
   return apiFetch<Test>(getCreateTestUrl(), {
     ...options,
     method: "POST",
     headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
-    body: JSON.stringify(testCreate),
+    body: JSON.stringify(testDraft),
   });
 };
 
@@ -288,13 +291,15 @@ export const getCreateTestMutationOptions = <
 };
 
 export type CreateTestMutationResult = NonNullable<Awaited<ReturnType<typeof createTest>>>;
-export type CreateTestMutationBody = TestCreate;
+export type CreateTestMutationBody = TestDraft;
 export type CreateTestMutationError = ValidationProblemDetail | ProblemDetail;
-export type CreateTestMutationVariables = { data: TestCreate };
+export type CreateTestMutationVariables = { data: TestDraft };
 
 /**
- * Create a Fixed-games or SPRT test, pinning both Revisions to commits. Only
- * approvers may give a priority other than the default.
+ * Create a test from a draft, resolved against the defaults as they are now, pinning
+ * both Revisions to commits. The test keeps each setting's effective value and the
+ * layer that gave it, and the Overrides as given. Only approvers may override the
+ * priority the defaults give.
  * @summary Create Test
  */
 export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(
@@ -315,6 +320,97 @@ export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail, 
   TContext
 > => {
   return useMutation(getCreateTestMutationOptions(options), queryClient);
+};
+export const getPreviewTestUrl = () => {
+  return `/api/v1/tests/preview`;
+};
+
+/**
+ * Resolve a draft as creating it now would, without pinning its Revisions: each
+ * setting's effective value, the layer that gave it and every layer that gave one.
+ * @summary Preview Test
+ */
+export const previewTest = async (
+  testDraft: TestDraft,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<TestPreview> => {
+  return apiFetch<TestPreview>(getPreviewTestUrl(), {
+    ...options,
+    method: "POST",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(testDraft),
+  });
+};
+
+export const getPreviewTestMutationKey = () => ["previewTest"] as const;
+
+export const getPreviewTestMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewTest>>,
+    TError,
+    PreviewTestMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof previewTest>>,
+  TError,
+  PreviewTestMutationVariables,
+  TContext
+> => {
+  const mutationKey = getPreviewTestMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof previewTest>>,
+    PreviewTestMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return previewTest(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PreviewTestMutationResult = NonNullable<Awaited<ReturnType<typeof previewTest>>>;
+export type PreviewTestMutationBody = TestDraft;
+export type PreviewTestMutationError = ValidationProblemDetail | ProblemDetail;
+export type PreviewTestMutationVariables = { data: TestDraft };
+
+/**
+ * Resolve a draft as creating it now would, without pinning its Revisions: each
+ * setting's effective value, the layer that gave it and every layer that gave one.
+ * @summary Preview Test
+ */
+export const usePreviewTest = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof previewTest>>,
+      TError,
+      PreviewTestMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof previewTest>>,
+  TError,
+  PreviewTestMutationVariables,
+  TContext
+> => {
+  return useMutation(getPreviewTestMutationOptions(options), queryClient);
 };
 export const getDeleteTestUrl = (testId: number) => {
   return `/api/v1/tests/${testId}`;
