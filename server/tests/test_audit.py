@@ -50,6 +50,24 @@ async def test_a_tests_history_lists_its_creation_pause_and_resume_newest_first(
     assert history[-1]["subject_id"] == str(test_id)
 
 
+async def test_a_tests_creation_records_its_title(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    untitled, _ = await setup_test(instance, stub_engine, games=200)
+    response = await instance.client.post(
+        "/api/v1/tests",
+        json=draft({"dev_ref": "patch", "base_ref": "main", "title": "Faster movegen"}),
+    )
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    titled = response.json()["id"]
+
+    [created] = await _history(instance, titled)
+    [plain] = await _history(instance, untitled)
+
+    assert created["details"]["title"] == "Faster movegen"
+    assert "title" not in plain["details"]
+
+
 async def _log(browser: httpx2.AsyncClient, **params: str | list[str]) -> dict:
     response = await browser.get("/api/v1/audit", params=params)
     assert response.status_code == HTTPStatus.OK, response.text

@@ -558,10 +558,13 @@ async def create_test(
     db.add(test)
     await db.flush()
     # A priority other than the default is an approver's call, so the log shows it.
+    details: dict[str, JsonValue] = {"priority": test.priority, "throughput": test.throughput}
+    if test.title:
+        details["title"] = test.title
     auditor.test_change(
         AuditAction.TEST_CREATED,
         test,
-        details={"priority": test.priority, "throughput": test.throughput},
+        details=details,
         always_log=test.priority != DEFAULT_PRIORITY,
     )
     await db.commit()
