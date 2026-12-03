@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from sqlalchemy import func, select
 
 from plyforge import models, pace
+from plyforge.api.books import layer_book_issues
 from plyforge.api.deps import (
     AdminAuditor,
     AdminUser,
@@ -122,16 +123,23 @@ async def get_instance_defaults(
 
 @router.put("/instance/defaults/{test_type}", tags=["instance"])
 async def set_instance_defaults(
-    test_type: models.TestType, body: InstanceDefaults, db: Db, auditor: AdminAuditor
+    test_type: models.TestType,
+    body: InstanceDefaults,
+    db: Db,
+    services: ServicesDep,
+    auditor: AdminAuditor,
 ) -> InstanceDefaults:
     """Replace the instance's test defaults for a test type. Admins only. They give every
     setting of the type and nothing else, and must make a valid test on their own. Tests
     already created keep the settings they were created with."""
-    if issues := instance_issues(test_type, body):
+    after: dict[str, JsonValue] = INSTANCE_DEFAULTS.dump_python(body, mode="json")
+    issues = instance_issues(test_type, body)
+    issues += await layer_book_issues(db, services.books, after, ("body",))
+    if issues:
         raise Invalid(issues)
     row = await db.get_one(models.InstanceDefaults, test_type, with_for_update=True)
     before = row.settings
-    row.settings = INSTANCE_DEFAULTS.dump_python(body, mode="json")
+    row.settings = after
     if changed := layer_changes(before, row.settings):
         auditor.record(
             models.AuditAction.INSTANCE_DEFAULTS_CHANGED,

@@ -3,6 +3,7 @@ import { ApiProblem } from "@/api/fetcher";
 import type { SettingLayer } from "@/api/generated/model";
 import {
   BLANK_SIDES,
+  bookNames,
   defaultLayer,
   draftOverrides,
   draftSide,
@@ -177,6 +178,7 @@ describe("the draft's Overrides", () => {
   it("send an Override of every setting the form shows", () => {
     const sample = (row: (typeof SETTING_ROWS)[number]) => {
       if (row.editor.kind === "choice") return row.editor.choices[0]?.value ?? "";
+      if (row.editor.kind === "book") return "a".repeat(64);
       return row.editor.kind === "text" || row.editor.kind === "profile" ? "x" : 2;
     };
     const edits = Object.fromEntries(SETTING_ROWS.map((row) => [row.path, sample(row)]));
@@ -187,6 +189,16 @@ describe("the draft's Overrides", () => {
         : [key],
     );
     expect(paths.sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
+  });
+
+  it("send a Book by hash, and no Book as an explicit none", () => {
+    const sha = "a".repeat(64);
+    expect(draftOverrides(withOverride({}, "book", "sprt", sha), "fixed_games")).toEqual({
+      book: sha,
+    });
+    expect(draftOverrides(withOverride({}, "book", "sprt", null), "sprt")).toEqual({
+      book: null,
+    });
   });
 
   it("read a blank edit as no change, never as none", () => {
@@ -250,5 +262,37 @@ describe("field errors", () => {
       rest: ["No branch, tag or commit is called nope."],
     });
     expect(fieldErrors(null)).toEqual({ fields: {}, rest: [] });
+  });
+});
+
+describe("Books", () => {
+  const live = "a".repeat(64);
+  const deleted = "b".repeat(64);
+  const missing = "d".repeat(64);
+  const books = bookNames([
+    { sha256: live, name: "UHO 2024", state: "live" },
+    { sha256: deleted, name: "Old openings", state: "deleted" },
+    { sha256: missing, name: "Lost openings", state: "missing" },
+  ]);
+
+  it("show a Book by name, marking one deleted or whose file is missing", () => {
+    expect(formatValue("book", live, books)).toBe("UHO 2024");
+    expect(formatValue("book", deleted, books)).toBe("Old openings (Deleted)");
+    expect(formatValue("book", missing, books)).toBe("Lost openings (File missing)");
+    expect(formatValue("book", null, books)).toBe("No Book");
+  });
+
+  it("show a Book the list lacks by its short hash", () => {
+    expect(formatValue("book", "c".repeat(64), books)).toBe("cccccccccccc");
+  });
+
+  it("name Books in the stack's hover too", () => {
+    const layer: SettingLayer = {
+      source: "instance",
+      label: "Instance",
+      value: deleted,
+      applied: true,
+    };
+    expect(stackTitle("book", [layer], books)).toBe("Instance: Old openings (Deleted)");
   });
 });

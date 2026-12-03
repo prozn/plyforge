@@ -32,7 +32,7 @@ import { gameEndingRows } from "./gameEndings";
 import { type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
-import { mayRetry, stateLabel } from "./testLabels";
+import { bookLabel, mayRetry, stateLabel } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
@@ -296,6 +296,7 @@ function Configuration({ test }: { test: Test }) {
       value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
       paths: ["syzygy"],
     },
+    { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
       return value == null ? [] : [{ term: label, value, paths: [path] }];

@@ -2,11 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getPreviewTestMutationKey } from "@/api/generated";
-import type { Source } from "@/api/generated/model";
+import type { Book, Source } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
-import { formatValue, type Overrides, type SettingPath } from "./newTestForm";
+import { bookNames, formatValue, type Overrides, type SettingPath } from "./newTestForm";
 import { Messages, SettingEditor, SourceTag } from "./SettingLine";
 
 /** A save's problems beside the settings they name, and the rest apart. */
@@ -42,6 +42,7 @@ export function LayerEditor({
   own,
   inherited,
   profiles,
+  books,
   editable,
   onSave,
   saving,
@@ -54,6 +55,7 @@ export function LayerEditor({
   own: { source: Source; label: string };
   inherited: (path: SettingPath) => Inherited | undefined;
   profiles: string[];
+  books: readonly Book[];
   editable: boolean;
   onSave: (values: Overrides) => void;
   saving: boolean;
@@ -65,6 +67,7 @@ export function LayerEditor({
   // The instance's defaults give every setting of their type.
   const clearable = kind !== "instance";
   const problems = layerErrors(kind, error);
+  const names = bookNames(books);
   return (
     <div className="grid gap-2">
       <div className="rounded-lg border py-1" data-testid={`layer-${kind}`}>
@@ -73,7 +76,7 @@ export function LayerEditor({
           const below = inherited(row.path);
           const value = given ? values[row.path] : below?.value;
           const tag = given ? own : below;
-          const shown = value === undefined ? "–" : formatValue(row.path, value);
+          const shown = value === undefined ? "–" : formatValue(row.path, value, names);
           return (
             <div
               key={row.path}
@@ -88,6 +91,7 @@ export function LayerEditor({
                     label={row.label}
                     initial={value}
                     profiles={profiles}
+                    books={books}
                     onDone={(edited) => {
                       if (edited !== undefined) setValues({ ...values, [row.path]: edited });
                       setEditing(null);
@@ -114,7 +118,7 @@ export function LayerEditor({
                       source={tag.source}
                       title={
                         given && below
-                          ? `${below.label}: ${formatValue(row.path, below.value)}\n${own.label}: ${shown}`
+                          ? `${below.label}: ${formatValue(row.path, below.value, names)}\n${own.label}: ${shown}`
                           : undefined
                       }
                     >

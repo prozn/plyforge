@@ -142,6 +142,7 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "beta": 0.05,
         "scale_method": "base",
         "syzygy": None,
+        "book": None,
         "priority": 0,
         "throughput": 100,
         "dev": {"ref": "patch", "profile": "default", "threads": 8, "hash": 64},
@@ -161,6 +162,7 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "beta": "instance",
         "scale_method": "instance",
         "syzygy": "instance",
+        "book": "instance",
         "priority": "instance",
         "throughput": "instance",
         # Each side resolves against its own Engine: the stub engine's `tune` for Base

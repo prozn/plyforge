@@ -17,20 +17,28 @@ from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookPage, BookUpload, PagingQuery
 from plyforge.audit import of_book
 from plyforge.books import MB, BookError, BookTooLarge, Intake, arrival_writer
+from plyforge.defaults import BookRef, book_issues, books_named
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from pathlib import Path
 
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from plyforge.audit import Auditor
+    from plyforge.books import BookStore
+    from plyforge.defaults import RawLayer
+    from plyforge.problems import ValidationIssue
     from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"], responses=RESPONSES)
 
 
-def _book(book: models.Book) -> Book:
+def _book(book: models.Book, store: BookStore) -> Book:
     return Book(
         sha256=book.sha256,
+        state=store.state(book),
         name=book.name,
         variant=book.variant,
         format=book.format,
@@ -43,8 +51,33 @@ def _book(book: models.Book) -> Book:
     )
 
 
-async def _by_sha256(db: Db, sha256: str) -> models.Book | None:
+async def _by_sha256(db: AsyncSession, sha256: str) -> models.Book | None:
     return await db.scalar(select(models.Book).where(models.Book.sha256 == sha256))
+
+
+async def books_by_sha256(db: AsyncSession, hashes: Collection[str]) -> dict[str, models.Book]:
+    """The Books with these hashes, by hash; a hash no Book has is left out."""
+    if not hashes:
+        return {}
+    books = await db.scalars(select(models.Book).where(models.Book.sha256.in_(hashes)))
+    return {book.sha256: book for book in books}
+
+
+async def book_refs(
+    db: AsyncSession, store: BookStore, hashes: Collection[str]
+) -> dict[str, BookRef]:
+    """The Books with these hashes as the defaults resolver needs them."""
+    found = await books_by_sha256(db, hashes)
+    return {sha: BookRef(book.name, store.state(book)) for sha, book in found.items()}
+
+
+async def layer_book_issues(
+    db: AsyncSession, store: BookStore, layer: RawLayer, at: tuple[str | int, ...]
+) -> list[ValidationIssue]:
+    """What is wrong with the Book a saved layer names, located at `at` and `book`: a
+    layer may name only a live Book, or none."""
+    books = await book_refs(db, store, books_named(layer))
+    return book_issues(layer.get("book"), books, (*at, "book"))
 
 
 async def _cap(db: Db) -> int:
@@ -53,7 +86,9 @@ async def _cap(db: Db) -> int:
 
 
 @router.get("")
-async def list_books(_: CurrentUser, db: Db, paging: PagingQuery) -> BookPage:
+async def list_books(
+    _: CurrentUser, db: Db, services: ServicesDep, paging: PagingQuery
+) -> BookPage:
     """Every Book on the instance, by name."""
     total = await db.scalar(select(func.count()).select_from(models.Book))
     books = await db.scalars(
@@ -63,7 +98,7 @@ async def list_books(_: CurrentUser, db: Db, paging: PagingQuery) -> BookPage:
         .offset(paging.offset)
     )
     return BookPage(
-        items=[_book(book) for book in books],
+        items=[_book(book, services.books) for book in books],
         total=total or 0,
         limit=paging.limit,
         offset=paging.offset,
@@ -71,11 +106,11 @@ async def list_books(_: CurrentUser, db: Db, paging: PagingQuery) -> BookPage:
 
 
 @router.get("/{sha256}")
-async def get_book(sha256: str, _: CurrentUser, db: Db) -> Book:
+async def get_book(sha256: str, _: CurrentUser, db: Db, services: ServicesDep) -> Book:
     """The Book whose plain text has this SHA-256."""
     if (book := await _by_sha256(db, sha256)) is None:
         raise Problem(HTTPStatus.NOT_FOUND, "book-not-found", "There is no such Book.")
-    return _book(book)
+    return _book(book, services.books)
 
 
 @router.post(
@@ -141,9 +176,16 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         async with services.books.staged(raw, cap) as intake, services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
                 if not services.books.has(intake.sha256):
-                    # Its file went missing: the same plain text restores it.
+                    # Its file went missing: the same plain text restores it. The row
+                    # was there already, so a file left by a failed commit is harmless.
                     services.books.publish(intake)
-                return _already_here(existing, response)
+                    auditor.record(
+                        models.AuditAction.BOOK_RESTORED,
+                        of_book(existing),
+                        details={"source": new.filename},
+                    )
+                    await db.commit()
+                return _already_here(existing, response, services.books)
             book = _new_book(intake, new, auditor, services)
             await _insert(db, book)
             auditor.record(
@@ -161,7 +203,7 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
                 intake, committed=lambda: _committed(services, intake.sha256)
             ):
                 await db.commit()
-            return _book(book)
+            return _book(book, services.books)
     except BookTooLarge as error:
         raise _too_large(error) from error
     except BookError as error:
@@ -210,10 +252,10 @@ async def _insert(db: Db, book: models.Book) -> None:
         raise
 
 
-def _already_here(book: models.Book, response: Response) -> Book:
+def _already_here(book: models.Book, response: Response, store: BookStore) -> Book:
     """The Book whose plain text was already here, answered with 200."""
     response.status_code = HTTPStatus.OK
-    return _book(book)
+    return _book(book, store)
 
 
 def _violates(error: IntegrityError, constraint: str) -> bool:

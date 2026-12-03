@@ -62,6 +62,7 @@ import {
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
 import { TestTypeToggle } from "./TestTypeToggle";
+import { useBooks } from "./useBooks";
 
 const route = getRouteApi("/_app/tests/new");
 
@@ -106,6 +107,7 @@ function ClonedTest({ testId }: { testId: number }) {
 function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }) {
   // Archived Engines take no new tests.
   const engines = useListEngines({ limit: 200, archived: false });
+  const books = useBooks();
   const navigate = useNavigate();
   const search = route.useSearch();
   const { me } = route.useRouteContext();
@@ -358,6 +360,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
       preview={shown}
       overrides={overrides}
       profiles={profilesFor(row.path, devEngine, baseEngine)}
+      books={books}
       editing={editing?.path === row.path}
       errors={problems.fields[row.path] ?? []}
       notices={notices[row.path] ?? []}

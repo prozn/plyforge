@@ -1,5 +1,7 @@
 import { ApiProblem } from "@/api/fetcher";
 import {
+  type Book,
+  type BookState,
   type DraftSide,
   EloModel,
   type JsonValue,
@@ -27,14 +29,15 @@ type Choice = { value: string; label: string };
 
 /**
  * How a setting is edited: free text, a number, one of a few values, a side's Build
- * profile, or a number that may also be explicitly none (`null`), as an SPRT's
- * maximum games is "no maximum".
+ * profile, a live Book or none, or a number that may also be explicitly none (`null`),
+ * as an SPRT's maximum games is "no maximum".
  */
 export type Editor =
   | { kind: "text" }
   | { kind: "number" }
   | { kind: "choice"; choices: Choice[] }
   | { kind: "profile" }
+  | { kind: "book" }
   | { kind: "nullable"; none: string };
 
 interface SettingDef {
@@ -140,6 +143,7 @@ const ROWS = [
     types: BOTH,
     editor: { kind: "nullable", none: "none" },
   },
+  { path: "book", label: "Book", group: "Rules", types: BOTH, editor: { kind: "book" } },
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
@@ -269,6 +273,7 @@ export function sidedSettings(given: Overrides): SidedSettings {
   const eloModel = Object.values(EloModel).find((m) => m === given.elo_model);
   const scaleMethod = Object.values(ScaleMethod).find((m) => m === given.scale_method);
   const syzygy = nullableAt(given, "syzygy");
+  const book = given.book;
   const dev = sideOf(given, "dev");
   const base = sideOf(given, "base");
   if (tc !== undefined) sent.tc = tc;
@@ -280,14 +285,53 @@ export function sidedSettings(given: Overrides): SidedSettings {
   if (eloModel !== undefined) sent.elo_model = eloModel;
   if (scaleMethod !== undefined) sent.scale_method = scaleMethod;
   if (syzygy !== undefined) sent.syzygy = syzygy;
+  if (typeof book === "string" || book === null) sent.book = book;
   if (dev !== undefined) sent.dev = dev;
   if (base !== undefined) sent.base = base;
   return sent;
 }
 
+/** A Book by the start of its hash, where its name isn't known or kept. */
+export function shortBookHash(sha256: string): string {
+  return sha256.slice(0, 12);
+}
+
+/** What the form shows of a Book a setting names. */
+export type BookName = Pick<Book, "sha256" | "name" | "state">;
+
+/** Books by hash, for showing the ones settings name. */
+export type BookNames = ReadonlyMap<string, BookName>;
+
+export const NO_BOOKS: BookNames = new Map();
+
+export function bookNames(books: readonly BookName[]): BookNames {
+  return new Map(books.map((book) => [book.sha256, book]));
+}
+
+const BOOK_STATE_MARKS: Record<BookState, string> = {
+  live: "",
+  deleted: " (Deleted)",
+  missing: " (File missing)",
+};
+
+/**
+ * A Book by name, marked when tests may not choose it: deleted, or its file missing.
+ * By its short hash if it isn't listed.
+ */
+function bookNameOf(sha256: string, books: BookNames): string {
+  const book = books.get(sha256);
+  if (book === undefined) return shortBookHash(sha256);
+  return book.name + BOOK_STATE_MARKS[book.state];
+}
+
 /** A setting's value as the settings list shows it. */
-export function formatValue(path: SettingPath, value: JsonValue | null | undefined): string {
+export function formatValue(
+  path: SettingPath,
+  value: JsonValue | null | undefined,
+  books: BookNames = NO_BOOKS,
+): string {
   if (value === undefined) return "–";
+  if (path === "book") return typeof value === "string" ? bookNameOf(value, books) : "No Book";
   const row = SETTING_ROWS.find((r) => r.path === path);
   if (value === null) {
     if (row?.editor.kind === "nullable") return row.editor.none;
@@ -326,10 +370,14 @@ export function sourceTag(
 }
 
 /** The whole stack, lowest first, for the tag's hover: one line per layer. */
-export function stackTitle(path: SettingPath, layers: readonly SettingLayer[]): string {
+export function stackTitle(
+  path: SettingPath,
+  layers: readonly SettingLayer[],
+  books: BookNames = NO_BOOKS,
+): string {
   return layers
     .map((layer) => {
-      const value = formatValue(path, layer.value);
+      const value = formatValue(path, layer.value, books);
       return `${layer.label}: ${value}${layer.applied ? "" : " (doesn't apply)"}`;
     })
     .join("\n");

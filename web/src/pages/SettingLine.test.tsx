@@ -2,7 +2,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TestPreview } from "@/api/generated/model";
+import type { Book, TestPreview } from "@/api/generated/model";
 import { SETTING_ROWS } from "./newTestForm";
 import { SettingLine } from "./SettingLine";
 
@@ -22,6 +22,7 @@ const preview: TestPreview = {
     beta: 0.05,
     scale_method: "base",
     syzygy: null,
+    book: null,
     priority: 0,
     throughput: 100,
     dev: { ref: null, profile: "default", threads: 1, hash: 16 },
@@ -68,6 +69,7 @@ function render(props: Partial<Props> & Pick<Props, "row">) {
     preview,
     overrides: {},
     profiles: [],
+    books: [],
     editing: false,
     errors: [],
     notices: [],
@@ -143,5 +145,45 @@ describe("a setting line", () => {
     expect(flag?.textContent).toBe("#12: no maximum");
     render({ row: row("games") });
     expect(container.querySelector('[data-testid="clone-changed"]')).toBeNull();
+  });
+
+  it("picks a live Book or none, and shows a clone's deleted Book as Deleted", () => {
+    const book = (sha256: string, name: string, state: Book["state"]): Book => ({
+      sha256,
+      name,
+      state,
+      variant: "standard",
+      format: "epd",
+      positions: 3,
+      size: 100,
+      plies: null,
+      filename: null,
+      added_by: "ada",
+      added_at: "2026-01-01T12:00:00Z",
+    });
+    const live = "a".repeat(64);
+    const deleted = "b".repeat(64);
+    const books = [
+      book(live, "UHO 2024", "live"),
+      book(deleted, "Old openings", "deleted"),
+      book("d".repeat(64), "Lost openings", "missing"),
+    ];
+    const onDone = vi.fn();
+    render({ row: row("book"), books, editing: true, onDone });
+    const select = container.querySelector("select");
+    const options = [...(select?.querySelectorAll("option:not([disabled])") ?? [])];
+    expect(options.map((option) => option.textContent)).toEqual(["No Book", "UHO 2024"]);
+    const pick = (value: string) =>
+      act(() => {
+        if (select) select.value = value;
+        select?.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    pick(live);
+    expect(onDone).toHaveBeenLastCalledWith(live);
+    pick("none");
+    expect(onDone).toHaveBeenLastCalledWith(null);
+
+    render({ row: row("book"), books, overrides: { book: deleted } });
+    expect(container.textContent).toContain("Old openings (Deleted)");
   });
 });

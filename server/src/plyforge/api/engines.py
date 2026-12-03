@@ -14,6 +14,7 @@ from pydantic import JsonValue
 from sqlalchemy import exists, func, or_, select
 
 from plyforge import models
+from plyforge.api.books import layer_book_issues
 from plyforge.api.deps import (
     ENGINES_PREFIX,
     CurrentAuditor,
@@ -67,6 +68,8 @@ from plyforge.problems import RESPONSES, Invalid, Problem
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
     from plyforge.services import Services
@@ -840,25 +843,29 @@ async def get_engine_defaults(
 
 
 @router.put("/{slug}/defaults/{test_type}")
-async def set_engine_defaults(
+async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependencies
+    *,
     engine: PathEngine,
     test_type: models.TestType,
     body: SidedSettings,
     db: Db,
+    services: ServicesDep,
     auditor: CurrentAuditor,
 ) -> SidedSettings:
     """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
     a default priority is an approver's. Tests already created keep their settings."""
     _check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
-    if issues := engine_issues(test_type, body, engine.profile_names):
+    after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
+    issues = engine_issues(test_type, body, engine.profile_names)
+    issues += await layer_book_issues(db, services.books, after, ("body",))
+    if issues:
         raise Invalid(issues)
     row = engine.defaults_for(test_type)
     if row is None:
         row = models.EngineDefaults(type=test_type, settings={})
         engine.defaults.append(row)
     before = row.settings
-    after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
     _check_priority_kept(auditor.actor, before, after)
     row.settings = after
     if changed := layer_changes(before, after):
@@ -889,25 +896,30 @@ def _check_preset_name_free(engine: models.Engine, name: str) -> None:
         )
 
 
-def _checked_preset_settings(
+async def _checked_preset_settings(  # noqa: PLR0913  # the Preset and what checks it
+    *,
+    db: AsyncSession,
+    services: Services,
     user: models.User,
     engine: models.Engine,
     settings: PresetSettings,
     field: str,
     before: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """A Preset's settings as stored, once its Build profile is the Engine's and anyone
-    but an approver keeps the priority it had (`before`)."""
-    if issues := preset_issues(settings, engine.profile_names, ("body", field)):
-        raise Invalid(issues)
+    """A Preset's settings as stored, once its Build profile is the Engine's, its Book
+    is live and anyone but an approver keeps the priority it had (`before`)."""
     stored: dict[str, JsonValue] = PRESET_SETTINGS.dump_python(settings, mode="json")
+    issues = preset_issues(settings, engine.profile_names, ("body", field))
+    issues += await layer_book_issues(db, services.books, stored, ("body", field))
+    if issues:
+        raise Invalid(issues)
     _check_priority_kept(user, before, stored)
     return stored
 
 
 @router.post("/{slug}/presets", status_code=HTTPStatus.CREATED)
 async def create_preset(
-    engine: PathEngine, body: PresetCreate, db: Db, auditor: CurrentAuditor
+    engine: PathEngine, body: PresetCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Engine:
     """Add a Preset, from its settings or from a test draft's Overrides ("Save as
     Preset"). The Engine's Owners and approvers may; a priority is an approver's."""
@@ -918,7 +930,15 @@ async def create_preset(
         settings, field = preset_from_overrides(body.overrides), "overrides"
     else:
         settings, field = body.settings or PresetSettings(), "settings"
-    stored = _checked_preset_settings(auditor.actor, engine, settings, field, {})
+    stored = await _checked_preset_settings(
+        db=db,
+        services=services,
+        user=auditor.actor,
+        engine=engine,
+        settings=settings,
+        field=field,
+        before={},
+    )
     engine.presets.append(models.Preset(name=body.name, settings=stored))
     auditor.record(
         models.AuditAction.PRESET_CREATED,
@@ -929,8 +949,14 @@ async def create_preset(
 
 
 @router.patch("/{slug}/presets/{name}")
-async def update_preset(
-    engine: PathEngine, name: str, body: PresetUpdate, db: Db, auditor: CurrentAuditor
+async def update_preset(  # noqa: PLR0913  # the request and its dependencies
+    *,
+    engine: PathEngine,
+    name: str,
+    body: PresetUpdate,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
 ) -> Engine:
     """Rename a Preset or replace its settings. Tests already created keep theirs."""
     _check_editor_of_live_engine(auditor.actor, engine)
@@ -942,8 +968,14 @@ async def update_preset(
         details["name"] = {"from": preset.name, "to": body.name}
         preset.name = body.name
     if body.settings is not None:
-        stored = _checked_preset_settings(
-            auditor.actor, engine, body.settings, "settings", preset.settings
+        stored = await _checked_preset_settings(
+            db=db,
+            services=services,
+            user=auditor.actor,
+            engine=engine,
+            settings=body.settings,
+            field="settings",
+            before=preset.settings,
         )
         details.update(layer_changes(preset.settings, stored))
         preset.settings = stored

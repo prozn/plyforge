@@ -61,6 +61,7 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
     book = response.json()
     assert book == {
         "sha256": sha256,
+        "state": "live",
         "name": "Three moves",
         "variant": "standard",
         "format": "epd",
@@ -295,6 +296,8 @@ async def test_adding_a_book_is_audited(instance: Instance) -> None:
     log = (await instance.client.get("/api/v1/audit")).json()["items"]
 
     assert [entry["action"] for entry in log].count("book.created") == 1
+    # The second upload found the Book whole, and changed nothing.
+    assert "book.restored" not in [entry["action"] for entry in log]
     entry = log[0]
     subject = (entry["subject_type"], entry["subject_id"], entry["subject_label"])
     assert (entry["action"], entry["actor"]) == ("book.created", "bea")
@@ -461,6 +464,14 @@ async def test_re_adding_a_book_whose_file_went_missing_restores_the_file(
     assert again.status_code == HTTPStatus.OK, again.text
     assert again.json() == first
     assert instance.books_dir.joinpath(first["sha256"]).read_bytes() == EPD
+    # Tests may choose it again, so the log says who mended it and from what.
+    entry = (await instance.client.get("/api/v1/audit")).json()["items"][0]
+    assert (entry["action"], entry["actor"], entry["subject_id"]) == (
+        "book.restored",
+        "ada",
+        first["sha256"],
+    )
+    assert entry["details"] == {"source": "book.epd.gz"}
 
 
 async def counted_body(sent: list[int], chunks: int = 8) -> AsyncIterator[bytes]:

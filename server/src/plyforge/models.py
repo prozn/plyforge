@@ -335,6 +335,16 @@ class BookFormat(enum.StrEnum):
     PGN = "pgn"
 
 
+class BookState(enum.StrEnum):
+    """Whether tests may choose a Book: live while its file is here; missing when its
+    file went from the disk but nobody deleted it, which adding it again mends; deleted
+    when someone deleted it, which removes the file and keeps the row."""
+
+    LIVE = "live"
+    MISSING = "missing"
+    DELETED = "deleted"
+
+
 # The name of the unique index on a Book's name, in any case.
 BOOK_NAME_UNIQUE = "uq_books_name_lower"
 
@@ -365,8 +375,11 @@ class Book(Base):
     filename: Mapped[str | None] = mapped_column(String(255))
     added_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     added_at: Mapped[datetime]
+    # Who deleted it and when; None while it isn't deleted.
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    deleted_at: Mapped[datetime | None]
 
-    added_by: Mapped[User] = relationship(lazy="selectin")
+    added_by: Mapped[User] = relationship(foreign_keys=[added_by_id], lazy="selectin")
 
 
 class TestType(enum.StrEnum):
@@ -527,6 +540,9 @@ class Test(Base):
     base_hash: Mapped[int | None]
     # The pieces of Syzygy tables a worker needs to play the test; None for none.
     syzygy: Mapped[int | None]
+    # The Book its games open from, as a `books.BookSnapshot` taken at creation; None
+    # for no Book, as for every test created before Books.
+    book: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
 
     # Scheduling: a worker is offered only the highest priority it may play, and the
     # tests of that priority share the threads of their workers by throughput.
@@ -878,6 +894,8 @@ class AuditAction(enum.StrEnum):
     WORKER_REGISTERED = "worker.registered"
     WORKER_PINS_CHANGED = "worker.pins_changed"
     BOOK_CREATED = "book.created"
+    # Its file came back with the same plain text, so tests may choose it again.
+    BOOK_RESTORED = "book.restored"
 
 
 class AuditSubject(enum.StrEnum):

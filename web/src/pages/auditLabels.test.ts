@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuditEntry } from "@/api/generated/model";
-import { actorLabel, entryDetail } from "./auditLabels";
+import { ACTION_LABELS, actorLabel, entryDetail } from "./auditLabels";
 
 function entry(overrides: Partial<AuditEntry>): AuditEntry {
   return {
@@ -71,6 +71,16 @@ describe("entryDetail", () => {
     });
 
     expect(entryDetail(change)).toBe("SPRT: Time control none → 60+0.6, Dev threads 1 → 4");
+  });
+
+  it("shows a default Book by its short hash", () => {
+    const change = entry({
+      action: "instance.defaults_changed",
+      subject_type: "instance",
+      details: { type: "fixed_games", book: { from: null, to: "a".repeat(64) } },
+    });
+
+    expect(entryDetail(change)).toBe("Fixed-games: Book none → aaaaaaaaaaaa");
   });
 
   it("names a Preset, with what it was given", () => {
@@ -238,6 +248,13 @@ describe("entryDetail", () => {
 
     expect(entryDetail(pgn)).toBe("PGN, 1 position, FRC, from book.pgn");
     expect(entryDetail(epd)).toBe("EPD, 12,000 positions, Standard, from https://x.test/b");
+  });
+
+  it("gives what restored a Book's file", () => {
+    const restored = entry({ action: "book.restored", details: { source: "book.epd.gz" } });
+
+    expect(ACTION_LABELS[restored.action]).toBe("Book file restored");
+    expect(entryDetail(restored)).toBe("From book.epd.gz");
   });
 
   it("is empty for an entry that needs no detail", () => {

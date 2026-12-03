@@ -11,6 +11,7 @@ import { PageHeader } from "./Field";
 import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
+import { useBooks } from "./useBooks";
 
 /**
  * Instance-wide settings, for admins: for now the instance's test defaults for each
@@ -40,6 +41,7 @@ function InstanceDefaultsEditor({ type }: { type: TestType }) {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
   const defaults = useGetInstanceDefaults(type);
+  const books = useBooks();
   const mutation = useMutation({
     mutationFn: (values: Overrides) => setInstanceDefaults(type, toLayer("instance", values)),
     onSuccess: async (saved) => {
@@ -58,6 +60,7 @@ function InstanceDefaultsEditor({ type }: { type: TestType }) {
       own={{ source: "instance", label: "Instance" }}
       inherited={() => undefined}
       profiles={[]}
+      books={books}
       editable
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}

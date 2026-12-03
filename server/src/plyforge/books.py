@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
 import anyio
+from pydantic import BaseModel, ConfigDict, JsonValue
 
-from plyforge.models import BookFormat
+from plyforge.models import Book, BookFormat, BookState, BookVariant
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
@@ -55,6 +56,38 @@ class Intake:
     format: BookFormat
     positions: int
     size: int
+
+
+class BookSnapshot(BaseModel):
+    """A test's Book as it was when the test was created: what its Batches need to fetch
+    the file and play from it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sha256: str
+    name: str
+    format: BookFormat
+    variant: BookVariant
+    # PGN only: how many plies of each game to play; None plays every move given.
+    plies: int | None
+
+    @classmethod
+    def of(cls, book: Book) -> BookSnapshot:
+        return cls(
+            sha256=book.sha256,
+            name=book.name,
+            format=book.format,
+            variant=book.variant,
+            plies=book.plies,
+        )
+
+    @classmethod
+    def stored(cls, value: dict[str, JsonValue]) -> BookSnapshot:
+        """A snapshot as a test stores it."""
+        return cls.model_validate(value)
+
+    def to_stored(self) -> dict[str, JsonValue]:
+        return self.model_dump(mode="json")
 
 
 # --- Checking the text -------------------------------------------------------------
@@ -388,6 +421,12 @@ class BookStore:
 
     def has(self, sha256: str) -> bool:
         return self.path(sha256).is_file()
+
+    def state(self, book: Book) -> BookState:
+        """Whether tests may choose the Book, or why not."""
+        if book.deleted_at is not None:
+            return BookState.DELETED
+        return BookState.LIVE if self.has(book.sha256) else BookState.MISSING
 
     @contextlib.asynccontextmanager
     async def publishing(

@@ -6,6 +6,7 @@ import type {
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
+import { shortBookHash } from "./newTestForm";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
 /** What each entry records, as the audit log and a test's History name it. */
@@ -57,6 +58,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "worker.registered": "Worker registered",
   "worker.pins_changed": "Engine pins changed",
   "book.created": "Book added",
+  "book.restored": "Book file restored",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -114,6 +116,7 @@ const SETTING_LABELS: Record<string, string> = {
   beta: "β",
   scale_method: "scale method",
   syzygy: "Syzygy tables",
+  book: "Book",
   threads: "threads",
   profile: "Build profile",
   "dev.threads": "Dev threads",
@@ -154,6 +157,8 @@ function capitalised(value: string): string {
 function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
+  // A Book by its short hash: the log keeps no name, which may change with re-uploads.
+  if (key === "book" && typeof value === "string") return shortBookHash(value);
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);
@@ -291,6 +296,8 @@ export function entryDetail(entry: AuditEntry): string {
       return presetChanges(details);
     case "book.created":
       return bookAdded(details);
+    case "book.restored":
+      return `From ${text(details.source)}`;
     default:
       return "";
   }

@@ -1,4 +1,4 @@
-import type { Test, TestAction, User } from "@/api/generated/model";
+import type { Test, TestAction, TestBook, User } from "@/api/generated/model";
 import { count } from "@/lib/format";
 
 const MINUTE = 60;
@@ -107,4 +107,17 @@ export function maySetPriority(viewer: Pick<User, "role">): boolean {
  */
 export function mayRetry(test: Pick<Test, "author">, owners: string[], viewer: Viewer): boolean {
   return test.author === viewer.username || owners.includes(viewer.username) || moderates(viewer);
+}
+
+/**
+ * The Book a test's games open from: its name, format and, for PGN, the plies played
+ * from each game, with FRC marked; "None" for the start position.
+ */
+export function bookLabel(book: TestBook | null): string {
+  if (book === null) return "None";
+  const details: string[] = [book.format.toUpperCase()];
+  if (book.format === "pgn")
+    details.push(book.plies === null ? "every move" : `${book.plies} plies`);
+  if (book.variant === "frc") details.push("FRC");
+  return `${book.name} (${details.join(", ")})`;
 }

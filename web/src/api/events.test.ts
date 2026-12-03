@@ -73,6 +73,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     author: "ada",
     dev_profile: "default",
     base_profile: "default",
+    book: null,
     dev: { ref: "patch", sha: "a".repeat(40), bench: 7654321, bench_typed: false },
     base: { ref: "main", sha: "b".repeat(40), bench: 1234567, bench_typed: false },
     tc: "10+0.1",
