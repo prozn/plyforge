@@ -882,34 +882,43 @@ class _SideOfDraft(Model):
 
 
 class DraftSide(_SideOfDraft):
-    """The Dev side of a draft: its Engine by slug, its Revision, and optionally its
-    Bench, which no layer ever gives. The Dev Revision is never a default: a draft
-    previews without one, but creating a test needs it."""
+    """A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+    which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
+    Dev's is never a default, and a draft previews without one."""
 
     ref: Ref | None = None
 
 
-class BaseDraftSide(_SideOfDraft):
-    """The Base side of a draft. Its Revision defaults to its Engine's default Base ref."""
+class DevSide(_SideOfDraft):
+    """The Dev side of a test to create, whose Revision it needs."""
 
-    ref: Ref | None = None
+    ref: Ref
 
 
-class TestDraft(Model):
-    """A test to preview or create. Every setting not overridden is resolved from the
-    defaults: the instance's for the type, then each side's Engine's, then the Preset of
-    Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
-    The Dev Revision comes from the author's fork, if they saved one that has it."""
-
+class _DraftFields(Model):
     model_config = ConfigDict(extra="forbid")
 
     type: TestType = TestType.FIXED_GAMES
-    dev: DraftSide
-    base: BaseDraftSide
+    base: DraftSide
     # A Preset of Dev's Engine, by name.
     preset: PresetName | None = None
     overrides: SidedSettings = Field(default_factory=SidedSettings)
-    # The author's own words, which no layer gives.
+
+
+class TestDraft(_DraftFields):
+    """A test to preview. Every setting not overridden is resolved from the defaults:
+    the instance's for the type, then each side's Engine's, then the Preset of Dev's
+    Engine, if one is chosen. An Override equal to the default stays an Override."""
+
+    dev: DraftSide
+
+
+class TestCreate(_DraftFields):
+    """A test to create: a draft with its Dev Revision, which comes from the author's
+    fork if they saved one that has it, and the author's own words, which no layer
+    gives."""
+
+    dev: DevSide
     title: TestTitle = ""
     description: TestDescription = ""
 

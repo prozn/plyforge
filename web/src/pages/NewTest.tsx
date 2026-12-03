@@ -10,7 +10,7 @@ import {
   useListEngines,
   useResolveRevision,
 } from "@/api/generated";
-import type { Engine, TestDraft, TestPreview, TestType } from "@/api/generated/model";
+import type { Engine, TestCreate, TestDraft, TestPreview, TestType } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,7 +22,9 @@ import { type LinkedEngine, startingEngine } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import {
   applicableOverrides,
+  BLANK_SIDES,
   draftOverrides,
+  draftSide,
   type Editing,
   editorOf,
   fieldErrors,
@@ -32,12 +34,16 @@ import {
   type Overrides,
   recall,
   remember,
+  type SettingPath,
   type SettingRow,
   type Side,
+  type SideInputs,
+  type Sides,
   splitRows,
-  withEngineChanged,
+  withEngine,
   withOverride,
   withoutOverride,
+  withSide,
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
 
@@ -68,16 +74,8 @@ export function NewTest() {
   const search = route.useSearch();
   const [remembered] = useState(recall);
   const [type, setType] = useState<TestType>("fixed_games");
-  // Dev's Engine as picked in the form; until then, the one the link names, if any.
-  const [chosen, setChosen] = useState<string | null>(null);
-  // Base's Engine as picked; until then, Dev's.
-  const [baseChosen, setBaseChosen] = useState<string | null>(null);
-  // Each Revision as last typed, once the field is left. Base's defaults to its
-  // Engine's default Base ref.
-  const [devRef, setDevRef] = useState("");
-  const [baseRef, setBaseRef] = useState("");
-  const [devBench, setDevBench] = useState("");
-  const [baseBench, setBaseBench] = useState("");
+  // Each side's Revision and Bench as of leaving their fields, and its Engine once picked.
+  const [sides, setSides] = useState<Sides>(BLANK_SIDES);
   // Undefined until picked: the remembered one, if Dev's Engine still has it.
   const [presetChosen, setPresetChosen] = useState<string | null | undefined>(undefined);
   const [overrides, setOverrides] = useState<Overrides>({});
@@ -105,12 +103,11 @@ export function NewTest() {
       : null;
   const { engine: devEngine, notice } = startingEngine(
     pickable,
-    chosen ?? recalled,
+    sides.dev.engine ?? recalled,
     search.engine,
     lookup,
   );
-  const baseEngine =
-    (baseChosen === null ? undefined : pickable.find((e) => e.slug === baseChosen)) ?? devEngine;
+  const baseEngine = pickable.find((e) => e.slug === sides.base.engine) ?? devEngine;
   const presetNames = devEngine?.presets.map((p) => p.name) ?? [];
   const preset =
     presetChosen !== undefined
@@ -123,8 +120,8 @@ export function NewTest() {
     devEngine && baseEngine
       ? {
           type,
-          dev: { engine: devEngine.slug, ref: devRef || null, bench: benchOf(devBench) },
-          base: { engine: baseEngine.slug, ref: baseRef || null, bench: benchOf(baseBench) },
+          dev: draftSide(sides.dev, devEngine.slug),
+          base: draftSide(sides.base, baseEngine.slug),
           preset,
           overrides: draftOverrides(overrides, type),
         }
@@ -141,9 +138,8 @@ export function NewTest() {
     if (preview.data) setShown(preview.data);
   }, [preview.data]);
 
-  const body: TestDraft | null = draft && { ...draft, title, description };
   const mutation = useMutation({
-    mutationFn: (submitted: TestDraft) => createTest(submitted),
+    mutationFn: (submitted: TestCreate) => createTest(submitted),
     onSuccess: async (test, submitted) => {
       remember({ engine: submitted.dev.engine, preset: submitted.preset ?? null });
       await navigate({ to: "/tests/$testId", params: { testId: test.id } });
@@ -151,32 +147,24 @@ export function NewTest() {
   });
   // A failed create's problems stand until the draft changes; then the preview's do.
   const submittedNow =
-    mutation.isError && JSON.stringify(mutation.variables) === JSON.stringify(body);
+    mutation.isError &&
+    draft !== null &&
+    JSON.stringify(mutation.variables) === JSON.stringify(creating(draft, title, description));
   const problems = fieldErrors(submittedNow ? mutation.error : preview.error);
   const notices = noticesByField(preview.data?.notices ?? []);
   // The settings shown are the last that resolved; the current draft's didn't.
   const stale = preview.isError && shown !== undefined;
 
-  function changeDevEngine(slug: string) {
-    setChosen(slug);
-    let next = withEngineChanged(overrides, "dev");
-    // Base follows Dev until picked, so its Engine changes too.
-    if (baseChosen === null) {
-      next = withEngineChanged(next, "base");
-      setBaseRef("");
-    }
-    setOverrides(next);
+  function pickEngine(side: Side, slug: string) {
+    const next = withEngine(sides, overrides, side, slug);
+    setSides(next.sides);
+    setOverrides(next.overrides);
+    if (side === "base") return;
     // A Preset belongs to Dev's Engine.
     const engine = pickable.find((e) => e.slug === slug);
     const kept = engine?.presets.some((p) => p.name === preset) ? preset : null;
     setPresetChosen(kept);
     remember({ engine: slug, preset: kept });
-  }
-
-  function changeBaseEngine(slug: string) {
-    setBaseChosen(slug);
-    setBaseRef("");
-    setOverrides(withEngineChanged(overrides, "base"));
   }
 
   function choosePreset(name: string | null) {
@@ -186,7 +174,31 @@ export function NewTest() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (body) mutation.mutate(body);
+    if (!devEngine || !baseEngine) return;
+    // Enter in a Revision or Bench field submits before the field is left, so take
+    // them as they stand.
+    const form = new FormData(event.currentTarget);
+    let typed = sides;
+    for (const side of ["dev", "base"] as const) {
+      typed = withSide(typed, side, {
+        ref: String(form.get(`${side}_ref`) ?? ""),
+        bench: String(form.get(`${side}_bench`) ?? ""),
+      });
+    }
+    setSides(typed);
+    mutation.mutate(
+      creating(
+        {
+          type,
+          dev: draftSide(typed.dev, devEngine.slug),
+          base: draftSide(typed.base, baseEngine.slug),
+          preset,
+          overrides: draftOverrides(overrides, type),
+        },
+        title,
+        description,
+      ),
+    );
   }
 
   if (engines.data && items.length === 0) {
@@ -270,32 +282,20 @@ export function NewTest() {
               ))}
             </div>
           </fieldset>
-          {devEngine && baseEngine && (
-            <>
+          {devEngine &&
+            baseEngine &&
+            (["dev", "base"] as const).map((side) => (
               <SideCard
-                side="dev"
+                key={side}
+                side={side}
                 engines={pickable}
-                engine={devEngine}
-                onEngine={changeDevEngine}
-                gitRef={devRef}
-                onRef={setDevRef}
-                bench={devBench}
-                onBench={setDevBench}
+                engine={side === "dev" ? devEngine : baseEngine}
+                value={sides[side]}
+                onEngine={(slug) => pickEngine(side, slug)}
+                onChange={(change) => setSides(withSide(sides, side, change))}
                 errors={problems.fields}
               />
-              <SideCard
-                side="base"
-                engines={pickable}
-                engine={baseEngine}
-                onEngine={changeBaseEngine}
-                gitRef={baseRef}
-                onRef={setBaseRef}
-                bench={baseBench}
-                onBench={setBaseBench}
-                errors={problems.fields}
-              />
-            </>
-          )}
+            ))}
           {devEngine && (
             <fieldset className="grid gap-2">
               <legend className="mb-2 text-sm font-medium">Preset</legend>
@@ -351,7 +351,7 @@ export function NewTest() {
             <EligibleWorkers dev={devEngine} base={baseEngine} preview={shown} stale={stale} />
           )}
           <Messages errors={[...problems.rest, ...elsewhere]} />
-          <Button type="submit" disabled={mutation.isPending || body === null}>
+          <Button type="submit" disabled={mutation.isPending || draft === null}>
             Create test
           </Button>
         </div>
@@ -406,14 +406,20 @@ export function NewTest() {
   );
 }
 
-/** A typed bench, or null when the field is blank. */
-function benchOf(text: string): number | null {
-  const trimmed = text.trim();
-  return trimmed === "" ? null : Number(trimmed);
+/**
+ * The test to create from a draft, with the author's own words. A blank Dev Revision
+ * goes as typed, for the server to say it's needed beside the field.
+ */
+function creating(draft: TestDraft, title: string, description: string): TestCreate {
+  return { ...draft, dev: { ...draft.dev, ref: draft.dev.ref ?? "" }, title, description };
 }
 
 /** The Build profiles a side's profile setting may name: those of the side's Engine. */
-function profilesFor(path: string, dev: Engine | undefined, base: Engine | undefined): string[] {
+function profilesFor(
+  path: SettingPath,
+  dev: Engine | undefined,
+  base: Engine | undefined,
+): string[] {
   const engine = path === "dev.profile" ? dev : path === "base.profile" ? base : undefined;
   return engine?.build_profiles.map((profile) => profile.name) ?? [];
 }
@@ -432,26 +438,24 @@ function SideCard({
   side,
   engines,
   engine,
+  value,
   onEngine,
-  gitRef,
-  onRef,
-  bench,
-  onBench,
+  onChange,
   errors,
 }: {
   side: Side;
   engines: Engine[];
+  // The side's Engine as the form resolved it.
   engine: Engine;
+  value: SideInputs;
   onEngine: (slug: string) => void;
-  gitRef: string;
-  onRef: (ref: string) => void;
-  bench: string;
-  onBench: (bench: string) => void;
+  // A Revision or Bench as of leaving its field.
+  onChange: (change: Partial<SideInputs>) => void;
   errors: Record<string, string[]>;
 }) {
   const name = side === "dev" ? "Dev" : "Base";
   // Looked up as typed for the commit's Bench: line; Base's defaults to its Engine's.
-  const lookedUp = gitRef || (side === "base" ? engine.default_base_ref : "");
+  const lookedUp = value.ref || (side === "base" ? engine.default_base_ref : "");
   return (
     <fieldset className="bg-card grid gap-3 rounded-xl border p-3">
       <legend className="sr-only">{name}</legend>
@@ -481,23 +485,25 @@ function SideCard({
           <Input
             id={id}
             key={engine.slug}
-            defaultValue={gitRef}
+            name={`${side}_ref`}
+            defaultValue={value.ref}
             placeholder={side === "base" ? engine.default_base_ref : undefined}
             required={side === "dev"}
             className="font-mono"
             aria-invalid={errors[`${side}.ref`] !== undefined}
-            onBlur={(event) => onRef(event.target.value.trim())}
+            onBlur={(event) => onChange({ ref: event.target.value.trim() })}
           />
         )}
       </Field>
       <Messages errors={errors[`${side}.ref`]} />
       <BenchField
         label={`${name} bench`}
+        name={`${side}_bench`}
         engine={engine.slug}
         gitRef={lookedUp}
         fork={side === "dev"}
-        value={bench}
-        onChange={onBench}
+        value={value.bench}
+        onChange={(bench) => onChange({ bench })}
         invalid={errors[`${side}.bench`] !== undefined}
       />
       <Messages errors={errors[`${side}.bench`]} />
@@ -511,6 +517,7 @@ function SideCard({
  */
 function BenchField({
   label,
+  name,
   engine,
   gitRef,
   fork,
@@ -519,6 +526,7 @@ function BenchField({
   invalid,
 }: {
   label: string;
+  name: string;
   engine: string;
   gitRef: string;
   // Looked up as the viewer's Dev Revision: in their fork first.
@@ -548,6 +556,7 @@ function BenchField({
         <Input
           id={id}
           type="number"
+          name={name}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
           onBlur={() => onChange(typed)}

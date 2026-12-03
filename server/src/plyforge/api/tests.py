@@ -54,6 +54,7 @@ from plyforge.api.schemas import (
     SprtSettings,
     SprtStats,
     Test,
+    TestCreate,
     TestDeleted,
     TestDraft,
     TestEvent,
@@ -383,15 +384,9 @@ def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLa
     )
 
 
-def _dev_ref_required() -> ValidationIssue:
-    return ValidationIssue(loc=["body", "dev", "ref"], msg="Field required", type="missing")
-
-
-async def _resolved(
-    db: AsyncSession, draft: TestDraft, issues: list[ValidationIssue] | None = None
-) -> _Draft:
+async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
     """Load what `draft` resolves against and resolve it, refusing it if any setting is
-    invalid, along with any `issues` its caller found."""
+    invalid."""
     dev_engine = await find_engine(db, draft.dev.engine)
     base_engine = await find_engine(db, draft.base.engine)
     refuse_archived(dev_engine)
@@ -402,10 +397,7 @@ async def _resolved(
         if preset is None:
             message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
             raise Invalid(
-                [
-                    *(issues or []),
-                    ValidationIssue(loc=["body", "preset"], msg=message, type="value_error"),
-                ]
+                [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
     loaded = DefaultLayers(
@@ -415,14 +407,13 @@ async def _resolved(
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
     )
     resolution = resolve(draft.type, draft.overrides, loaded)
-    errors = [*(issues or []), *resolution.errors]
-    if errors:
-        raise Invalid(errors)
+    if resolution.errors:
+        raise Invalid(resolution.errors)
     resolution.settings["base.ref"] = _base_ref(draft, base_engine)
     return _Draft(dev_engine, base_engine, resolution)
 
 
-def _base_ref(draft: TestDraft, base_engine: models.Engine) -> Resolved:
+def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
     """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
     other settings, no other layer gives one, and the Dev Revision is never a default."""
     stack = [StackEntry(Source.ENGINE, base_engine.name, base_engine.default_base_ref)]
@@ -441,7 +432,7 @@ def _check_priority(user: models.User, resolution: Resolution) -> None:
         raise _priority_forbidden()
 
 
-def _effective(draft: TestDraft, resolution: Resolution) -> EffectiveSettings:
+def _effective(draft: TestDraft | TestCreate, resolution: Resolution) -> EffectiveSettings:
     values: dict[str, JsonValue] = {"dev": {"ref": draft.dev.ref}, "base": {}}
     for path, resolved in resolution.settings.items():
         side, _, name = path.rpartition(".")
@@ -474,19 +465,14 @@ async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPrevie
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(
-    body: TestDraft, db: Db, services: ServicesDep, auditor: CurrentAuditor
+    body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Test:
     """Create a test from a draft, resolved against the defaults as they are now, pinning
     both Revisions to commits. The test keeps each setting's effective value and the
     layer that gave it, and the Overrides as given. Only approvers may override the
     priority the defaults give."""
     user = auditor.actor
-    missing = [] if body.dev.ref is not None else [_dev_ref_required()]
-    draft = await _resolved(db, body, missing)
-    dev_ref = body.dev.ref
-    if dev_ref is None:
-        # Refused above already, along with the draft's other problems.
-        raise Invalid(missing)
+    draft = await _resolved(db, body)
     resolution = draft.resolution
     _check_priority(user, resolution)
     settings = _effective(body, resolution)
@@ -497,7 +483,7 @@ async def create_test(
     # worker's report.
     pinned: dict[models.Side, _Pinned] = {}
     for side, engine, profile, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, dev_profile, dev_ref, body.dev.bench),
+        (models.Side.DEV, draft.dev_engine, dev_profile, body.dev.ref, body.dev.bench),
         (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
     ):
         fork_of = user if side == models.Side.DEV else None
@@ -516,7 +502,7 @@ async def create_test(
         dev_engine=draft.dev_engine,
         dev_profile=dev_profile,
         dev_profile_name=dev_profile.name,
-        dev_ref=dev_ref,
+        dev_ref=body.dev.ref,
         dev_sha=dev.sha,
         dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),

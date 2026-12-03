@@ -174,15 +174,6 @@ export interface AuditPage {
   total: number;
 }
 
-/**
- * The Base side of a draft. Its Revision defaults to its Engine's default Base ref.
- */
-export interface BaseDraftSide {
-  bench?: number | null;
-  engine: string;
-  ref?: string | null;
-}
-
 export interface BaseValues {
   profile: string;
   ref: string;
@@ -337,6 +328,20 @@ export interface CredentialSet {
   credential: string;
 }
 
+/**
+ * The Dev side of a test to create, whose Revision it needs.
+ */
+export interface DevSide {
+  bench?: number | null;
+  engine: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
+}
+
 export interface DevValues {
   profile: string;
   ref: string | null;
@@ -344,9 +349,9 @@ export interface DevValues {
 }
 
 /**
- * The Dev side of a draft: its Engine by slug, its Revision, and optionally its
- * Bench, which no layer ever gives. The Dev Revision is never a default: a draft
- * previews without one, but creating a test needs it.
+ * A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+ * which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
+ * Dev's is never a default, and a draft previews without one.
  */
 export interface DraftSide {
   bench?: number | null;
@@ -1200,6 +1205,23 @@ export interface Test {
 }
 
 /**
+ * A test to create: a draft with its Dev Revision, which comes from the author's
+ * fork if they saved one that has it, and the author's own words, which no layer
+ * gives.
+ */
+export interface TestCreate {
+  base: DraftSide;
+  /** @maxLength 10000 */
+  description?: string;
+  dev: DevSide;
+  overrides?: SidedSettings;
+  preset?: string | null;
+  /** @maxLength 120 */
+  title?: string;
+  type?: TestType;
+}
+
+/**
  * A test was deleted, with its results.
  */
 export interface TestDeleted {
@@ -1208,20 +1230,15 @@ export interface TestDeleted {
 }
 
 /**
- * A test to preview or create. Every setting not overridden is resolved from the
- * defaults: the instance's for the type, then each side's Engine's, then the Preset of
- * Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
- * The Dev Revision comes from the author's fork, if they saved one that has it.
+ * A test to preview. Every setting not overridden is resolved from the defaults:
+ * the instance's for the type, then each side's Engine's, then the Preset of Dev's
+ * Engine, if one is chosen. An Override equal to the default stays an Override.
  */
 export interface TestDraft {
-  base: BaseDraftSide;
-  /** @maxLength 10000 */
-  description?: string;
+  base: DraftSide;
   dev: DraftSide;
   overrides?: SidedSettings;
   preset?: string | null;
-  /** @maxLength 120 */
-  title?: string;
   type?: TestType;
 }
 

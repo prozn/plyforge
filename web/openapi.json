@@ -333,48 +333,6 @@
         "title": "AuditSubject",
         "type": "string"
       },
-      "BaseDraftSide": {
-        "additionalProperties": false,
-        "description": "The Base side of a draft. Its Revision defaults to its Engine's default Base ref.",
-        "properties": {
-          "bench": {
-            "anyOf": [
-              {
-                "maximum": 2147483647.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bench"
-          },
-          "engine": {
-            "title": "Engine",
-            "type": "string"
-          },
-          "ref": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "pattern": "^[^\\s-]\\S*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ref"
-          }
-        },
-        "required": [
-          "engine"
-        ],
-        "title": "BaseDraftSide",
-        "type": "object"
-      },
       "BaseValues": {
         "properties": {
           "profile": {
@@ -893,6 +851,42 @@
         "title": "CredentialSet",
         "type": "object"
       },
+      "DevSide": {
+        "additionalProperties": false,
+        "description": "The Dev side of a test to create, whose Revision it needs.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "ref"
+        ],
+        "title": "DevSide",
+        "type": "object"
+      },
       "DevValues": {
         "properties": {
           "profile": {
@@ -925,7 +919,7 @@
       },
       "DraftSide": {
         "additionalProperties": false,
-        "description": "The Dev side of a draft: its Engine by slug, its Revision, and optionally its\nBench, which no layer ever gives. The Dev Revision is never a default: a draft\npreviews without one, but creating a test needs it.",
+        "description": "A side of a draft: its Engine by slug, its Revision, and optionally its Bench,\nwhich no layer ever gives. Base's Revision defaults to its Engine's default Base ref;\nDev's is never a default, and a draft previews without one.",
         "properties": {
           "bench": {
             "anyOf": [
@@ -3220,33 +3214,12 @@
         "title": "TestAction",
         "type": "string"
       },
-      "TestDeleted": {
-        "description": "A test was deleted, with its results.",
-        "properties": {
-          "test_id": {
-            "title": "Test Id",
-            "type": "integer"
-          },
-          "type": {
-            "const": "test.deleted",
-            "default": "test.deleted",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "test_id"
-        ],
-        "title": "TestDeleted",
-        "type": "object"
-      },
-      "TestDraft": {
+      "TestCreate": {
         "additionalProperties": false,
-        "description": "A test to preview or create. Every setting not overridden is resolved from the\ndefaults: the instance's for the type, then each side's Engine's, then the Preset of\nDev's Engine, if one is chosen. An Override equal to the default stays an Override.\nThe Dev Revision comes from the author's fork, if they saved one that has it.",
+        "description": "A test to create: a draft with its Dev Revision, which comes from the author's\nfork if they saved one that has it, and the author's own words, which no layer\ngives.",
         "properties": {
           "base": {
-            "$ref": "#/components/schemas/BaseDraftSide"
+            "$ref": "#/components/schemas/DraftSide"
           },
           "description": {
             "default": "",
@@ -3255,7 +3228,7 @@
             "type": "string"
           },
           "dev": {
-            "$ref": "#/components/schemas/DraftSide"
+            "$ref": "#/components/schemas/DevSide"
           },
           "overrides": {
             "$ref": "#/components/schemas/SidedSettings"
@@ -3286,8 +3259,68 @@
           }
         },
         "required": [
-          "dev",
-          "base"
+          "base",
+          "dev"
+        ],
+        "title": "TestCreate",
+        "type": "object"
+      },
+      "TestDeleted": {
+        "description": "A test was deleted, with its results.",
+        "properties": {
+          "test_id": {
+            "title": "Test Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "test.deleted",
+            "default": "test.deleted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "test_id"
+        ],
+        "title": "TestDeleted",
+        "type": "object"
+      },
+      "TestDraft": {
+        "additionalProperties": false,
+        "description": "A test to preview. Every setting not overridden is resolved from the defaults:\nthe instance's for the type, then each side's Engine's, then the Preset of Dev's\nEngine, if one is chosen. An Override equal to the default stays an Override.",
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/DraftSide"
+          },
+          "dev": {
+            "$ref": "#/components/schemas/DraftSide"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/SidedSettings"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TestType",
+            "default": "fixed_games"
+          }
+        },
+        "required": [
+          "base",
+          "dev"
         ],
         "title": "TestDraft",
         "type": "object"
@@ -6342,7 +6375,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TestDraft"
+                "$ref": "#/components/schemas/TestCreate"
               }
             }
           },

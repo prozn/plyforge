@@ -1,5 +1,6 @@
 import { ApiProblem } from "@/api/fetcher";
 import {
+  type DraftSide,
   EloModel,
   type JsonValue,
   ScaleMethod,
@@ -36,7 +37,7 @@ export type Editor =
   | { kind: "profile" }
   | { kind: "nullable"; none: string };
 
-export interface SettingRow {
+interface SettingDef {
   path: string;
   label: string;
   group: Group;
@@ -52,28 +53,8 @@ const ELO_MODEL_LABELS: Record<EloModel, string> = {
   logistic: "Logistic Elo",
 };
 
-function sideRows(side: Side): SettingRow[] {
-  const name = side === "dev" ? "Dev" : "Base";
-  return [
-    {
-      path: `${side}.profile`,
-      label: `${name} Build profile`,
-      group: "Per side",
-      types: BOTH,
-      editor: { kind: "profile" },
-    },
-    {
-      path: `${side}.threads`,
-      label: `${name} threads`,
-      group: "Per side",
-      types: BOTH,
-      editor: { kind: "number" },
-    },
-  ];
-}
-
-/** Every setting the form shows, in the order it lists them. */
-export const SETTING_ROWS: readonly SettingRow[] = [
+// Every setting the form shows, in the order it lists them.
+const ROWS = [
   {
     path: "tc",
     label: "Time control",
@@ -133,9 +114,44 @@ export const SETTING_ROWS: readonly SettingRow[] = [
     types: BOTH,
     editor: { kind: "nullable", none: "none" },
   },
-  ...sideRows("dev"),
-  ...sideRows("base"),
-];
+  {
+    path: "dev.profile",
+    label: "Dev Build profile",
+    group: "Per side",
+    types: BOTH,
+    editor: { kind: "profile" },
+  },
+  {
+    path: "dev.threads",
+    label: "Dev threads",
+    group: "Per side",
+    types: BOTH,
+    editor: { kind: "number" },
+  },
+  {
+    path: "base.profile",
+    label: "Base Build profile",
+    group: "Per side",
+    types: BOTH,
+    editor: { kind: "profile" },
+  },
+  {
+    path: "base.threads",
+    label: "Base threads",
+    group: "Per side",
+    types: BOTH,
+    editor: { kind: "number" },
+  },
+] as const satisfies readonly SettingDef[];
+
+/** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
+export type SettingPath = (typeof ROWS)[number]["path"];
+
+export interface SettingRow extends SettingDef {
+  path: SettingPath;
+}
+
+export const SETTING_ROWS: readonly SettingRow[] = ROWS;
 
 /** The settings a test of `type` has. */
 export function rowsOf(type: TestType): SettingRow[] {
@@ -157,17 +173,17 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
  * value, even one equal to the default; `null` is an explicit none, such as "no
  * maximum".
  */
-export type Overrides = Readonly<Record<string, string | number | null>>;
+export type Overrides = Readonly<Partial<Record<SettingPath, string | number | null>>>;
 
 export function withOverride(
   overrides: Overrides,
-  path: string,
+  path: SettingPath,
   value: string | number | null,
 ): Overrides {
   return { ...overrides, [path]: value };
 }
 
-export function withoutOverride(overrides: Overrides, path: string): Overrides {
+export function withoutOverride(overrides: Overrides, path: SettingPath): Overrides {
   const { [path]: _, ...rest } = overrides;
   return rest;
 }
@@ -180,13 +196,12 @@ export function withEngineChanged(overrides: Overrides, side: Side): Overrides {
   return withoutOverride(overrides, `${side}.profile`);
 }
 
-/** The Overrides of settings a test of `type` has. */
 /**
  * The Overrides of settings a test of `type` has, leaving out an explicit none the type
  * can't have, such as an SPRT's "no maximum" on a Fixed-games test.
  */
 export function applicableOverrides(overrides: Overrides, type: TestType): Overrides {
-  const rows = new Map(rowsOf(type).map((row) => [row.path, row]));
+  const rows = new Map<string, SettingRow>(rowsOf(type).map((row) => [row.path, row]));
   return Object.fromEntries(
     Object.entries(overrides).filter(([path, value]) => {
       const row = rows.get(path);
@@ -195,17 +210,17 @@ export function applicableOverrides(overrides: Overrides, type: TestType): Overr
   );
 }
 
-function numberAt(overrides: Overrides, path: string): number | undefined {
+function numberAt(overrides: Overrides, path: SettingPath): number | undefined {
   const value = overrides[path];
   return typeof value === "number" ? value : undefined;
 }
 
-function nullableAt(overrides: Overrides, path: string): number | null | undefined {
+function nullableAt(overrides: Overrides, path: SettingPath): number | null | undefined {
   const value = overrides[path];
   return value === null || typeof value === "number" ? value : undefined;
 }
 
-function stringAt(overrides: Overrides, path: string): string | undefined {
+function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
   const value = overrides[path];
   return typeof value === "string" ? value : undefined;
 }
@@ -248,7 +263,7 @@ export function draftOverrides(overrides: Overrides, type: TestType): SidedSetti
 }
 
 /** A setting's value as the settings list shows it. */
-export function formatValue(path: string, value: JsonValue | null | undefined): string {
+export function formatValue(path: SettingPath, value: JsonValue | null | undefined): string {
   if (value === undefined) return "–";
   const row = SETTING_ROWS.find((r) => r.path === path);
   if (value === null) return row?.editor.kind === "nullable" ? row.editor.none : "–";
@@ -285,7 +300,7 @@ export function sourceTag(
 }
 
 /** The whole stack, lowest first, for the tag's hover: one line per layer. */
-export function stackTitle(path: string, layers: readonly SettingLayer[]): string {
+export function stackTitle(path: SettingPath, layers: readonly SettingLayer[]): string {
   return layers
     .map((layer) => {
       const value = formatValue(path, layer.value);
@@ -297,7 +312,7 @@ export function stackTitle(path: string, layers: readonly SettingLayer[]): strin
 /** The layers that gave a setting a value, with the form's own Override on top. */
 export function stackWith(
   preview: TestPreview | undefined,
-  path: string,
+  path: SettingPath,
   overrides: Overrides,
 ): SettingLayer[] {
   const layers = (preview?.stack[path] ?? []).filter((layer) => layer.source !== "override");
@@ -310,7 +325,7 @@ export function stackWith(
 
 /** The setting being edited, and whether it was an Override when the edit began. */
 export interface Editing {
-  path: string;
+  path: SettingPath;
   wasChanged: boolean;
 }
 
@@ -392,6 +407,54 @@ export function fieldErrors(error: Error | null): {
     else fields[field] = [...(fields[field] ?? []), message];
   }
   return { fields, rest };
+}
+
+/**
+ * What the author gives of a side, none of which is a default: its Engine by slug
+ * (null for the one the form starts on: the link's or the remembered one for Dev, Dev's
+ * for Base), and its Revision and Bench as typed.
+ */
+export interface SideInputs {
+  engine: string | null;
+  ref: string;
+  bench: string;
+}
+
+export type Sides = Readonly<Record<Side, SideInputs>>;
+
+const BLANK_SIDE: SideInputs = { engine: null, ref: "", bench: "" };
+export const BLANK_SIDES: Sides = { dev: BLANK_SIDE, base: BLANK_SIDE };
+
+export function withSide(sides: Sides, side: Side, change: Partial<SideInputs>): Sides {
+  const next = { ...sides[side], ...change };
+  return side === "dev" ? { ...sides, dev: next } : { ...sides, base: next };
+}
+
+/**
+ * Picking a side's Engine. Its Build profile Override belongs to the old Engine, so it
+ * goes, as does Base's typed Revision; Base follows Dev's Engine until picked, so
+ * picking Dev's does the same to Base then.
+ */
+export function withEngine(
+  sides: Sides,
+  overrides: Overrides,
+  side: Side,
+  slug: string,
+): { sides: Sides; overrides: Overrides } {
+  let next = withSide(sides, side, side === "base" ? { engine: slug, ref: "" } : { engine: slug });
+  let kept = withEngineChanged(overrides, side);
+  if (side === "dev" && sides.base.engine === null) {
+    next = withSide(next, "base", { ref: "" });
+    kept = withEngineChanged(kept, "base");
+  }
+  return { sides: next, overrides: kept };
+}
+
+/** A side as a draft gives it: a blank Revision or Bench is left to the server. */
+export function draftSide(inputs: SideInputs, engine: string): DraftSide {
+  const ref = inputs.ref.trim();
+  const bench = inputs.bench.trim();
+  return { engine, ref: ref || null, bench: bench === "" ? null : Number(bench) };
 }
 
 /** The viewer's last Dev Engine and Preset, which the form starts on next time. */

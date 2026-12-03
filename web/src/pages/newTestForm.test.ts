@@ -3,8 +3,11 @@ import { ApiProblem } from "@/api/fetcher";
 import type { SettingLayer } from "@/api/generated/model";
 import {
   applicableOverrides,
+  BLANK_SIDES,
   defaultLayer,
   draftOverrides,
+  draftSide,
+  type Editing,
   editorOf,
   fieldErrors,
   formatValue,
@@ -13,7 +16,7 @@ import {
   sourceTag,
   splitRows,
   stackTitle,
-  withEngineChanged,
+  withEngine,
   withOverride,
   withoutOverride,
 } from "./newTestForm";
@@ -75,7 +78,7 @@ describe("the settings list", () => {
   });
 
   it("keeps a setting where it was until its edit finishes", () => {
-    const editing = { path: "tc", wasChanged: false };
+    const editing: Editing = { path: "tc", wasChanged: false };
     expect(splitRows("fixed_games", { tc: "1+0.01" }, editing).changed).toEqual([]);
   });
 
@@ -94,9 +97,39 @@ describe("the settings list", () => {
 
   it("drops only that side's Build profile when a side's Engine changes", () => {
     const overrides = { "dev.profile": "tune", "base.profile": "tune", "dev.threads": 2 };
-    expect(withEngineChanged(overrides, "dev")).toEqual({
-      "base.profile": "tune",
-      "dev.threads": 2,
+    const picked = { ...BLANK_SIDES, base: { engine: "other", ref: "v1", bench: "" } };
+    expect(withEngine(picked, overrides, "dev", "stub")).toEqual({
+      sides: { ...picked, dev: { engine: "stub", ref: "", bench: "" } },
+      overrides: { "base.profile": "tune", "dev.threads": 2 },
+    });
+  });
+
+  it("changes Base with Dev while Base follows Dev's Engine", () => {
+    const typed = {
+      dev: { engine: null, ref: "patch", bench: "" },
+      base: { engine: null, ref: "v1", bench: "" },
+    };
+    const { sides, overrides } = withEngine(typed, { "base.profile": "tune" }, "dev", "stub");
+    // Dev keeps its Revision; Base's belonged to the old Engine.
+    expect(sides).toEqual({
+      dev: { engine: "stub", ref: "patch", bench: "" },
+      base: { engine: null, ref: "", bench: "" },
+    });
+    expect(overrides).toEqual({});
+  });
+});
+
+describe("a draft's sides", () => {
+  it("leave a blank Revision and Bench to the server", () => {
+    expect(draftSide({ engine: null, ref: " ", bench: "" }, "stub")).toEqual({
+      engine: "stub",
+      ref: null,
+      bench: null,
+    });
+    expect(draftSide({ engine: null, ref: "patch ", bench: "1234" }, "stub")).toEqual({
+      engine: "stub",
+      ref: "patch",
+      bench: 1234,
     });
   });
 });
