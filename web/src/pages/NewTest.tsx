@@ -10,6 +10,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import {
   createPreset,
   createTest,
+  getGetEngineQueryKey,
   getListEnginesQueryKey,
   getPreviewTestMutationKey,
   previewTest,
@@ -96,7 +97,9 @@ export function NewTest() {
 /** The form opened on a test's clone, once the clone has loaded. */
 function ClonedTest({ testId }: { testId: number }) {
   const clone = useCloneTest(testId, {
-    query: { retry: false, staleTime: Number.POSITIVE_INFINITY, refetchOnWindowFocus: false },
+    // Each clone resolves afresh, as its Revisions may have moved; the form takes the
+    // draft once, so a later refetch changes nothing.
+    query: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
   });
   if (clone.error) {
     return (
@@ -156,15 +159,38 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     starting,
     lookup,
   );
-  // A remembered Engine that has gone needs no word: the form starts on another.
-  const notice = search.engine === undefined && clone === undefined ? null : linkNotice;
   const baseEngine = pickable.find((e) => e.slug === sides.base.engine) ?? devEngine;
-  // A clone's Base Engine may have been archived since.
-  const baseNotice =
-    clone && engines.data && sides.base.engine !== null && baseEngine?.slug !== sides.base.engine
-      ? `Base's Engine ${sides.base.engine} takes no new tests, so Base plays ${baseEngine?.name ?? "Dev's Engine"}.`
-      : null;
+  // A remembered Engine that has gone needs no word: the form starts on another. A
+  // clone says which of its Engines it had to replace.
+  const [replaced, setReplaced] = useState<string[]>([]);
+  const notice = clone || search.engine === undefined ? null : linkNotice;
   const presetNames = devEngine?.presets.map((p) => p.name) ?? [];
+  // A clone whose Engine takes no new tests now starts that side on another Engine, as
+  // picking it would: without the old Engine's Bench, Build profile Override or Preset.
+  const [settled, setSettled] = useState(clone === undefined);
+  useEffect(() => {
+    if (settled || !clone || !engines.data || !devEngine || !baseEngine) return;
+    setSettled(true);
+    let next = { sides: withSide(sides, "dev", { engine: devEngine.slug }), edits };
+    const notes: string[] = [];
+    if (devEngine.slug !== clone.draft.dev.engine) {
+      next = withEngine(next.sides, next.edits, "dev", devEngine.slug);
+      next.sides = withSide(next.sides, "dev", { bench: "" });
+      setPresetChosen(null);
+      notes.push(
+        `Dev's Engine ${clone.draft.dev.engine} takes no new tests, so Dev plays ${devEngine.name}.`,
+      );
+    }
+    if (baseEngine.slug !== clone.draft.base.engine) {
+      next = withEngine(next.sides, next.edits, "base", baseEngine.slug);
+      notes.push(
+        `Base's Engine ${clone.draft.base.engine} takes no new tests, so Base plays ${baseEngine.name}.`,
+      );
+    }
+    setSides(next.sides);
+    setEdits(next.edits);
+    setReplaced(notes);
+  }, [settled, clone, engines.data, devEngine, baseEngine, sides, edits]);
   const preset =
     presetChosen !== undefined
       ? presetChosen
@@ -220,7 +246,8 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   const savePreset = useMutation({
     mutationFn: ({ engine, name }: { engine: string; name: string }) =>
       createPreset(engine, { name, overrides: draftOverrides(edits, type) }),
-    onSuccess: async () => {
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(getGetEngineQueryKey(updated.slug), updated);
       await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
     },
   });
@@ -365,7 +392,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           )}
         </div>
       )}
-      {[notice, baseNotice].map(
+      {[notice, ...replaced].map(
         (text) =>
           text && (
             <p key={text} className="mb-4 max-w-xl text-sm text-amber-600" role="status">

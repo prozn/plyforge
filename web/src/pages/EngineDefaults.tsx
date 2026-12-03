@@ -5,7 +5,6 @@ import {
   deletePreset,
   getGetEngineDefaultsQueryKey,
   getGetEngineQueryKey,
-  getPreviewTestMutationKey,
   setEngineDefaults,
   updatePreset,
   useGetEngineDefaults,
@@ -16,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
 import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
-import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle } from "./LayerEditor";
+import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 
 function defaultProfile(engine: Engine): string {
@@ -25,12 +24,6 @@ function defaultProfile(engine: Engine): string {
 
 function profileNames(engine: Engine): string[] {
   return engine.build_profiles.map((profile) => profile.name);
-}
-
-/** Saves change what the next preview resolves. */
-function usePreviewRefresh() {
-  const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: getPreviewTestMutationKey() });
 }
 
 /**

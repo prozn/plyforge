@@ -1,5 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
+import { getPreviewTestMutationKey } from "@/api/generated";
 import type { Source, TestType } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -212,3 +214,9 @@ export const TEST_TYPE_OPTIONS: { value: TestType; label: string }[] = [
   { value: "fixed_games", label: "Fixed-games" },
   { value: "sprt", label: "SPRT" },
 ];
+
+/** A saved layer changes what the next New test preview resolves. */
+export function usePreviewRefresh() {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: getPreviewTestMutationKey() });
+}

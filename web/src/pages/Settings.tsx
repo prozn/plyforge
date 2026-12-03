@@ -2,14 +2,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   getGetInstanceDefaultsQueryKey,
-  getPreviewTestMutationKey,
   setInstanceDefaults,
   useGetInstanceDefaults,
 } from "@/api/generated";
 import type { TestType } from "@/api/generated/model";
 import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { PageHeader } from "./Field";
-import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle } from "./LayerEditor";
+import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 
 /**
@@ -38,13 +37,13 @@ export function Settings() {
 
 function InstanceDefaultsEditor({ type }: { type: TestType }) {
   const queryClient = useQueryClient();
+  const refresh = usePreviewRefresh();
   const defaults = useGetInstanceDefaults(type);
   const mutation = useMutation({
     mutationFn: (values: Overrides) => setInstanceDefaults(type, toLayer("instance", values)),
     onSuccess: async (saved) => {
       queryClient.setQueryData(getGetInstanceDefaultsQueryKey(type), saved);
-      // The next preview resolves against them.
-      await queryClient.invalidateQueries({ queryKey: getPreviewTestMutationKey() });
+      await refresh();
     },
   });
   if (!defaults.data) return null;

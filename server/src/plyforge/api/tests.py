@@ -433,12 +433,6 @@ async def _resolution(
     return _Draft(dev_engine, base_engine, resolution)
 
 
-async def _resolved(db: AsyncSession, draft: TestDraft | TestCreate) -> _Draft:
-    """Load what `draft` resolves against and resolve it, refusing it if any setting is
-    invalid."""
-    return await _resolution(db, draft)
-
-
 def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
     """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
     other settings, no other layer gives one, and the Dev Revision is never a default."""
@@ -472,7 +466,7 @@ def _effective(draft: TestDraft | TestCreate, resolution: Resolution) -> Effecti
 async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPreview:
     """Resolve a draft as creating it now would, without pinning its Revisions: each
     setting's effective value, the layer that gave it and every layer that gave one."""
-    draft = await _resolved(db, body)
+    draft = await _resolution(db, body)
     _check_priority(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
@@ -498,7 +492,7 @@ async def create_test(
     layer that gave it, and the Overrides as given. Only approvers may override the
     priority the defaults give."""
     user = auditor.actor
-    draft = await _resolved(db, body)
+    draft = await _resolution(db, body)
     resolution = draft.resolution
     _check_priority(user, resolution)
     settings = _effective(body, resolution)
