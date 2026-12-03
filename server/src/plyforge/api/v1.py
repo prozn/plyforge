@@ -51,6 +51,7 @@ def _instance_settings(settings: models.InstanceSettings, config: Settings) -> I
         github_client_id=settings.github_client_id,
         github_client_secret_set=settings.github_client_secret is not None,
         github_callback_url=callback_url(config),
+        max_book_mb=settings.max_book_mb,
     )
 
 
@@ -83,6 +84,8 @@ async def update_instance_settings(
         settings.github_client_secret = body.github_client_secret
     if body.github_sign_in is not None:
         settings.github_sign_in = body.github_sign_in
+    if body.max_book_mb is not None:
+        settings.max_book_mb = body.max_book_mb
     if settings.github_sign_in and OAuthApp.of(settings) is None:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -96,6 +99,7 @@ async def update_instance_settings(
             ("open_registration", before.open_registration, after.open_registration),
             ("github_sign_in", before.github_sign_in, after.github_sign_in),
             ("github_client_id", before.github_client_id, after.github_client_id),
+            ("max_book_mb", before.max_book_mb, after.max_book_mb),
         ]
         if was != now
     }

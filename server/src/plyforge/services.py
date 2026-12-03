@@ -4,7 +4,10 @@ from typing import TYPE_CHECKING
 from plyforge.events import Broker
 
 if TYPE_CHECKING:
+    from httpx2 import AsyncBaseTransport
+
     from plyforge.api.schemas import TestEvent
+    from plyforge.books import BookStore
     from plyforge.clock import Clock
     from plyforge.db import Database
     from plyforge.github import GitHub
@@ -21,6 +24,10 @@ class Services:
     clock: Clock
     mirrors: Mirrors
     github: GitHub
+    books: BookStore
+    # Where files imported from a URL are downloaded over: the network, unless tests
+    # replace it.
+    downloads: AsyncBaseTransport | None = None
     # Live updates for the event streams.
     events: Broker[TestEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.

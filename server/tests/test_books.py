@@ -1,0 +1,425 @@
+"""Adding Books: uploads and URL imports, checked, counted and stored by content hash."""
+
+import gzip
+import hashlib
+import io
+import uuid
+import zipfile
+from compression import zstd
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+import anyio
+import pytest
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from plyforge.db import Database, run_migrations
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable
+
+    import httpx2
+
+    from conftest import Instance, StartInstance
+
+# Marked here, not only by conftest, so anyio keeps the parametrized cases.
+pytestmark = pytest.mark.anyio
+
+# Three positions, one with EPD opcodes after the four FEN fields.
+EPD = (
+    b"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3\n"
+    b"rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2\n"
+    b'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - c0 "Italian";\n'
+)
+
+
+async def upload(
+    browser: httpx2.AsyncClient,
+    content: bytes,
+    filename: str = "book.epd",
+    **fields: object,
+) -> httpx2.Response:
+    data = {"name": "Openings", "variant": "standard", **fields}
+    return await browser.post(
+        "/api/v1/books",
+        data={key: str(value) for key, value in data.items()},
+        files={"file": (filename, content)},
+    )
+
+
+async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    member = await instance.join("bea")
+
+    response = await upload(member, EPD, name="Three moves")
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    sha256 = hashlib.sha256(EPD).hexdigest()
+    book = response.json()
+    assert book == {
+        "sha256": sha256,
+        "name": "Three moves",
+        "variant": "standard",
+        "format": "epd",
+        "positions": 3,
+        "size": len(EPD),
+        "plies": None,
+        "source_url": None,
+        "filename": "book.epd",
+        "added_by": "bea",
+        "added_at": "2026-01-01T12:00:00Z",
+    }
+    assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
+    assert (await member.get(f"/api/v1/books/{sha256}")).json() == book
+    listed = (await member.get("/api/v1/books")).json()
+    assert listed == {"items": [book], "total": 1, "limit": 50, "offset": 0}
+
+
+def zipped(content: bytes, *names: str) -> bytes:
+    """A ZIP archive holding `content` under each name, `book.epd` by default."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in names or ("book.epd",):
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+COMPRESSIONS = {
+    "gzip": (gzip.compress, "book.epd.gz"),
+    "zip": (zipped, "book.zip"),
+    "zstd": (zstd.compress, "book.epd.zst"),
+}
+
+
+@pytest.mark.parametrize("compression", list(COMPRESSIONS))
+async def test_a_compressed_book_is_stored_as_its_plain_text(
+    instance: Instance, compression: str
+) -> None:
+    await instance.create_first_admin()
+    compress, filename = COMPRESSIONS[compression]
+
+    response = await upload(instance.client, compress(EPD), filename=filename)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    book = response.json()
+    sha256 = hashlib.sha256(EPD).hexdigest()
+    assert (book["sha256"], book["positions"], book["size"]) == (sha256, 3, len(EPD))
+    assert book["filename"] == filename
+    assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
+
+
+async def test_the_same_plain_text_returns_the_existing_book_however_it_arrives(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    first = (await upload(instance.client, EPD, name="Openings")).json()
+
+    for compress, filename in COMPRESSIONS.values():
+        again = await upload(instance.client, compress(EPD), filename=filename, name="Another")
+        assert again.status_code == HTTPStatus.OK, again.text
+        assert again.json() == first
+
+    listed = (await instance.client.get("/api/v1/books")).json()
+    assert listed["total"] == 1
+
+
+# Two games, one from a FEN, with comments, a variation and a NAG along the way.
+PGN = b"""[Event "Openings"]
+[Site "?"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 {The main line,
+spread over two lines} Nc6 (2... d6 $1) 3. Bb5 *
+
+[Event "Openings"]
+[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"]
+[Result "1/2-1/2"]
+
+1... c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 1/2-1/2
+"""
+
+
+async def test_a_pgn_book_counts_its_games_and_keeps_its_plies(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    response = await upload(instance.client, PGN, filename="book.pgn", variant="frc", plies=8)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    book = response.json()
+    assert (book["format"], book["positions"], book["plies"], book["variant"]) == (
+        "pgn",
+        2,
+        8,
+        "frc",
+    )
+
+
+async def test_plies_are_for_pgn_books_only(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    response = await upload(instance.client, EPD, plies=8)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert response.json()["type"] == "plies-not-pgn"
+    assert await stored(instance) == ([], 0)
+
+
+async def stored(instance: Instance) -> tuple[list[str], int]:
+    """The files in the Book store, staging included, and how many Books are listed."""
+    files = sorted(
+        str(path.relative_to(instance.books_dir))
+        for path in instance.books_dir.rglob("*")
+        if path.is_file()
+    )
+    listed = (await instance.client.get("/api/v1/books")).json()
+    return files, listed["total"]
+
+
+INVALID = {
+    "not chess": (b"hello world\n", "book.epd"),
+    "seven ranks": (b"rnbqkbnr/pppppppp/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n", "book.epd"),
+    "no black king": (b"rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - -\n", "book.epd"),
+    "bad side": (b"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq -\n", "book.epd"),
+    "bad line later": (EPD + b"rnbqkbnr/ppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n", "book.epd"),
+    "game without result": (b'[Event "?"]\n\n1. e4 e5 2. Nf3\n', "book.pgn"),
+    "not a move": (b'[Event "?"]\n\n1. e4 hello *\n', "book.pgn"),
+    "bad tag": (b"[Event Openings]\n\n1. e4 *\n", "book.pgn"),
+    "bad fen tag": (b'[FEN "8/8/8/8/8/8/8/8 w - -"]\n\n1... e5 *\n', "book.pgn"),
+    "corrupt gzip": (gzip.compress(EPD)[:-12], "book.epd.gz"),
+    "corrupt zstd": (zstd.compress(EPD)[:-6], "book.epd.zst"),
+    "zip of two files": (zipped(EPD, "a.epd", "b.epd"), "books.zip"),
+}
+
+
+@pytest.mark.parametrize("case", list(INVALID))
+async def test_an_invalid_book_is_refused_and_leaves_nothing_behind(
+    instance: Instance, case: str
+) -> None:
+    await instance.create_first_admin()
+    content, filename = INVALID[case]
+
+    response = await upload(instance.client, content, filename=filename)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+    assert response.json()["type"] == "invalid-book"
+    assert await stored(instance) == ([], 0)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\n\n  \n", gzip.compress(b""), b'[Event "?"]\n[Site "?"]\n'],
+    ids=["nothing", "blank lines", "empty gzip", "tags only"],
+)
+async def test_an_empty_book_is_refused(instance: Instance, content: bytes) -> None:
+    await instance.create_first_admin()
+
+    response = await upload(instance.client, content)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+    assert response.json()["detail"] == "The Book has no positions."
+    assert await stored(instance) == ([], 0)
+
+
+MB = 1024 * 1024
+# The cap on a Book's plain text a new instance starts with.
+DEFAULT_CAP_MB = 512
+START = b"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n"
+
+
+def epd_of(size: int) -> bytes:
+    """A valid EPD Book of at least `size` bytes: the start position, over and over."""
+    return START * (size // len(START) + 1)
+
+
+async def test_books_are_capped_at_512_mb_by_default_which_admins_may_change(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    settings = await instance.client.get("/api/v1/instance/settings")
+    assert settings.json()["max_book_mb"] == DEFAULT_CAP_MB
+
+    changed = await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
+
+    assert changed.json()["max_book_mb"] == 1
+    log = (await instance.client.get("/api/v1/audit")).json()["items"]
+    assert log[0]["details"] == {"max_book_mb": {"from": DEFAULT_CAP_MB, "to": 1}}
+
+
+@pytest.mark.parametrize("compress", [bytes, gzip.compress, zstd.compress, zipped])
+async def test_a_book_larger_than_the_cap_uncompressed_is_refused(
+    instance: Instance, compress: Callable[[bytes], bytes]
+) -> None:
+    await instance.create_first_admin()
+    await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
+    content = epd_of(MB + 1)
+
+    response = await upload(instance.client, compress(content))
+
+    assert response.status_code == HTTPStatus.CONTENT_TOO_LARGE, response.text
+    assert response.json()["type"] == "book-too-large"
+    assert await stored(instance) == ([], 0)
+    under_the_cap = content[: MB - MB % len(START)]
+    accepted = await upload(instance.client, compress(under_the_cap))
+    assert accepted.status_code == HTTPStatus.CREATED, accepted.text
+
+
+async def test_a_book_name_is_unique_on_the_instance_in_any_case(instance: Instance) -> None:
+    await instance.create_first_admin()
+    member = await instance.join("bea")
+    first = (await upload(instance.client, EPD, name="Noob 3 moves")).json()
+
+    response = await upload(member, PGN, filename="book.pgn", name=" noob 3 MOVES ")
+
+    assert response.status_code == HTTPStatus.CONFLICT, response.text
+    assert response.json()["type"] == "book-name-taken"
+    assert await stored(instance) == ([first["sha256"]], 1)
+
+
+async def test_adding_a_book_is_audited(instance: Instance) -> None:
+    await instance.create_first_admin()
+    member = await instance.join("bea")
+    book = (await upload(member, PGN, filename="book.pgn", name="Two games", plies=6)).json()
+    await upload(member, gzip.compress(PGN), filename="again.pgn.gz", name="Again")
+
+    log = (await instance.client.get("/api/v1/audit")).json()["items"]
+
+    assert [entry["action"] for entry in log].count("book.created") == 1
+    entry = log[0]
+    subject = (entry["subject_type"], entry["subject_id"], entry["subject_label"])
+    assert (entry["action"], entry["actor"]) == ("book.created", "bea")
+    assert subject == ("book", book["sha256"], "Two games")
+    assert entry["details"] == {
+        "variant": "standard",
+        "format": "pgn",
+        "positions": 2,
+        "size": len(PGN),
+        "source": "book.pgn",
+    }
+
+
+async def import_book(browser: httpx2.AsyncClient, url: str, **fields: object) -> httpx2.Response:
+    body = {"url": url, "name": "Openings", "variant": "standard", **fields}
+    return await browser.post("/api/v1/books/import", json=body)
+
+
+async def test_a_member_imports_a_book_from_a_url_which_is_downloaded_once(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    member = await instance.join("bea")
+    url = instance.file_host.serve("https://example.com/books/book.pgn.zst", zstd.compress(PGN))
+
+    response = await import_book(member, url, name="Two games", plies=4)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    sha256 = hashlib.sha256(PGN).hexdigest()
+    assert response.json() | {"added_at": None} == {
+        "sha256": sha256,
+        "name": "Two games",
+        "variant": "standard",
+        "format": "pgn",
+        "positions": 2,
+        "size": len(PGN),
+        "plies": 4,
+        "source_url": url,
+        "filename": None,
+        "added_by": "bea",
+        "added_at": None,
+    }
+    assert instance.file_host.requested == [url]
+    assert instance.books_dir.joinpath(sha256).read_bytes() == PGN
+    uploaded = await upload(member, PGN, filename="book.pgn", name="Same again")
+    assert uploaded.status_code == HTTPStatus.OK
+    assert uploaded.json() == response.json()
+
+
+async def test_an_import_follows_redirects(instance: Instance) -> None:
+    await instance.create_first_admin()
+    target = instance.file_host.serve("https://cdn.example.com/b.epd.gz", gzip.compress(EPD))
+    url = instance.file_host.redirect("https://example.com/latest", target)
+
+    response = await import_book(instance.client, url)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.json()["source_url"] == url
+
+
+async def test_an_import_that_cannot_be_downloaded_is_refused(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    response = await import_book(instance.client, "https://example.com/missing.epd")
+
+    assert response.status_code == HTTPStatus.BAD_GATEWAY, response.text
+    assert response.json()["type"] == "book-download-failed"
+    assert await stored(instance) == ([], 0)
+
+
+async def test_an_import_is_checked_and_capped_like_an_upload(instance: Instance) -> None:
+    await instance.create_first_admin()
+    await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
+    invalid = instance.file_host.serve("https://example.com/bad.epd", b"hello\n")
+    large = instance.file_host.serve("https://example.com/large.epd", epd_of(MB + 1))
+    bomb = instance.file_host.serve("https://example.com/bomb.gz", gzip.compress(epd_of(MB + 1)))
+
+    responses = [await import_book(instance.client, url) for url in (invalid, large, bomb)]
+
+    assert [(r.status_code, r.json()["type"]) for r in responses] == [
+        (HTTPStatus.UNPROCESSABLE_CONTENT, "invalid-book"),
+        (HTTPStatus.CONTENT_TOO_LARGE, "book-too-large"),
+        (HTTPStatus.CONTENT_TOO_LARGE, "book-too-large"),
+    ]
+    assert await stored(instance) == ([], 0)
+
+
+async def test_only_http_urls_may_be_imported(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    response = await import_book(instance.client, "file:///etc/passwd")
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert instance.file_host.requested == []
+
+
+@pytest.fixture
+async def own_database(database_url: str) -> AsyncGenerator[str]:
+    """A database of the test's own, migrated, whose commits are real: requests on it
+    run at once, each on a connection of its own. Dropped afterwards."""
+    name = f"books_{uuid.uuid4().hex}"
+    server = create_async_engine(database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    async with server.connect() as connection:
+        await connection.execute(text(f'CREATE DATABASE "{name}"'))
+    url = make_url(database_url).set(database=name).render_as_string(hide_password=False)
+    try:
+        await anyio.to_thread.run_sync(run_migrations, url)
+        yield url
+    finally:
+        async with server.connect() as connection:
+            await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        await server.dispose()
+
+
+async def test_the_same_book_added_at_once_makes_one_book(
+    start_instance: StartInstance, own_database: str
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        compressions = [bytes, gzip.compress, zstd.compress, zipped] * 2
+        responses: list[httpx2.Response] = []
+
+        async def add(number: int, compress: Callable[[bytes], bytes]) -> None:
+            responses.append(await upload(instance.client, compress(EPD), name=f"Book {number}"))
+
+        async with anyio.create_task_group() as tasks:
+            for number, compress in enumerate(compressions):
+                tasks.start_soon(add, number, compress)
+
+        statuses = sorted(response.status_code for response in responses)
+        assert statuses == [HTTPStatus.OK] * 7 + [HTTPStatus.CREATED], [r.text for r in responses]
+        assert len({response.text for response in responses}) == 1
+        assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)
+        log = (await instance.client.get("/api/v1/audit")).json()["items"]
+        assert [entry["action"] for entry in log].count("book.created") == 1

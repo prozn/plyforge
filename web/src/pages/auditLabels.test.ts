@@ -226,6 +226,20 @@ describe("entryDetail", () => {
     expect(entryDetail(write)).toBe("Read and write, never expires");
   });
 
+  it("gives a Book's format, positions, variant and source", () => {
+    const pgn = entry({
+      action: "book.created",
+      details: { format: "pgn", positions: 1, variant: "frc", source: "book.pgn" },
+    });
+    const epd = entry({
+      action: "book.created",
+      details: { format: "epd", positions: 12000, variant: "standard", source: "https://x.test/b" },
+    });
+
+    expect(entryDetail(pgn)).toBe("PGN, 1 position, FRC, from book.pgn");
+    expect(entryDetail(epd)).toBe("EPD, 12,000 positions, Standard, from https://x.test/b");
+  });
+
   it("is empty for an entry that needs no detail", () => {
     expect(entryDetail(entry({ action: "test.paused" }))).toBe("");
   });

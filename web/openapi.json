@@ -198,7 +198,8 @@
           "api_token.created",
           "api_token.revoked",
           "worker.registered",
-          "worker.pins_changed"
+          "worker.pins_changed",
+          "book.created"
         ],
         "title": "AuditAction",
         "type": "string"
@@ -328,7 +329,8 @@
           "invite",
           "worker_token",
           "api_token",
-          "worker"
+          "worker",
+          "book"
         ],
         "title": "AuditSubject",
         "type": "string"
@@ -477,6 +479,217 @@
           "time_losses"
         ],
         "title": "BlockReason",
+        "type": "string"
+      },
+      "Body_upload_book": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "plies": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plies"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/BookVariant"
+          }
+        },
+        "required": [
+          "file",
+          "name",
+          "variant"
+        ],
+        "title": "Body_upload_book",
+        "type": "object"
+      },
+      "Book": {
+        "description": "An instance-wide set of openings, identified by the SHA-256 of its plain text.",
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "title": "Added By",
+            "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "format": {
+            "$ref": "#/components/schemas/BookFormat"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plies"
+          },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/BookVariant"
+          }
+        },
+        "required": [
+          "sha256",
+          "name",
+          "variant",
+          "format",
+          "positions",
+          "size",
+          "plies",
+          "source_url",
+          "filename",
+          "added_by",
+          "added_at"
+        ],
+        "title": "Book",
+        "type": "object"
+      },
+      "BookFormat": {
+        "description": "How fastchess reads a Book: one position per line, or one game per opening.",
+        "enum": [
+          "epd",
+          "pgn"
+        ],
+        "title": "BookFormat",
+        "type": "string"
+      },
+      "BookImport": {
+        "additionalProperties": false,
+        "description": "A Book for the instance to download once, from an http or https URL.",
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "plies": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plies"
+          },
+          "url": {
+            "maxLength": 2048,
+            "pattern": "^https?://",
+            "title": "Url",
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/BookVariant"
+          }
+        },
+        "required": [
+          "url",
+          "name",
+          "variant"
+        ],
+        "title": "BookImport",
+        "type": "object"
+      },
+      "BookPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Book"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "BookPage",
+        "type": "object"
+      },
+      "BookVariant": {
+        "enum": [
+          "standard",
+          "frc"
+        ],
+        "title": "BookVariant",
         "type": "string"
       },
       "BuildLog": {
@@ -1761,6 +1974,10 @@
             "title": "Github Sign In",
             "type": "boolean"
           },
+          "max_book_mb": {
+            "title": "Max Book Mb",
+            "type": "integer"
+          },
           "open_registration": {
             "title": "Open Registration",
             "type": "boolean"
@@ -1771,7 +1988,8 @@
           "github_sign_in",
           "github_client_id",
           "github_client_secret_set",
-          "github_callback_url"
+          "github_callback_url",
+          "max_book_mb"
         ],
         "title": "InstanceSettings",
         "type": "object"
@@ -1815,6 +2033,19 @@
               }
             ],
             "title": "Github Sign In"
+          },
+          "max_book_mb": {
+            "anyOf": [
+              {
+                "maximum": 65536.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Book Mb"
           },
           "open_registration": {
             "anyOf": [
@@ -4564,6 +4795,248 @@
         "summary": "List Audit Entries",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/api/v1/books": {
+      "get": {
+        "description": "Every Book on the instance, by name.",
+        "operationId": "list_books",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Books",
+        "tags": [
+          "books"
+        ]
+      },
+      "post": {
+        "description": "Add a Book from an `.epd` or `.pgn` file, plain or compressed with gzip, ZIP or\nZstandard. The instance checks it, counts its positions and keeps its plain text.\nA Book whose plain text is already here comes back as it is, with 200.",
+        "operationId": "upload_book",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_book"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "The Book was already here."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Upload Book",
+        "tags": [
+          "books"
+        ]
+      }
+    },
+    "/api/v1/books/import": {
+      "post": {
+        "description": "Add a Book from a URL, which the instance downloads once. Otherwise as an upload.",
+        "operationId": "import_book",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "The Book was already here."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Import Book",
+        "tags": [
+          "books"
+        ]
+      }
+    },
+    "/api/v1/books/{sha256}": {
+      "get": {
+        "description": "The Book whose plain text has this SHA-256.",
+        "operationId": "get_book",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Book",
+        "tags": [
+          "books"
         ]
       }
     },

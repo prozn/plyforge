@@ -98,6 +98,8 @@ class InstanceSettings(Base):
     github_client_id: Mapped[str | None] = mapped_column(String(255))
     # Write-only through the API.
     github_client_secret: Mapped[str | None] = mapped_column(String(255))
+    # The largest a Book's plain text may be, in MB (MiB).
+    max_book_mb: Mapped[int] = mapped_column(default=512, server_default=text("512"))
 
 
 # The name NAMING_CONVENTION gives the unique constraint on `User.github_id`.
@@ -319,6 +321,53 @@ class BuildProfile(Base):
 
     def resolved_reference_nps(self, engine: Engine) -> int:
         return engine.reference_nps if self.reference_nps is None else self.reference_nps
+
+
+class BookVariant(enum.StrEnum):
+    STANDARD = "standard"
+    FRC = "frc"
+
+
+class BookFormat(enum.StrEnum):
+    """How fastchess reads a Book: one position per line, or one game per opening."""
+
+    EPD = "epd"
+    PGN = "pgn"
+
+
+# The name of the unique index on a Book's name, in any case.
+BOOK_NAME_UNIQUE = "uq_books_name_lower"
+
+
+class Book(Base):
+    """An instance-wide set of openings, identified by the SHA-256 of its plain text,
+    which the instance keeps under `/data/books`."""
+
+    __tablename__ = "books"
+    __table_args__ = (
+        Index(BOOK_NAME_UNIQUE, text("lower(name)"), unique=True),
+        CheckConstraint("plies IS NULL OR (format = 'pgn' AND plies > 0)", name="plies"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(64))
+    variant: Mapped[BookVariant] = mapped_column(_enum(BookVariant, "book_variant"))
+    format: Mapped[BookFormat] = mapped_column(_enum(BookFormat, "book_format"))
+    # Openings it holds: EPD lines or PGN games.
+    positions: Mapped[int]
+    # Bytes of plain text.
+    size: Mapped[int] = mapped_column(BigInteger)
+    # How many plies of each PGN game to play before the engines take over; None for
+    # all of them, and always None for EPD.
+    plies: Mapped[int | None]
+    # Where it was imported from, or the name of the file uploaded.
+    source_url: Mapped[str | None] = mapped_column(String(2048))
+    filename: Mapped[str | None] = mapped_column(String(255))
+    added_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    added_at: Mapped[datetime]
+
+    added_by: Mapped[User] = relationship(lazy="selectin")
 
 
 class TestType(enum.StrEnum):
@@ -829,6 +878,7 @@ class AuditAction(enum.StrEnum):
     API_TOKEN_REVOKED = "api_token.revoked"  # noqa: S105  # an action, not a secret
     WORKER_REGISTERED = "worker.registered"
     WORKER_PINS_CHANGED = "worker.pins_changed"
+    BOOK_CREATED = "book.created"
 
 
 class AuditSubject(enum.StrEnum):
@@ -842,6 +892,7 @@ class AuditSubject(enum.StrEnum):
     WORKER_TOKEN = "worker_token"  # noqa: S105  # a kind of subject, not a secret
     API_TOKEN = "api_token"  # noqa: S105  # a kind of subject, not a secret
     WORKER = "worker"
+    BOOK = "book"
 
 
 def _text_enum(cls: type[enum.StrEnum]) -> Enum:

@@ -1,0 +1,338 @@
+"""Book intake and storage.
+
+Uploads and URL imports both come through `take_in`: it decompresses the file (plain,
+gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
+inside line by line, counts its playable positions and hashes it, without ever holding
+it in memory. `BookStore` keeps each Book's plain text under `/data/books`, named by
+the full SHA-256 of that text, so equal Books share one file however they arrived.
+"""
+
+import contextlib
+import gzip
+import hashlib
+import os
+import re
+import tempfile
+import zipfile
+from compression import zstd
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, TYPE_CHECKING, Protocol
+
+from plyforge.models import BookFormat
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+_CHUNK = 1 << 20
+_GZIP = b"\x1f\x8b"
+_ZIP = b"PK\x03\x04"
+_ZSTD = b"\x28\xb5\x2f\xfd"
+
+
+class BookError(Exception):
+    """The file is not a Book Plyforge can play from."""
+
+
+class BookTooLarge(BookError):
+    """The Book's plain text is larger than the instance allows."""
+
+
+@dataclass(frozen=True)
+class Intake:
+    """A checked Book, staged at `path` until it is published or discarded."""
+
+    path: Path
+    sha256: str
+    format: BookFormat
+    positions: int
+    size: int
+
+
+# --- Checking the text -------------------------------------------------------------
+
+_PIECES = frozenset("pnbrqkPNBRQK")
+_CASTLING = re.compile(r"^(-|[KQkqA-Ha-h]{1,4})$")
+_EN_PASSANT = re.compile(r"^(-|[a-h][36])$")
+_TAG = re.compile(r'^\[\s*[A-Za-z0-9_]+\s+"(?:[^"\\]|\\.)*"\s*\]$')
+_FEN_TAG = re.compile(r'^\[\s*FEN\s+"((?:[^"\\]|\\.)*)"\s*\]$')
+_RESULT = frozenset({"1-0", "0-1", "1/2-1/2", "*"})
+# A move in SAN, as PGN writes it, with any check, mate or annotation suffix.
+_SAN = re.compile(
+    r"^(?:[NBRQK]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[NBRQ])?|O-O(?:-O)?|0-0(?:-0)?|--)"
+    r"[+#]?[!?]{0,2}$"
+)
+_MOVE_NUMBER = re.compile(r"^\d+\.+")
+_NAG = re.compile(r"^\$\d+$")
+# The words of movetext: comment and variation brackets, and the rest up to a space.
+_WORD = re.compile(r"\{|\}|\(|\)|;|[^\s{}();]+")
+
+
+def fen_problem(fen: str) -> str | None:
+    """Why the first four fields of `fen` are no position to start a game from, or
+    None if they are one."""
+    fields = fen.split()
+    if len(fields) < 4:  # noqa: PLR2004  # placement, side, castling and en passant
+        return "a position needs its placement, side to move, castling and en passant"
+    placement, side, castling, en_passant = fields[:4]
+    checks = (
+        (side in {"w", "b"}, f"{side!r} is no side to move"),
+        (bool(_CASTLING.match(castling)), f"{castling!r} are no castling rights"),
+        (bool(_EN_PASSANT.match(en_passant)), f"{en_passant!r} is no en passant square"),
+    )
+    return _placement_problem(placement) or next(
+        (problem for passed, problem in checks if not passed), None
+    )
+
+
+def _placement_problem(placement: str) -> str | None:
+    ranks = placement.split("/")
+    if len(ranks) != 8:  # noqa: PLR2004  # a board has eight ranks
+        return f"{placement!r} does not have eight ranks"
+    for rank in ranks:
+        width = 0
+        for square in rank:
+            if square in _PIECES:
+                width += 1
+            elif square in "12345678":
+                width += int(square)
+            else:
+                return f"{placement!r} has {square!r}, which is no piece"
+        if width != 8:  # noqa: PLR2004  # a rank has eight files
+            return f"{placement!r} has a rank of {width} squares"
+    if placement.count("K") != 1 or placement.count("k") != 1:
+        return f"{placement!r} needs one king of each colour"
+    return None
+
+
+class _Readable(Protocol):
+    def read(self, size: int = -1, /) -> bytes: ...
+
+
+class _Reader(Protocol):
+    positions: int
+
+    def line(self, number: int, text: str) -> None: ...
+
+    def end(self) -> None: ...
+
+
+class _Epd:
+    """One position per line; blank lines are skipped."""
+
+    def __init__(self) -> None:
+        self.positions = 0
+
+    def line(self, number: int, text: str) -> None:
+        if not text.strip():
+            return
+        if problem := fen_problem(text):
+            raise BookError(f"Line {number}: {problem}.")
+        self.positions += 1
+
+    def end(self) -> None:
+        pass
+
+
+class _Pgn:
+    """Games of tag pairs and movetext, each ending with its result. Every game is
+    one opening. The moves are checked for form, not for legality."""
+
+    def __init__(self) -> None:
+        self.positions = 0
+        self._in_game = False
+        self._in_comment = False
+        self._depth = 0
+
+    def line(self, number: int, text: str) -> None:
+        stripped = text.strip()
+        if not self._in_comment:
+            if not stripped or stripped.startswith("%"):
+                return
+            if stripped.startswith("[") and not self._in_game:
+                self._tag(number, stripped)
+                return
+        self._movetext(number, stripped)
+
+    def _tag(self, number: int, text: str) -> None:
+        if not _TAG.match(text):
+            raise BookError(f"Line {number}: {text[:80]!r} is not a PGN tag pair.")
+        if (fen := _FEN_TAG.match(text)) and (problem := fen_problem(fen.group(1))):
+            raise BookError(f"Line {number}: the FEN tag's {problem}.")
+
+    def _movetext(self, number: int, text: str) -> None:
+        for word in _WORD.findall(text):
+            if self._in_comment:
+                self._in_comment = word != "}"
+            elif word == "{":
+                self._in_comment = True
+            elif word == ";":
+                return
+            elif word == "(":
+                self._depth += 1
+            elif word == ")":
+                if self._depth == 0:
+                    raise BookError(f"Line {number}: a variation closes without opening.")
+                self._depth -= 1
+            elif word in _RESULT and self._depth == 0:
+                self.positions += 1
+                self._in_game = False
+            else:
+                self._move(number, word)
+                self._in_game = True
+
+    def _move(self, number: int, word: str) -> None:
+        move = _MOVE_NUMBER.sub("", word)
+        if move and not _SAN.match(move) and not _NAG.match(move):
+            raise BookError(f"Line {number}: {word[:40]!r} is not a move.")
+
+    def end(self) -> None:
+        if self._in_game or self._in_comment or self._depth:
+            raise BookError("The last game has no result, such as 1-0 or *.")
+
+
+def _looks_like_pgn(line: str) -> bool:
+    stripped = line.lstrip()
+    return stripped.startswith("[") or bool(_MOVE_NUMBER.match(stripped))
+
+
+# --- Decompressing -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _plain(raw: Path) -> Generator[_Readable]:
+    """The decompressed content of `raw`, by its first bytes."""
+    with raw.open("rb") as file:
+        magic = file.read(4)
+    if magic.startswith(_GZIP):
+        with gzip.open(raw, "rb") as plain:
+            yield plain
+    elif magic == _ZSTD:
+        with zstd.open(raw, "rb") as plain:
+            yield plain
+    elif magic == _ZIP:
+        with zipfile.ZipFile(raw) as archive, archive.open(_only_member(archive)) as plain:
+            yield plain
+    else:
+        with raw.open("rb") as plain:
+            yield plain
+
+
+def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
+    members = [
+        info
+        for info in archive.infolist()
+        if not info.is_dir() and not info.filename.startswith("__MACOSX/")
+    ]
+    if len(members) != 1:
+        raise BookError(f"A ZIP Book holds one file; this one holds {len(members)}.")
+    return members[0]
+
+
+# --- Intake ------------------------------------------------------------------------
+
+
+def take_in(raw: Path, staging: Path, cap: int) -> Intake:
+    """Check, count and hash the Book in `raw`, and stage its plain text in `staging`.
+
+    Raises BookError for a file that is not a Book with at least one position, and
+    BookTooLarge once the plain text passes `cap` bytes. Nothing is left staged then.
+    Blocking: call it outside the event loop.
+    """
+    staging.mkdir(parents=True, exist_ok=True)
+    out = tempfile.NamedTemporaryFile(dir=staging, prefix="book-", delete=False)  # noqa: SIM115  # kept on success
+    path = Path(out.name)
+    try:
+        with out, _plain(raw) as plain:
+            intake = _copy_and_check(plain, out, cap, path)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return intake
+
+
+def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> Intake:
+    digest = hashlib.sha256()
+    size = 0
+    reader: _Reader | None = None
+    number = 0
+    pending = b""
+    try:
+        while chunk := plain.read(_CHUNK):
+            size += len(chunk)
+            if size > cap:
+                raise BookTooLarge(f"The Book is larger than {_megabytes(cap)} MB uncompressed.")
+            digest.update(chunk)
+            out.write(chunk)
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                number += 1
+                reader = _read(reader, number, line)
+    except (OSError, EOFError, zipfile.BadZipFile, zstd.ZstdError) as error:
+        raise BookError(f"The file could not be decompressed: {error}") from error
+    if pending:
+        number += 1
+        reader = _read(reader, number, pending)
+    if reader is None:
+        raise BookError("The Book has no positions.")
+    reader.end()
+    if reader.positions == 0:
+        raise BookError("The Book has no positions.")
+    book_format = BookFormat.PGN if isinstance(reader, _Pgn) else BookFormat.EPD
+    return Intake(path, digest.hexdigest(), book_format, reader.positions, size)
+
+
+def _read(reader: _Reader | None, number: int, raw_line: bytes) -> _Reader | None:
+    # Latin-1 decodes any bytes; what is checked is ASCII either way.
+    text = raw_line.decode("latin-1").rstrip("\r")
+    if reader is None:
+        if not text.strip():
+            return None
+        reader = _Pgn() if _looks_like_pgn(text) else _Epd()
+    reader.line(number, text)
+    return reader
+
+
+def _megabytes(size: int) -> int:
+    return size // (1024 * 1024)
+
+
+# --- Storage -----------------------------------------------------------------------
+
+
+class BookStore:
+    """Each Book's plain text under `root`, named by its SHA-256."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.staging = root / ".staging"
+
+    def path(self, sha256: str) -> Path:
+        return self.root / sha256
+
+    def publish(self, intake: Intake) -> None:
+        """Move a staged Book into place. Equal Books have equal bytes, so replacing one
+        published at the same time is harmless."""
+        os.replace(intake.path, self.path(intake.sha256))
+
+    def remove(self, sha256: str) -> None:
+        self.path(sha256).unlink(missing_ok=True)
+
+    @contextlib.contextmanager
+    def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
+        """A scratch file in the staging directory for an upload or a download as it
+        arrived, removed afterwards."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.staging, prefix="raw-") as file:
+            yield Path(file.name), file
+
+
+def copy_capped(source: _Readable, target: IO[bytes], cap: int) -> None:
+    """Copy an upload as it arrived into `target`, refusing one larger than `cap`."""
+    copied = 0
+    while chunk := source.read(_CHUNK):
+        copied += len(chunk)
+        if copied > cap:
+            raise BookTooLarge(f"The file is larger than {_megabytes(cap)} MB.")
+        target.write(chunk)
+    target.flush()

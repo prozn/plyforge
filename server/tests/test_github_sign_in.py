@@ -28,6 +28,7 @@ async def test_an_admin_turns_on_github_sign_in_with_the_callback_at_the_public_
         "github_client_id": "Iv1.fakeclient",
         "github_client_secret_set": True,
         "github_callback_url": "http://plyforge.test/auth/github/callback",
+        "max_book_mb": 512,
     }
     assert before.json() == {"open": False, "github": False}
     assert (await instance.client.get("/auth/registration")).json() == {

@@ -32,6 +32,8 @@ from plyforge.models import (
     AuditAction,
     AuditSubject,
     BlockReason,
+    BookFormat,
+    BookVariant,
     Role,
     ScaleMethod,
     Side,
@@ -59,6 +61,10 @@ Username = Annotated[
     str, Field(min_length=1, max_length=39, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 ]
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
+
+
+# The highest cap an admin may set on a Book's size: 64 GB.
+MAX_BOOK_MB = 65536
 
 
 class Model(BaseModel):
@@ -226,6 +232,8 @@ class InstanceSettings(Model):
     github_client_secret_set: bool
     # The callback URL to give the OAuth app at GitHub, at the instance's public URL.
     github_callback_url: str
+    # The largest a Book's plain text may be, in MB (MiB).
+    max_book_mb: int
 
 
 class InstanceSettingsUpdate(Model):
@@ -236,6 +244,7 @@ class InstanceSettingsUpdate(Model):
     github_sign_in: bool | None = None
     github_client_id: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     github_client_secret: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    max_book_mb: Annotated[int, Field(ge=1, le=MAX_BOOK_MB)] | None = None
 
 
 class VerdictFilter(enum.StrEnum):
@@ -447,6 +456,47 @@ class Engine(Model):
 
 class EnginePage(Page[Engine]):
     pass
+
+
+BookName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+# How many plies of each PGN game to play from the Book.
+BookPlies = Annotated[int, Field(ge=1, le=1000)]
+
+
+class Book(Model):
+    """An instance-wide set of openings, identified by the SHA-256 of its plain text."""
+
+    sha256: str
+    name: str
+    variant: BookVariant
+    format: BookFormat
+    # Openings it holds: EPD lines or PGN games.
+    positions: int
+    # Bytes of plain text.
+    size: int
+    # PGN only: how many plies of each game to play; None plays every move given.
+    plies: int | None
+    # Where it was imported from, or the name of the file uploaded.
+    source_url: str | None
+    filename: str | None
+    # Who added it, by username.
+    added_by: str
+    added_at: datetime
+
+
+class BookPage(Page[Book]):
+    pass
+
+
+class BookImport(Model):
+    """A Book for the instance to download once, from an http or https URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: Annotated[str, StringConstraints(max_length=2048, pattern=r"^https?://")]
+    name: BookName
+    variant: BookVariant
+    plies: BookPlies | None = None
 
 
 class EngineFilters(Paging):
