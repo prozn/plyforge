@@ -61,6 +61,7 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
     book = response.json()
     assert book == {
         "sha256": sha256,
+        "state": "live",
         "name": "Three moves",
         "variant": "standard",
         "format": "epd",

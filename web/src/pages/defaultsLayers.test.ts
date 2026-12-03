@@ -51,10 +51,13 @@ describe("layer rows", () => {
       "throughput",
       "scale_method",
       "syzygy",
+      "book",
       "dev.threads",
       "dev.hash",
     ]);
     expect(paths(layerRows("engine", "fixed_games"))).toContain("base.profile");
+    expect(paths(layerRows("engine", "sprt"))).toContain("book");
+    expect(paths(layerRows("preset", "sprt"))).toContain("book");
     expect(paths(layerRows("preset", "fixed_games"))).toContain("elo0");
     expect(paths(layerRows("preset", "fixed_games"))).not.toContain("base.threads");
   });
@@ -73,6 +76,7 @@ describe("validation messages on a layer", () => {
     expect(layerFieldOf("engine", ["body", "base", "profile"])).toBe("base.profile");
     expect(layerFieldOf("preset", ["body", "settings", "profile"])).toBe("dev.profile");
     expect(layerFieldOf("preset", ["body", "settings", "tc"])).toBe("tc");
+    expect(layerFieldOf("preset", ["body", "settings", "book"])).toBe("book");
     expect(layerFieldOf("preset", ["body", "name"])).toBe("name");
   });
 });

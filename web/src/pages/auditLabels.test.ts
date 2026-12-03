@@ -73,6 +73,16 @@ describe("entryDetail", () => {
     expect(entryDetail(change)).toBe("SPRT: Time control none → 60+0.6, Dev threads 1 → 4");
   });
 
+  it("shows a default Book by its short hash", () => {
+    const change = entry({
+      action: "instance.defaults_changed",
+      subject_type: "instance",
+      details: { type: "fixed_games", book: { from: null, to: "a".repeat(64) } },
+    });
+
+    expect(entryDetail(change)).toBe("Fixed-games: Book none → aaaaaaaaaaaa");
+  });
+
   it("names a Preset, with what it was given", () => {
     const created = entry({
       action: "preset.created",

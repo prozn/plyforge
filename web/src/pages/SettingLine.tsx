@@ -1,9 +1,10 @@
 import { type KeyboardEvent, type ReactNode, useState } from "react";
-import type { JsonValue, TestPreview } from "@/api/generated/model";
+import type { Book, JsonValue, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import {
+  bookNames,
   defaultLayer,
   type Editor,
   formatValue,
@@ -14,6 +15,9 @@ import {
   stackTitle,
   stackWith,
 } from "./newTestForm";
+
+// The Book picker's value for no Book: never a hash.
+const NO_BOOK = "none";
 
 const TAG_TONES = {
   instance: "bg-muted text-muted-foreground ring-border",
@@ -76,6 +80,7 @@ export function SettingLine({
   preview,
   overrides,
   profiles,
+  books,
   editing,
   errors,
   notices,
@@ -90,6 +95,7 @@ export function SettingLine({
   preview: TestPreview | undefined;
   overrides: Overrides;
   profiles: string[];
+  books: readonly Book[];
   editing: boolean;
   errors: string[];
   notices: string[];
@@ -104,7 +110,8 @@ export function SettingLine({
   const below = defaultLayer(layers);
   const value = overridden ? overrides[row.path] : below?.value;
   const tag = sourceTag(layers, overridden);
-  const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value);
+  const names = bookNames(books);
+  const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value, names);
   const sameAsDefault =
     overridden && below !== undefined && JSON.stringify(below.value) === JSON.stringify(value);
   return (
@@ -123,6 +130,7 @@ export function SettingLine({
             label={label}
             initial={value}
             profiles={profiles}
+            books={books}
             onDone={onDone}
           />
         ) : (
@@ -140,17 +148,17 @@ export function SettingLine({
                 {sameAsDefault ? (
                   "(same as default)"
                 ) : (
-                  <span className="line-through">{formatValue(row.path, below.value)}</span>
+                  <span className="line-through">{formatValue(row.path, below.value, names)}</span>
                 )}
               </span>
             )}
             {changed && (
               <span
                 className="ml-2 font-sans text-xs text-rose-600"
-                title={`Test #${changed.test} had ${formatValue(row.path, changed.was)}`}
+                title={`Test #${changed.test} had ${formatValue(row.path, changed.was, names)}`}
                 data-testid="clone-changed"
               >
-                #{changed.test}: {formatValue(row.path, changed.was)}
+                #{changed.test}: {formatValue(row.path, changed.was, names)}
               </span>
             )}
             <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
@@ -161,7 +169,7 @@ export function SettingLine({
         <span className="flex items-center gap-1">
           <SourceTag
             source={tag.source}
-            title={layers.length > 0 ? stackTitle(row.path, layers) : undefined}
+            title={layers.length > 0 ? stackTitle(row.path, layers, names) : undefined}
           >
             {tag.text}
           </SourceTag>
@@ -189,19 +197,22 @@ export function SettingLine({
 /**
  * A setting's editor. Text and numbers finish on Enter or on leaving the field, if
  * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
- * once, even the default's own value, and so does an explicit none's button.
+ * once, even the default's own value, and so does an explicit none's button. A Book is
+ * picked from the live ones, or none.
  */
 export function SettingEditor({
   editor,
   label,
   initial,
   profiles,
+  books,
   onDone,
 }: {
   editor: Editor;
   label: string;
   initial: unknown;
   profiles: string[];
+  books: readonly Book[];
   onDone: (value: string | number | null | undefined) => void;
 }) {
   const start = typeof initial === "string" || typeof initial === "number" ? String(initial) : "";
@@ -217,6 +228,30 @@ export function SettingEditor({
       onDone(undefined);
     }
   };
+  if (editor.kind === "book") {
+    return (
+      <NativeSelect
+        aria-label={label}
+        autoFocus
+        value=""
+        onChange={(event) => onDone(event.target.value === NO_BOOK ? null : event.target.value)}
+        onBlur={() => onDone(undefined)}
+        className="h-7 font-mono text-[13px]"
+      >
+        <option value="" disabled>
+          Choose…
+        </option>
+        <option value={NO_BOOK}>No Book</option>
+        {books
+          .filter((book) => book.state === "live")
+          .map((book) => (
+            <option key={book.sha256} value={book.sha256}>
+              {book.name}
+            </option>
+          ))}
+      </NativeSelect>
+    );
+  }
   if (editor.kind === "choice" || editor.kind === "profile") {
     const choices =
       editor.kind === "choice"

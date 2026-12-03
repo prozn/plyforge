@@ -229,6 +229,19 @@ export const BookFormat = {
   pgn: "pgn",
 } as const;
 
+/**
+ * Whether tests may choose a Book: live while its file is here; missing when its
+ * file went from the disk but nobody deleted it, which adding it again mends; deleted
+ * when someone deleted it, which removes the file and keeps the row.
+ */
+export type BookState = (typeof BookState)[keyof typeof BookState];
+
+export const BookState = {
+  live: "live",
+  missing: "missing",
+  deleted: "deleted",
+} as const;
+
 export type BookVariant = (typeof BookVariant)[keyof typeof BookVariant];
 
 export const BookVariant = {
@@ -249,6 +262,7 @@ export interface Book {
   positions: number;
   sha256: string;
   size: number;
+  state: BookState;
   variant: BookVariant;
 }
 
@@ -448,6 +462,7 @@ export interface EffectiveSettings {
   alpha: number | null;
   base: BaseValues;
   beta: number | null;
+  book: string | null;
   dev: DevValues;
   elo0: number | null;
   elo1: number | null;
@@ -523,6 +538,7 @@ export interface PresetSettings {
    * @exclusiveMaximum 0.5
    */
   beta?: number;
+  book?: string | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -733,6 +749,7 @@ export interface InstanceDefaults {
    * @exclusiveMaximum 0.5
    */
   beta?: number;
+  book?: string | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -966,6 +983,7 @@ export interface SidedSettings {
    * @exclusiveMaximum 0.5
    */
   beta?: number;
+  book?: string | null;
   dev?: SideSettings;
   /**
    * @minimum -200
@@ -1194,6 +1212,17 @@ export const TestAction = {
 } as const;
 
 /**
+ * A test's Book as it was when the test was created.
+ */
+export interface TestBook {
+  format: BookFormat;
+  name: string;
+  plies: number | null;
+  sha256: string;
+  variant: BookVariant;
+}
+
+/**
  * Totals over every reported pair, from Dev's point of view.
  */
 export interface TestResults {
@@ -1255,6 +1284,7 @@ export interface Test {
   base_hash: number | null;
   base_profile: string;
   base_threads: number;
+  book: TestBook | null;
   build_failing: boolean;
   created_at: string;
   description: string;

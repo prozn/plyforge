@@ -33,6 +33,7 @@ from plyforge.models import (
     AuditSubject,
     BlockReason,
     BookFormat,
+    BookState,
     BookVariant,
     Role,
     ScaleMethod,
@@ -467,6 +468,8 @@ class Book(Model):
     """An instance-wide set of openings, identified by the SHA-256 of its plain text."""
 
     sha256: str
+    # Tests may choose only a live Book.
+    state: BookState
     name: str
     variant: BookVariant
     format: BookFormat
@@ -665,6 +668,17 @@ class GameEndings(Model):
     interrupted: int
 
 
+class TestBook(Model):
+    """A test's Book as it was when the test was created."""
+
+    sha256: str
+    name: str
+    format: BookFormat
+    variant: BookVariant
+    # PGN only: how many plies of each game to play; None plays every move given.
+    plies: int | None
+
+
 class Test(Model):
     model_config = LAYER_HOLDER_CONFIG
 
@@ -692,6 +706,8 @@ class Test(Model):
     base_hash: int | None
     # The pieces of Syzygy tables a worker needs; None for none.
     syzygy: int | None
+    # The Book its games open from, as it was at creation; None for none.
+    book: TestBook | None
     # Workers play only the highest priority they may; tests of one priority share
     # their workers' threads by throughput.
     priority: int
@@ -897,6 +913,8 @@ class EffectiveSettings(Model):
     beta: float | None = None
     scale_method: ScaleMethod
     syzygy: int | None
+    # The Book by hash; None for none.
+    book: str | None
     priority: int
     throughput: int
     dev: DevValues

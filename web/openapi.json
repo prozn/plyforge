@@ -534,12 +534,16 @@
             "title": "Size",
             "type": "integer"
           },
+          "state": {
+            "$ref": "#/components/schemas/BookState"
+          },
           "variant": {
             "$ref": "#/components/schemas/BookVariant"
           }
         },
         "required": [
           "sha256",
+          "state",
           "name",
           "variant",
           "format",
@@ -592,6 +596,16 @@
         ],
         "title": "BookPage",
         "type": "object"
+      },
+      "BookState": {
+        "description": "Whether tests may choose a Book: live while its file is here; missing when its\nfile went from the disk but nobody deleted it, which adding it again mends; deleted\nwhen someone deleted it, which removes the file and keeps the row.",
+        "enum": [
+          "live",
+          "missing",
+          "deleted"
+        ],
+        "title": "BookState",
+        "type": "string"
       },
       "BookVariant": {
         "enum": [
@@ -1161,6 +1175,17 @@
             ],
             "title": "Beta"
           },
+          "book": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
+          },
           "dev": {
             "$ref": "#/components/schemas/DevValues"
           },
@@ -1248,6 +1273,7 @@
           "beta",
           "scale_method",
           "syzygy",
+          "book",
           "priority",
           "throughput",
           "dev",
@@ -1778,6 +1804,18 @@
             "minimum": 0.001,
             "title": "Beta",
             "type": "number"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
           },
           "elo0": {
             "maximum": 200.0,
@@ -2446,6 +2484,18 @@
             "title": "Beta",
             "type": "number"
           },
+          "book": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
+          },
           "elo0": {
             "maximum": 200.0,
             "minimum": -200.0,
@@ -2933,6 +2983,18 @@
             "title": "Beta",
             "type": "number"
           },
+          "book": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
+          },
           "dev": {
             "$ref": "#/components/schemas/SideSettings"
           },
@@ -3205,6 +3267,16 @@
             "title": "Base Threads",
             "type": "integer"
           },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "build_failing": {
             "title": "Build Failing",
             "type": "boolean"
@@ -3417,6 +3489,7 @@
           "dev_hash",
           "base_hash",
           "syzygy",
+          "book",
           "priority",
           "throughput",
           "games",
@@ -3453,6 +3526,45 @@
         ],
         "title": "TestAction",
         "type": "string"
+      },
+      "TestBook": {
+        "description": "A test's Book as it was when the test was created.",
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/BookFormat"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plies"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/BookVariant"
+          }
+        },
+        "required": [
+          "sha256",
+          "name",
+          "format",
+          "variant",
+          "plies"
+        ],
+        "title": "TestBook",
+        "type": "object"
       },
       "TestClone": {
         "description": "A test's draft, to create again: its type, Revisions, Preset, Overrides other\nthan priority and throughput, and its author's words. `original` holds each of\nthe original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS, as created.\n`changed` lists, in that order, those the draft resolves otherwise now.",

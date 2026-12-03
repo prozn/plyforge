@@ -37,6 +37,7 @@ function render(props: Partial<Props> = {}) {
     own: { source: "engine", label: "Stockfish" },
     inherited: (path) => engineInherited(path, instance, "default"),
     profiles: ["default", "tune"],
+    books: [],
     editable: true,
     onSave: () => {},
     saving: false,

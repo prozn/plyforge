@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Test } from "@/api/generated/model";
 import {
+  bookLabel,
   controlActions,
   eloLabel,
   formatDuration,
@@ -133,5 +134,25 @@ describe("showsProgress", () => {
     ["finished", 200, true],
   ] as const)("a %s test with %d games: %s", (state, games, shown) => {
     expect(showsProgress({ state, results: { games } })).toBe(shown);
+  });
+});
+
+describe("a test's Book", () => {
+  const sha256 = "a".repeat(64);
+
+  it("says how its games open", () => {
+    const epd = {
+      sha256,
+      name: "UHO 2024",
+      format: "epd",
+      variant: "standard",
+      plies: null,
+    } as const;
+    expect(bookLabel(epd)).toBe("UHO 2024 (EPD)");
+    expect(bookLabel({ ...epd, name: "Sicilians", format: "pgn", variant: "frc", plies: 8 })).toBe(
+      "Sicilians (PGN, 8 plies, FRC)",
+    );
+    expect(bookLabel({ ...epd, format: "pgn" })).toBe("UHO 2024 (PGN, every move)");
+    expect(bookLabel(null)).toBe("None");
   });
 });

@@ -21,6 +21,7 @@ from sqlalchemy.orm import joinedload
 
 from plyforge import models, pace, stats
 from plyforge.api.audit import entries_page
+from plyforge.api.books import book_refs, books_by_sha256
 from plyforge.api.deps import (
     CurrentAuditor,
     CurrentUser,
@@ -56,6 +57,7 @@ from plyforge.api.schemas import (
     SprtSettings,
     SprtStats,
     Test,
+    TestBook,
     TestClone,
     TestCreate,
     TestDeleted,
@@ -76,6 +78,7 @@ from plyforge.api.schemas import (
     VerdictFilter,
 )
 from plyforge.audit import Auditor, history_of, of_test, test_creation_details
+from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
@@ -88,6 +91,7 @@ from plyforge.defaults import (
     Resolved,
     Source,
     StackEntry,
+    books_named,
     resolve,
 )
 from plyforge.models import AuditAction
@@ -257,6 +261,9 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         dev_hash=test.dev_hash,
         base_hash=test.base_hash,
         syzygy=test.syzygy,
+        book=None
+        if test.book is None
+        else TestBook.model_validate(BookSnapshot.stored(test.book), from_attributes=True),
         priority=test.priority,
         throughput=test.throughput,
         games=None if test.pairs is None else test.pairs * 2,
@@ -403,7 +410,7 @@ def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLa
 
 
 async def _resolution(
-    db: AsyncSession, draft: TestDraft | TestCreate, *, strict: bool = True
+    db: AsyncSession, services: Services, draft: TestDraft | TestCreate, *, strict: bool = True
 ) -> _Draft:
     """Load what `draft` resolves against and resolve it. Strictly, as previews and
     creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
@@ -425,11 +432,21 @@ async def _resolution(
                 [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
+    dev = _engine_layer(dev_engine, draft.type)
+    base = _engine_layer(base_engine, draft.type)
+    named = books_named(
+        instance.settings,
+        dev.defaults,
+        base.defaults,
+        {} if preset is None else preset.settings,
+        SIDED_SETTINGS.dump_python(draft.overrides, mode="json"),
+    )
     loaded = DefaultLayers(
         instance=instance.settings,
-        dev=_engine_layer(dev_engine, draft.type),
-        base=_engine_layer(base_engine, draft.type),
+        dev=dev,
+        base=base,
         preset=None if preset is None else PresetLayer(preset.name, preset.settings),
+        books=await book_refs(db, services.books, named),
     )
     resolution = resolve(
         draft.type, draft.overrides, loaded, use_instance_scheduling=draft.clone_of is not None
@@ -486,10 +503,12 @@ def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettin
 
 
 @router.post("/preview")
-async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPreview:
+async def preview_test(
+    body: TestDraft, user: CurrentUser, db: Db, services: ServicesDep
+) -> TestPreview:
     """Resolve a draft as creating it now would, without pinning its Revisions: each
     setting's effective value, the layer that gave it and every layer that gave one."""
-    draft = await _resolution(db, body)
+    draft = await _resolution(db, services, body)
     _check_priority(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
@@ -515,7 +534,7 @@ async def create_test(
     layer that gave it, and the Overrides as given. Only approvers may override the
     priority the defaults give."""
     user = auditor.actor
-    draft = await _resolution(db, body)
+    draft = await _resolution(db, services, body)
     resolution = draft.resolution
     _check_priority(user, resolution)
     settings = _effective(body, draft)
@@ -536,6 +555,11 @@ async def create_test(
             bench = await _checked_bench(services, engine, side, source, sha)
         pinned[side] = _Pinned(sha, source, bench)
     dev, base = pinned[models.Side.DEV], pinned[models.Side.BASE]
+    book = None
+    if settings.book is not None:
+        # Live when the draft resolved, so it is here.
+        found = await books_by_sha256(db, [settings.book])
+        book = BookSnapshot.of(found[settings.book]).to_stored()
     sprt = body.type == models.TestType.SPRT
     test = models.Test(
         type=body.type,
@@ -565,6 +589,7 @@ async def create_test(
         dev_hash=settings.dev.hash,
         base_hash=settings.base.hash,
         syzygy=settings.syzygy,
+        book=book,
         priority=settings.priority,
         throughput=settings.throughput,
         tc=settings.tc,
@@ -621,6 +646,8 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "throughput": test.throughput,
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
+    # Every test created before Books played from the start position.
+    settings["book"] = None if test.book is None else BookSnapshot.stored(test.book).sha256
     edited = [
         path
         for path in SCHEDULING_SETTINGS
@@ -705,7 +732,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         overrides=SIDED_SETTINGS.validate_python(overrides),
         clone_of=test_id,
     )
-    resolved = await _resolution(db, draft, strict=False)
+    resolved = await _resolution(db, services, draft, strict=False)
     current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
     if "dev.profile" in current:
         current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])

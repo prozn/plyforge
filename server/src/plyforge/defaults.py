@@ -28,7 +28,7 @@ from pydantic import (
     with_config,
 )
 
-from plyforge.models import ScaleMethod, Side, TestType
+from plyforge.models import BookState, ScaleMethod, Side, TestType
 from plyforge.problems import ValidationIssue
 from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
 from plyforge.time_control import TIME_CONTROL, checked_time_control
@@ -50,6 +50,8 @@ Hash = Annotated[int, Field(ge=1, le=65_536)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 # Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
+# A Book, by the SHA-256 of its plain text.
+BookHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
 # such extreme hypotheses in every model.
 ELO_BOUND_LIMIT = 200
@@ -93,6 +95,8 @@ class TestWideSettings(TypedDict, total=False):
     scale_method: ScaleMethod
     # The pieces of Syzygy tables a worker needs; null for none.
     syzygy: SyzygyPieces | None
+    # The Book the games open from; null plays every game from the start position.
+    book: BookHash | None
     priority: Priority
     throughput: Throughput
 
@@ -164,6 +168,7 @@ SETTINGS = (
     Setting("beta", Scope.TEST, SPRT_ONLY, "Beta"),
     Setting("scale_method", Scope.TEST, BOTH_TYPES, "Scale method"),
     Setting("syzygy", Scope.TEST, BOTH_TYPES, "Syzygy tables"),
+    Setting("book", Scope.TEST, BOTH_TYPES, "Book"),
     Setting("priority", Scope.TEST, BOTH_TYPES, "Priority"),
     Setting("throughput", Scope.TEST, BOTH_TYPES, "Throughput"),
     Setting("profile", Scope.SIDE, BOTH_TYPES, "Build profile", in_instance=False),
@@ -226,15 +231,24 @@ class PresetLayer:
 
 
 @dataclass(frozen=True)
+class BookRef:
+    """A Book a layer names, as the resolver needs it."""
+
+    name: str
+    state: BookState
+
+
+@dataclass(frozen=True)
 class DefaultLayers:
     """The defaults a draft resolves against: those of its type, of each side's Engine
-    and of its Preset, if it chose one."""
+    and of its Preset, if it chose one, and the Books they name, by hash."""
 
     # An `InstanceDefaults`.
     instance: RawLayer
     dev: EngineLayer
     base: EngineLayer
     preset: PresetLayer | None
+    books: Mapping[str, BookRef]
 
     def engine(self, side: Side) -> EngineLayer:
         return self.dev if side == Side.DEV else self.base
@@ -399,6 +413,8 @@ def resolve(
                             "profile_not_found",
                         )
                     )
+            if setting.name == "book" and not found:
+                found += book_issues(winner.value, loaded.books, loc, f"{winner.label}: ")
             if found:
                 errors += found
                 invalid.add(path)
@@ -406,6 +422,35 @@ def resolve(
     values = {path: resolved.value for path, resolved in settings.items()}
     errors += resolved_issues(test_type, values, ("settings",), skip=invalid)
     return Resolution(settings, errors, notices)
+
+
+def books_named(*layers: RawLayer) -> set[str]:
+    """The hashes of the Books some layers name. Only test-wide values name one."""
+    return {value for layer in layers if isinstance(value := layer.get("book"), str)}
+
+
+def book_issues(
+    value: JsonValue, books: Mapping[str, BookRef], loc: tuple[str | int, ...], prefix: str = ""
+) -> list[ValidationIssue]:
+    """What is wrong with a test's Book: one not on the instance, deleted, or whose file
+    went missing, which no worker could play from. Null, for no Book, is always fine."""
+    if not isinstance(value, str):
+        return []
+    book = books.get(value)
+    if book is None:
+        return [_issue(loc, f"{prefix}There is no Book {value[:12]}.", "book_not_found")]
+    match book.state:
+        case BookState.LIVE:
+            return []
+        case BookState.DELETED:
+            msg = f"The Book {book.name} was deleted. Choose another Book."
+            return [_issue(loc, prefix + msg, "book_deleted")]
+        case BookState.MISSING:
+            msg = (
+                f"The Book {book.name} has no file on the instance. "
+                "Add it again to restore it, or choose another Book."
+            )
+            return [_issue(loc, prefix + msg, "book_missing")]
 
 
 def resolved_issues(
