@@ -51,12 +51,15 @@ from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.defaults import (
     PRESET_SETTINGS,
     SIDED_SETTINGS,
+    TYPE_LABELS,
     PresetSettings,
     SidedSettings,
     changes,
     engine_issues,
+    names_profile,
     preset_from_overrides,
     preset_issues,
+    with_profile_renamed,
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
 from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_priority
@@ -663,6 +666,23 @@ async def _make_default(
     return {"default_profile": {"from": previous, "to": profile.name}}
 
 
+def _layers_naming(
+    engine: models.Engine, name: str
+) -> list[tuple[str, models.EngineDefaults | models.Preset]]:
+    """The Engine's defaults and Presets that name its Build profile `name`, by label:
+    `SPRT defaults`, `Preset LTC`."""
+    rows: list[tuple[str, models.EngineDefaults | models.Preset]] = [
+        (f"{TYPE_LABELS[row.type]} defaults", row) for row in engine.defaults
+    ]
+    rows += [(f"Preset {preset.name}", preset) for preset in engine.presets]
+    return [(label, row) for label, row in rows if names_profile(row.settings, name)]
+
+
+def _listed(labels: list[str]) -> str:
+    """`a`, `a and b`, `a, b and c`."""
+    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+
+
 @router.post("/{slug}/profiles", status_code=HTTPStatus.CREATED)
 async def create_build_profile(
     engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
@@ -697,9 +717,14 @@ async def update_build_profile(
     _check_editor_of_live_engine(auditor.actor, engine)
     profile = profile_named(engine, name)
     before = _profile_settings(profile)
+    renamed_in: list[JsonValue] = []
     if body.name is not None and body.name != profile.name:
         if any(p.name == body.name for p in engine.build_profiles):
             raise _profile_exists(engine, body.name)
+        # Defaults and Presets name it, so they follow it to its new name.
+        for label, row in _layers_naming(engine, profile.name):
+            row.settings = with_profile_renamed(row.settings, profile.name, body.name)
+            renamed_in.append(label)
         profile.name = body.name
     # Those left out stay; a null Reference NPS, given, falls back to the Engine's.
     given = [field for field in BUILD_SETTINGS if getattr(body, field) is not None]
@@ -716,7 +741,12 @@ async def update_build_profile(
         auditor.record(
             models.AuditAction.BUILD_PROFILE_EDITED,
             of_engine(engine),
-            details={"profile": before["name"], **changes, **moved},
+            details={
+                "profile": before["name"],
+                **changes,
+                **moved,
+                **({"renamed_in": renamed_in} if renamed_in else {}),
+            },
         )
     return await _commit_view(db, engine)
 
@@ -749,6 +779,13 @@ async def delete_build_profile(
             HTTPStatus.CONFLICT,
             "build-profile-in-use",
             f"Tests were built with {name}, so it stays.",
+        )
+    if naming := [label for label, _ in _layers_naming(engine, name)]:
+        verb = "names" if len(naming) == 1 else "name"
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "build-profile-in-use",
+            f"The {_listed(naming)} {verb} {name}, so it stays. Change them first.",
         )
     engine.build_profiles.remove(profile)
     auditor.record(

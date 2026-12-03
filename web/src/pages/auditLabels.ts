@@ -165,8 +165,10 @@ function compilerText(value: unknown): string {
 
 /** A Build profile's changes, after the profile's name. */
 function profileChanges(details: Record<string, unknown>): string {
-  const { profile, ...rest } = details;
-  return `${text(profile)}: ${changes(rest)}`;
+  const { profile, renamed_in, ...rest } = details;
+  const line = `${text(profile)}: ${changes(rest)}`;
+  // The defaults and Presets a rename carried the new name into.
+  return Array.isArray(renamed_in) ? `${line}, also in ${renamed_in.map(text).join(", ")}` : line;
 }
 
 /** A test type's defaults, `SPRT: Time control 10+0.1 → 60+0.6`. */

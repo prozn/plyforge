@@ -327,13 +327,14 @@ async def test_every_problem_with_a_draft_is_reported_at_once(
     instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
 ) -> None:
     await _two_engines(instance, stub_engine, tmp_path)
-    # A Build profile renamed after an Engine default named it.
-    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"dev": {"profile": "tune"}})
-    await instance.client.patch("/api/v1/engines/stub/profiles/tune", json={"name": "tuning"})
 
     response = await instance.client.post(
         "/api/v1/tests/preview",
-        json={**DRAFT, "type": "sprt", "overrides": {"elo0": 1, "elo1": 1}},
+        json={
+            **DRAFT,
+            "type": "sprt",
+            "overrides": {"elo0": 1, "elo1": 1, "dev": {"profile": "nope"}},
+        },
     )
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
@@ -473,3 +474,64 @@ async def test_a_draft_names_a_preset_of_devs_engine(
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert [e["loc"] for e in response.json()["errors"]] == [["body", "preset"]]
+
+
+async def _tune_in_defaults_and_a_preset(instance: Instance, stub_engine: StubEngineRepo) -> None:
+    """The stub engine, whose `tune` Build profile its SPRT defaults name for Base and
+    its LTC Preset names."""
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    await _put(
+        instance.client,
+        "/api/v1/engines/stub/defaults/sprt",
+        {"tc": "60+0.6", "base": {"profile": "tune", "threads": 2}},
+    )
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "LTC", "settings": {"profile": "tune", "threads": 8}},
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+
+
+async def test_renaming_a_build_profile_renames_it_in_defaults_and_presets(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await _tune_in_defaults_and_a_preset(instance, stub_engine)
+
+    renamed = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/tune", json={"name": "tuning"}
+    )
+
+    assert renamed.status_code == HTTPStatus.OK, renamed.text
+    assert renamed.json()["presets"] == [
+        {"name": "LTC", "settings": {"profile": "tuning", "threads": 8}}
+    ]
+    defaults = await instance.client.get("/api/v1/engines/stub/defaults/sprt")
+    assert defaults.json() == {"tc": "60+0.6", "base": {"profile": "tuning", "threads": 2}}
+    preview = await _preview(instance, {**DRAFT, "type": "sprt", "preset": "LTC"})
+    assert preview["settings"]["base"]["profile"] == "tuning"
+    log = await instance.client.get("/api/v1/audit", params={"subject_type": "engine"})
+    assert log.json()["items"][0]["details"] == {
+        "profile": "tune",
+        "name": {"from": "tune", "to": "tuning"},
+        "renamed_in": ["SPRT defaults", "Preset LTC"],
+    }
+
+
+async def test_a_build_profile_named_by_defaults_or_a_preset_stays(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await _tune_in_defaults_and_a_preset(instance, stub_engine)
+
+    refused = await instance.client.delete("/api/v1/engines/stub/profiles/tune")
+    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"tc": "60+0.6"})
+    await instance.client.delete("/api/v1/engines/stub/presets/LTC")
+    deleted = await instance.client.delete("/api/v1/engines/stub/profiles/tune")
+
+    assert refused.status_code == HTTPStatus.CONFLICT
+    assert refused.json()["type"] == "build-profile-in-use"
+    assert refused.json()["detail"] == (
+        "The SPRT defaults and Preset LTC name tune, so it stays. Change them first."
+    )
+    assert deleted.status_code == HTTPStatus.OK, deleted.text
+    assert [p["name"] for p in deleted.json()["build_profiles"]] == ["default"]

@@ -83,6 +83,20 @@ describe("entryDetail", () => {
     expect(entryDetail(removed)).toBe("LTC");
   });
 
+  it("says which defaults and Presets a profile rename carried into", () => {
+    const edit = entry({
+      action: "build_profile.edited",
+      subject_type: "engine",
+      details: {
+        profile: "tune",
+        name: { from: "tune", to: "tuning" },
+        renamed_in: ["SPRT defaults", "Preset LTC"],
+      },
+    });
+
+    expect(entryDetail(edit)).toBe("tune: Name tune → tuning, also in SPRT defaults, Preset LTC");
+  });
+
   it("gives each setting an edit changed, old and new", () => {
     const edit = entry({
       action: "test.edited",

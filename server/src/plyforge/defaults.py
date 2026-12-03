@@ -484,6 +484,28 @@ def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
     return PRESET_SETTINGS.validate_python({**_test_values(given), **_side_values(given, Side.DEV)})
 
 
+TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT"}
+
+
+def names_profile(layer: RawLayer, name: str) -> bool:
+    """Whether an Engine's defaults or a Preset name the Build profile `name`."""
+    return layer.get("profile") == name or any(
+        _side_values(layer, side).get("profile") == name for side in SIDES
+    )
+
+
+def with_profile_renamed(layer: RawLayer, old: str, new: str) -> dict[str, JsonValue]:
+    """An Engine's defaults or a Preset with the Build profile `old` called `new`."""
+    renamed = dict(layer)
+    if renamed.get("profile") == old:
+        renamed["profile"] = new
+    for side in SIDES:
+        values = _side_values(layer, side)
+        if values.get("profile") == old:
+            renamed[side.value] = {**values, "profile": new}
+    return renamed
+
+
 def flat(settings: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     """A layer's values by path: `dev.threads` for a side's."""
     paths: dict[str, JsonValue] = {}
