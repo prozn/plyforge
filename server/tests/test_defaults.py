@@ -1,0 +1,415 @@
+"""The test defaults stack: instance defaults, Engine defaults and Presets, resolved
+into a test's settings by the same resolver for the preview and for creation."""
+
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from stub_engine import StubEngineRepo
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    import httpx2
+
+    from conftest import Instance
+
+OTHER_BENCH = 4444444
+
+
+async def test_an_admin_sets_the_instance_defaults_of_a_test_type(instance: Instance) -> None:
+    await instance.create_first_admin()
+    bob = await instance.join("bob")
+    shipped = await bob.get("/api/v1/instance/defaults/sprt")
+    settings = {**shipped.json(), "tc": "60+0.6", "elo1": 3}
+
+    refused = await bob.put("/api/v1/instance/defaults/sprt", json=settings)
+    saved = await instance.client.put("/api/v1/instance/defaults/sprt", json=settings)
+
+    assert shipped.status_code == HTTPStatus.OK, shipped.text
+    assert shipped.json()["tc"] == "10+0.1"
+    assert refused.status_code == HTTPStatus.FORBIDDEN
+    assert saved.status_code == HTTPStatus.OK, saved.text
+    assert (await bob.get("/api/v1/instance/defaults/sprt")).json() == settings
+    # The other type's defaults are its own.
+    fixed = await bob.get("/api/v1/instance/defaults/fixed_games")
+    assert fixed.json()["tc"] == "10+0.1"
+    log = await instance.client.get("/api/v1/audit", params={"subject_type": "instance"})
+    entry = log.json()["items"][0]
+    assert entry["action"] == "instance.defaults_changed"
+    assert entry["details"] == {
+        "type": "sprt",
+        "tc": {"from": "10+0.1", "to": "60+0.6"},
+        "elo1": {"from": 2, "to": 3},
+    }
+
+
+async def test_instance_defaults_give_every_setting_of_their_type(instance: Instance) -> None:
+    await instance.create_first_admin()
+    shipped = (await instance.client.get("/api/v1/instance/defaults/fixed_games")).json()
+    missing = {key: value for key, value in shipped.items() if key != "tc"}
+
+    incomplete = await instance.client.put("/api/v1/instance/defaults/fixed_games", json=missing)
+    foreign = await instance.client.put(
+        "/api/v1/instance/defaults/fixed_games", json={**shipped, "elo0": 0}
+    )
+    uncapped = await instance.client.put(
+        "/api/v1/instance/defaults/fixed_games", json={**shipped, "games": None}
+    )
+
+    assert incomplete.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in incomplete.json()["errors"]] == [["body", "tc"]]
+    assert [e["loc"] for e in foreign.json()["errors"]] == [["body", "elo0"]]
+    assert [e["loc"] for e in uncapped.json()["errors"]] == [["body", "games"]]
+
+
+async def _two_engines(instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path) -> None:
+    """The stub engine, with a `patch` branch and a `tune` Build profile, and Other, a
+    second Engine whose `main` has its own bench."""
+    await instance.register_stub_engine(stub_engine)
+    profile = await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    assert profile.status_code == HTTPStatus.CREATED, profile.text
+    other = StubEngineRepo.create(tmp_path / "hosts" / "other.git", bench=OTHER_BENCH)
+    await instance.register_engine(other.url, name="Other")
+
+
+async def _put(client: httpx2.AsyncClient, path: str, body: object) -> None:
+    response = await client.put(path, json=body)
+    assert response.status_code == HTTPStatus.OK, response.text
+
+
+async def _configure_stack(instance: Instance) -> None:
+    """Instance defaults for SPRT, sparse Engine defaults on both Engines and an LTC
+    Preset on the stub engine."""
+    client = instance.client
+    shipped = (await client.get("/api/v1/instance/defaults/sprt")).json()
+    await _put(client, "/api/v1/instance/defaults/sprt", {**shipped, "games": 20_000})
+    await _put(
+        client,
+        "/api/v1/engines/stub/defaults/sprt",
+        {"elo1": 3, "dev": {"threads": 2}, "base": {"profile": "tune"}},
+    )
+    # Other's test-wide defaults apply only when it plays Dev.
+    await _put(
+        client, "/api/v1/engines/other/defaults/sprt", {"tc": "1+0.01", "base": {"threads": 4}}
+    )
+    preset = await client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "LTC", "settings": {"tc": "60+0.6", "threads": 8, "games": None}},
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+
+
+MIXED_DRAFT = {
+    "type": "sprt",
+    "dev": {"engine": "stub", "ref": "patch"},
+    "base": {"engine": "other", "ref": "main"},
+}
+
+
+async def test_a_mixed_engine_draft_resolves_through_every_layer(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    await _configure_stack(instance)
+
+    preview = await instance.client.post(
+        "/api/v1/tests/preview",
+        json={**MIXED_DRAFT, "preset": "LTC", "overrides": {"elo0": 0, "base": {"threads": 1}}},
+    )
+
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    body = preview.json()
+    assert body["settings"] == {
+        "tc": "60+0.6",
+        "games": None,
+        "elo0": 0,
+        "elo1": 3,
+        "elo_model": "normalized",
+        "alpha": 0.05,
+        "beta": 0.05,
+        "scale_method": "base",
+        "syzygy": None,
+        "priority": 0,
+        "throughput": 100,
+        "dev": {"profile": "default", "threads": 8},
+        "base": {"profile": "default", "threads": 1},
+    }
+    assert body["sources"] == {
+        "tc": "preset",
+        # The Preset's "no maximum" lifts the instance's cap.
+        "games": "preset",
+        # Equal to the instance's default, and still an Override.
+        "elo0": "override",
+        "elo1": "engine",
+        "elo_model": "instance",
+        "alpha": "instance",
+        "beta": "instance",
+        "scale_method": "instance",
+        "syzygy": "instance",
+        "priority": "instance",
+        "throughput": "instance",
+        # Each side resolves against its own Engine: the stub engine's `tune` for Base
+        # doesn't reach Other.
+        "dev.profile": "engine",
+        "base.profile": "engine",
+        # The Preset's threads apply to both sides, over each Engine's.
+        "dev.threads": "preset",
+        "base.threads": "override",
+    }
+    assert body["stack"]["base.threads"] == [
+        {"source": "instance", "label": "Instance", "value": 1},
+        {"source": "engine", "label": "Other", "value": 4},
+        {"source": "preset", "label": "LTC", "value": 8},
+        {"source": "override", "label": "Override", "value": 1},
+    ]
+    assert body["stack"]["games"] == [
+        {"source": "instance", "label": "Instance", "value": 20_000},
+        {"source": "preset", "label": "LTC", "value": None},
+    ]
+
+
+async def test_a_created_test_snapshots_its_settings_sources_and_overrides(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    await _configure_stack(instance)
+    overrides = {"elo0": 0, "base": {"threads": 1}}
+
+    created = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            **MIXED_DRAFT,
+            "preset": "LTC",
+            "overrides": overrides,
+            "dev": {"engine": "stub", "ref": "patch", "bench": 1234},
+        },
+    )
+    # Later changes to the defaults leave the test as it was created.
+    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"elo1": 5})
+
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    test = (await instance.client.get(f"/api/v1/tests/{created.json()['id']}")).json()
+    assert (test["engine"], test["base_engine"]) == ("stub", "other")
+    assert test["dev"] == {
+        "ref": "patch",
+        "sha": stub_engine.sha("patch"),
+        "bench": 1234,
+        "bench_typed": True,
+    }
+    assert test["base"]["bench"] == OTHER_BENCH
+    assert test["base"]["bench_typed"] is False
+    assert (test["tc"], test["games"], test["dev_threads"], test["base_threads"]) == (
+        "60+0.6",
+        None,
+        8,
+        1,
+    )
+    assert test["sprt"]["elo0"] == 0
+    assert test["sprt"]["elo1"] == 3  # noqa: PLR2004  # the stub engine's default then
+    assert test["sources"]["elo1"] == "engine"
+    assert test["sources"]["elo0"] == "override"
+    assert test["overrides"] == overrides
+    assert test["preset"] == "LTC"
+    # Priority and throughput stay editable, and the Overrides as they were.
+    edited = await instance.client.patch(f"/api/v1/tests/{test['id']}", json={"throughput": 50})
+    assert edited.json()["throughput"] == 50  # noqa: PLR2004  # as edited
+    assert edited.json()["overrides"] == overrides
+
+
+async def test_explicit_no_maximum_lifts_an_inherited_cap_only_for_sprt(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    shipped = (await instance.client.get("/api/v1/instance/defaults/sprt")).json()
+    await _put(instance.client, "/api/v1/instance/defaults/sprt", {**shipped, "games": 20_000})
+    sprt = {**DRAFT, "type": "sprt"}
+
+    inherited = await _preview(instance, sprt)
+    lifted = await _preview(instance, {**sprt, "overrides": {"games": None}})
+    fixed = await instance.client.post(
+        "/api/v1/tests/preview", json={**DRAFT, "overrides": {"games": None}}
+    )
+
+    assert inherited["settings"]["games"] == 20_000  # noqa: PLR2004  # the instance's cap
+    assert (lifted["settings"]["games"], lifted["sources"]["games"]) == (None, "override")
+    assert fixed.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert fixed.json()["errors"] == [
+        {
+            "loc": ["settings", "games"],
+            "msg": "A Fixed-games test needs a number of games.",
+            "type": "value_error",
+        }
+    ]
+
+
+async def test_resolved_settings_are_checked_together_where_they_resolve(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    # Each value is valid alone; together the bounds are too close.
+    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"elo1": 1})
+    draft = {**DRAFT, "type": "sprt", "overrides": {"elo0": 0.995}}
+
+    preview = await instance.client.post("/api/v1/tests/preview", json=draft)
+    created = await instance.client.post("/api/v1/tests", json=draft)
+
+    for response in (preview, created):
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+        assert [e["loc"] for e in response.json()["errors"]] == [["settings", "elo1"]]
+    assert (await instance.client.get("/api/v1/tests")).json()["total"] == 0
+
+
+async def test_a_value_a_layer_gives_is_checked_against_its_side(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "Tuned", "settings": {"profile": "tune"}}
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+
+    # The Preset's profile applies to both sides, and Other has no `tune`.
+    response = await instance.client.post(
+        "/api/v1/tests/preview", json={**MIXED_DRAFT, "type": "fixed_games", "preset": "Tuned"}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert response.json()["errors"] == [
+        {
+            "loc": ["settings", "base", "profile"],
+            "msg": "Base's Engine Other has no Build profile called tune (Tuned).",
+            "type": "profile_not_found",
+        }
+    ]
+
+
+async def test_engine_defaults_name_its_own_profiles_and_settings_of_their_type(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+
+    unknown = await instance.client.put(
+        "/api/v1/engines/stub/defaults/fixed_games", json={"dev": {"profile": "nope"}}
+    )
+    foreign = await instance.client.put(
+        "/api/v1/engines/stub/defaults/fixed_games", json={"alpha": 0.1}
+    )
+    not_owner = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"tc": "5+0.05"})
+
+    assert [e["loc"] for e in unknown.json()["errors"]] == [["body", "dev", "profile"]]
+    assert [e["loc"] for e in foreign.json()["errors"]] == [["body", "alpha"]]
+    assert not_owner.status_code == HTTPStatus.FORBIDDEN
+    assert (await bob.get("/api/v1/engines/stub/defaults/sprt")).json() == {}
+
+
+async def test_only_approvers_give_a_priority_at_any_layer(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+
+    default = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"priority": 5})
+    preset = await bob.post(
+        "/api/v1/engines/stub/presets", json={"name": "Urgent", "settings": {"priority": 5}}
+    )
+    # An approver's Preset carries its priority to a member's test.
+    await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "Urgent", "settings": {"priority": 5}}
+    )
+    from_preset = await bob.post("/api/v1/tests/preview", json={**DRAFT, "preset": "Urgent"})
+    # Overriding with the value the defaults give is no choice of priority.
+    same = await bob.post("/api/v1/tests/preview", json={**DRAFT, "overrides": {"priority": 0}})
+
+    assert default.status_code == HTTPStatus.FORBIDDEN
+    assert default.json()["type"] == "priority-forbidden"
+    assert preset.status_code == HTTPStatus.FORBIDDEN
+    assert from_preset.json()["settings"]["priority"] == 5  # noqa: PLR2004  # the Preset's
+    assert same.status_code == HTTPStatus.OK, same.text
+
+
+async def test_an_owner_saves_a_drafts_overrides_as_a_preset(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    overrides = {"tc": "60+0.6", "dev": {"threads": 4}, "base": {"threads": 1}}
+
+    refused = await bob.post(
+        "/api/v1/engines/stub/presets", json={"name": "LTC", "overrides": overrides}
+    )
+    saved = await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "LTC", "overrides": overrides}
+    )
+    renamed = await instance.client.patch("/api/v1/engines/stub/presets/LTC", json={"name": "Long"})
+    deleted = await instance.client.delete("/api/v1/engines/stub/presets/Long")
+
+    assert refused.status_code == HTTPStatus.FORBIDDEN
+    assert saved.status_code == HTTPStatus.CREATED, saved.text
+    # Its per-side values apply to both sides, so Dev's are kept and Base's left out.
+    assert saved.json()["presets"] == [{"name": "LTC", "settings": {"tc": "60+0.6", "threads": 4}}]
+    assert [p["name"] for p in renamed.json()["presets"]] == ["Long"]
+    assert deleted.json()["presets"] == []
+    log = await instance.client.get("/api/v1/audit", params={"subject_type": "engine"})
+    assert [e["action"] for e in log.json()["items"][:3]] == [
+        "preset.deleted",
+        "preset.edited",
+        "preset.created",
+    ]
+
+
+DRAFT = {"dev": {"engine": "stub", "ref": "patch"}, "base": {"engine": "stub", "ref": "main"}}
+
+
+async def _preview(instance: Instance, draft: Mapping[str, object]) -> dict:
+    response = await instance.client.post("/api/v1/tests/preview", json=draft)
+    assert response.status_code == HTTPStatus.OK, response.text
+    return response.json()
+
+
+async def test_a_fixed_games_draft_keeps_sprt_overrides_without_applying_them(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    overrides = {"elo0": 1, "elo1": 4}
+
+    preview = await _preview(instance, {**DRAFT, "overrides": overrides})
+    created = await instance.client.post("/api/v1/tests", json={**DRAFT, "overrides": overrides})
+
+    assert preview["settings"]["elo0"] is None
+    assert "elo0" not in preview["sources"]
+    assert created.json()["sprt"] is None
+    # Kept as given, so a clone as SPRT gets them back.
+    assert created.json()["overrides"] == overrides
+
+
+async def test_an_owner_edits_defaults_keeping_an_approvers_priority(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"priority": 5})
+
+    kept = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"priority": 5, "tc": "60+0.6"})
+    dropped = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"tc": "60+0.6"})
+
+    assert kept.status_code == HTTPStatus.OK, kept.text
+    assert dropped.status_code == HTTPStatus.FORBIDDEN
+    assert (await bob.get("/api/v1/engines/stub/defaults/sprt")).json() == {
+        "priority": 5,
+        "tc": "60+0.6",
+    }
+
+
+async def test_a_draft_names_a_preset_of_devs_engine(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    response = await instance.client.post("/api/v1/tests/preview", json={**DRAFT, "preset": "Nope"})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in response.json()["errors"]] == [["body", "preset"]]

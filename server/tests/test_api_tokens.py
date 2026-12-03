@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import httpx2
 import pytest
 
-from conftest import HELLO, worker_client
+from conftest import HELLO, draft, worker_client
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
@@ -70,7 +70,7 @@ async def test_a_read_token_may_get_and_follow_events_but_change_nothing(
 
     async with _scripted(instance, secret) as script:
         test = await script.get(f"/api/v1/tests/{test_id}")
-        created = await script.post("/api/v1/tests", json=TEST)
+        created = await script.post("/api/v1/tests", json=draft(TEST))
         paused = await script.post(f"/api/v1/tests/{test_id}/pause")
     async with instance.events(
         f"/api/v1/tests/{test_id}/events",

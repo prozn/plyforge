@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from conftest import drawn_pairs, raw_worker, setup_test
+from conftest import draft, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -24,15 +24,17 @@ async def list_ids(instance: Instance, **params: str | list[str]) -> list[int]:
 async def create_sprt(instance: Instance, elo1: float = 100, games: int | None = None) -> int:
     response = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "type": "sprt",
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": games,
-            "sprt": {"elo0": 0, "elo1": elo1},
-        },
+        json=draft(
+            {
+                "type": "sprt",
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": games,
+                "sprt": {"elo0": 0, "elo1": elo1},
+            }
+        ),
     )
     assert response.status_code == HTTPStatus.CREATED, response.text
     return response.json()["id"]

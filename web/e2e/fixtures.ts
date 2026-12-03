@@ -21,7 +21,11 @@ export async function createTest(page: Page): Promise<number> {
   }
   const test = await api.post("/api/v1/tests", {
     headers: CSRF,
-    data: { engine: "stub", dev_ref: "main", base_ref: "main", tc: "10+0.1", games: 100 },
+    data: {
+      dev: { engine: "stub", ref: "main" },
+      base: { engine: "stub", ref: "main" },
+      overrides: { tc: "10+0.1", games: 100 },
+    },
   });
   expect(test.ok()).toBe(true);
   return (await test.json()).id;

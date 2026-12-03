@@ -6,8 +6,19 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from plyforge.defaults import (
+    PresetName,
+    PresetSettings,
+    Priority,
+    ProfileName,
+    Ref,
+    SidedSettings,
+    Source,
+    Threads,
+    Throughput,
+)
 from plyforge.eligibility import Requirement
 from plyforge.models import (
     AuditAction,
@@ -24,9 +35,7 @@ from plyforge.models import (
     Verdict,
 )
 from plyforge.stats import EloModel
-from plyforge.time_control import TIME_CONTROL, checked_time_control
 from plyforge_protocol import (
-    MAX_BENCH,
     MAX_MAKE_ARGS,
     AcceptedCompiler,
     BuildDir,
@@ -47,6 +56,15 @@ class Model(BaseModel):
     model_config = ConfigDict(
         from_attributes=True, json_schema_serialization_defaults_required=True
     )
+
+
+# For a model holding a sparse layer of test settings, a TypedDict whose keys may be
+# absent. Pydantic applies the enclosing model's `json_schema_serialization_defaults_
+# required` to a TypedDict's keys, marking them all required in responses. The model
+# must have no defaults of its own, which this would leave optional.
+LAYER_HOLDER_CONFIG = ConfigDict(
+    from_attributes=True, json_schema_serialization_defaults_required=False
+)
 
 
 class User(Model):
@@ -246,23 +264,9 @@ class SignInRequest(Model):
     password: str
 
 
-# A branch, tag or commit hash, as typed. Never an option to git.
-Ref = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s-]\S*$")]
-# A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
-TimeControl = Annotated[
-    str,
-    Field(max_length=64, pattern=TIME_CONTROL.pattern),
-    AfterValidator(checked_time_control),
-]
-
-
 # Nodes per second, as a bench reports them.
 Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
-# A bench's node count, which a commit's `Bench:` line gives.
-Bench = Annotated[int, Field(ge=0, le=MAX_BENCH)]
 
-
-ProfileName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")]
 EngineName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"[A-Za-z0-9]")]
 Slug = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 RepoUrl = Annotated[str, Field(min_length=1, max_length=2048)]
@@ -358,6 +362,42 @@ class Fork(Model):
     url: str
 
 
+class Preset(Model):
+    """A named set of test defaults on an Engine, applied on top of its defaults."""
+
+    model_config = LAYER_HOLDER_CONFIG
+
+    name: str
+    settings: PresetSettings
+
+
+class PresetCreate(Model):
+    """A Preset to add, from its settings or from a test draft's Overrides. Overrides
+    give their test-wide values and Dev's per-side ones: a Preset applies its per-side
+    values to both sides, so it can't hold Base's own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: PresetName
+    settings: PresetSettings | None = None
+    overrides: SidedSettings | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.settings is None) == (self.overrides is None):
+            raise ValueError("Give a Preset's settings, or the Overrides to save as one.")
+        return self
+
+
+class PresetUpdate(Model):
+    """A new name, or settings in place of the Preset's; those left out stay."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: PresetName | None = None
+    settings: PresetSettings | None = None
+
+
 class EngineTests(Model):
     """How many tests have the Engine on their Dev side."""
 
@@ -375,6 +415,8 @@ class Engine(Model):
     # The speed time controls are scaled to, unless a Build profile sets its own.
     reference_nps: int
     build_profiles: list[BuildProfile]
+    # Named sets of test defaults, by name.
+    presets: list[Preset]
     # The members who may edit it, by username, whoever registered it first.
     owners: list[str]
     forks: list[Fork]
@@ -447,6 +489,8 @@ class Revision(Model):
     # The bench its workers must report; None until the first worker reports one, when
     # the Build profile doesn't check benches against the commit.
     bench: int | None
+    # The author typed the bench, rather than it coming from the commit or a worker.
+    bench_typed: bool
 
 
 class ResolvedRevision(Model):
@@ -554,13 +598,20 @@ class GameEndings(Model):
 
 
 class Test(Model):
+    model_config = LAYER_HOLDER_CONFIG
+
     id: int
     type: TestType
     state: TestState
+    # Dev's Engine, by slug.
     engine: str
+    base_engine: str
     author: str
     dev: Revision
     base: Revision
+    # Each side's Build profile, by name.
+    dev_profile: str
+    base_profile: str
     # The time control at Reference NPS; each worker plays it scaled by its NPS factor.
     tc: str
     reference_nps: int
@@ -598,6 +649,12 @@ class Test(Model):
     # 0004). None when no worker is, once it has finished, and for an SPRT before
     # SPRT_ETA_MIN_PAIRS pairs.
     eta_seconds: float | None
+    # The defaults stack as it resolved at creation: the layer that gave each setting,
+    # by path (`tc`, `dev.threads`); the author's Overrides as given, even those equal
+    # to the default; and the Preset chosen. Empty for tests from before the stack.
+    sources: dict[str, Source]
+    overrides: SidedSettings
+    preset: str | None
     # What its state allows, in the order the test page shows them. Each also needs the
     # viewer to be its author or an approver, and `edit` of priority an approver.
     actions: list[TestAction]
@@ -737,76 +794,47 @@ class TestDeleted(Model):
 TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
 
 
-# Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
-# such extreme hypotheses in every model.
-ELO_BOUND_LIMIT = 200
-EloBound = Annotated[float, Field(ge=-ELO_BOUND_LIMIT, le=ELO_BOUND_LIMIT)]
-# Error rates and bound gaps below these give infinite Wald bounds, or hypotheses the
-# LLR maths can't tell apart.
-ErrorRate = Annotated[float, Field(ge=0.001, lt=0.5)]
-MIN_BOUND_GAP = 0.01
+class SideValues(Model):
+    profile: str
+    threads: int
 
 
-class SprtCreate(Model):
-    """An SPRT's hypotheses, in normalised Elo unless `model` says logistic."""
+class EffectiveSettings(Model):
+    """A draft's settings as resolved. The SPRT ones are None for other types."""
 
-    elo0: EloBound
-    elo1: EloBound
-    model: EloModel = EloModel.NORMALIZED
-    alpha: ErrorRate = 0.05
-    beta: ErrorRate = 0.05
-
-    @model_validator(mode="after")
-    def _ordered(self) -> SprtCreate:
-        if self.elo1 - self.elo0 < MIN_BOUND_GAP:
-            raise ValueError(f"Elo1 must be at least {MIN_BOUND_GAP} greater than Elo0.")
-        return self
-
-
-# The threads one engine searches with in each game.
-Threads = Annotated[int, Field(ge=1, le=1024)]
-Priority = Annotated[int, Field(ge=-1000, le=1000)]
-# The priority a test gets unless an approver gives another.
-DEFAULT_PRIORITY = 0
-# Relative: a test with throughput 200 gets twice the threads of one with 100.
-Throughput = Annotated[int, Field(ge=1, le=10_000)]
+    tc: str
+    # None for no maximum.
+    games: int | None
+    elo0: float | None = None
+    elo1: float | None = None
+    elo_model: EloModel | None = None
+    alpha: float | None = None
+    beta: float | None = None
+    scale_method: ScaleMethod
+    syzygy: int | None
+    priority: int
+    throughput: int
+    dev: SideValues
+    base: SideValues
 
 
-class TestCreate(Model):
-    """A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
-    SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
-    The Dev Revision comes from the author's fork, if they saved one and it has the
-    Revision. Each side builds with its Build profile, by name: the default one unless
-    given."""
+class SettingLayer(Model):
+    """A layer that gave a setting a value."""
 
-    type: TestType = TestType.FIXED_GAMES
-    engine: str
-    dev_ref: Ref
-    base_ref: Ref
-    dev_profile: ProfileName | None = None
-    base_profile: ProfileName | None = None
-    tc: TimeControl
-    games: Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)] | None = None
-    sprt: SprtCreate | None = None
-    # Each side's expected bench, in place of its commit's `Bench:` line.
-    dev_bench: Bench | None = None
-    base_bench: Bench | None = None
-    scale_method: ScaleMethod = ScaleMethod.BASE
-    dev_threads: Threads = 1
-    base_threads: Threads = 1
-    # Syzygy tables of this many pieces a worker needs to play the test, which fastchess
-    # adjudicates with.
-    syzygy: SyzygyPieces | None = None
-    priority: Priority = DEFAULT_PRIORITY
-    throughput: Throughput = 100
+    source: Source
+    # "Instance", the Engine's name, the Preset's name, or "Override".
+    label: str
+    value: JsonValue
 
-    @model_validator(mode="after")
-    def _settings_match_type(self) -> TestCreate:
-        if (self.type == TestType.SPRT) != (self.sprt is not None):
-            raise ValueError("An SPRT test needs its hypotheses, and only an SPRT test.")
-        if self.type == TestType.FIXED_GAMES and self.games is None:
-            raise ValueError("A Fixed-games test needs a number of games.")
-        return self
+
+class TestPreview(Model):
+    """What creating a draft now would give: each setting's effective value, the layer
+    that gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest
+    first."""
+
+    settings: EffectiveSettings
+    sources: dict[str, Source]
+    stack: dict[str, list[SettingLayer]]
 
 
 class TestUpdate(Model):

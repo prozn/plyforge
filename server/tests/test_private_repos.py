@@ -10,7 +10,7 @@ import pytest
 from private_git_host import PrivateGitHost
 from stub_engine import StubEngineRepo
 
-from conftest import PATCH_BENCH, raw_worker
+from conftest import PATCH_BENCH, draft, raw_worker
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -176,7 +176,9 @@ async def test_an_owner_sets_and_replaces_the_credential_without_ever_reading_it
 
     stale = await instance.client.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
     replaced = await instance.client.put(
         "/api/v1/engines/stub/credential",
@@ -272,7 +274,9 @@ async def test_a_fork_on_another_host_never_receives_the_credential(
     saved = await bob.put("/api/v1/engines/stub/fork", json={"url": public_fork.url})
     created = await bob.post(
         "/api/v1/tests",
-        json={"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2},
+        json=draft(
+            {"engine": "stub", "dev_ref": "idea", "base_ref": "main", "tc": "10+0.1", "games": 2}
+        ),
     )
     token = (await instance.new_worker_token())["token"]
     async with raw_worker(instance, token, threads=1) as worker:

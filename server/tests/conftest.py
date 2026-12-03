@@ -11,7 +11,7 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -97,6 +97,42 @@ def anyio_backend() -> str:
 def database_url() -> Iterator[str]:
     with migrated_postgres() as url:
         yield url
+
+
+# A draft's per-side settings, in the flat names `draft` takes: `dev_threads` and so on.
+SIDE_SETTINGS = ("profile", "threads")
+
+
+def draft(settings: Mapping[str, object]) -> dict[str, object]:
+    """A test draft from flat settings: `engine` (both sides' unless `base_engine`),
+    `dev_ref`, `base_ref`, `dev_bench` and `base_bench`, `type` and `preset`, and the
+    rest as Overrides: `dev_threads` overrides Dev's threads, and `sprt`, a dict of the
+    hypotheses with `model` for the Elo model, its SPRT settings."""
+    rest = dict(settings)
+    engine = rest.pop("engine", "stub")
+    base_engine = rest.pop("base_engine", engine)
+    body: dict[str, object] = {
+        "dev": {"engine": engine, "ref": rest.pop("dev_ref"), "bench": rest.pop("dev_bench", None)},
+        "base": {
+            "engine": base_engine,
+            "ref": rest.pop("base_ref"),
+            "bench": rest.pop("base_bench", None),
+        },
+    }
+    for key in ("type", "preset"):
+        if key in rest:
+            body[key] = rest.pop(key)
+    sprt = rest.pop("sprt", None)
+    if isinstance(sprt, Mapping):
+        rest.update({"elo_model" if k == "model" else k: v for k, v in sprt.items()})
+    overrides: dict[str, object] = {"dev": {}, "base": {}}
+    for key, value in rest.items():
+        side, _, name = key.partition("_")
+        target = overrides.get(side) if name in SIDE_SETTINGS else overrides
+        assert isinstance(target, dict)
+        target[name if name in SIDE_SETTINGS else key] = value
+    body["overrides"] = overrides
+    return body
 
 
 class FakeClock:
@@ -236,13 +272,15 @@ class Instance:
         """Create a Fixed-games test, at 10+0.1 unless `tc` says otherwise."""
         response = await self.client.post(
             "/api/v1/tests",
-            json={
-                "engine": engine,
-                "dev_ref": dev_ref,
-                "base_ref": base_ref,
-                "tc": tc,
-                "games": games,
-            },
+            json=draft(
+                {
+                    "engine": engine,
+                    "dev_ref": dev_ref,
+                    "base_ref": base_ref,
+                    "tc": tc,
+                    "games": games,
+                }
+            ),
         )
         assert response.status_code == HTTPStatus.CREATED, response.text
         return response.json()

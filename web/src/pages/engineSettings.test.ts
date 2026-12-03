@@ -40,6 +40,7 @@ const ENGINE: Engine = {
     profile("release", { is_default: true }),
     profile("tune", { reference_nps: 400_000, check_bench: false }),
   ],
+  presets: [],
   owners: ["ada", "bob"],
   forks: [],
   credential_set_at: null,

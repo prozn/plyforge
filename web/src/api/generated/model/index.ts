@@ -100,10 +100,15 @@ export const AuditAction = {
   enginefork_removed: "engine.fork_removed",
   engineowner_added: "engine.owner_added",
   engineowner_removed: "engine.owner_removed",
+  enginedefaults_changed: "engine.defaults_changed",
+  presetcreated: "preset.created",
+  presetedited: "preset.edited",
+  presetdeleted: "preset.deleted",
   build_profilecreated: "build_profile.created",
   build_profileedited: "build_profile.edited",
   build_profiledeleted: "build_profile.deleted",
   instancesettings_changed: "instance.settings_changed",
+  instancedefaults_changed: "instance.defaults_changed",
   userregistered: "user.registered",
   userapproved: "user.approved",
   userrejected: "user.rejected",
@@ -318,6 +323,64 @@ export interface CredentialSet {
 }
 
 /**
+ * One side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+ * which no layer ever gives.
+ */
+export interface DraftSide {
+  bench?: number | null;
+  engine: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
+}
+
+export interface SideValues {
+  profile: string;
+  threads: number;
+}
+
+export type EloModel = (typeof EloModel)[keyof typeof EloModel];
+
+export const EloModel = {
+  logistic: "logistic",
+  normalized: "normalized",
+} as const;
+
+/**
+ * Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
+ * two factors.
+ */
+export type ScaleMethod = (typeof ScaleMethod)[keyof typeof ScaleMethod];
+
+export const ScaleMethod = {
+  base: "base",
+  dev: "dev",
+  mean: "mean",
+} as const;
+
+/**
+ * A draft's settings as resolved. The SPRT ones are None for other types.
+ */
+export interface EffectiveSettings {
+  alpha: number | null;
+  base: SideValues;
+  beta: number | null;
+  dev: SideValues;
+  elo0: number | null;
+  elo1: number | null;
+  elo_model: EloModel | null;
+  games: number | null;
+  priority: number;
+  scale_method: ScaleMethod;
+  syzygy: number | null;
+  tc: string;
+  throughput: number;
+}
+
+/**
  * A kind of requirement a worker can fail.
  */
 export type Requirement = (typeof Requirement)[keyof typeof Requirement];
@@ -356,19 +419,76 @@ export interface Eligibility {
   workers: WorkerEligibility[];
 }
 
-export type EloModel = (typeof EloModel)[keyof typeof EloModel];
-
-export const EloModel = {
-  logistic: "logistic",
-  normalized: "normalized",
-} as const;
-
 /**
  * A member's fork, which their Dev Revisions come from.
  */
 export interface Fork {
   url: string;
   username: string;
+}
+
+/**
+ * A Preset's settings. Its per-side values apply to both sides.
+ */
+export interface PresetSettings {
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  scale_method?: ScaleMethod;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * A named set of test defaults on an Engine, applied on top of its defaults.
+ */
+export interface Preset {
+  name: string;
+  settings: PresetSettings;
 }
 
 /**
@@ -389,6 +509,7 @@ export interface Engine {
   forks: Fork[];
   name: string;
   owners: string[];
+  presets: Preset[];
   reference_nps: number;
   repo_url: string;
   slug: string;
@@ -508,6 +629,57 @@ export interface GitHubAuthorization {
  */
 export interface GitHubIdentity {
   login: string;
+}
+
+/**
+ * The instance's defaults for one test type, at the bottom of the stack. They give
+ * every setting of the type; `threads` applies to both sides.
+ */
+export interface InstanceDefaults {
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  scale_method?: ScaleMethod;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
 }
 
 export interface InstanceSettings {
@@ -652,6 +824,96 @@ export interface PasswordResetRequest {
 }
 
 /**
+ * Settings each side of a test has its own value of.
+ */
+export interface SideSettings {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+}
+
+/**
+ * An Engine's defaults for one test type, or a test's Overrides: test-wide
+ * settings, and each side's own. An Engine's `dev` values apply when it plays Dev,
+ * its `base` values when it plays Base, and its test-wide ones when it plays Dev.
+ */
+export interface SidedSettings {
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  base?: SideSettings;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  dev?: SideSettings;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  scale_method?: ScaleMethod;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * A Preset to add, from its settings or from a test draft's Overrides. Overrides
+ * give their test-wide values and Dev's per-side ones: a Preset applies its per-side
+ * values to both sides, so it can't hold Base's own.
+ */
+export interface PresetCreate {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^\S(.*\S)?$
+   */
+  name: string;
+  overrides?: SidedSettings | null;
+  settings?: PresetSettings | null;
+}
+
+/**
+ * A new name, or settings in place of the Preset's; those left out stay.
+ */
+export interface PresetUpdate {
+  name?: string | null;
+  settings?: PresetSettings | null;
+}
+
+/**
  * An error, as RFC 9457 problem details. `type` names the kind of problem.
  */
 export interface ProblemDetail {
@@ -715,21 +977,31 @@ export interface ResultsPoint {
  */
 export interface Revision {
   bench: number | null;
+  bench_typed: boolean;
   ref: string;
   sha: string;
 }
 
 /**
- * Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
- * two factors.
+ * The layer a setting's value came from.
  */
-export type ScaleMethod = (typeof ScaleMethod)[keyof typeof ScaleMethod];
+export type Source = (typeof Source)[keyof typeof Source];
 
-export const ScaleMethod = {
-  base: "base",
-  dev: "dev",
-  mean: "mean",
+export const Source = {
+  instance: "instance",
+  engine: "engine",
+  preset: "preset",
+  override: "override",
 } as const;
+
+/**
+ * A layer that gave a setting a value.
+ */
+export interface SettingLayer {
+  label: string;
+  source: Source;
+  value: JsonValue;
+}
 
 export interface SetupRequest {
   /**
@@ -757,33 +1029,6 @@ export interface SignInMethods {
 export interface SignInRequest {
   password: string;
   username: string;
-}
-
-/**
- * An SPRT's hypotheses, in normalised Elo unless `model` says logistic.
- */
-export interface SprtCreate {
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  alpha?: number;
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  beta?: number;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo0: number;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo1: number;
-  model?: EloModel;
 }
 
 /**
@@ -819,6 +1064,8 @@ export interface SprtStats {
   llr: number;
   los: number;
 }
+
+export type TestSources = { [key: string]: Source };
 
 /**
  * What someone may do to a test from its page, if its state allows it and they may
@@ -893,10 +1140,13 @@ export interface Test {
   actions: TestAction[];
   author: string;
   base: Revision;
+  base_engine: string;
+  base_profile: string;
   base_threads: number;
   build_failing: boolean;
   created_at: string;
   dev: Revision;
+  dev_profile: string;
   dev_threads: number;
   endings: GameEndings;
   engine: string;
@@ -905,10 +1155,13 @@ export interface Test {
   games: number | null;
   id: number;
   llr_trend: number[] | null;
+  overrides: SidedSettings;
+  preset: string | null;
   priority: number;
   reference_nps: number;
   results: TestResults;
   scale_method: ScaleMethod;
+  sources: TestSources;
   sprt: SprtSettings | null;
   state: TestState;
   stats: TestStats | null;
@@ -921,68 +1174,25 @@ export interface Test {
 }
 
 /**
- * A test between two Revisions of one Engine. A Fixed-games test plays `games`. An
- * SPRT test needs `sprt`, and plays until its verdict or at most `games`, if given.
- * The Dev Revision comes from the author's fork, if they saved one and it has the
- * Revision. Each side builds with its Build profile, by name: the default one unless
- * given.
- */
-export interface TestCreate {
-  base_bench?: number | null;
-  base_profile?: string | null;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   * @pattern ^[^\s-]\S*$
-   */
-  base_ref: string;
-  /**
-   * @minimum 1
-   * @maximum 1024
-   */
-  base_threads?: number;
-  dev_bench?: number | null;
-  dev_profile?: string | null;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   * @pattern ^[^\s-]\S*$
-   */
-  dev_ref: string;
-  /**
-   * @minimum 1
-   * @maximum 1024
-   */
-  dev_threads?: number;
-  engine: string;
-  games?: number | null;
-  /**
-   * @minimum -1000
-   * @maximum 1000
-   */
-  priority?: number;
-  scale_method?: ScaleMethod;
-  sprt?: SprtCreate | null;
-  syzygy?: number | null;
-  /**
-   * @maxLength 64
-   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
-   */
-  tc: string;
-  /**
-   * @minimum 1
-   * @maximum 10000
-   */
-  throughput?: number;
-  type?: TestType;
-}
-
-/**
  * A test was deleted, with its results.
  */
 export interface TestDeleted {
   test_id: number;
   type: "test.deleted";
+}
+
+/**
+ * A test to preview or create. Every setting not overridden is resolved from the
+ * defaults: the instance's for the type, then each side's Engine's, then the Preset of
+ * Dev's Engine, if one is chosen. An Override equal to the default stays an Override.
+ * The Dev Revision comes from the author's fork, if they saved one that has it.
+ */
+export interface TestDraft {
+  base: DraftSide;
+  dev: DraftSide;
+  overrides?: SidedSettings;
+  preset?: string | null;
+  type?: TestType;
 }
 
 /**
@@ -997,6 +1207,21 @@ export interface TestPage {
   limit: number;
   offset: number;
   total: number;
+}
+
+export type TestPreviewSources = { [key: string]: Source };
+
+export type TestPreviewStack = { [key: string]: SettingLayer[] };
+
+/**
+ * What creating a draft now would give: each setting's effective value, the layer
+ * that gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest
+ * first.
+ */
+export interface TestPreview {
+  settings: EffectiveSettings;
+  sources: TestPreviewSources;
+  stack: TestPreviewStack;
 }
 
 /**

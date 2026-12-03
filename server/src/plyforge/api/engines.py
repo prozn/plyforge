@@ -40,17 +40,30 @@ from plyforge.api.schemas import (
     Fork,
     ForkSet,
     OwnerAdd,
+    Preset,
+    PresetCreate,
+    PresetUpdate,
     ResolvedRevision,
     RevisionQueryParams,
 )
 from plyforge.audit import CREDENTIAL_SET, of_engine
 from plyforge.credentials import credential_for, same_origin, verified_read_only
+from plyforge.defaults import (
+    PRESET_SETTINGS,
+    SIDED_SETTINGS,
+    PresetSettings,
+    SidedSettings,
+    changes,
+    engine_issues,
+    preset_from_overrides,
+    preset_issues,
+)
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
-from plyforge.permissions import may_edit_engine, may_reassign_owners
-from plyforge.problems import RESPONSES, Problem
+from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_priority
+from plyforge.problems import RESPONSES, Invalid, Problem
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from plyforge.audit import Auditor
     from plyforge.services import Services
@@ -63,7 +76,7 @@ def slugify(name: str) -> str:
 
 
 @dataclass(frozen=True)
-class Source:
+class RepoSource:
     """Where one side of a test fetches its commits: the Engine's repo or a fork."""
 
     mirror: str
@@ -73,16 +86,18 @@ class Source:
     fork: models.EngineFork | None = None
 
 
-def canonical(engine: models.Engine) -> Source:
-    return Source(mirror_name(engine.id), engine.repo_url, credential_for(engine, engine.repo_url))
+def canonical(engine: models.Engine) -> RepoSource:
+    return RepoSource(
+        mirror_name(engine.id), engine.repo_url, credential_for(engine, engine.repo_url)
+    )
 
 
-def fork_source(engine: models.Engine, fork: models.EngineFork) -> Source:
+def fork_source(engine: models.Engine, fork: models.EngineFork) -> RepoSource:
     credential = credential_for(engine, fork.url)
-    return Source(mirror_name(engine.id, fork.user_id), fork.url, credential, fork)
+    return RepoSource(mirror_name(engine.id, fork.user_id), fork.url, credential, fork)
 
 
-def _unreachable(engine: models.Engine, source: Source, error: MirrorError) -> Problem:
+def _unreachable(engine: models.Engine, source: RepoSource, error: MirrorError) -> Problem:
     whose = f"{source.fork.user.username}'s fork of" if source.fork else "the repository of"
     return Problem(
         HTTPStatus.BAD_GATEWAY,
@@ -92,7 +107,7 @@ def _unreachable(engine: models.Engine, source: Source, error: MirrorError) -> P
 
 
 async def _resolve(
-    services: Services, engine: models.Engine, source: Source, ref: str
+    services: Services, engine: models.Engine, source: RepoSource, ref: str
 ) -> str | None:
     try:
         return await services.mirrors.resolve(source.mirror, source.url, ref, source.credential)
@@ -102,7 +117,7 @@ async def _resolve(
 
 async def pin_revision(
     services: Services, engine: models.Engine, ref: str, fork_of: models.User | None = None
-) -> tuple[str, Source]:
+) -> tuple[str, RepoSource]:
     """Pin `ref` to the commit it names now, and say where it came from: the fork of
     `fork_of`, if they saved one that has it, else the Engine's repo."""
     fork = None if fork_of is None else engine.fork_of(fork_of.id)
@@ -121,7 +136,7 @@ async def pin_revision(
 
 
 async def commit_bench(
-    services: Services, engine: models.Engine, source: Source, sha: str
+    services: Services, engine: models.Engine, source: RepoSource, sha: str
 ) -> int | None:
     try:
         return await services.mirrors.commit_bench(source.mirror, sha)
@@ -195,7 +210,7 @@ async def _check_credential(
     )
 
 
-async def _sync(services: Services, source: Source, what: str, *, fresh: bool) -> None:
+async def _sync(services: Services, source: RepoSource, what: str, *, fresh: bool) -> None:
     """Clone `source` afresh, or fetch it into its mirror, refusing what can't be read."""
     mirrors = services.mirrors
     try:
@@ -234,6 +249,10 @@ async def _test_counts(db: Db, engine_ids: Iterable[int]) -> dict[int, EngineTes
 NO_TESTS = EngineTests(running=0, queued=0, total=0, last_created_at=None)
 
 
+def _preset_view(preset: models.Preset) -> Preset:
+    return Preset(name=preset.name, settings=PRESET_SETTINGS.validate_python(preset.settings))
+
+
 def _view(engine: models.Engine, tests: EngineTests) -> Engine:
     return Engine(
         slug=engine.slug,
@@ -242,6 +261,7 @@ def _view(engine: models.Engine, tests: EngineTests) -> Engine:
         default_base_ref=engine.default_base_ref,
         reference_nps=engine.reference_nps,
         build_profiles=[BuildProfile.model_validate(p) for p in engine.build_profiles],
+        presets=[_preset_view(preset) for preset in engine.presets],
         owners=[owner.username for owner in engine.owners],
         forks=[Fork(username=f.user.username, url=f.url) for f in engine.forks],
         credential_set_at=engine.credential_set_at,
@@ -316,6 +336,8 @@ async def create_engine(
         credential_repo_url=None if body.credential is None else body.repo_url,
         ownerships=[models.EngineOwner(user=auditor.actor)],
         forks=[],
+        defaults=[],
+        presets=[],
     )
     # The body's `reference_nps` is the Engine's, which the default profile falls back to.
     default = models.BuildProfile(name="default", is_default=True, reference_nps=None)
@@ -396,7 +418,7 @@ async def update_engine(
         _check_repo_url(services, body.repo_url)
         if same_origin(body.repo_url, engine.repo_url) or engine.credential is None:
             credential = credential_for(engine, body.repo_url)
-            source = Source(mirror_name(engine.id), body.repo_url, credential)
+            source = RepoSource(mirror_name(engine.id), body.repo_url, credential)
             await _sync(services, source, "The repository", fresh=False)
         else:
             _forget_credential(engine)
@@ -466,7 +488,7 @@ async def set_credential(
     await _check_credential(
         services, engine.repo_url, body.credential, confirmed=body.confirm_unverified
     )
-    source = Source(mirror_name(engine.id), engine.repo_url, body.credential)
+    source = RepoSource(mirror_name(engine.id), engine.repo_url, body.credential)
     await _sync(services, source, "The repository, with this credential,", fresh=False)
     engine.credential = body.credential
     engine.credential_set_at = services.clock.now()
@@ -734,6 +756,156 @@ async def delete_build_profile(
         of_engine(engine),
         details={"profile": name},
     )
+    return await _commit_view(db, engine)
+
+
+def _check_priority_kept(
+    user: models.User, before: Mapping[str, JsonValue], after: Mapping[str, JsonValue]
+) -> None:
+    """A default priority is an approver's call, as a test's priority is: others may
+    change the rest of a layer, keeping its priority, or its absence, as it is."""
+    kept = before.get("priority") == after.get("priority") and (
+        ("priority" in before) == ("priority" in after)
+    )
+    if not kept and not may_set_priority(user):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "priority-forbidden",
+            "Only approvers may set or change a default priority.",
+        )
+
+
+@router.get("/{slug}/defaults/{test_type}")
+async def get_engine_defaults(
+    engine: PathEngine, test_type: models.TestType, _: CurrentUser
+) -> SidedSettings:
+    """The Engine's test defaults for a test type. Its test-wide values apply to tests
+    with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
+    passes the instance's default through."""
+    row = engine.defaults_for(test_type)
+    return SIDED_SETTINGS.validate_python({} if row is None else row.settings)
+
+
+@router.put("/{slug}/defaults/{test_type}")
+async def set_engine_defaults(
+    engine: PathEngine,
+    test_type: models.TestType,
+    body: SidedSettings,
+    db: Db,
+    auditor: CurrentAuditor,
+) -> SidedSettings:
+    """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
+    a default priority is an approver's. Tests already created keep their settings."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    if issues := engine_issues(test_type, body, engine.profile_names):
+        raise Invalid(issues)
+    row = engine.defaults_for(test_type)
+    if row is None:
+        row = models.EngineDefaults(type=test_type, settings={})
+        engine.defaults.append(row)
+    before = row.settings
+    after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
+    _check_priority_kept(auditor.actor, before, after)
+    row.settings = after
+    if changed := changes(before, after):
+        auditor.record(
+            models.AuditAction.ENGINE_DEFAULTS_CHANGED,
+            of_engine(engine),
+            details={"type": test_type.value, **changed},
+        )
+    await db.commit()
+    return body
+
+
+def _preset_named(engine: models.Engine, name: str) -> models.Preset:
+    preset = engine.preset_named(name)
+    if preset is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "preset-not-found", f"{engine.name} has no Preset called {name}."
+        )
+    return preset
+
+
+def _check_preset_name_free(engine: models.Engine, name: str) -> None:
+    if engine.preset_named(name) is not None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "preset-exists",
+            f"{engine.name} already has a Preset called {name}.",
+        )
+
+
+def _checked_preset_settings(
+    user: models.User,
+    engine: models.Engine,
+    settings: PresetSettings,
+    field: str,
+    before: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """A Preset's settings as stored, once its Build profile is the Engine's and anyone
+    but an approver keeps the priority it had (`before`)."""
+    if issues := preset_issues(settings, engine.profile_names, ("body", field)):
+        raise Invalid(issues)
+    stored: dict[str, JsonValue] = PRESET_SETTINGS.dump_python(settings, mode="json")
+    _check_priority_kept(user, before, stored)
+    return stored
+
+
+@router.post("/{slug}/presets", status_code=HTTPStatus.CREATED)
+async def create_preset(
+    engine: PathEngine, body: PresetCreate, db: Db, auditor: CurrentAuditor
+) -> Engine:
+    """Add a Preset, from its settings or from a test draft's Overrides ("Save as
+    Preset"). The Engine's Owners and approvers may; a priority is an approver's."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    _check_preset_name_free(engine, body.name)
+    if body.overrides is not None:
+        settings, field = preset_from_overrides(body.overrides), "overrides"
+    else:
+        settings, field = body.settings or PresetSettings(), "settings"
+    stored = _checked_preset_settings(auditor.actor, engine, settings, field, {})
+    engine.presets.append(models.Preset(name=body.name, settings=stored))
+    auditor.record(
+        models.AuditAction.PRESET_CREATED,
+        of_engine(engine),
+        details={"preset": body.name, **changes({}, stored)},
+    )
+    return await _commit_view(db, engine)
+
+
+@router.patch("/{slug}/presets/{name}")
+async def update_preset(
+    engine: PathEngine, name: str, body: PresetUpdate, db: Db, auditor: CurrentAuditor
+) -> Engine:
+    """Rename a Preset or replace its settings. Tests already created keep theirs."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    preset = _preset_named(engine, name)
+    details: dict[str, JsonValue] = {}
+    if body.name is not None and body.name != preset.name:
+        _check_preset_name_free(engine, body.name)
+        details["name"] = {"from": preset.name, "to": body.name}
+        preset.name = body.name
+    if body.settings is not None:
+        stored = _checked_preset_settings(
+            auditor.actor, engine, body.settings, "settings", preset.settings
+        )
+        details.update(changes(preset.settings, stored))
+        preset.settings = stored
+    if details:
+        auditor.record(
+            models.AuditAction.PRESET_EDITED,
+            of_engine(engine),
+            details={"preset": name, **details},
+        )
+    return await _commit_view(db, engine)
+
+
+@router.delete("/{slug}/presets/{name}")
+async def delete_preset(engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor) -> Engine:
+    """Delete a Preset. Tests created with it keep their settings and its name."""
+    _check_editor_of_live_engine(auditor.actor, engine)
+    engine.presets.remove(_preset_named(engine, name))
+    auditor.record(models.AuditAction.PRESET_DELETED, of_engine(engine), details={"preset": name})
     return await _commit_view(db, engine)
 
 

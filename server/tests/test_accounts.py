@@ -4,7 +4,7 @@ last admin."""
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import HELLO, PASSWORD, raw_worker, worker_client
+from conftest import HELLO, PASSWORD, draft, raw_worker, worker_client
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -88,13 +88,15 @@ async def test_deactivating_revokes_worker_tokens_but_tests_carry_on(
     bob = await instance.join("bob")
     test = await bob.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 12,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 12,
+            }
+        ),
     )
     token = (await bob.post("/api/v1/worker-tokens", json={"label": "home"})).json()["token"]
 

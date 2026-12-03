@@ -53,6 +53,36 @@ describe("entryDetail", () => {
     );
   });
 
+  it("names the test type whose defaults changed, and each side's settings", () => {
+    const change = entry({
+      action: "engine.defaults_changed",
+      subject_type: "engine",
+      details: {
+        type: "sprt",
+        tc: { from: null, to: "60+0.6" },
+        "dev.threads": { from: 1, to: 4 },
+      },
+    });
+
+    expect(entryDetail(change)).toBe("SPRT: Time control none → 60+0.6, Dev threads 1 → 4");
+  });
+
+  it("names a Preset, with what it was given", () => {
+    const created = entry({
+      action: "preset.created",
+      subject_type: "engine",
+      details: { preset: "LTC", tc: { from: null, to: "60+0.6" } },
+    });
+    const removed = entry({
+      action: "preset.deleted",
+      subject_type: "engine",
+      details: { preset: "LTC" },
+    });
+
+    expect(entryDetail(created)).toBe("LTC: Time control none → 60+0.6");
+    expect(entryDetail(removed)).toBe("LTC");
+  });
+
   it("gives each setting an edit changed, old and new", () => {
     const edit = entry({
       action: "test.edited",

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import httpx2
 
-from conftest import PASSWORD, PATCH_BENCH, drawn_pairs, raw_worker, setup_test
+from conftest import PASSWORD, PATCH_BENCH, draft, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -63,13 +63,15 @@ async def test_the_log_shows_changes_to_other_peoples_tests_but_not_an_authors_o
     bob = await instance.join("bob")
     created = await bob.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 200,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 200,
+            }
+        ),
     )
     test_id = created.json()["id"]
     await bob.post(f"/api/v1/tests/{test_id}/pause")
@@ -165,13 +167,15 @@ async def test_the_log_keeps_changes_to_a_deleted_test_made_by_others(
     bob = await instance.join("bob")
     created = await bob.post(
         "/api/v1/tests",
-        json={
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "games": 200,
-        },
+        json=draft(
+            {
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "games": 200,
+            }
+        ),
     )
     test_id = created.json()["id"]
     await bob.post(f"/api/v1/tests/{test_id}/pause")
@@ -233,14 +237,16 @@ async def test_history_shows_the_verdict_the_instance_gave(
     await instance.register_stub_engine(stub_engine)
     created = await instance.client.post(
         "/api/v1/tests",
-        json={
-            "type": "sprt",
-            "engine": "stub",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "tc": "10+0.1",
-            "sprt": {"elo0": 0, "elo1": 100},
-        },
+        json=draft(
+            {
+                "type": "sprt",
+                "engine": "stub",
+                "dev_ref": "patch",
+                "base_ref": "main",
+                "tc": "10+0.1",
+                "sprt": {"elo0": 0, "elo1": 100},
+            }
+        ),
     )
     test_id = created.json()["id"]
     token = (await instance.new_worker_token())["token"]

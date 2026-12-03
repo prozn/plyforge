@@ -22,10 +22,12 @@ import type {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
+  InstanceDefaults,
   InstanceSettings,
   InstanceSettingsUpdate,
   InstanceTotals,
   ProblemDetail,
+  TestType,
   ValidationProblemDetail,
 } from "../model/index";
 
@@ -81,6 +83,251 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
+export const getGetInstanceDefaultsUrl = (testType: TestType) => {
+  return `/api/v1/instance/defaults/${testType}`;
+};
+
+/**
+ * The instance's test defaults for a test type, at the bottom of the defaults stack.
+ * @summary Get Instance Defaults
+ */
+export const getInstanceDefaults = async (
+  testType: TestType,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<InstanceDefaults> => {
+  return apiFetch<InstanceDefaults>(getGetInstanceDefaultsUrl(testType), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetInstanceDefaultsQueryKey = (testType: TestType) => {
+  return [`/api/v1/instance/defaults/${testType}`] as const;
+};
+
+export const getGetInstanceDefaultsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getInstanceDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetInstanceDefaultsQueryKey(testType);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getInstanceDefaults>>> = ({ signal }) =>
+    getInstanceDefaults(testType, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: testType !== null && testType !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetInstanceDefaultsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getInstanceDefaults>>
+>;
+export type GetInstanceDefaultsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The instance's test defaults for a test type, at the bottom of the defaults stack.
+ * @summary Get Instance Defaults
+ */
+export function useGetInstanceDefaults<
+  TData = Awaited<ReturnType<typeof getInstanceDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testType: TestType,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceDefaults>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceDefaults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The instance's test defaults for a test type, at the bottom of the defaults stack.
+ * @summary Get Instance Defaults
+ */
+export function useGetInstanceDefaults<
+  TData = Awaited<ReturnType<typeof getInstanceDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceDefaults>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceDefaults>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The instance's test defaults for a test type, at the bottom of the defaults stack.
+ * @summary Get Instance Defaults
+ */
+export function useGetInstanceDefaults<
+  TData = Awaited<ReturnType<typeof getInstanceDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The instance's test defaults for a test type, at the bottom of the defaults stack.
+ * @summary Get Instance Defaults
+ */
+export function useGetInstanceDefaults<
+  TData = Awaited<ReturnType<typeof getInstanceDefaults>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceDefaults>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetInstanceDefaultsQueryOptions(testType, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getSetInstanceDefaultsUrl = (testType: TestType) => {
+  return `/api/v1/instance/defaults/${testType}`;
+};
+
+/**
+ * Replace the instance's test defaults for a test type. Admins only. They give every
+ * setting of the type and nothing else, and must make a valid test on their own. Tests
+ * already created keep the settings they were created with.
+ * @summary Set Instance Defaults
+ */
+export const setInstanceDefaults = async (
+  testType: TestType,
+  instanceDefaults: InstanceDefaults,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<InstanceDefaults> => {
+  return apiFetch<InstanceDefaults>(getSetInstanceDefaultsUrl(testType), {
+    ...options,
+    method: "PUT",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(instanceDefaults),
+  });
+};
+
+export const getSetInstanceDefaultsMutationKey = () => ["setInstanceDefaults"] as const;
+
+export const getSetInstanceDefaultsMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setInstanceDefaults>>,
+    TError,
+    SetInstanceDefaultsMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setInstanceDefaults>>,
+  TError,
+  SetInstanceDefaultsMutationVariables,
+  TContext
+> => {
+  const mutationKey = getSetInstanceDefaultsMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setInstanceDefaults>>,
+    SetInstanceDefaultsMutationVariables
+  > = (props) => {
+    const { testType, data } = props ?? {};
+
+    return setInstanceDefaults(testType, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetInstanceDefaultsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setInstanceDefaults>>
+>;
+export type SetInstanceDefaultsMutationBody = InstanceDefaults;
+export type SetInstanceDefaultsMutationError = ValidationProblemDetail | ProblemDetail;
+export type SetInstanceDefaultsMutationVariables = { testType: TestType; data: InstanceDefaults };
+
+/**
+ * Replace the instance's test defaults for a test type. Admins only. They give every
+ * setting of the type and nothing else, and must make a valid test on their own. Tests
+ * already created keep the settings they were created with.
+ * @summary Set Instance Defaults
+ */
+export const useSetInstanceDefaults = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof setInstanceDefaults>>,
+      TError,
+      SetInstanceDefaultsMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof setInstanceDefaults>>,
+  TError,
+  SetInstanceDefaultsMutationVariables,
+  TContext
+> => {
+  return useMutation(getSetInstanceDefaultsMutationOptions(options), queryClient);
+};
 export const getGetInstanceSettingsUrl = () => {
   return `/api/v1/instance/settings`;
 };

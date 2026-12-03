@@ -27,8 +27,9 @@ from plyforge.api.schemas import (
     User,
 )
 from plyforge.audit import CREDENTIAL_SET, INSTANCE
+from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, changes, instance_issues
 from plyforge.github import OAuthApp, callback_url
-from plyforge.problems import RESPONSES, Problem
+from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
 from plyforge.workers import LEASE
 
@@ -104,6 +105,37 @@ async def update_instance_settings(
         auditor.record(models.AuditAction.INSTANCE_SETTINGS_CHANGED, INSTANCE, details=details)
     await db.commit()
     return after
+
+
+@router.get("/instance/defaults/{test_type}", tags=["instance"])
+async def get_instance_defaults(
+    test_type: models.TestType, _: CurrentUser, db: Db
+) -> InstanceDefaults:
+    """The instance's test defaults for a test type, at the bottom of the defaults stack."""
+    row = await db.get_one(models.InstanceDefaults, test_type)
+    return INSTANCE_DEFAULTS.validate_python(row.settings)
+
+
+@router.put("/instance/defaults/{test_type}", tags=["instance"])
+async def set_instance_defaults(
+    test_type: models.TestType, body: InstanceDefaults, db: Db, auditor: AdminAuditor
+) -> InstanceDefaults:
+    """Replace the instance's test defaults for a test type. Admins only. They give every
+    setting of the type and nothing else, and must make a valid test on their own. Tests
+    already created keep the settings they were created with."""
+    if issues := instance_issues(test_type, body):
+        raise Invalid(issues)
+    row = await db.get_one(models.InstanceDefaults, test_type, with_for_update=True)
+    before = row.settings
+    row.settings = INSTANCE_DEFAULTS.dump_python(body, mode="json")
+    if changed := changes(before, row.settings):
+        auditor.record(
+            models.AuditAction.INSTANCE_DEFAULTS_CHANGED,
+            INSTANCE,
+            details={"type": test_type.value, **changed},
+        )
+    await db.commit()
+    return body
 
 
 @router.get("/instance/totals", tags=["instance"])
