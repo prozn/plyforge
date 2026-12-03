@@ -151,3 +151,23 @@ async def test_a_clone_flags_a_setting_its_deleted_preset_gave(
     assert clone.status_code == HTTPStatus.OK, clone.text
     assert clone.json()["preset"] == "LTC"
     assert clone.json()["changed"] == ["tc"]
+
+
+async def test_a_clone_flags_a_reference_nps_that_changed_since(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    test = await _create(instance, DRAFT)
+    before = test["reference_nps"]
+    await instance.client.patch("/api/v1/engines/stub", json={"reference_nps": before * 2})
+
+    clone = await instance.client.get(f"/api/v1/tests/{test['id']}/clone")
+    body = clone.json()
+    preview = await instance.client.post(
+        "/api/v1/tests/preview",
+        json={k: body[k] for k in ("type", "dev", "base", "preset", "overrides")},
+    )
+
+    assert body["original"]["reference_nps"] == before
+    assert "reference_nps" in body["changed"]
+    assert preview.json()["settings"]["reference_nps"] == before * 2

@@ -140,6 +140,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "throughput": 100,
         "dev": {"ref": "patch", "profile": "default", "threads": 8},
         "base": {"ref": "main", "profile": "default", "threads": 1},
+        # Dev's Build profile's, which falls back to its Engine's.
+        "reference_nps": 1_000_000,
     }
     assert body["sources"] == {
         "tc": "preset",
@@ -429,6 +431,20 @@ async def test_an_owner_saves_a_drafts_overrides_as_a_preset(
         "preset.edited",
         "preset.created",
     ]
+
+
+async def test_a_preset_saved_from_overrides_takes_bases_value_where_dev_gives_none(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    saved = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "Wide", "overrides": {"base": {"threads": 2}}},
+    )
+
+    assert saved.status_code == HTTPStatus.CREATED, saved.text
+    assert saved.json()["presets"] == [{"name": "Wide", "settings": {"threads": 2}}]
 
 
 DRAFT = {"dev": {"engine": "stub", "ref": "patch"}, "base": {"engine": "stub", "ref": "main"}}

@@ -1,4 +1,5 @@
 import type {
+  Engine,
   InstanceDefaults,
   JsonValue,
   PresetSettings,
@@ -20,7 +21,9 @@ import {
   type SettingRow,
   type Sides,
   sidedSettings,
+  withEngine,
   withOverride,
+  withSide,
 } from "./newTestForm";
 
 /**
@@ -152,7 +155,7 @@ export function engineInherited(
   defaultProfile: string,
 ): Inherited | undefined {
   if (path.endsWith(".profile")) {
-    return { source: "engine", label: "Default profile", value: defaultProfile };
+    return { source: "engine", label: "Default Build profile", value: defaultProfile };
   }
   if (instance === undefined) return undefined;
   const value = fromLayer("instance", instance)[path.endsWith(".threads") ? "dev.threads" : path];
@@ -193,6 +196,59 @@ export function cloneInputs(clone: TestClone): CloneInputs {
     title: clone.title,
     description: clone.description,
   };
+}
+
+/**
+ * The Engine a clone's side plays, once looked up: `same` when it is the original's,
+ * perhaps renamed since, and not when the original's takes no new tests and another
+ * stands in.
+ */
+export interface ClonedEngine {
+  engine: Engine;
+  same: boolean;
+}
+
+/**
+ * A clone's inputs once its Engines are known. A side whose Engine is replaced starts
+ * as picking the other Engine would: without the old Engine's Bench, Build profile
+ * Override and, for Base, Revision; Dev's Preset goes with its Engine. A Preset deleted
+ * since is dropped, so the clone resolves and shows what differs. `notes` says what
+ * changed.
+ */
+export function settleClone(
+  clone: TestClone,
+  inputs: Pick<CloneInputs, "sides" | "edits">,
+  dev: ClonedEngine,
+  base: ClonedEngine,
+): { sides: Sides; edits: Edits; preset: string | null; notes: string[] } {
+  let next = {
+    sides: withSide(withSide(inputs.sides, "dev", { engine: dev.engine.slug }), "base", {
+      engine: base.engine.slug,
+    }),
+    edits: inputs.edits,
+  };
+  let preset = clone.preset;
+  const notes: string[] = [];
+  if (!dev.same) {
+    next = withEngine(next.sides, next.edits, "dev", dev.engine.slug);
+    next.sides = withSide(next.sides, "dev", { bench: "" });
+    preset = null;
+    notes.push(
+      `Dev's Engine ${clone.dev.engine} takes no new tests, so Dev plays ${dev.engine.name}.`,
+    );
+  } else if (preset !== null && !dev.engine.presets.some((p) => p.name === preset)) {
+    notes.push(
+      `${dev.engine.name} has no Preset called ${preset} any more, so the clone uses none.`,
+    );
+    preset = null;
+  }
+  if (!base.same) {
+    next = withEngine(next.sides, next.edits, "base", base.engine.slug);
+    notes.push(
+      `Base's Engine ${clone.base.engine} takes no new tests, so Base plays ${base.engine.name}.`,
+    );
+  }
+  return { ...next, preset, notes };
 }
 
 /** The original's value of a setting, if the clone's now differs from it. */

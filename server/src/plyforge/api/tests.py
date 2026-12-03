@@ -452,8 +452,24 @@ def _check_priority(user: models.User, resolution: Resolution) -> None:
         raise _priority_forbidden(["body", "overrides", "priority"])
 
 
-def _effective(draft: TestDraft | TestCreate, resolution: Resolution) -> EffectiveSettings:
-    values: dict[str, JsonValue] = {"dev": {"ref": draft.dev.ref}, "base": {}}
+def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
+    """The Reference NPS a test with `engine` and its Build profile `profile` on Dev is
+    at; None for a profile it doesn't have."""
+    for candidate in engine.build_profiles:
+        if candidate.name == profile:
+            return candidate.resolved_reference_nps(engine)
+    return None
+
+
+def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettings:
+    resolution = loaded.resolution
+    values: dict[str, JsonValue] = {
+        "dev": {"ref": draft.dev.ref},
+        "base": {},
+        "reference_nps": _reference_nps(
+            loaded.dev_engine, resolution.settings["dev.profile"].value
+        ),
+    }
     for path, resolved in resolution.settings.items():
         side, _, name = path.rpartition(".")
         target = values[side] if side else values
@@ -470,7 +486,7 @@ async def preview_test(body: TestDraft, user: CurrentUser, db: Db) -> TestPrevie
     _check_priority(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
-        settings=_effective(body, draft.resolution),
+        settings=_effective(body, draft),
         sources={path: resolved.source for path, resolved in settings.items()},
         stack={
             path: [
@@ -495,7 +511,7 @@ async def create_test(
     draft = await _resolution(db, body)
     resolution = draft.resolution
     _check_priority(user, resolution)
-    settings = _effective(body, resolution)
+    settings = _effective(body, draft)
     dev_profile = profile_named(draft.dev_engine, settings.dev.profile)
     base_profile = profile_named(draft.base_engine, settings.base.profile)
     # Each side's commit and the bench its workers must report: the typed one, else
@@ -545,7 +561,7 @@ async def create_test(
         tc=settings.tc,
         pairs=None if settings.games is None else settings.games // 2,
         opening_seed=secrets.randbelow(2**31),
-        reference_nps=dev_profile.resolved_reference_nps(draft.dev_engine),
+        reference_nps=settings.reference_nps,
         scale_method=settings.scale_method,
         elo0=settings.elo0 if sprt else None,
         elo1=settings.elo1 if sprt else None,
@@ -578,9 +594,10 @@ async def create_test(
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
 
 
-def _snapshot(test: models.Test) -> dict[str, JsonValue]:
-    """Each setting's effective value as the test was created, by path, in settings
-    order: those its sources name, which are those of its type and Base's Revision."""
+def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
+    """The test's settings by path, in settings order: those its sources name, which are
+    those of its type and Base's Revision, then its Reference NPS. Each is as the test
+    was created, apart from a priority or throughput edited since."""
     values: dict[str, JsonValue] = {
         "tc": test.tc,
         "games": None if test.pairs is None else test.pairs * 2,
@@ -599,7 +616,8 @@ def _snapshot(test: models.Test) -> dict[str, JsonValue]:
         "base.threads": test.base_threads,
         "base.ref": test.base_ref,
     }
-    return {path: value for path, value in values.items() if path in test.setting_sources}
+    settings = {path: value for path, value in values.items() if path in test.setting_sources}
+    return {**settings, "reference_nps": test.reference_nps}
 
 
 async def _kept_bench(
@@ -649,9 +667,12 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         preset=test.preset,
         overrides=SIDED_SETTINGS.validate_python(test.overrides),
     )
-    settings = (await _resolution(db, draft, strict=False)).resolution.settings
-    original = _snapshot(test)
-    base_ref = settings["base.ref"].value
+    resolved = await _resolution(db, draft, strict=False)
+    current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
+    if "dev.profile" in current:
+        current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])
+    original = _settings_by_path(test)
+    base_ref = current["base.ref"]
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
     base_bench = await _kept_bench(
         services,
@@ -672,7 +693,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         changed=[
             path
             for path, value in original.items()
-            if path not in settings or settings[path].value != value
+            if path not in current or current[path] != value
         ],
     )
 

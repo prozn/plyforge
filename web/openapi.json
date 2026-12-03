@@ -1075,6 +1075,10 @@
             "title": "Priority",
             "type": "integer"
           },
+          "reference_nps": {
+            "title": "Reference Nps",
+            "type": "integer"
+          },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
           },
@@ -1111,7 +1115,8 @@
           "priority",
           "throughput",
           "dev",
-          "base"
+          "base",
+          "reference_nps"
         ],
         "title": "EffectiveSettings",
         "type": "object"
@@ -3253,7 +3258,7 @@
         "type": "string"
       },
       "TestClone": {
-        "description": "A test's draft, to create again: its type, Revisions, Preset and Overrides as\nthe original was given them, and its author's words. `original` holds each\nsetting's effective value at creation, by path (`tc`, `dev.threads`, `base.ref`);\n`changed` lists, in settings order, those the draft resolves otherwise now.",
+        "description": "A test's draft, to create again: its type, Revisions, Preset and Overrides as\nthe original was given them, and its author's words. `original` holds each of the\noriginal's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS: as created, but priority and throughput as since edited, if they were.\n`changed` lists, in that order, those the draft resolves otherwise now.",
         "properties": {
           "base": {
             "$ref": "#/components/schemas/ClonedSide"

@@ -837,6 +837,9 @@ class EffectiveSettings(Model):
     throughput: int
     dev: DevValues
     base: BaseValues
+    # Not a setting of the stack: the Dev Build profile's, or its Engine's, which the
+    # time control is at.
+    reference_nps: int
 
 
 class SettingLayer(Model):
@@ -935,9 +938,10 @@ class ClonedSide(Model):
 
 class TestClone(Model):
     """A test's draft, to create again: its type, Revisions, Preset and Overrides as
-    the original was given them, and its author's words. `original` holds each
-    setting's effective value at creation, by path (`tc`, `dev.threads`, `base.ref`);
-    `changed` lists, in settings order, those the draft resolves otherwise now."""
+    the original was given them, and its author's words. `original` holds each of the
+    original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+    NPS: as created, but priority and throughput as since edited, if they were.
+    `changed` lists, in that order, those the draft resolves otherwise now."""
 
     model_config = LAYER_HOLDER_CONFIG
 

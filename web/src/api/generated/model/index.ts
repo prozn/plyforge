@@ -402,6 +402,7 @@ export interface EffectiveSettings {
   elo_model: EloModel | null;
   games: number | null;
   priority: number;
+  reference_nps: number;
   scale_method: ScaleMethod;
   syzygy: number | null;
   tc: string;
@@ -1219,9 +1220,10 @@ export type TestCloneOriginal = { [key: string]: JsonValue | null };
 
 /**
  * A test's draft, to create again: its type, Revisions, Preset and Overrides as
- * the original was given them, and its author's words. `original` holds each
- * setting's effective value at creation, by path (`tc`, `dev.threads`, `base.ref`);
- * `changed` lists, in settings order, those the draft resolves otherwise now.
+ * the original was given them, and its author's words. `original` holds each of the
+ * original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
+ * NPS: as created, but priority and throughput as since edited, if they were.
+ * `changed` lists, in that order, those the draft resolves otherwise now.
  */
 export interface TestClone {
   base: ClonedSide;

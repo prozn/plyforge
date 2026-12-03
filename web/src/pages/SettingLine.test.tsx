@@ -26,6 +26,7 @@ const preview: TestPreview = {
     throughput: 100,
     dev: { ref: null, profile: "default", threads: 1 },
     base: { ref: "main", profile: "default", threads: 1 },
+    reference_nps: 1_000_000,
   },
   sources: { tc: "engine", games: "instance" },
   stack: {

@@ -5,6 +5,7 @@ import {
   deletePreset,
   getGetEngineDefaultsQueryKey,
   getGetEngineQueryKey,
+  getListEnginesQueryKey,
   setEngineDefaults,
   updatePreset,
   useGetEngineDefaults,
@@ -85,17 +86,22 @@ function EngineDefaultsEditor({
   );
 }
 
-/** Applies an Engine change to the page and the test form. */
-function usePresetMutation<T>(engine: Engine, call: (value: T) => Promise<Engine>) {
+/**
+ * Shows an Engine as a save returned it, on its page, in the Engine list the test form
+ * picks from, and in the next preview.
+ */
+export function useEngineSaved() {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
-  return useMutation({
-    mutationFn: call,
-    onSuccess: async (updated) => {
-      queryClient.setQueryData(getGetEngineQueryKey(engine.slug), updated);
-      await refresh();
-    },
-  });
+  return async (updated: Engine) => {
+    queryClient.setQueryData(getGetEngineQueryKey(updated.slug), updated);
+    await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
+    await refresh();
+  };
+}
+
+function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
+  return useMutation({ mutationFn: call, onSuccess: useEngineSaved() });
 }
 
 /**
@@ -104,7 +110,7 @@ function usePresetMutation<T>(engine: Engine, call: (value: T) => Promise<Engine
  */
 export function Presets({ engine, editable }: { engine: Engine; editable: boolean }) {
   const [name, setName] = useState("");
-  const create = usePresetMutation(engine, (presetName: string) =>
+  const create = usePresetMutation((presetName: string) =>
     createPreset(engine.slug, { name: presetName, settings: {} }),
   );
 
@@ -151,10 +157,10 @@ function PresetItem({
   preset: Preset;
   editable: boolean;
 }) {
-  const update = usePresetMutation(engine, (body: PresetUpdate) =>
+  const update = usePresetMutation((body: PresetUpdate) =>
     updatePreset(engine.slug, preset.name, body),
   );
-  const remove = usePresetMutation(engine, () => deletePreset(engine.slug, preset.name));
+  const remove = usePresetMutation(() => deletePreset(engine.slug, preset.name));
   const saved = fromLayer("preset", preset.settings);
   return (
     <details className="group rounded-lg border" data-testid={`preset-${preset.name}`}>

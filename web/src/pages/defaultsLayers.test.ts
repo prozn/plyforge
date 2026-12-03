@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TestClone } from "@/api/generated/model";
+import type { Engine, TestClone } from "@/api/generated/model";
 import {
   changedSince,
   cloneInputs,
@@ -8,6 +8,7 @@ import {
   layerFieldOf,
   layerRows,
   overriddenPaths,
+  settleClone,
   toLayer,
 } from "./defaultsLayers";
 import { draftOverrides } from "./newTestForm";
@@ -90,7 +91,7 @@ describe("an Engine's inherited values", () => {
   it("are its default Build profile for each side", () => {
     expect(engineInherited("dev.profile", instance, "default")).toEqual({
       source: "engine",
-      label: "Default profile",
+      label: "Default Build profile",
       value: "default",
     });
   });
@@ -128,6 +129,74 @@ describe("a clone", () => {
     expect(changedSince(clone.original, "games", 20000)).toEqual({ was: null });
     // A setting the original's type didn't have has nothing to differ from.
     expect(changedSince(clone.original, "elo1", 3)).toBeUndefined();
+  });
+});
+
+function engine(slug: string, presets: string[] = []): Engine {
+  return {
+    slug,
+    name: slug,
+    archived_at: null,
+    build_profiles: [],
+    credential_set_at: null,
+    default_base_ref: "main",
+    forks: [],
+    owners: [],
+    presets: presets.map((name) => ({ name, settings: {} })),
+    reference_nps: 1_000_000,
+    repo_url: "",
+    tests: { last_created_at: null, queued: 0, running: 0, total: 0 },
+  };
+}
+
+describe("a clone settling on its Engines", () => {
+  const inputs = cloneInputs({ ...clone, overrides: { dev: { profile: "tune" } } });
+  const stub = { engine: engine("stub", ["LTC"]), same: true };
+  const other = { engine: engine("other"), same: true };
+
+  it("keeps everything while its Engines still take tests", () => {
+    const settled = settleClone(clone, inputs, stub, other);
+    expect(settled.sides.dev).toEqual({ engine: "stub", ref: "patch", bench: "1234" });
+    expect(settled.sides.base.engine).toBe("other");
+    expect(settled.preset).toBe("LTC");
+    expect(settled.edits).toEqual(inputs.edits);
+    expect(settled.notes).toEqual([]);
+  });
+
+  it("keeps an Engine renamed since, or found beyond the list's first page", () => {
+    const renamed = { engine: engine("stub-2", ["LTC"]), same: true };
+    const settled = settleClone(clone, inputs, renamed, other);
+    expect(settled.sides.dev).toEqual({ engine: "stub-2", ref: "patch", bench: "1234" });
+    expect(settled.notes).toEqual([]);
+  });
+
+  it("replaces Dev's Engine that takes no tests, without its Bench, profile or Preset", () => {
+    const replaced = { engine: engine("other"), same: false };
+    const settled = settleClone(clone, inputs, replaced, other);
+    expect(settled.sides.dev).toEqual({ engine: "other", ref: "patch", bench: "" });
+    expect(settled.preset).toBeNull();
+    expect(settled.edits).toEqual({});
+    expect(settled.notes).toEqual(["Dev's Engine stub takes no new tests, so Dev plays other."]);
+  });
+
+  it("replaces Base's Engine the same way, without its Revision", () => {
+    const replaced = { engine: engine("stub"), same: false };
+    const settled = settleClone(
+      { ...clone, base: { ...clone.base, ref: "v1" } },
+      inputs,
+      stub,
+      replaced,
+    );
+    expect(settled.sides.base).toEqual({ engine: "stub", ref: "", bench: "" });
+    expect(settled.notes).toEqual(["Base's Engine other takes no new tests, so Base plays stub."]);
+  });
+
+  it("drops a Preset deleted since, so its differences show", () => {
+    const settled = settleClone(clone, inputs, { engine: engine("stub"), same: true }, other);
+    expect(settled.preset).toBeNull();
+    expect(settled.notes).toEqual([
+      "stub has no Preset called LTC any more, so the clone uses none.",
+    ]);
   });
 });
 

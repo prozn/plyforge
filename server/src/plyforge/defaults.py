@@ -478,10 +478,14 @@ def _profile_missing(loc: tuple[str | int, ...], name: str) -> ValidationIssue:
 
 
 def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
-    """A test's Overrides as a Preset of Dev's Engine: its test-wide values and Dev's
-    per-side ones. A Preset can't hold separate Base values, so those are left out."""
+    """A test's Overrides as a Preset of Dev's Engine: its test-wide values and one value
+    of each per-side setting, for both sides. A Preset can't hold separate Dev and Base
+    values, so where both sides give one, Dev's is kept; where only Base gives one,
+    Base's is."""
     given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
-    return PRESET_SETTINGS.validate_python({**_test_values(given), **_side_values(given, Side.DEV)})
+    return PRESET_SETTINGS.validate_python(
+        {**_test_values(given), **_side_values(given, Side.BASE), **_side_values(given, Side.DEV)}
+    )
 
 
 TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT"}
