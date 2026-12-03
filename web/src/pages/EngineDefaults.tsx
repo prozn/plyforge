@@ -16,8 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
 import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
-import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle, usePreviewRefresh } from "./LayerEditor";
+import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
+import { TestTypeToggle } from "./TestTypeToggle";
 
 function defaultProfile(engine: Engine): string {
   return engine.build_profiles.find((profile) => profile.is_default)?.name ?? "";
@@ -39,7 +40,7 @@ export function EngineDefaults({ engine, editable }: { engine: Engine; editable:
         Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
         side it plays. A setting it leaves out takes the instance's.
       </p>
-      <TypeToggle value={type} options={TEST_TYPE_OPTIONS} onChange={setType} />
+      <TestTypeToggle value={type} onChange={setType} />
       <EngineDefaultsEditor key={type} engine={engine} type={type} editable={editable} />
     </div>
   );

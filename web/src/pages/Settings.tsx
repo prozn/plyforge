@@ -8,8 +8,9 @@ import {
 import type { TestType } from "@/api/generated/model";
 import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { PageHeader } from "./Field";
-import { LayerEditor, TEST_TYPE_OPTIONS, TypeToggle, usePreviewRefresh } from "./LayerEditor";
+import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
+import { TestTypeToggle } from "./TestTypeToggle";
 
 /**
  * Instance-wide settings, for admins: for now the instance's test defaults for each
@@ -28,7 +29,7 @@ export function Settings() {
             Tests already created keep theirs.
           </p>
         </div>
-        <TypeToggle value={type} options={TEST_TYPE_OPTIONS} onChange={setType} />
+        <TestTypeToggle value={type} onChange={setType} />
         <InstanceDefaultsEditor key={type} type={type} />
       </section>
     </div>

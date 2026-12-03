@@ -2,12 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getPreviewTestMutationKey } from "@/api/generated";
-import type { Source, TestType } from "@/api/generated/model";
+import type { Source } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
 import { formatValue, type Overrides, type SettingPath } from "./newTestForm";
-import { Messages, SettingEditor, TAG_TONES } from "./SettingLine";
+import { Messages, SettingEditor, SourceTag } from "./SettingLine";
 
 /** A save's problems beside the settings they name, and the rest apart. */
 function layerErrors(
@@ -110,20 +110,16 @@ export function LayerEditor({
                 )}
                 <span className="flex items-center gap-1">
                   {tag && (
-                    <span
+                    <SourceTag
+                      source={tag.source}
                       title={
                         given && below
                           ? `${below.label}: ${formatValue(row.path, below.value)}\n${own.label}: ${shown}`
                           : undefined
                       }
-                      className={cn(
-                        "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
-                        TAG_TONES[tag.source],
-                      )}
-                      data-testid="source-tag"
                     >
                       {tag.label}
-                    </span>
+                    </SourceTag>
                   )}
                   {editable && clearable && given && (
                     <button
@@ -177,43 +173,6 @@ export function LayerEditor({
     </div>
   );
 }
-
-/** A choice between the two test types, as the defaults of each are their own. */
-export function TypeToggle<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="bg-muted inline-flex w-fit rounded-lg p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            "rounded-md px-3 py-1 text-sm",
-            value === option.value
-              ? "bg-background shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export const TEST_TYPE_OPTIONS: { value: TestType; label: string }[] = [
-  { value: "fixed_games", label: "Fixed-games" },
-  { value: "sprt", label: "SPRT" },
-];
 
 /** A saved layer changes what the next New test preview resolves. */
 export function usePreviewRefresh() {

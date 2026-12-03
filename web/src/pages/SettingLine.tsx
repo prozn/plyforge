@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 import type { JsonValue, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -15,7 +15,7 @@ import {
   stackWith,
 } from "./newTestForm";
 
-export const TAG_TONES = {
+const TAG_TONES = {
   instance: "bg-muted text-muted-foreground ring-border",
   engine: "bg-sky-500/10 text-sky-700 ring-sky-500/30 dark:text-sky-300",
   preset: "bg-violet-500/10 text-violet-700 ring-violet-500/30 dark:text-violet-300",
@@ -34,6 +34,33 @@ export function Messages({ errors, warning }: { errors: string[] | undefined; wa
         <p key={message}>{message}</p>
       ))}
     </div>
+  );
+}
+
+/**
+ * The tag beside a setting naming the layer its value comes from, coloured by the
+ * layer's kind, with more on hover.
+ */
+export function SourceTag({
+  source,
+  title,
+  children,
+}: {
+  source: keyof typeof TAG_TONES;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
+        TAG_TONES[source],
+      )}
+      data-testid="source-tag"
+    >
+      {children}
+    </span>
   );
 }
 
@@ -132,16 +159,12 @@ export function SettingLine({
           </button>
         )}
         <span className="flex items-center gap-1">
-          <span
+          <SourceTag
+            source={tag.source}
             title={layers.length > 0 ? stackTitle(row.path, layers) : undefined}
-            className={cn(
-              "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
-              TAG_TONES[tag.source],
-            )}
-            data-testid="source-tag"
           >
             {tag.text}
-          </span>
+          </SourceTag>
           {overridden && (
             <button
               type="button"

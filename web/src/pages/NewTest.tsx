@@ -60,13 +60,9 @@ import {
   withSide,
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
+import { TestTypeToggle } from "./TestTypeToggle";
 
 const route = getRouteApi("/_app/tests/new");
-
-const TYPES: { type: TestType; label: string }[] = [
-  { type: "fixed_games", label: "Fixed-games" },
-  { type: "sprt", label: "SPRT" },
-];
 
 // The form's fields apart from the settings, which a server message may name.
 const SIDE_FIELDS = ["engine", "ref", "bench"];
@@ -421,24 +417,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <div className="grid min-w-0 gap-4">
           <fieldset className="grid gap-2">
             <legend className="mb-2 text-sm font-medium">Test type</legend>
-            <div className="bg-muted inline-flex w-fit rounded-lg p-0.5">
-              {TYPES.map((option) => (
-                <button
-                  key={option.type}
-                  type="button"
-                  aria-pressed={type === option.type}
-                  onClick={() => setType(option.type)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-sm",
-                    type === option.type
-                      ? "bg-background shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            <TestTypeToggle value={type} onChange={setType} />
           </fieldset>
           {devEngine &&
             baseEngine &&
