@@ -97,11 +97,13 @@ async def _configure_stack(instance: Instance) -> None:
     )
     # Other's test-wide defaults apply only when it plays Dev.
     await _put(
-        client, "/api/v1/engines/other/defaults/sprt", {"tc": "1+0.01", "base": {"threads": 4}}
+        client,
+        "/api/v1/engines/other/defaults/sprt",
+        {"tc": "1+0.01", "base": {"threads": 4, "hash": 32}},
     )
     preset = await client.post(
         "/api/v1/engines/stub/presets",
-        json={"name": "LTC", "settings": {"tc": "60+0.6", "threads": 8, "games": None}},
+        json={"name": "LTC", "settings": {"tc": "60+0.6", "threads": 8, "hash": 64, "games": None}},
     )
     assert preset.status_code == HTTPStatus.CREATED, preset.text
 
@@ -121,7 +123,11 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
 
     preview = await instance.client.post(
         "/api/v1/tests/preview",
-        json={**MIXED_DRAFT, "preset": "LTC", "overrides": {"elo0": 0, "base": {"threads": 1}}},
+        json={
+            **MIXED_DRAFT,
+            "preset": "LTC",
+            "overrides": {"elo0": 0, "base": {"threads": 1, "hash": 128}},
+        },
     )
 
     assert preview.status_code == HTTPStatus.OK, preview.text
@@ -138,8 +144,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "syzygy": None,
         "priority": 0,
         "throughput": 100,
-        "dev": {"ref": "patch", "profile": "default", "threads": 8},
-        "base": {"ref": "main", "profile": "default", "threads": 1},
+        "dev": {"ref": "patch", "profile": "default", "threads": 8, "hash": 64},
+        "base": {"ref": "main", "profile": "default", "threads": 1, "hash": 128},
         # Dev's Build profile's, which falls back to its Engine's.
         "reference_nps": 1_000_000,
     }
@@ -164,6 +170,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         # The Preset's threads apply to both sides, over each Engine's.
         "dev.threads": "preset",
         "base.threads": "override",
+        "dev.hash": "preset",
+        "base.hash": "override",
         # Named by the draft, in place of Other's default Base ref.
         "base.ref": "override",
     }
@@ -172,6 +180,12 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         {"source": "engine", "label": "Other", "value": 4, "applied": True},
         {"source": "preset", "label": "LTC", "value": 8, "applied": True},
         {"source": "override", "label": "Override", "value": 1, "applied": True},
+    ]
+    assert [(entry["source"], entry["value"]) for entry in body["stack"]["base.hash"]] == [
+        ("instance", 16),
+        ("engine", 32),
+        ("preset", 64),
+        ("override", 128),
     ]
     assert body["stack"]["games"] == [
         {"source": "instance", "label": "Instance", "value": INSTANCE_CAP, "applied": True},
@@ -184,7 +198,7 @@ async def test_a_created_test_snapshots_its_settings_sources_and_overrides(
 ) -> None:
     await _two_engines(instance, stub_engine, tmp_path)
     await _configure_stack(instance)
-    overrides = {"elo0": 0, "base": {"threads": 1}}
+    overrides = {"elo0": 0, "base": {"threads": 1, "hash": 128}}
 
     created = await instance.client.post(
         "/api/v1/tests",
@@ -217,6 +231,8 @@ async def test_a_created_test_snapshots_its_settings_sources_and_overrides(
     )
     assert test["sprt"]["elo0"] == 0
     assert test["sprt"]["elo1"] == STUB_ELO1
+    assert (test["dev_hash"], test["base_hash"]) == (64, 128)
+    assert (test["sources"]["dev.hash"], test["sources"]["base.hash"]) == ("preset", "override")
     assert test["sources"]["elo1"] == "engine"
     assert test["sources"]["elo0"] == "override"
     assert test["overrides"] == overrides

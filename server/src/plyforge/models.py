@@ -475,6 +475,8 @@ class Test(Base):
     # Each side's engine's `Threads` UCI option, so the threads one game takes.
     dev_threads: Mapped[int] = mapped_column(server_default=text("1"))
     base_threads: Mapped[int] = mapped_column(server_default=text("1"))
+    dev_hash: Mapped[int | None]
+    base_hash: Mapped[int | None]
     # The pieces of Syzygy tables a worker needs to play the test; None for none.
     syzygy: Mapped[int | None]
 

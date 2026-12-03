@@ -18,7 +18,8 @@ import {
   rowsOf,
   SETTING_ROWS,
   type SettingPath,
-  type SettingRow,
+  SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
   type Sides,
   sidedSettings,
   withEngine,
@@ -28,8 +29,8 @@ import {
 
 /**
  * The layers of the defaults stack people edit, and clones of tests, by the settings'
- * paths in the New test form (`tc`, `dev.threads`). The instance's `threads` and a
- * Preset's `profile` and `threads` apply to both sides, so they go by Dev's path.
+ * paths in the New test form (`tc`, `dev.threads`). The instance and Presets share one
+ * default per setting for both sides, stored under Dev's path in the form.
  */
 
 export type LayerKind = "instance" | "engine" | "preset";
@@ -48,11 +49,15 @@ function overrideValue(value: unknown): OverrideValue | undefined {
     : undefined;
 }
 
+/** Whether a shared layer includes the side setting. */
+function hasSharedSetting(kind: LayerKind, setting: { inInstance: boolean }): boolean {
+  return kind === "preset" || (kind === "instance" && setting.inInstance);
+}
+
 /** Where a layer's own key goes: its side's setting, or Dev's for one both sides share. */
 function pathOf(kind: LayerKind, key: string): string {
-  if (kind === "instance" && key === "threads") return "dev.threads";
-  if (kind === "preset" && (key === "profile" || key === "threads")) return `dev.${key}`;
-  return key;
+  const setting = SIDE_SETTING_ROWS.find((row) => row.path === row.sharedPath && row.key === key);
+  return setting && hasSharedSetting(kind, setting) ? setting.sharedPath : key;
 }
 
 /** A layer's values by path. */
@@ -77,10 +82,17 @@ export function toLayer(kind: "instance", values: Overrides): InstanceDefaults;
 export function toLayer(kind: "engine", values: Overrides): SidedSettings;
 export function toLayer(kind: "preset", values: Overrides): PresetSettings;
 export function toLayer(kind: LayerKind, values: Overrides): Layer {
-  const { dev, base, ...testWide } = sidedSettings(values);
-  if (kind === "engine") return sidedSettings(values);
+  const sided = sidedSettings(values);
+  if (kind === "engine") return sided;
+  const { dev, base, ...testWide } = sided;
   if (kind === "preset") return { ...testWide, ...dev };
-  return dev?.threads === undefined ? testWide : { ...testWide, threads: dev.threads };
+  const instance: InstanceDefaults = testWide;
+  for (const setting of SIDE_SETTINGS) {
+    if (!setting.inInstance) continue;
+    const value = dev?.[setting.key];
+    if (value !== undefined) instance[setting.key] = value;
+  }
+  return instance;
 }
 
 /** A setting a layer holds, as its editor lists it. */
@@ -90,37 +102,29 @@ export interface LayerRow {
   editor: Editor;
 }
 
-const PRESET_LABELS: Partial<Record<SettingPath, string>> = {
-  "dev.profile": "Build profile",
-  "dev.threads": "Threads",
-};
-
 /**
  * The settings a layer holds: the instance's and an Engine's for one test type; a
  * Preset's for either, since it applies to both.
  */
 export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
-  if (kind === "preset") {
-    return SETTING_ROWS.filter((row) => !row.path.startsWith("base.")).map((row) => ({
-      path: row.path,
-      label: presetLabel(row),
-      editor: row.editor,
-    }));
-  }
-  const rows =
-    kind === "instance"
-      ? rowsOf(type).filter((row) => !row.path.endsWith(".profile") && row.path !== "base.threads")
-      : rowsOf(type);
-  return rows.map((row) => ({
-    path: row.path,
-    label: kind === "instance" && row.path === "dev.threads" ? "Threads" : labelOf(row, type),
-    editor: editorOf(row, type),
-  }));
-}
+  const rows = kind === "preset" ? SETTING_ROWS : rowsOf(type);
+  return rows.flatMap((row) => {
+    const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
+    const shared = side && kind !== "engine" ? side : undefined;
+    if (shared && (shared.path !== shared.sharedPath || !hasSharedSetting(kind, shared))) {
+      return [];
+    }
 
-function presetLabel(row: SettingRow): string {
-  const label = PRESET_LABELS[row.path] ?? row.label;
-  return row.types.includes("fixed_games") ? label : `${label} (SPRT)`;
+    const preset = kind === "preset";
+    const label = shared?.sharedLabel ?? (preset ? row.label : labelOf(row, type));
+    return [
+      {
+        path: row.path,
+        label: preset && !row.types.includes("fixed_games") ? `${label} (SPRT)` : label,
+        editor: preset ? row.editor : editorOf(row, type),
+      },
+    ];
+  });
 }
 
 /**
@@ -146,19 +150,21 @@ export interface Inherited {
 }
 
 /**
- * What an Engine's defaults pass through: the instance's value, its threads for both
- * sides, and the Engine's own default Build profile.
+ * What an Engine's defaults pass through: the instance's values for both sides and
+ * the Engine's own default Build profile.
  */
 export function engineInherited(
   path: SettingPath,
   instance: InstanceDefaults | undefined,
   defaultProfile: string,
 ): Inherited | undefined {
-  if (path.endsWith(".profile")) {
+  const side = SIDE_SETTING_ROWS.find((row) => row.path === path);
+  if (side?.editor.kind === "profile") {
     return { source: "engine", label: "Default Build profile", value: defaultProfile };
   }
   if (instance === undefined) return undefined;
-  const value = fromLayer("instance", instance)[path.endsWith(".threads") ? "dev.threads" : path];
+  if (side && !side.inInstance) return undefined;
+  const value = fromLayer("instance", instance)[side?.sharedPath ?? path];
   return value === undefined ? undefined : { source: "instance", label: "Instance", value };
 }
 

@@ -2,10 +2,9 @@ import type { Test } from "@/api/generated/model";
 import { count, percent } from "@/lib/format";
 import { formatDuration, VERDICT_LABELS } from "./testLabels";
 
-// Tests don't set Threads or Hash yet, so engines play with their own defaults.
-// Per-side UCI options replace these when they land.
-const THREADS = "default";
-const HASH = "default";
+function sideValues(dev: number | null, base: number | null): string {
+  return dev === base ? String(dev ?? "default") : `${dev ?? "default"}/${base ?? "default"}`;
+}
 
 type SprtSettings = NonNullable<Test["sprt"]>;
 type SprtStats = NonNullable<NonNullable<Test["stats"]>["sprt"]>;
@@ -86,6 +85,8 @@ export function copySummary(test: Test, url: string): string {
   if (stats) {
     lines.push(`nElo: ${stats.nelo.value.toFixed(2)} ± ${stats.nelo.error.toFixed(1)} (95%)`);
   }
-  lines.push(`TC: ${test.tc} Threads: ${THREADS} Hash: ${HASH}`, url);
+  const threads = sideValues(test.dev_threads, test.base_threads);
+  const hash = sideValues(test.dev_hash, test.base_hash);
+  lines.push(`TC: ${test.tc} Threads: ${threads} Hash: ${hash}`, url);
   return lines.join("\n");
 }

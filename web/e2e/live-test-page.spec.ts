@@ -15,7 +15,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
     extraHTTPHeaders: {
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      "X-Plyforge-Protocol-Version": "7",
+      "X-Plyforge-Protocol-Version": "8",
     },
   });
   const hello = await worker.post("/worker/hello", {

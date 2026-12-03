@@ -253,6 +253,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         scale_method=test.scale_method,
         dev_threads=test.dev_threads,
         base_threads=test.base_threads,
+        dev_hash=test.dev_hash,
+        base_hash=test.base_hash,
         syzygy=test.syzygy,
         priority=test.priority,
         throughput=test.throughput,
@@ -555,6 +557,8 @@ async def create_test(
         base_bench_typed=body.base.bench is not None,
         dev_threads=settings.dev.threads,
         base_threads=settings.base.threads,
+        dev_hash=settings.dev.hash,
+        base_hash=settings.base.hash,
         syzygy=settings.syzygy,
         priority=settings.priority,
         throughput=settings.throughput,
@@ -595,9 +599,8 @@ async def create_test(
 
 
 def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
-    """The test's settings by path, in settings order: those its sources name, which are
-    those of its type and Base's Revision, then its Reference NPS. Each is as the test
-    was created, apart from a priority or throughput edited since."""
+    """The original settings used for clone comparisons, including per-side values
+    from before the defaults stack and nullable snapshots such as legacy Hash."""
     values: dict[str, JsonValue] = {
         "tc": test.tc,
         "games": None if test.pairs is None else test.pairs * 2,
@@ -610,13 +613,20 @@ def _settings_by_path(test: models.Test) -> dict[str, JsonValue]:
         "syzygy": test.syzygy,
         "priority": test.priority,
         "throughput": test.throughput,
-        "dev.profile": test.dev_profile_name,
-        "dev.threads": test.dev_threads,
-        "base.profile": test.base_profile_name,
-        "base.threads": test.base_threads,
-        "base.ref": test.base_ref,
     }
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
+    settings.update(
+        {
+            "dev.profile": test.dev_profile_name,
+            "dev.threads": test.dev_threads,
+            "dev.hash": test.dev_hash,
+            "base.profile": test.base_profile_name,
+            "base.threads": test.base_threads,
+            "base.hash": test.base_hash,
+        }
+    )
+    if "base.ref" in test.setting_sources:
+        settings["base.ref"] = test.base_ref
     return {**settings, "reference_nps": test.reference_nps}
 
 

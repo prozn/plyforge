@@ -76,6 +76,7 @@ def fake_fastchess(
     staged = f"--stage {staging.pause_after} {staging.pause_seconds} {staging.exit_after}"
     launcher.write_text(
         "#!/bin/sh\n"
+        f'printf "%s\\n" "$@" > {shlex.quote(str(directory / "fastchess.args"))}\n'
         f"exec {shlex.quote(sys.executable)} {shlex.quote(__file__)} "
         f'--replay {shlex.quote(str(stream))} {staged} "$@"\n'
     )

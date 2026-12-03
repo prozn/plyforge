@@ -335,6 +335,12 @@
       },
       "BaseValues": {
         "properties": {
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -351,6 +357,7 @@
         "required": [
           "profile",
           "threads",
+          "hash",
           "ref"
         ],
         "title": "BaseValues",
@@ -927,6 +934,12 @@
       },
       "DevValues": {
         "properties": {
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -950,6 +963,7 @@
         "required": [
           "profile",
           "threads",
+          "hash",
           "ref"
         ],
         "title": "DevValues",
@@ -1629,7 +1643,7 @@
       },
       "InstanceDefaults": {
         "additionalProperties": false,
-        "description": "The instance's defaults for one test type, at the bottom of the stack. They give\nevery setting of the type; `threads` applies to both sides.",
+        "description": "The instance's defaults for one test type, at the bottom of the stack. They give\nevery setting of the type; per-side defaults apply to both sides.",
         "properties": {
           "alpha": {
             "exclusiveMaximum": 0.5,
@@ -1671,6 +1685,12 @@
               }
             ],
             "title": "Games"
+          },
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
           },
           "priority": {
             "maximum": 1000.0,
@@ -2315,6 +2335,12 @@
             ],
             "title": "Games"
           },
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
+          },
           "priority": {
             "maximum": 1000.0,
             "minimum": -1000.0,
@@ -2506,6 +2532,7 @@
           "cpu_flags",
           "os",
           "threads",
+          "memory",
           "syzygy",
           "pins"
         ],
@@ -2724,6 +2751,12 @@
         "additionalProperties": false,
         "description": "Settings each side of a test has its own value of.",
         "properties": {
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
+          },
           "profile": {
             "maxLength": 64,
             "minLength": 1,
@@ -3013,6 +3046,17 @@
             "title": "Base Engine",
             "type": "string"
           },
+          "base_hash": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Hash"
+          },
           "base_profile": {
             "title": "Base Profile",
             "type": "string"
@@ -3036,6 +3080,17 @@
           },
           "dev": {
             "$ref": "#/components/schemas/Revision"
+          },
+          "dev_hash": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Hash"
           },
           "dev_profile": {
             "title": "Dev Profile",
@@ -3219,6 +3274,8 @@
           "scale_method",
           "dev_threads",
           "base_threads",
+          "dev_hash",
+          "base_hash",
           "syzygy",
           "priority",
           "throughput",
@@ -7844,6 +7901,42 @@
               "minimum": 1,
               "title": "Base Threads",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dev_hash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dev Hash"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_hash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base Hash"
             }
           },
           {

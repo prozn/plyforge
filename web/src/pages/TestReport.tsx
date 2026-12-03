@@ -29,7 +29,7 @@ import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
-import type { SettingPath } from "./newTestForm";
+import { type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { mayRetry, stateLabel } from "./testLabels";
@@ -296,10 +296,10 @@ function Configuration({ test }: { test: Test }) {
       value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
       paths: ["syzygy"],
     },
-    { term: "Dev Build profile", value: test.dev_profile, paths: ["dev.profile"] },
-    { term: "Dev threads", value: test.dev_threads, paths: ["dev.threads"] },
-    { term: "Base Build profile", value: test.base_profile, paths: ["base.profile"] },
-    { term: "Base threads", value: test.base_threads, paths: ["base.threads"] },
+    ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
+      const value = test[snapshotKey];
+      return value == null ? [] : [{ term: label, value, paths: [path] }];
+    }),
     { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },
     { term: "Throughput", value: test.throughput, testId: "throughput", paths: ["throughput"] },
     ...(test.sprt ? sprtRows(test.sprt) : []),

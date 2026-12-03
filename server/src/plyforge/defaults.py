@@ -45,6 +45,8 @@ ProfileName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[\w.-
 Games = Annotated[int, Field(ge=2, le=1_000_000, multiple_of=2)]
 # The threads one engine searches with in each game.
 Threads = Annotated[int, Field(ge=1, le=1024)]
+# The transposition table each engine allocates per game, in MB.
+Hash = Annotated[int, Field(ge=1, le=65_536)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 # Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
@@ -71,6 +73,7 @@ class SideSettings(TypedDict, total=False):
     # A Build profile of the side's Engine, by name; its default one if no layer names one.
     profile: ProfileName
     threads: Threads
+    hash: Hash
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -97,9 +100,10 @@ class TestWideSettings(TypedDict, total=False):
 @with_config(ConfigDict(extra="forbid"))
 class InstanceDefaults(TestWideSettings, total=False):
     """The instance's defaults for one test type, at the bottom of the stack. They give
-    every setting of the type; `threads` applies to both sides."""
+    every setting of the type; per-side defaults apply to both sides."""
 
     threads: Threads
+    hash: Hash
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -161,6 +165,7 @@ SETTINGS = (
     Setting("throughput", Scope.TEST, BOTH_TYPES, "Throughput"),
     Setting("profile", Scope.SIDE, BOTH_TYPES, "Build profile", in_instance=False),
     Setting("threads", Scope.SIDE, BOTH_TYPES, "Threads"),
+    Setting("hash", Scope.SIDE, BOTH_TYPES, "Hash"),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 

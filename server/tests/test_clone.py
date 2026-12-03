@@ -73,7 +73,9 @@ async def test_a_clone_carries_the_draft_and_flags_what_resolves_otherwise_now(
         "/api/v1/engines/stub/presets/LTC", json={"settings": {"tc": "120+1.2"}}
     )
     shipped = (await instance.client.get("/api/v1/instance/defaults/sprt")).json()
-    await _put(instance.client, "/api/v1/instance/defaults/sprt", {**shipped, "alpha": 0.1})
+    await _put(
+        instance.client, "/api/v1/instance/defaults/sprt", {**shipped, "alpha": 0.1, "hash": 32}
+    )
     bob = await instance.join("bob")
 
     clone = await bob.get(f"/api/v1/tests/{test['id']}/clone")
@@ -89,7 +91,8 @@ async def test_a_clone_carries_the_draft_and_flags_what_resolves_otherwise_now(
     assert body["original"]["tc"] == "60+0.6"
     assert body["original"]["elo1"] == STUB_ELO1
     assert body["original"]["base.threads"] == 1
-    assert body["changed"] == ["tc", "elo1"]
+    assert (body["original"]["dev.hash"], body["original"]["base.hash"]) == (16, 16)
+    assert body["changed"] == ["tc", "elo1", "dev.hash", "base.hash"]
     # The draft previews as the clone resolved it.
     preview = await bob.post(
         "/api/v1/tests/preview",

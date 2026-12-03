@@ -18,6 +18,8 @@ const finished: Test = {
   scale_method: "base",
   dev_threads: 1,
   base_threads: 1,
+  dev_hash: null,
+  base_hash: null,
   syzygy: null,
   priority: 0,
   throughput: 100,
@@ -184,6 +186,12 @@ describe("statsLines", () => {
 });
 
 describe("copySummary", () => {
+  it("shows shared Hash once and asymmetric values in Dev/Base order", () => {
+    const test = { ...finished, dev_threads: 4, dev_hash: 64, base_hash: 64 };
+    expect(copySummary(test, "url")).toContain("Threads: 4/1 Hash: 64");
+    expect(copySummary({ ...test, base_hash: 128 }, "url")).toContain("Threads: 4/1 Hash: 64/128");
+  });
+
   it("is the Fishtest-style plain-text block", () => {
     expect(copySummary(finished, "https://plyforge.example/tests/42")).toBe(
       [
@@ -191,7 +199,7 @@ describe("copySummary", () => {
         "Total: 12 W: 3 L: 0 D: 9",
         "Ptnml(0-2): 0, 0, 4, 1, 1",
         "nElo: 160.45 ± 131.6 (95%)",
-        "TC: 10+0.1 Threads: default Hash: default",
+        "TC: 10+0.1 Threads: 1 Hash: default",
         "https://plyforge.example/tests/42",
       ].join("\n"),
     );
@@ -206,7 +214,7 @@ describe("copySummary", () => {
         "Total: 12 W: 3 L: 0 D: 9",
         "Ptnml(0-2): 0, 0, 4, 1, 1",
         "nElo: 160.45 ± 131.6 (95%)",
-        "TC: 10+0.1 Threads: default Hash: default",
+        "TC: 10+0.1 Threads: 1 Hash: default",
         "https://plyforge.example/tests/42",
       ].join("\n"),
     );
@@ -223,7 +231,7 @@ describe("copySummary", () => {
       [
         "Total: 1 W: 1 L: 0 D: 0",
         "Ptnml(0-2): 0, 0, 0, 0, 0",
-        "TC: 10+0.1 Threads: default Hash: default",
+        "TC: 10+0.1 Threads: 1 Hash: default",
         "https://plyforge.example/tests/42",
       ].join("\n"),
     );

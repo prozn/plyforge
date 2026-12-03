@@ -18,7 +18,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.audit import of_worker
 from plyforge.builds import BuildSnapshot
-from plyforge.eligibility import Requirements, pins_of, unmet
+from plyforge.eligibility import Requirements, SideRequirements, pins_of, unmet
 from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import LEASE
 from plyforge_protocol import Capabilities
@@ -37,12 +37,20 @@ async def get_eligibility(
     base_engine = (
         dev_engine if query.base_engine is None else await find_engine(db, query.base_engine)
     )
-    builds = [
-        BuildSnapshot.of(profile_named(dev_engine, query.dev_profile)),
-        BuildSnapshot.of(profile_named(base_engine, query.base_profile)),
-    ]
     requirements = Requirements.build(
-        [dev_engine, base_engine], builds, [query.dev_threads, query.base_threads], query.syzygy
+        SideRequirements(
+            engine_slug=dev_engine.slug,
+            build=BuildSnapshot.of(profile_named(dev_engine, query.dev_profile)),
+            threads=query.dev_threads,
+            hash_mb=query.dev_hash,
+        ),
+        SideRequirements(
+            engine_slug=base_engine.slug,
+            build=BuildSnapshot.of(profile_named(base_engine, query.base_profile)),
+            threads=query.base_threads,
+            hash_mb=query.base_hash,
+        ),
+        query.syzygy,
     )
     rows = await db.execute(
         select(models.Worker, models.User.username)

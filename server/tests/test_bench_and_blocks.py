@@ -17,6 +17,8 @@ from stub_engine import DEFAULT_BENCH
 from conftest import PATCH_BENCH, draft, drawn_pairs, hello, raw_worker
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartWorker
@@ -408,10 +410,12 @@ async def test_a_restart_clears_every_block(
 
 
 async def test_a_real_worker_benches_its_batch_and_plays_it_scaled(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
     # The stub engine's bench reports 1M nps on every slot.
-    test_id, token = await stub_test(instance, stub_engine, reference_nps=2_000_000, games=12)
+    test_id, token = await stub_test(
+        instance, stub_engine, reference_nps=2_000_000, games=12, dev_hash=64, base_hash=128
+    )
 
     async with start_worker(token, threads=THREADS) as worker:
         assert await worker.work_once() is None  # played a Batch
@@ -421,6 +425,11 @@ async def test_a_real_worker_benches_its_batch_and_plays_it_scaled(
     [row] = await workers_of(instance, test_id)
     assert (row["nps_factor"], row["pairs"], row["threads"]) == (DOUBLED, 6, THREADS)
     assert row["cpu"]  # whatever this machine's CPU is called
+    args = (tmp_path / "fastchess.args").read_text().splitlines()
+    dev = args.index("name=dev")
+    base = args.index("name=base")
+    assert [arg for arg in args[dev:base] if arg.startswith("option.Hash=")] == ["option.Hash=64"]
+    assert [arg for arg in args[base:] if arg.startswith("option.Hash=")] == ["option.Hash=128"]
 
 
 async def test_a_real_worker_with_a_wrong_bench_is_blocked_and_the_test_goes_on(

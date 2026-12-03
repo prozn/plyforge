@@ -35,6 +35,7 @@ class Requirement(enum.StrEnum):
     CPU_FLAGS = "cpu_flags"
     OS = "os"
     THREADS = "threads"
+    MEMORY = "memory"
     SYZYGY = "syzygy"
     PINS = "pins"
 
@@ -62,6 +63,16 @@ class ProfileNeeds:
 
 
 @dataclass(frozen=True)
+class SideRequirements:
+    """The Engine and settings that one side needs to play a game."""
+
+    engine_slug: str
+    build: BuildSnapshot
+    threads: int
+    hash_mb: int | None
+
+
+@dataclass(frozen=True)
 class Requirements:
     """What a test needs of a worker: both sides' Engines, which a pinned worker must be
     pinned to, both sides' profiles, the threads one game takes and the Syzygy tables it
@@ -70,30 +81,40 @@ class Requirements:
     engines: frozenset[str]
     profiles: tuple[ProfileNeeds, ...]
     threads: int
+    hash_mb: int
     syzygy: SyzygyPieces | None
 
     @classmethod
     def build(
         cls,
-        engines: Iterable[models.Engine],
-        builds: Iterable[BuildSnapshot],
-        threads: Iterable[int],
+        dev: SideRequirements,
+        base: SideRequirements,
         syzygy: SyzygyPieces | None,
     ) -> Requirements:
-        needs = tuple(dict.fromkeys(ProfileNeeds.of(build) for build in builds))
+        needs = tuple(dict.fromkeys(ProfileNeeds.of(side.build) for side in (dev, base)))
         return cls(
-            engines=frozenset(engine.slug for engine in engines),
+            engines=frozenset({dev.engine_slug, base.engine_slug}),
             profiles=needs,
-            threads=max(threads),
+            threads=max(dev.threads, base.threads),
+            hash_mb=(dev.hash_mb or 0) + (base.hash_mb or 0),
             syzygy=syzygy,
         )
 
     @classmethod
     def of_test(cls, test: models.Test) -> Requirements:
         return cls.build(
-            [test.dev_engine, test.base_engine],
-            [BuildSnapshot.stored(test.dev_build), BuildSnapshot.stored(test.base_build)],
-            [test.dev_threads, test.base_threads],
+            SideRequirements(
+                engine_slug=test.dev_engine.slug,
+                build=BuildSnapshot.stored(test.dev_build),
+                threads=test.dev_threads,
+                hash_mb=test.dev_hash,
+            ),
+            SideRequirements(
+                engine_slug=test.base_engine.slug,
+                build=BuildSnapshot.stored(test.base_build),
+                threads=test.base_threads,
+                hash_mb=test.base_hash,
+            ),
             test.syzygy,
         )
 
@@ -187,6 +208,15 @@ def unmet(
                 f"Plays on {capabilities.threads} threads; one game takes {requirements.threads}.",
             )
         )
+    budget = hash_budget_mb(capabilities)
+    if budget is not None and budget < requirements.hash_mb:
+        failures.append(
+            Unmet(
+                Requirement.MEMORY,
+                f"Has {budget} MB of memory for Hash after headroom; one game needs "
+                f"{requirements.hash_mb} MB.",
+            )
+        )
     if requirements.syzygy is not None and (capabilities.syzygy or 0) < requirements.syzygy:
         has = (
             "no Syzygy tables"
@@ -202,6 +232,15 @@ def unmet(
     return failures
 
 
+def hash_budget_mb(capabilities: Capabilities) -> int | None:
+    """Allow 80% of reported RAM for Hash, leaving room for the OS and engine overhead."""
+    return None if capabilities.ram_mb is None else capabilities.ram_mb * 4 // 5
+
+
 def concurrency(capabilities: Capabilities, requirements: Requirements) -> int:
-    """Games the worker plays at once: its threads over the threads one game takes."""
-    return capabilities.threads // requirements.threads
+    """Games one worker can play at once within its CPU and memory budgets."""
+    slots = capabilities.threads // requirements.threads
+    budget = hash_budget_mb(capabilities)
+    if budget is None or requirements.hash_mb == 0:
+        return slots
+    return min(slots, budget // requirements.hash_mb)

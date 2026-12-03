@@ -71,11 +71,12 @@ async def test_another_protocol_version_must_upgrade(instance: Instance) -> None
     await instance.create_first_admin()
     token = (await instance.new_worker_token())["token"]
 
-    async with worker_client(instance, token, protocol_version=PROTOCOL_VERSION + 1) as worker:
-        response = await worker.post("/worker/hello", json=HELLO)
+    for other_version in (PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1):
+        async with worker_client(instance, token, protocol_version=other_version) as worker:
+            response = await worker.post("/worker/hello", json=HELLO)
 
-    assert response.status_code == HTTPStatus.UPGRADE_REQUIRED
-    assert response.json()["type"] == "upgrade-required"
+        assert response.status_code == HTTPStatus.UPGRADE_REQUIRED
+        assert response.json()["type"] == "upgrade-required"
 
 
 async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> None:
