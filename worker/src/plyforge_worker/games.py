@@ -4,12 +4,19 @@ import json
 import logging
 from collections import Counter, deque
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from plyforge_protocol import BookVariant, Report, Termination, format_pair_ranges
+from plyforge_protocol import (
+    BookVariant,
+    PerturbationResult,
+    Report,
+    Termination,
+    format_pair_ranges,
+)
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -17,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from plyforge_protocol import Batch
+    from plyforge_protocol import Batch, OptionValue, Perturbation
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +125,62 @@ class PairTally:
         )
 
 
+@dataclass
+class PerturbationTally:
+    """An SPSA Batch's Perturbations played whole so far, each with its pairs' tally.
+
+    Only whole Perturbations count, in every field of the report: a Perturbation left
+    part-played goes back to the test and is played again with fresh signs.
+    """
+
+    whole: list[tuple[Perturbation, PairTally]] = field(default_factory=list)
+
+    def add(self, perturbation: Perturbation, pairs: PairTally) -> bool:
+        """Count `perturbation`, played into `pairs`, if all its pairs finished. Returns
+        whether they had."""
+        if len(pairs.finished) < perturbation.pair_count:
+            return False
+        self.whole.append((perturbation, pairs))
+        return True
+
+    @property
+    def finished(self) -> set[int]:
+        return {pair for _, pairs in self.whole for pair in pairs.finished}
+
+    def report(self) -> Report:
+        tallies = [pairs for _, pairs in self.whole]
+        endings: Counter[Termination] = Counter()
+        for pairs in tallies:
+            endings.update(pairs.endings)
+        return Report(
+            finished=format_pair_ranges(self.finished),
+            pentanomial=[sum(pairs.pentanomial[i] for pairs in tallies) for i in range(5)],
+            wins=sum(pairs.wins for pairs in tallies),
+            losses=sum(pairs.losses for pairs in tallies),
+            draws=sum(pairs.draws for pairs in tallies),
+            endings=dict(endings),
+            perturbations=[
+                PerturbationResult(
+                    id=perturbation.id,
+                    signs={p.name: p.sign for p in perturbation.parameters},
+                    pentanomial=list(pairs.pentanomial),
+                    wins=pairs.wins,
+                    losses=pairs.losses,
+                    draws=pairs.draws,
+                )
+                for perturbation, pairs in self.whole
+            ],
+        )
+
+
+def _option_value(value: OptionValue) -> str:
+    """A tuned parameter's value as a UCI option takes it: a float written out in full,
+    never in exponent notation, which engines' parsers rarely read."""
+    if isinstance(value, int):
+        return str(value)
+    return format(Decimal(repr(value)), "f")
+
+
 def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker's setup
     fastchess: Path,
     batch: Batch,
@@ -127,14 +190,17 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     *,
     book: Path | None = None,
     affinity: Sequence[int] | None = None,
+    perturbation: Perturbation | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
-    `tc`: the test's time control scaled to this worker's speed.
+    `tc`: the test's time control scaled to this worker's speed. With a `perturbation`,
+    one of an SPSA Batch's, they play only its pairs, each engine given its side's value
+    of every tuned parameter.
 
     A Batch with a Book plays from `book`, the worker's verified copy of it: fastchess
-    shuffles it with the Batch's opening seed and starts at its first pair, so pair n
-    plays position n of the shuffle, wrapping round, whichever Batch plays it. Without
-    a Book, games start from the initial position.
+    shuffles it with the Batch's opening seed and starts at the first pair played, so
+    pair n plays position n of the shuffle, wrapping round, whichever Batch or
+    Perturbation plays it. Without a Book, games start from the initial position.
 
     Each engine gets its side's `Threads` when that is more than the UCI default of one.
     A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`.
@@ -149,6 +215,12 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         dev_options.append(f"option.Hash={batch.dev_hash}")
     if batch.base_hash is not None:
         base_options.append(f"option.Hash={batch.base_hash}")
+    pair_start, pair_count = batch.pair_start, batch.pair_count
+    if perturbation is not None:
+        pair_start, pair_count = perturbation.pair_start, perturbation.pair_count
+        for parameter in perturbation.parameters:
+            dev_options.append(f"option.{parameter.name}={_option_value(parameter.dev)}")
+            base_options.append(f"option.{parameter.name}={_option_value(parameter.base)}")
     dev, base = engines
     tablebases = []
     if batch.syzygy is not None and syzygy is not None:
@@ -168,7 +240,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             f"format={batch.book.format}",
             "order=random",
             *plies,
-            f"start={batch.pair_start + 1}",  # fastchess counts from one
+            f"start={pair_start + 1}",  # fastchess counts from one
         ]
         openings = [
             "-variant", variant,
@@ -179,7 +251,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         str(fastchess),
         "-events", "file=-",
         "-concurrency", str(batch.concurrency),
-        "-rounds", str(batch.pair_count),
+        "-rounds", str(pair_count),
         "-games", "2",
         "-repeat",
         "-recover",
@@ -193,13 +265,13 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
 
 async def play(
     command: list[str],
-    batch: Batch,
+    pairs: int,
     tally: PairTally,
     stop: anyio.Event,
     *,
     cpus: Sequence[int] | None = None,
 ) -> None:
-    """Play the Batch with a `fastchess_command`, feeding `tally` as games finish.
+    """Play `pairs` pairs with a `fastchess_command`, feeding `tally` as games finish.
     fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
     given.
 
@@ -229,5 +301,5 @@ async def play(
                     tail.append(line.decode(errors="replace"))
             tasks.cancel_scope.cancel()
         returncode = await process.wait()
-    if returncode != 0 and not stop.is_set() and len(tally.finished) < batch.pair_count:
+    if returncode != 0 and not stop.is_set() and len(tally.finished) < pairs:
         raise GamesError(f"fastchess exited with {returncode}", "\n".join(tail))
