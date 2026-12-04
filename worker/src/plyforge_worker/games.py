@@ -163,12 +163,18 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             raise ValueError("a Batch with a Book needs the Book's local copy")
         plies = [] if batch.book.plies is None else [f"plies={batch.book.plies}"]
         variant = "fischerandom" if batch.book.variant == BookVariant.FRC else "standard"
+        book_options = [
+            f"file={book}",
+            f"format={batch.book.format}",
+            "order=random",
+            *plies,
+            f"start={batch.pair_start + 1}",  # fastchess counts from one
+        ]
         openings = [
             "-variant", variant,
-            "-openings", f"file={book}", f"format={batch.book.format}", "order=random",
-            *plies, f"start={batch.pair_start + 1}",  # fastchess counts from one
+            "-openings", *book_options,
             "-srand", str(batch.opening_seed),
-        ]  # fmt: skip
+        ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     return [
         str(fastchess),
         "-events", "file=-",

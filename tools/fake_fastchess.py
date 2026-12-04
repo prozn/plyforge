@@ -20,10 +20,10 @@ The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
 `-engine` with `cmd=` and `name=` for each name in the recording, that each
 `cmd` answers the UCI handshake, that any `-variant` is one fastchess knows, and
-that any `-openings` names a Book file that is there, with `-srand` when its order
-is random. It doesn't play the Book's openings.
-It replays the requested number of `-rounds`, repeating the recording with
-renumbered games when more are asked for than it holds.
+that any `-openings` names a Book file that is there, with `format=epd` or
+`format=pgn`, a `start=` of at least 1 and `-srand` when its order is random. It
+doesn't play the Book's openings. It replays the requested number of `-rounds`,
+repeating the recording with renumbered games when more are asked for than it holds.
 
 To record a new stream, run a real fastchess release with the worker's flags
 (see `plyforge_worker.games.fastchess_command`) and two engines that play legal
@@ -133,7 +133,8 @@ def _handshake(cmd: str) -> None:
 
 
 def _check_openings(openings: dict[str, str], args: list[str]) -> None:
-    """The Book is a readable file in a format fastchess reads, shuffled by a seed."""
+    """The Book is a file that is there, in a format fastchess reads, starting at a
+    position it can count to, and shuffled by a seed when its order is random."""
     if not Path(openings.get("file", "")).is_file():
         _fail(f"no opening book at {openings.get('file')!r}")
     if openings.get("format") not in {"epd", "pgn"}:

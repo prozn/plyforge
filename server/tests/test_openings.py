@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fake_fastchess import recorded_args
-from test_books import EPD, EPD_POSITIONS, PGN, upload
+from test_books import EPD, EPD_POSITIONS, PGN, set_instance_book, upload
 
 from conftest import raw_worker
 
@@ -47,9 +47,7 @@ async def book_test(
         ),
     ):
         assert response.status_code == HTTPStatus.CREATED, response.text
-    path = "/api/v1/instance/defaults/fixed_games"
-    shipped = (await instance.client.get(path)).json()
-    saved = await instance.client.put(path, json={**shipped, "book": sha256})
+    saved = await set_instance_book(instance.client, sha256)
     assert saved.status_code == HTTPStatus.OK, saved.text
     test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=games)
     return test["id"]
@@ -75,7 +73,7 @@ async def test_a_batch_carries_its_tests_book(
     assert batch["book"] == {"sha256": PGN_SHA, "format": "pgn", "variant": "frc", "plies": 8}
 
 
-async def test_a_reissued_batch_and_the_next_play_on_through_the_shuffled_book_past_its_end(
+async def test_a_reissued_batch_keeps_its_start_and_the_next_starts_past_the_books_end(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
     test_id = await book_test(instance, stub_engine, EPD_SHA, games=2000)

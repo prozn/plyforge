@@ -18,7 +18,7 @@ import httpx2
 import pytest
 from file_hook import FileHook
 from report_hook import ReportHook
-from test_books import EPD, upload
+from test_books import EPD, set_instance_book, upload
 
 import plyforge_worker.files as file_cache
 import plyforge_worker.worker as worker_loop
@@ -57,9 +57,7 @@ async def book_test(instance: Instance, stub_engine: StubEngineRepo, games: int 
     await instance.register_stub_engine(stub_engine)
     response = await upload(instance.client, EPD, name="Three moves")
     assert response.status_code == HTTPStatus.CREATED, response.text
-    path = "/api/v1/instance/defaults/fixed_games"
-    shipped = (await instance.client.get(path)).json()
-    saved = await instance.client.put(path, json={**shipped, "book": EPD_SHA})
+    saved = await set_instance_book(instance.client, EPD_SHA)
     assert saved.status_code == HTTPStatus.OK, saved.text
     test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=games)
     return test["id"]
