@@ -401,8 +401,6 @@ def _finished_pairs(batch: models.Batch, report: Report) -> set[int]:
         raise _invalid("The report finishes pairs outside the Batch.")
     if sum(report.pentanomial) != len(finished):
         raise _invalid("The pentanomial counts a different number of pairs than finished.")
-    if report.wins + report.losses + report.draws != 2 * len(finished):
-        raise _invalid("The game counts are not two games for each finished pair.")
     if sum(report.endings.values()) > 2 * len(finished):
         raise _invalid("The report has more game endings than games.")
     if not stats.counts_agree(report.pentanomial, report.wins, report.losses, report.draws):
@@ -750,7 +748,7 @@ async def record_report(
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
     try:
-        perturbations = tuning.finished_perturbations(batch, report, finished)
+        perturbations = tuning.finished_perturbations(test.spsa, batch, report, finished)
     except tuning.ResultsError as error:
         raise _invalid(str(error)) from error
     if finished and batch.nps_factor is None:

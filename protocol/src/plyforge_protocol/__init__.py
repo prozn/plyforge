@@ -427,18 +427,32 @@ OptionName = Annotated[str, Field(min_length=1, max_length=100)]
 OptionValue = int | float
 
 
+class PerturbedParameter(Message):
+    """One tuned parameter of a Perturbation: which way it is nudged for Dev, and the
+    value each side's engine is given for it."""
+
+    name: OptionName
+    sign: Sign
+    dev: OptionValue
+    base: OptionValue
+
+
 class Perturbation(Message):
-    """A contiguous run of an SPSA Batch's pairs played with one set of signs: Dev with
-    `dev_options` and Base with `base_options`, each a value for every tuned
-    parameter. A pair keeps its opening, as in any Batch."""
+    """A contiguous run of an SPSA Batch's pairs played with one set of signs, giving
+    each side's engine its value of every tuned parameter. A pair keeps its opening,
+    as in any Batch."""
 
     id: int
     pair_start: Count
     pair_count: Annotated[int, Field(ge=1)]
-    # One sign for each parameter, in the order of the options.
-    signs: Annotated[list[Sign], Field(min_length=1)]
-    dev_options: dict[OptionName, OptionValue]
-    base_options: dict[OptionName, OptionValue]
+    parameters: Annotated[list[PerturbedParameter], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _one_entry_per_parameter(self) -> Perturbation:
+        names = [parameter.name for parameter in self.parameters]
+        if len(set(names)) != len(names):
+            raise ValueError("each parameter must appear once")
+        return self
 
 
 class BatchOffer(Message):
@@ -584,7 +598,8 @@ class PerturbationResult(Message):
     signs it was issued with."""
 
     id: int
-    signs: Annotated[list[Sign], Field(min_length=1)]
+    # Each parameter's sign, by name, as the Perturbation was issued.
+    signs: Annotated[dict[OptionName, Sign], Field(min_length=1)]
     pentanomial: Pentanomial
     wins: Count
     losses: Count
@@ -663,6 +678,7 @@ __all__ = [
     "Pentanomial",
     "Perturbation",
     "PerturbationResult",
+    "PerturbedParameter",
     "PlayBatch",
     "ProblemType",
     "Report",

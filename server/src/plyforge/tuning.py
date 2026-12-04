@@ -17,7 +17,13 @@ from sqlalchemy import select
 
 from plyforge import models, spsa
 from plyforge.stats import counts_agree
-from plyforge_protocol import Perturbation, PerturbationResult, Report, Sign
+from plyforge_protocol import (
+    Perturbation,
+    PerturbationResult,
+    PerturbedParameter,
+    Report,
+    Sign,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -120,8 +126,7 @@ def batch_pairs(state: models.SpsaState, concurrency: int, target: int) -> int:
     return max(1, target // size) * size
 
 
-def _sign() -> Sign:
-    return 1 if _random.random() < 0.5 else -1  # noqa: PLR2004  # a fair coin
+_SIGNS: tuple[Sign, Sign] = (1, -1)
 
 
 def issue(state: models.SpsaState, pairs: range, concurrency: int) -> list[models.Perturbation]:
@@ -132,7 +137,7 @@ def issue(state: models.SpsaState, pairs: range, concurrency: int) -> list[model
     size = perturbation_pairs(state, concurrency)
     issued = []
     for start in range(pairs.start, pairs.stop, size):
-        signs = [_sign() for _ in schedule.parameters]
+        signs = [_random.choice(_SIGNS) for _ in schedule.parameters]
         draws = [_random.random() for _ in schedule.parameters]
         options = schedule.perturb(state.theta, k=k, signs=signs, draws=draws)
         issued.append(
@@ -151,16 +156,23 @@ def issue(state: models.SpsaState, pairs: range, concurrency: int) -> list[model
 def protocol_perturbations(
     state: models.SpsaState, perturbations: Iterable[models.Perturbation]
 ) -> list[Perturbation]:
-    """Stored Perturbations as their Batch carries them to the worker, options by name."""
+    """Stored Perturbations as their Batch carries them to the worker: each parameter by name, with its sign and values."""
     names = [p.name for p in _parameters(state)]
     return [
         Perturbation(
             id=perturbation.id,
             pair_start=perturbation.pair_start,
             pair_count=perturbation.pair_count,
-            signs=list(_signs(perturbation.signs)),
-            dev_options=dict(zip(names, perturbation.dev_options, strict=True)),
-            base_options=dict(zip(names, perturbation.base_options, strict=True)),
+            parameters=[
+                PerturbedParameter(name=name, sign=sign, dev=dev, base=base)
+                for name, sign, dev, base in zip(
+                    names,
+                    _signs(perturbation.signs),
+                    perturbation.dev_options,
+                    perturbation.base_options,
+                    strict=True,
+                )
+            ],
         )
         for perturbation in perturbations
     ]
@@ -198,7 +210,7 @@ def _same_result(perturbation: models.Perturbation, result: PerturbationResult) 
 
 
 def finished_perturbations(
-    batch: models.Batch, report: Report, finished: set[int]
+    state: models.SpsaState | None, batch: models.Batch, report: Report, finished: set[int]
 ) -> list[tuple[models.Perturbation, PerturbationResult]]:
     """The Perturbations the report finishes for the first time, with their results.
 
@@ -207,10 +219,11 @@ def finished_perturbations(
     signs it was issued with, and its totals theirs. A Perturbation already applied
     must have the same result as before. Raises ResultsError for a report that breaks
     any of these, and for one that lists Perturbations in another test's Batch."""
-    if not batch.perturbations:
+    if state is None or not batch.perturbations:
         if report.perturbations:
             raise ResultsError("The Batch has no Perturbations to report.")
         return []
+    names = [p.name for p in _parameters(state)]
     issued = {perturbation.id: perturbation for perturbation in batch.perturbations}
     seen: set[int] = set()
     covered: set[int] = set()
@@ -222,7 +235,7 @@ def finished_perturbations(
         if result.id in seen:
             raise ResultsError(f"The report lists Perturbation {result.id} twice.")
         seen.add(result.id)
-        if tuple(result.signs) != _signs(perturbation.signs):
+        if result.signs != dict(zip(names, _signs(perturbation.signs), strict=True)):
             raise ResultsError(f"Perturbation {result.id} has other signs than it was issued.")
         if sum(result.pentanomial) != perturbation.pair_count:
             raise ResultsError(f"Perturbation {result.id} counts other pairs than its own.")
