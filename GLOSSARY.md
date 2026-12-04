@@ -206,3 +206,15 @@ _Avoid_: Scale factor, speed ratio
 **Scale method**:
 Whose bench speed gives a test's NPS factor: Base's (the default), Dev's, or the mean of the two factors.
 _Avoid_: Scaling mode, scale side
+
+**Saved PGNs**:
+The games of a test whose author switched on "Save PGNs", kept as its workers played them: only those of whole game pairs, which download together as one file, even while the test runs.
+_Avoid_: Game archive, game logs
+
+**PGN retention**:
+The admin's limits on the Saved PGNs an instance keeps: an age after a test ends, and a total size that gives up the oldest ended tests' PGNs first. A test that is still running never loses its PGNs.
+_Avoid_: Pruning policy, cleanup
+
+**PGNs deleted**:
+Of a test, having lost its Saved PGNs to PGN retention while keeping its results.
+_Avoid_: Pruned, expired

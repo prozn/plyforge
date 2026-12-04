@@ -47,7 +47,10 @@ function isPath(path: string): path is SettingPath {
 }
 
 function overrideValue(value: unknown): OverrideValue | undefined {
-  return typeof value === "string" || typeof value === "number" || value === null
+  return typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value === null
     ? value
     : asParameters(value);
 }

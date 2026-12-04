@@ -1,5 +1,7 @@
 """The worker loop: say hello, then ask for a Batch, build, play and report, forever."""
 
+import contextlib
+import gzip
 import logging
 import time
 from http import HTTPStatus
@@ -32,10 +34,13 @@ from plyforge_worker.games import (
     play,
 )
 from plyforge_worker.instance import InstanceClient, InstanceProblem
+from plyforge_worker.pgns import kept_games
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
     from pathlib import Path
+
+    from anyio.abc import TaskGroup
 
     from plyforge_protocol import Batch, BuildSpec, Perturbation, ReportReply, Side
     from plyforge_worker.capabilities import Machine
@@ -59,6 +64,21 @@ _FIRST_REPORT_RETRY_SECONDS = 0.1
 FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED, ProblemType.UPGRADE_REQUIRED})
 # Problems that mean the Batch is no longer this worker's: it drops the Batch.
 BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
+
+
+# A PGN file fastchess writes for one run, and the tally of the pairs it played.
+type PgnRun = tuple[PairTally, Path]
+
+
+def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
+    """The games of the `reported` pairs, from the runs' PGN files, as one gzip PGN;
+    None if there are none."""
+    text = "".join(
+        kept_games(path.read_text(errors="replace"), pairs.games_of(reported))
+        for pairs, path in runs
+        if path.is_file()
+    )
+    return gzip.compress(text.encode()) if text else None
 
 
 def _retryable(problem: InstanceProblem) -> bool:
@@ -146,6 +166,21 @@ class Worker:
         self._fastchess = fastchess
         self._files = FileCache(file_cache_dir(home), file_cache_bytes)
         self._retry_after = _RETRY_SECONDS
+        # Where fastchess writes a Batch's PGNs, and the uploads running in the
+        # background while the worker plays on.
+        self._pgn_dir = home / "pgns"
+        self._uploads: TaskGroup | None = None
+
+    @contextlib.asynccontextmanager
+    async def uploading(self) -> AsyncGenerator[None]:
+        """Upload PGNs in the background during the block, and wait for those still
+        going at its end. Outside it, each upload holds up the worker until it is in."""
+        async with anyio.create_task_group() as uploads:
+            self._uploads = uploads
+            try:
+                yield
+            finally:
+                self._uploads = None
 
     async def _probe_machine(self) -> Machine:
         self._probed_at = time.monotonic()
@@ -205,6 +240,10 @@ class Worker:
         wake = anyio.Event()
         dropped = False
         refused: InstanceProblem | None = None
+        pgn_runs: list[PgnRun] = []
+        # The pairs the instance last accepted as finished: their games are uploaded,
+        # even when a later report is refused, as after a pause. `_report` keeps it.
+        reported: set[int] = set()
 
         def report_now() -> None:
             wake.set()
@@ -219,7 +258,7 @@ class Worker:
                 # Before the report, so a Perturbation finished during it wakes the next.
                 wake = anyio.Event()
                 try:
-                    reply = await self._report(batch, tally)
+                    reply = await self._report(batch, tally, reported)
                 except InstanceProblem as problem:
                     refused = problem
                     stop.set()
@@ -237,21 +276,74 @@ class Worker:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(report_regularly)
             try:
-                if not await self._build_and_play(batch, tally, stop, report_now):
+                if not await self._build_and_play(batch, tally, stop, report_now, pgn_runs):
                     dropped = True
             except Exception as error:  # raised below, outside the task group
                 failure = error
             played.set()
             wake.set()
-        if refused is not None:
-            raise refused
-        # The pairs finished before a failure count too.
-        if not dropped and (failure is None or tally.finished):
-            reply = await self._report(batch, tally)
-            if reply is not None and failure is None:
-                logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
+        reply = None
+        try:
+            if refused is not None:
+                raise refused
+            # The pairs finished before a failure count too.
+            if not dropped and (failure is None or tally.finished):
+                reply = await self._report(batch, tally, reported)
+                if reply is not None and failure is None:
+                    logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
+        finally:
+            await self._send_pgn(batch, pgn_runs, reported)
         if failure is not None:
             raise failure
+
+    async def _send_pgn(self, batch: Batch, runs: list[PgnRun], reported: set[int]) -> None:
+        """Upload the games of the `reported` pairs in the background, and remove the
+        Batch's PGN files. A file that can't be read or removed only leaves a gap in
+        the test's PGNs, never a reason to stop."""
+        body = None
+        try:
+            if reported:
+                body = await anyio.to_thread.run_sync(_reported_pgn, runs, reported)
+        except OSError as error:
+            logger.warning("Batch %d: can't read its PGN: %s", batch.id, error)
+        finally:
+            for _, path in runs:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
+        if body is None:
+            return
+        if self._uploads is None:
+            await self._upload_pgn(batch, body)
+        else:
+            self._uploads.start_soon(self._upload_pgn, batch, body)
+
+    def _pgnout(self, batch: Batch, run: int) -> Path | None:
+        """A fresh PGN file for one fastchess run of the Batch, or None, to play without
+        one, when it can't be made."""
+        path = self._pgn_dir / f"{batch.id}-{run}.pgn"
+        try:
+            self._pgn_dir.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)  # fastchess appends
+        except OSError as error:
+            logger.warning("Batch %d: playing without a PGN: %s", batch.id, error)
+            return None
+        return path
+
+    async def _upload_pgn(self, batch: Batch, body: bytes) -> None:
+        """Upload a Batch's PGN, retrying for as long as the instance can't take it. A
+        refusal only leaves a gap in the test's PGNs."""
+
+        async def send() -> bool:
+            await self._instance.upload_pgn(batch.id, body)
+            return True
+
+        try:
+            if await self._deliver(batch, "PGN upload", send):
+                logger.info("Batch %d: uploaded its PGN", batch.id)
+        except InstanceProblem as problem:
+            logger.warning("Batch %d: PGN not uploaded: %s", batch.id, problem)
 
     async def _build_and_play(
         self,
@@ -259,10 +351,12 @@ class Worker:
         tally: PairTally | PerturbationTally,
         stop: anyio.Event,
         report_now: Callable[[], None],
+        pgn_runs: list[PgnRun],
     ) -> bool:
         """Fetch the Batch's files, build both engines, bench them and play the Batch at
         the time control the instance scales to the bench, calling `report_now` as each
-        Perturbation of an SPSA Batch is whole. Returns False when the Batch is no
+        Perturbation of an SPSA Batch is whole. A Batch whose test saves PGNs adds each
+        fastchess run's PGN file to `pgn_runs`. Returns False when the Batch is no
         longer this worker's: it is Blocked from the test, or the lease ran out."""
         files: dict[str, Path] = {}
         if batch.files:
@@ -274,15 +368,19 @@ class Worker:
                 return True
             files = fetched
         book = None if batch.book is None else files[batch.book.sha256]
-        return await self._build_bench_and_play(batch, tally, stop, report_now, book)
+        return await self._build_bench_and_play(
+            batch, tally, stop, report_now, book=book, pgn_runs=pgn_runs
+        )
 
-    async def _build_bench_and_play(
+    async def _build_bench_and_play(  # noqa: PLR0913  # `_build_and_play`'s, and the Book's path
         self,
         batch: Batch,
         tally: PairTally | PerturbationTally,
         stop: anyio.Event,
         report_now: Callable[[], None],
+        *,
         book: Path | None,
+        pgn_runs: list[PgnRun],
     ) -> bool:
         """`_build_and_play` once the Batch's files are in the cache, its Book at
         `book`."""
@@ -327,6 +425,9 @@ class Worker:
 
         async def run(perturbation: Perturbation | None, pairs: PairTally) -> None:
             """Play the Batch's pairs, or only the Perturbation's, into `pairs`."""
+            pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
+            if pgnout is not None:
+                pgn_runs.append((pairs, pgnout))
             command = fastchess_command(
                 fastchess,
                 batch,
@@ -336,6 +437,7 @@ class Worker:
                 book=book,
                 affinity=cpus,
                 perturbation=perturbation,
+                pgnout=pgnout,
             )
             count = batch.pair_count if perturbation is None else perturbation.pair_count
             await play(command, count, pairs, stop, cpus=cpus)
@@ -428,15 +530,23 @@ class Worker:
         logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
 
     async def _report(
-        self, batch: Batch, tally: PairTally | PerturbationTally
+        self, batch: Batch, tally: PairTally | PerturbationTally, reported: set[int]
     ) -> ReportReply | None:
-        """Send the cumulative report, retrying for as long as the instance can't take it.
+        """Send the cumulative report, retrying for as long as the instance can't take it,
+        and once it is accepted make `reported` the pairs it finished.
 
         Returns None when the Batch is no longer this worker's, such as after its lease
         ran out: its unfinished pairs are someone else's now.
         """
         report = tally.report()
-        return await self._deliver(batch, "report", lambda: self._instance.report(batch.id, report))
+        finished = set(tally.finished)
+        reply = await self._deliver(
+            batch, "report", lambda: self._instance.report(batch.id, report)
+        )
+        if reply is not None:
+            reported.clear()
+            reported.update(finished)
+        return reply
 
     async def _deliver[T](
         self, batch: Batch, what: str, send: Callable[[], Awaitable[T]]
@@ -465,6 +575,10 @@ class Worker:
 
     async def run(self) -> None:
         """Work until the instance refuses the worker for good."""
+        async with self.uploading():
+            await self._work_forever()
+
+    async def _work_forever(self) -> None:
         greeted = False
         backoff = 1.0
         while True:

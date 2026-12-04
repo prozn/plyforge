@@ -90,6 +90,7 @@ export const AuditAction = {
   testverdict: "test.verdict",
   testworker_blocked: "test.worker_blocked",
   testworker_unblocked: "test.worker_unblocked",
+  testpgns_deleted: "test.pgns_deleted",
   enginecreated: "engine.created",
   engineedited: "engine.edited",
   enginearchived: "engine.archived",
@@ -566,6 +567,7 @@ export interface EffectiveSettings {
   parameters: SpsaParameter[] | null;
   priority: number;
   reference_nps: number;
+  save_pgns: boolean;
   scale_method: ScaleMethod;
   spsa_alpha: number | null;
   spsa_gamma: number | null;
@@ -674,6 +676,7 @@ export interface PresetSettings {
    * @pattern ^[\w.-]+$
    */
   profile?: string;
+  save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
   spsa_gamma?: number;
@@ -890,6 +893,7 @@ export interface InstanceDefaults {
    * @maximum 1000
    */
   priority?: number;
+  save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
   spsa_gamma?: number;
@@ -918,6 +922,8 @@ export interface InstanceSettings {
   github_sign_in: boolean;
   max_book_mb: number;
   open_registration: boolean;
+  pgn_max_mb: number | null;
+  pgn_retention_days: number | null;
 }
 
 export interface InstanceSettingsUpdate {
@@ -926,6 +932,8 @@ export interface InstanceSettingsUpdate {
   github_sign_in?: boolean | null;
   max_book_mb?: number | null;
   open_registration?: boolean | null;
+  pgn_max_mb?: number | null;
+  pgn_retention_days?: number | null;
 }
 
 /**
@@ -1131,6 +1139,7 @@ export interface SidedSettings {
    * @maximum 1000
    */
   priority?: number;
+  save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
   spsa_gamma?: number;
@@ -1419,6 +1428,16 @@ export interface TestBook {
 }
 
 /**
+ * What is kept of a test's games: those its workers uploaded so far, which download
+ * as one gzip file, or that retention deleted them.
+ */
+export interface TestPgns {
+  bytes: number;
+  deleted: boolean;
+  games: number;
+}
+
+/**
  * Totals over every reported pair, from Dev's point of view.
  */
 export interface TestResults {
@@ -1474,10 +1493,12 @@ export interface Test {
   id: number;
   llr_trend: number[] | null;
   overrides: SidedSettings;
+  pgns: TestPgns;
   preset: string | null;
   priority: number;
   reference_nps: number;
   results: TestResults;
+  save_pgns: boolean;
   scale_method: ScaleMethod;
   sources: TestSources;
   sprt: SprtSettings | null;

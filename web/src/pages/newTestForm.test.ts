@@ -182,6 +182,7 @@ describe("the draft's Overrides", () => {
     const sample = (row: (typeof SETTING_ROWS)[number]) => {
       if (row.editor.kind === "choice") return row.editor.choices[0]?.value ?? "";
       if (row.editor.kind === "book") return "a".repeat(64);
+      if (row.editor.kind === "switch") return true;
       if (row.editor.kind === "parameters") {
         return [{ name: "P", kind: "int", start: 1, min: 0, max: 2, c_end: 1, r_end: 1 }];
       }
@@ -201,6 +202,19 @@ describe("the draft's Overrides", () => {
       ),
     );
     expect([...new Set(paths)].sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
+  });
+
+  it("send Save PGNs as on or off, and show it so", () => {
+    expect(draftOverrides(withOverride({}, "save_pgns", "spsa", true), "sprt")).toEqual({
+      save_pgns: true,
+    });
+    expect(draftOverrides(withOverride({}, "save_pgns", "sprt", false), "sprt")).toEqual({
+      save_pgns: false,
+    });
+    expect([formatValue("save_pgns", true), formatValue("save_pgns", false)]).toEqual([
+      "On",
+      "Off",
+    ]);
   });
 
   it("send a Book by hash, and no Book as an explicit none", () => {

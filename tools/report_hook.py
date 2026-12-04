@@ -4,7 +4,9 @@
 `before(n, request)`, with `n` counting reports from 1. `before` may raise to lose the
 report on the way, as `lose` does, return a response to answer it in the instance's
 place, or return None to let it through. Reports that reach the instance are kept, in
-order, in `delivered`. Pass `call="failure"` to handle build-failure reports instead.
+order, in `delivered`, and the raw bodies of every call that did in `bodies`. Pass
+`call="failure"` to handle build-failure reports instead, or `call="pgn"` for PGN
+uploads, whose gzip bodies are only in `bodies`.
 """
 
 import json
@@ -43,11 +45,12 @@ class ReportHook(httpx2.AsyncBaseTransport):
         self._suffix = f"/{call}"
         self.reports = 0
         self.delivered: list[dict] = []
+        self.bodies: list[bytes] = []
         self._delivery = anyio.Event()
 
     async def delivery_after(self, count: int) -> None:
-        """Wait until more than `count` reports have reached the instance."""
-        while len(self.delivered) <= count:
+        """Wait until more than `count` calls have reached the instance."""
+        while len(self.bodies) <= count:
             await self._delivery.wait()
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
@@ -57,8 +60,10 @@ class ReportHook(httpx2.AsyncBaseTransport):
         if (answer := self._before(self.reports, request)) is not None:
             return answer
         response = await self._inner.handle_async_request(request)
-        if response.status_code == HTTPStatus.OK:
-            self.delivered.append(json.loads(request.content))
+        if response.status_code in {HTTPStatus.OK, HTTPStatus.NO_CONTENT}:
+            self.bodies.append(request.content)
+            if request.headers.get("content-type") == "application/json":
+                self.delivered.append(json.loads(request.content))
             self._delivery.set()
             self._delivery = anyio.Event()
         return response

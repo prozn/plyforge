@@ -196,6 +196,8 @@ class TestWideSettings(TypedDict, total=False):
     syzygy: SyzygyPieces | None
     # The Book the games open from; null plays every game from the start position.
     book: BookHash | None
+    # Whether workers upload the games they play, for download from the test's page.
+    save_pgns: bool
     priority: Priority
     throughput: Throughput
     # An SPSA test's run length, in Iterations (game pairs).
@@ -291,6 +293,7 @@ SETTINGS = (
     Setting("scale_method", Scope.TEST, ALL_TYPES, "Scale method"),
     Setting("syzygy", Scope.TEST, ALL_TYPES, "Syzygy tables"),
     Setting("book", Scope.TEST, ALL_TYPES, "Book"),
+    Setting("save_pgns", Scope.TEST, ALL_TYPES, "Save PGNs"),
     Setting("priority", Scope.TEST, ALL_TYPES, "Priority"),
     Setting("throughput", Scope.TEST, ALL_TYPES, "Throughput"),
     Setting("profile", Scope.SIDE, ALL_TYPES, "Build profile", in_instance=False),

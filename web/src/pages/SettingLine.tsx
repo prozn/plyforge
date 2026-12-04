@@ -23,6 +23,11 @@ import {
 
 // The Book picker's value for no Book: never a hash.
 const NO_BOOK = "none";
+// A switch's values, as its choices.
+const SWITCH_CHOICES = [
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+];
 
 const TAG_TONES = {
   instance: "bg-muted text-muted-foreground ring-border",
@@ -263,18 +268,25 @@ function ValueEditor({
       onDone(undefined);
     }
   };
-  if (editor.kind === "choice" || editor.kind === "profile" || editor.kind === "book") {
+  if (
+    editor.kind === "choice" ||
+    editor.kind === "switch" ||
+    editor.kind === "profile" ||
+    editor.kind === "book"
+  ) {
     const choices =
       editor.kind === "choice"
         ? editor.choices
-        : editor.kind === "profile"
-          ? profiles.map((name) => ({ value: name, label: name }))
-          : [
-              { value: NO_BOOK, label: "No Book" },
-              ...books
-                .filter((book) => book.state === "live")
-                .map((book) => ({ value: book.sha256, label: book.name })),
-            ];
+        : editor.kind === "switch"
+          ? SWITCH_CHOICES
+          : editor.kind === "profile"
+            ? profiles.map((name) => ({ value: name, label: name }))
+            : [
+                { value: NO_BOOK, label: "No Book" },
+                ...books
+                  .filter((book) => book.state === "live")
+                  .map((book) => ({ value: book.sha256, label: book.name })),
+              ];
     return (
       <NativeSelect
         aria-label={label}
@@ -282,7 +294,8 @@ function ValueEditor({
         value=""
         onChange={(event) => {
           const value = event.target.value;
-          onDone(editor.kind === "book" && value === NO_BOOK ? null : value);
+          if (editor.kind === "switch") onDone(value === "on");
+          else onDone(editor.kind === "book" && value === NO_BOOK ? null : value);
         }}
         onBlur={() => onDone(undefined)}
         className="h-7 font-mono text-[13px]"

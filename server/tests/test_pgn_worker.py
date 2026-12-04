@@ -1,0 +1,156 @@
+"""A real worker loop saving PGNs: what it uploads, and that uploads never hold it up.
+
+fastchess is the fake replaying `six-pairs-pgn`, a real run recorded with `-pgnout`,
+which writes the recorded games to the worker's PGN file as their events go out.
+"""
+
+import gzip
+import json
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+import httpx2
+import pytest
+from fake_fastchess import SIX_PAIRS_PGN, Staging, recorded_args
+from report_hook import ReportHook, lose
+
+from plyforge_protocol.pgn import game_ids
+from plyforge_worker.games import GamesError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from stub_engine import StubEngineRepo
+
+    from conftest import Instance, StartWorker
+
+
+async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    hook = ReportHook(instance.transport, lambda _n, _request: None, call="pgn")
+    # Games 1-9 finish, out of the twelve: rounds 1-4 are pairs, round 5 has one game.
+    staging = Staging(exit_after=9)
+
+    async with start_worker(
+        token, threads=2, transport=hook, staging=staging, stream=SIX_PAIRS_PGN
+    ) as worker:
+        with pytest.raises(GamesError):
+            await worker.work_once()
+
+    assert "-pgnout" in recorded_args(tmp_path)
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["results"]["games"] == 8  # noqa: PLR2004  # four whole pairs
+    [upload] = hook.bodies
+    assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4, 5, 6, 7, 8]
+    download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
+    assert download.status_code == HTTPStatus.OK
+    assert download.content == upload
+    assert test["pgns"] == {"games": 8, "bytes": len(upload), "deleted": False}
+
+
+async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_plays(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    first = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    second = (await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True))[
+        "id"
+    ]
+    token = (await instance.new_worker_token())["token"]
+    held = True
+
+    def lose_while_held(_n: int, request: httpx2.Request) -> None:
+        if held:
+            lose(request)
+
+    hook = ReportHook(instance.transport, lose_while_held, call="pgn")
+
+    async with start_worker(token, threads=2, transport=hook, stream=SIX_PAIRS_PGN) as worker:
+        assert await worker.work_once() is None
+        assert await worker.work_once() is None
+        tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in (first, second)]
+        # Both Batches played and reported while the first upload was still being lost.
+        assert [test["state"] for test in tests] == ["finished", "finished"]
+        assert hook.bodies == []
+        assert hook.reports > 1
+        held = False
+
+    assert len(hook.bodies) == 2  # noqa: PLR2004  # one per Batch, once let through
+    for test_id in (first, second):
+        test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+        assert test["pgns"]["games"] == 12  # noqa: PLR2004  # six whole pairs
+
+
+class PausingTransport(httpx2.AsyncBaseTransport):
+    """Pauses the test just before the first report finishing pairs 0 and 1 reaches it,
+    as its author might while the Batch plays. Keeps every report's reply status and
+    every PGN upload."""
+
+    def __init__(self, instance: Instance, test_id: int) -> None:
+        self._instance = instance
+        self._test_id = test_id
+        self.paused = False
+        self.reports: list[str] = []
+        self.uploads: list[bytes] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        reporting = path.endswith("/report")
+        if reporting and not self.paused and json.loads(request.content)["finished"] == "0-1":
+            self.paused = True
+            paused = await self._instance.client.post(f"/api/v1/tests/{self._test_id}/pause")
+            assert paused.is_success, paused.text
+        if path.endswith("/pgn"):
+            self.uploads.append(request.content)
+        response = await self._instance.transport.handle_async_request(request)
+        if reporting:
+            await response.aread()
+            reply = response.json()
+            self.reports.append(reply.get("type") or reply["action"])
+        return response
+
+
+async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The final report is refused once the pause ends the lease, but the pairs an
+    earlier report finished count, and so do their games."""
+    test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    transport = PausingTransport(instance, test_id)
+    # Rounds 1 and 2 have finished after game 4. The pause is many report intervals
+    # long, so a report of pairs 0 and 1 goes out during it.
+    staging = Staging(pause_after=4, pause_seconds=1.0)
+
+    async with start_worker(
+        token, threads=2, transport=transport, staging=staging, stream=SIX_PAIRS_PGN
+    ) as worker:
+        worker.report_interval = 0.05
+        assert await worker.work_once() is None
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    [upload] = transport.uploads
+    assert test["state"] == "paused"
+    assert transport.reports[-1] == "lease-expired"
+    assert test["results"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4]
+    assert test["pgns"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+
+
+async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The fake fastchess repeats the recording with renumbered games, `GameId`s too."""
+    test_id = await instance.create_stub_test(stub_engine, games=24, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    hook = ReportHook(instance.transport, lambda _n, _request: None, call="pgn")
+
+    async with start_worker(token, threads=2, transport=hook, stream=SIX_PAIRS_PGN) as worker:
+        assert await worker.work_once() is None
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    [upload] = hook.bodies
+    assert test["results"]["games"] == 24  # noqa: PLR2004  # the whole test, one Batch
+    assert sorted(game_ids(gzip.decompress(upload).decode())) == list(range(1, 25))

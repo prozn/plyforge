@@ -1,4 +1,12 @@
-import type { Test, TestAction, TestBook, TestState, TestType, User } from "@/api/generated/model";
+import type {
+  Test,
+  TestAction,
+  TestBook,
+  TestPgns,
+  TestState,
+  TestType,
+  User,
+} from "@/api/generated/model";
 import { count } from "@/lib/format";
 
 export const TEST_TYPE_LABELS: Record<TestType, string> = {
@@ -139,4 +147,18 @@ export function bookLabel(book: TestBook | null): string {
     details.push(book.plies === null ? "every move" : `${book.plies} plies`);
   if (book.variant === "frc") details.push("FRC");
   return `${book.name} (${details.join(", ")})`;
+}
+
+const MB = 1024 * 1024;
+
+/**
+ * What the test page shows of its PGNs: the download, with its games and size, once any
+ * game is in; or that retention deleted them. Nothing before the first game.
+ */
+export function pgnsLabel(pgns: TestPgns): { download: string } | { note: string } | null {
+  if (pgns.deleted) return { note: "PGNs deleted" };
+  if (pgns.games === 0) return null;
+  return {
+    download: `Download PGNs (${count(pgns.games)} games, ${(pgns.bytes / MB).toFixed(1)} MB)`,
+  };
 }

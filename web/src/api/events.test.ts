@@ -72,6 +72,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     engine: "stub",
     base_engine: "stub",
     author: "ada",
+    save_pgns: false,
+    pgns: { games: 0, bytes: 0, deleted: false },
     dev_profile: "default",
     base_profile: "default",
     book: null,

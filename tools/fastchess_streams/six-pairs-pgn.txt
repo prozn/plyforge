@@ -1,0 +1,66 @@
+Warning: No opening book specified! Consider using one, otherwise all games will be played from the starting position.
+Warning: Unknown opening format, 2. All games will be played from the starting position.
+{"event":"tournament_started","schema":1,"version":"alpha 1.8.3","engines":["dev","base"],"total_games":12,"games_played":0,"resumed":false,"variant":"standard","type":"roundrobin","concurrency":2,"sprt":false,"thinking":false,"pgn":"games.pgn"}
+Started game 1 of 12 (dev vs base)
+Started game 2 of 12 (base vs dev)
+{"event":"game_started","game":1,"round":1,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+{"event":"game_started","game":2,"round":1,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+{"event":"move","game":2,"ply":1,"side":"white","engine":"base","move":"g1f3","legal":true,"fen":"rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b KQkq - 1 1","time_ms":0,"wtime":10200,"btime":10100,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":1,"ply":1,"side":"white","engine":"dev","move":"h2h3","legal":true,"fen":"rnbqkbnr/pppppppp/8/8/8/7P/PPPPPPP1/RNBQKBNR b KQkq - 0 1","time_ms":0,"wtime":10200,"btime":10100,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":2,"ply":2,"side":"black","engine":"dev","move":"h7h6","legal":true,"fen":"rnbqkbnr/ppppppp1/7p/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 0 2","time_ms":0,"wtime":10200,"btime":10200,"score":{"cp":0},"depth":1,"nodes":1}
+{"event":"move","game":1,"ply":2,"side":"black","engine":"base","move":"g8f6","legal":true,"fen":"rnbqkb1r/pppppppp/5n2/8/8/7P/PPPPPPP1/RNBQKBNR w KQkq - 1 2","time_ms":0,"wtime":10200,"btime":10200,"score":{"cp":0},"depth":1,"nodes":1}
+Finished game 1 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":1,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":171,"pgn_game_id":1}
+Started game 3 of 12 (dev vs base)
+{"event":"game_started","game":3,"round":2,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 2 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":2,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":180,"pgn_game_id":2}
+Started game 4 of 12 (base vs dev)
+{"event":"game_started","game":4,"round":2,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 3 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":3,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":163,"pgn_game_id":3}
+Started game 5 of 12 (dev vs base)
+{"event":"game_started","game":5,"round":3,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 4 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":4,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":220,"pgn_game_id":4}
+Started game 6 of 12 (base vs dev)
+{"event":"game_started","game":6,"round":3,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 5 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":5,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":169,"pgn_game_id":5}
+Started game 7 of 12 (dev vs base)
+{"event":"game_started","game":7,"round":4,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 6 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":6,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":112,"pgn_game_id":6}
+Started game 8 of 12 (base vs dev)
+{"event":"game_started","game":8,"round":4,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 7 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":7,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":116,"pgn_game_id":7}
+Started game 9 of 12 (dev vs base)
+{"event":"game_started","game":9,"round":5,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 8 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":8,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":175,"pgn_game_id":8}
+Started game 10 of 12 (base vs dev)
+{"event":"game_started","game":10,"round":5,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 9 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":9,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":242,"pgn_game_id":9}
+Started game 11 of 12 (dev vs base)
+{"event":"game_started","game":11,"round":6,"white":"dev","black":"base","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 11 (dev vs base): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":11,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":124,"pgn_game_id":11}
+Started game 12 of 12 (base vs dev)
+{"event":"game_started","game":12,"round":6,"white":"base","black":"dev","start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","opening":[],"wtime":10100,"btime":10100,"tc":"10+0.1","white_tc":"10+0.1","black_tc":"10+0.1"}
+Finished game 10 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+{"event":"game_finished","game":10,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":240,"pgn_game_id":10}
+Finished game 12 (base vs dev): 1/2-1/2 {Draw by insufficient mating material}
+--------------------------------------------------
+Results of dev vs base (10+0.1, NULL, NULL):
+Elo: -0.00 +/- 0.00, nElo: -nan +/- -nan
+LOS: -nan %, DrawRatio: 100.00 %, PairsRatio: -nan
+Games: 12, Wins: 0, Losses: 0, Draws: 12, Points: 6.0 (50.00 %)
+Ptnml(0-2): [0, 0, 6, 0, 0], WL/DD Ratio: 0.00
+--------------------------------------------------
+{"event":"game_finished","game":12,"result":"1/2-1/2","termination":"normal","reason":"Draw by insufficient mating material","plies":159,"pgn_game_id":12}
+{"event":"tournament_finished","reason":"completed","resumable":false}
+Finished match
+Total Time: 00:00:02 (hours:minutes:seconds)
+

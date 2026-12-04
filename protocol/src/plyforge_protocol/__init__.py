@@ -35,6 +35,18 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    fastchess. The pairs reported so far are kept, and count in the results unless an
    SPRT verdict froze them first. A deleted test's Batches answer
    `batch-not-found`.
+5. `PUT /worker/batch/{id}/pgn` with a raw `application/gzip` body, for a Batch whose
+   test saves PGNs (`save_pgns`), once its final report is in: the games of the pairs
+   the instance accepted as finished, and no others. When the final report is refused,
+   as when the test was paused, send the games of the pairs earlier reports finished.
+   The reply is 204. Sending it again replaces
+   what was sent. Retry it in the background, while the next Batch plays, for as long
+   as the instance is busy or out of reach; a lost upload only leaves a gap in the
+   test's PGNs, since results never depend on them. A body that isn't gzip, or holds
+   other than two games per reported pair, gets `pgn-invalid`, and one over 256 MB
+   `pgn-too-large`; a Batch with no pairs reported gets `pairs-not-reported`; a test
+   that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
+   `pgns-deleted`.
 
 A Batch of an SPSA test carries `perturbations` that tile its pairs in order. Play
 each one's pairs with its option values, and report it, with the signs it was issued
@@ -76,7 +88,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 11
+PROTOCOL_VERSION = 12
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -100,6 +112,11 @@ class ProblemType(enum.StrEnum):
     FILE_NOT_FOUND = "file-not-found"
     RANGE_NOT_SATISFIABLE = "range-not-satisfiable"
     WORKER_ID_MISSING = "worker-id-missing"
+    PGN_INVALID = "pgn-invalid"
+    PGN_TOO_LARGE = "pgn-too-large"
+    PGNS_NOT_SAVED = "pgns-not-saved"
+    PGNS_DELETED = "pgns-deleted"
+    PAIRS_NOT_REPORTED = "pairs-not-reported"
 
 
 class Message(BaseModel):
@@ -398,6 +415,9 @@ class Batch(Message):
     # An SPSA test's Perturbations, which tile the Batch's pairs in order; empty for
     # other tests.
     perturbations: list[Perturbation] = Field(default_factory=list)
+    # Whether the test saves PGNs: if so, upload the games of the pairs reported
+    # finished once the final report is in, with `PUT /worker/batch/{id}/pgn`.
+    save_pgns: bool = False
 
     @model_validator(mode="after")
     def _book_is_one_of_the_files(self) -> Batch:

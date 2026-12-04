@@ -27,6 +27,7 @@ from plyforge.api.schemas import (
     TestEvent,
     User,
 )
+from plyforge.api.tests import prune_pgns
 from plyforge.audit import CREDENTIAL_SET, INSTANCE
 from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, instance_issues, layer_changes
 from plyforge.github import OAuthApp, callback_url
@@ -53,6 +54,8 @@ def _instance_settings(settings: models.InstanceSettings, config: Settings) -> I
         github_client_secret_set=settings.github_client_secret is not None,
         github_callback_url=callback_url(config),
         max_book_mb=settings.max_book_mb,
+        pgn_retention_days=settings.pgn_retention_days,
+        pgn_max_mb=settings.pgn_max_mb,
     )
 
 
@@ -87,6 +90,10 @@ async def update_instance_settings(
         settings.github_sign_in = body.github_sign_in
     if body.max_book_mb is not None:
         settings.max_book_mb = body.max_book_mb
+    if "pgn_retention_days" in body.model_fields_set:
+        settings.pgn_retention_days = body.pgn_retention_days
+    if "pgn_max_mb" in body.model_fields_set:
+        settings.pgn_max_mb = body.pgn_max_mb
     if settings.github_sign_in and OAuthApp.of(settings) is None:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -101,6 +108,8 @@ async def update_instance_settings(
             ("github_sign_in", before.github_sign_in, after.github_sign_in),
             ("github_client_id", before.github_client_id, after.github_client_id),
             ("max_book_mb", before.max_book_mb, after.max_book_mb),
+            ("pgn_retention_days", before.pgn_retention_days, after.pgn_retention_days),
+            ("pgn_max_mb", before.pgn_max_mb, after.pgn_max_mb),
         ]
         if was != now
     }
@@ -109,6 +118,7 @@ async def update_instance_settings(
     if details:
         auditor.record(models.AuditAction.INSTANCE_SETTINGS_CHANGED, INSTANCE, details=details)
     await db.commit()
+    await prune_pgns(db, services)
     return after
 
 

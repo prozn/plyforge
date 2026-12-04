@@ -100,6 +100,11 @@ class InstanceSettings(Base):
     github_client_secret: Mapped[str | None] = mapped_column(String(255))
     # The largest a Book's plain text may be, in MB (MiB).
     max_book_mb: Mapped[int] = mapped_column(default=512, server_default=text("512"))
+    # PGN retention, both off when None: delete a closed test's PGNs this many days
+    # after it finished, and keep all PGNs within this many MB (MiB) by deleting the
+    # oldest closed tests' first.
+    pgn_retention_days: Mapped[int | None]
+    pgn_max_mb: Mapped[int | None]
 
 
 # The name NAMING_CONVENTION gives the unique constraint on `User.github_id`.
@@ -547,6 +552,10 @@ class Test(Base):
     # The Book its games open from, as a `books.BookSnapshot` taken at creation; None
     # for no Book, as for every test created before Books.
     book: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    # Whether its workers upload the games they play, and when retention deleted them;
+    # None while they are kept.
+    save_pgns: Mapped[bool] = mapped_column(server_default=text("false"))
+    pgns_deleted_at: Mapped[datetime | None]
 
     # Scheduling: a worker is offered only the highest priority it may play, and the
     # tests of that priority share the threads of their workers by throughput.
@@ -602,6 +611,10 @@ class Test(Base):
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
     blocks: Mapped[list[TestBlock]] = relationship(lazy="selectin")
+    # Deleted with the test by the database's cascade.
+    pgn_files: Mapped[list[PgnFile]] = relationship(
+        order_by="PgnFile.batch_id", lazy="selectin", passive_deletes=True
+    )
     latest_point: Mapped[ResultsPoint | None] = relationship(
         foreign_keys=[latest_point_id], lazy="selectin", post_update=True
     )
@@ -811,6 +824,22 @@ class Batch(Base):
     )
 
 
+class PgnFile(Base):
+    """The gzip PGN a worker uploaded for one Batch, stored at
+    `pgns/<test id>/<batch id>.pgn.gz` under the instance's `/data`."""
+
+    __tablename__ = "pgn_files"
+
+    batch_id: Mapped[int] = mapped_column(
+        ForeignKey("batches.id", ondelete="CASCADE"), primary_key=True
+    )
+    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"), index=True)
+    games: Mapped[int]
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime]
+
+
 class SpsaState(Base):
     """An SPSA test's tuning state: its parameters, each with the constants derived for
     it at creation, the schedule settings, the current θ and the Iterations completed.
@@ -946,6 +975,7 @@ class AuditAction(enum.StrEnum):
     TEST_VERDICT = "test.verdict"
     TEST_WORKER_BLOCKED = "test.worker_blocked"
     TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
+    TEST_PGNS_DELETED = "test.pgns_deleted"
     ENGINE_CREATED = "engine.created"
     ENGINE_EDITED = "engine.edited"
     ENGINE_ARCHIVED = "engine.archived"
