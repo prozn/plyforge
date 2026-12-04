@@ -13,6 +13,8 @@ a = 0.25 · 4 · √121 = 11. At k = 4: c_k = 20 / 2 = 10, a_k = 11 / √25 = 2.
 R_k = 2.2 / 100 = 0.022, so one unit of W - L moves θ by R_k · c_k = 0.22.
 """
 
+import math
+
 import pytest
 
 from plyforge import spsa
@@ -48,13 +50,13 @@ def test_the_settings_default_to_fishtest_and_openbench_values() -> None:
         pytest.param(100, 2, 0.25, id="last"),
     ],
 )
-def test_the_step_at_k_gives_the_magnitude_and_gain(k: int, c: float, r: float) -> None:
+def test_the_coefficients_at_k_give_the_magnitude_and_gain(k: int, c: float, r: float) -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    [at] = schedule.coefficients(k)
+    [coefficient] = schedule.coefficients(k)
 
-    assert at.c == pytest.approx(c, abs=TOLERANCE)
-    assert at.r == pytest.approx(r, abs=TOLERANCE)
+    assert coefficient.c == pytest.approx(c, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(r, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
@@ -106,10 +108,10 @@ def test_with_gamma_and_alpha_zero_the_schedule_stays_at_c_end_and_r_end(k: int)
     )
     schedule = spsa.Schedule.derive([parameter], constant)
 
-    [at] = schedule.coefficients(k)
+    [coefficient] = schedule.coefficients(k)
 
-    assert at.c == pytest.approx(3, abs=TOLERANCE)
-    assert at.r == pytest.approx(0.5, abs=TOLERANCE)
+    assert coefficient.c == pytest.approx(3, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(0.5, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
@@ -127,10 +129,30 @@ def test_with_gamma_zero_the_magnitude_stays_at_c_end_while_the_gain_falls(
     settings = spsa.Settings(iterations=100, alpha=0.5, gamma=0, a_ratio=0.21)
     schedule = spsa.Schedule.derive([FLOAT], settings)
 
-    [at] = schedule.coefficients(k)
+    [coefficient] = schedule.coefficients(k)
 
-    assert at.c == pytest.approx(2, abs=TOLERANCE)
-    assert at.r == pytest.approx(r, abs=TOLERANCE)
+    assert coefficient.c == pytest.approx(2, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(r, abs=TOLERANCE)
+
+
+@pytest.mark.parametrize(
+    ("k", "r"),
+    [
+        # A-ratio 0.05 over 10 Iterations gives A = 0.5, kept fractional. With alpha = 1
+        # and gamma = 0: c = c_end = 2, a = 0.25 · 4 · 10.5 = 10.5, R_k = 10.5 / (0.5 + k) / 4.
+        # Truncating A to 0 would give 2.5 and 0.8333 instead.
+        pytest.param(1, 1.75, id="first"),
+        pytest.param(3, 0.75, id="third"),
+    ],
+)
+def test_a_fractional_a_is_kept_rather_than_truncated(k: int, r: float) -> None:
+    settings = spsa.Settings(iterations=10, alpha=1, gamma=0, a_ratio=0.05)
+    schedule = spsa.Schedule.derive([FLOAT], settings)
+
+    [coefficient] = schedule.coefficients(k)
+
+    assert schedule.a_offset == pytest.approx(0.5, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(r, abs=TOLERANCE)
 
 
 # A constant schedule whose c_end of 0.25 falls below the integer floor of 0.5.
@@ -144,10 +166,10 @@ INT = spsa.Parameter(
 def test_an_integer_parameter_floors_its_magnitude_at_one_half() -> None:
     schedule = spsa.Schedule.derive([INT], CONSTANT)
 
-    [at] = schedule.coefficients(1)
+    [coefficient] = schedule.coefficients(1)
 
-    assert at.c == pytest.approx(0.5, abs=TOLERANCE)
-    assert at.r == pytest.approx(0.5, abs=TOLERANCE)
+    assert coefficient.c == pytest.approx(0.5, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(0.5, abs=TOLERANCE)
 
 
 def test_an_integer_parameter_updates_with_the_floored_magnitude_and_keeps_fractions() -> None:
@@ -165,10 +187,10 @@ def test_a_float_parameter_has_no_floor() -> None:
     )
     schedule = spsa.Schedule.derive([parameter], CONSTANT)
 
-    [at] = schedule.coefficients(1)
+    [coefficient] = schedule.coefficients(1)
 
-    assert at.c == pytest.approx(0.25, abs=TOLERANCE)
-    assert at.r == pytest.approx(2, abs=TOLERANCE)
+    assert coefficient.c == pytest.approx(0.25, abs=TOLERANCE)
+    assert coefficient.r == pytest.approx(2, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
@@ -241,6 +263,10 @@ def bounded(kind: spsa.Kind = spsa.Kind.FLOAT, **changes: float) -> spsa.Paramet
         pytest.param(FLOAT, spsa.Settings(iterations=10, alpha=-0.1), "negative", id="alpha"),
         pytest.param(FLOAT, spsa.Settings(iterations=10, gamma=-0.1), "negative", id="gamma"),
         pytest.param(FLOAT, spsa.Settings(iterations=10, a_ratio=-0.1), "negative", id="a-ratio"),
+        pytest.param(FLOAT, spsa.Settings(iterations=10, alpha=math.nan), "finite", id="nan"),
+        pytest.param(FLOAT, spsa.Settings(iterations=10, gamma=math.inf), "finite", id="inf"),
+        pytest.param(bounded(start=math.nan), WORKED, "finite", id="nan-start"),
+        pytest.param(bounded(c_end=math.inf), WORKED, "finite", id="inf-c"),
         pytest.param(bounded(minimum=10, maximum=0), WORKED, "below", id="empty-bounds"),
         pytest.param(bounded(start=11), WORKED, "within", id="start-outside"),
         pytest.param(bounded(c_end=0), WORKED, "positive", id="no-c"),
