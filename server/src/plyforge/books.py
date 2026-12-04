@@ -3,7 +3,8 @@
 Uploads come through `take_in`: it decompresses the file (plain,
 gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
 inside line by line, counts its playable positions and hashes it, without ever holding
-it in memory. `BookStore` keeps each Book's plain text under `/data/books`, named by
+it in memory. A byte order mark is left out, since fastchess would read it as part of
+the first position. `BookStore` keeps each Book's plain text under `/data/books`, named by
 the full SHA-256 of that text, so equal Books share one file however they arrived.
 """
 
@@ -303,22 +304,32 @@ def take_in(raw: Path, staging: Path, cap: int) -> Intake:
             raise
 
 
+def _without_bom(plain: _Readable) -> bytes:
+    """The first chunk of `plain`, without the byte order mark it may start with:
+    fastchess would read the mark as part of the first position."""
+    first = b""
+    while len(first) < len(_BOM) and (more := plain.read(_CHUNK)):
+        first += more
+    return first.removeprefix(_BOM)
+
+
 def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> Intake:
     digest = hashlib.sha256()
     capped = CappedWriter(out, cap, f"The Book is larger than {cap // MB} MB uncompressed.")
     lines = _Lines()
-    while chunk := plain.read(_CHUNK):
+    chunk = _without_bom(plain)
+    while chunk:
         capped.write(chunk)
         digest.update(chunk)
         lines.feed(chunk)
+        chunk = plain.read(_CHUNK)
     reader = lines.finish()
     return Intake(path, digest.hexdigest(), reader.format, reader.positions, capped.size)
 
 
 class _Lines:
     """Splits a Book into lines as fastchess does, at LF, CRLF or a lone CR, and gives
-    them to the reader its first line that is not blank calls for. A byte order mark
-    before the first line is no part of the text."""
+    them to the reader its first line that is not blank calls for."""
 
     def __init__(self) -> None:
         self._reader: _Reader | None = None
@@ -351,8 +362,6 @@ class _Lines:
 
     def _line(self, raw_line: bytes) -> None:
         self._number += 1
-        if self._number == 1:
-            raw_line = raw_line.removeprefix(_BOM)
         # Latin-1 decodes any bytes; what is checked is ASCII either way.
         text = raw_line.decode("latin-1")
         if self._reader is None:
