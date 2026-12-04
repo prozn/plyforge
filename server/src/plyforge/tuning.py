@@ -156,7 +156,8 @@ def issue(state: models.SpsaState, pairs: range, concurrency: int) -> list[model
 def protocol_perturbations(
     state: models.SpsaState, perturbations: Iterable[models.Perturbation]
 ) -> list[Perturbation]:
-    """Stored Perturbations as their Batch carries them to the worker: each parameter by name, with its sign and values."""
+    """Stored Perturbations as their Batch carries them to the worker: each parameter
+    by name, with its sign and values."""
     names = [p.name for p in _parameters(state)]
     return [
         Perturbation(
