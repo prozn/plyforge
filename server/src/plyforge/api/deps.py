@@ -16,7 +16,7 @@ from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
-from plyforge.defaults import CREATABLE_TYPES
+from plyforge.defaults import check_creatable
 from plyforge.models import (
     ApiToken,
     Engine,
@@ -375,10 +375,12 @@ async def check_worker(request: Request, services: ServicesDep) -> None:
 
 def get_defaults_type(test_type: TestType) -> TestType:
     """A test type that has defaults: SPSA tests get theirs once they can be created."""
-    if test_type not in CREATABLE_TYPES:
+    try:
+        check_creatable(test_type)
+    except ValueError as error:
         raise Problem(
-            HTTPStatus.NOT_FOUND, "test-type-unavailable", "SPSA tests have no defaults yet."
-        )
+            HTTPStatus.NOT_FOUND, "test-type-unavailable", f"{error}, so they have no defaults."
+        ) from error
     return test_type
 
 

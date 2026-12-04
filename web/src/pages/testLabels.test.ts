@@ -10,6 +10,7 @@ import {
   maySetPriority,
   showsProgress,
   stateLabel,
+  testTypeLabel,
 } from "./testLabels";
 
 describe("formatDuration", () => {
@@ -154,5 +155,16 @@ describe("a test's Book", () => {
     );
     expect(bookLabel({ ...epd, format: "pgn" })).toBe("UHO 2024 (PGN, every move)");
     expect(bookLabel(null)).toBe("None");
+  });
+});
+
+describe("testTypeLabel", () => {
+  it("names every test type, and shows a type it doesn't know as given", () => {
+    expect(["fixed_games", "sprt", "spsa", "gauntlet"].map(testTypeLabel)).toEqual([
+      "Fixed-games",
+      "SPRT",
+      "SPSA",
+      "gauntlet",
+    ]);
   });
 });

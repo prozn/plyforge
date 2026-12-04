@@ -19,7 +19,6 @@ from pydantic import (
 
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
-    CREATABLE_TYPES,
     Hash,
     PresetSettings,
     Priority,
@@ -28,6 +27,7 @@ from plyforge.defaults import (
     Source,
     Threads,
     Throughput,
+    check_creatable,
 )
 from plyforge.eligibility import Requirement
 from plyforge.models import (
@@ -1034,8 +1034,7 @@ class _DraftFields(Model):
     @field_validator("type")
     @classmethod
     def _creatable(cls, value: TestType) -> TestType:
-        if value not in CREATABLE_TYPES:
-            raise ValueError("SPSA tests can't be created yet")
+        check_creatable(value)
         return value
 
 

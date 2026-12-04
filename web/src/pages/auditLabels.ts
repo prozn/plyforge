@@ -8,7 +8,7 @@ import type {
 import { count } from "@/lib/format";
 import { BOOK_STATE_LABELS, isBookState, isVariant, VARIANT_LABELS } from "./bookLabels";
 import { shortBookHash } from "./newTestForm";
-import { isTestState, TEST_STATE_LABELS } from "./testLabels";
+import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
 /** What each entry records, as the audit log and a test's History name it. */
@@ -129,8 +129,6 @@ const SETTING_LABELS: Record<string, string> = {
   "base.profile": "Base Build profile",
 };
 
-const TEST_TYPE_LABELS: Record<string, string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
-
 /** Who made the change: an account, perhaps with a write token, or the instance. */
 export function actorLabel(entry: AuditEntry): string {
   if (entry.actor === null) return "Instance";
@@ -186,7 +184,7 @@ function profileChanges(details: Record<string, unknown>): string {
 /** A test type's defaults, `SPRT: Time control 10+0.1 → 60+0.6`. */
 function defaultsChanges(details: Record<string, unknown>): string {
   const { type, ...rest } = details;
-  return `${TEST_TYPE_LABELS[text(type)] ?? text(type)}: ${changes(rest)}`;
+  return `${testTypeLabel(text(type))}: ${changes(rest)}`;
 }
 
 /** A Preset by name, with what was set or changed in it, if anything. */

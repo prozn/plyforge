@@ -144,6 +144,15 @@ class Scope(enum.StrEnum):
 # The types members create tests of, each with its own defaults. SPSA tests join them
 # once they can be created.
 CREATABLE_TYPES = frozenset({TestType.FIXED_GAMES, TestType.SPRT})
+
+
+def check_creatable(test_type: TestType) -> None:
+    """Raise ValueError for a type members can't create tests of, or set defaults for."""
+    if test_type not in CREATABLE_TYPES:
+        msg = "SPSA tests can't be created yet"
+        raise ValueError(msg)
+
+
 SPRT_ONLY = frozenset({TestType.SPRT})
 
 

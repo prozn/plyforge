@@ -9,8 +9,14 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
 import { Pager } from "./Pager";
-import { StateBadge, TYPE_LABELS } from "./TestReport";
-import { eloLabel, formatDuration, gamesLabel, showsProgress } from "./testLabels";
+import { StateBadge } from "./TestReport";
+import {
+  eloLabel,
+  formatDuration,
+  gamesLabel,
+  showsProgress,
+  TEST_TYPE_LABELS,
+} from "./testLabels";
 
 const route = getRouteApi("/_app");
 
@@ -220,7 +226,7 @@ function TestRow({ test }: { test: Test }) {
       </td>
       <td className="text-muted-foreground text-xs">
         <div className="truncate">
-          {TYPE_LABELS[test.type]}
+          {TEST_TYPE_LABELS[test.type]}
           {test.sprt && ` [${test.sprt.elo0}, ${test.sprt.elo1}]`}
         </div>
         <div className="truncate">{test.tc}</div>

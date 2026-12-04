@@ -401,3 +401,26 @@ async def test_members_cant_create_spsa_tests_or_set_their_defaults_yet(
     assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, created.text
     assert previewed.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, previewed.text
     assert [r.json()["type"] for r in defaults] == ["test-type-unavailable"] * 2
+
+
+async def test_an_older_report_arriving_late_changes_nothing(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        first, second = batch["perturbations"][:2]
+        older = report_of((first, played(first, wins=1)))
+        newer = report_of((first, played(first, wins=1)), (second, played(second, losses=2)))
+        replies = [await worker.report(batch["id"], **body) for body in (older, newer)]
+        before = await progress(connection, test_id)
+        late = await worker.report(batch["id"], **older)
+
+    assert [r.status_code for r in replies] == [HTTPStatus.OK] * 2, replies[0].text
+    assert late.status_code == HTTPStatus.OK, late.text
+    assert await progress(connection, test_id) == before
+    assert [s.iteration for s in before.samples] == [4, 8]
+    results = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["results"]
+    assert (results["games"], results["pentanomial"]) == (16, [2, 0, 5, 0, 1])
