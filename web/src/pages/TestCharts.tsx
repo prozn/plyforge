@@ -272,13 +272,26 @@ export function LlrChart({
 }
 
 /**
+ * `names`, or the array the last render returned while the names are the same. Every
+ * event brings a new copy of the test, so this keeps the chart from being drawn anew
+ * when only its data changed.
+ */
+function useSameNames(names: string[]): string[] {
+  const kept = useRef(names);
+  const same =
+    kept.current.length === names.length &&
+    kept.current.every((name, index) => name === names[index]);
+  if (!same) kept.current = names;
+  return kept.current;
+}
+
+/**
  * Each SPSA parameter's (value − start) / c against Iterations played, one line per
  * parameter. Clicking a legend entry shows that parameter alone; clicking it again
  * shows them all.
  */
 export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: SpsaSample[] }) {
-  // A new chart only when the parameters change, which they don't once a test exists.
-  const names = spsa.parameters.map((p) => p.name).join("\n");
+  const names = useSameNames(spsa.parameters.map((p) => p.name));
   const options = useMemo<ChartOptions>(
     () => ({
       height: 300,
@@ -291,7 +304,7 @@ export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: Spsa
       ],
       series: [
         { label: "Iterations" },
-        ...names.split("\n").map((name, index) => ({
+        ...names.map((name, index) => ({
           label: name,
           stroke: PALETTE[index % PALETTE.length],
           width: 2,

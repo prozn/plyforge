@@ -326,6 +326,23 @@ describe("followTest", () => {
     });
   });
 
+  it("recovers the SPSA samples it missed while the stream was down", async () => {
+    const queryClient = new QueryClient();
+    const [a, b, c] = [sample(4, [101, 1]), sample(8, [102, 0.98]), sample(12, [99, 1.01])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+      { points: [], samples: [a, b, c] },
+    ]);
+    followTest(queryClient, 7, connect);
+    source().send(updated(makeTest(), null, [a]));
+
+    // The events for b and c were lost while the browser reconnected.
+    source().open();
+
+    await vi.waitFor(() => expect(server.data()).toEqual({ points: [], samples: [a, b, c] }));
+    server.stop();
+  });
+
   it("fetches again rather than patch a snapshot that is still on its way", async () => {
     const queryClient = new QueryClient();
     const first = point(10, "2026-01-01T12:00:00Z");
