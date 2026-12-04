@@ -67,6 +67,7 @@ describe("parameterRows", () => {
   it("shows each parameter's start, current value, change, bounds and current c", () => {
     const progress = {
       iterations: 12,
+      samples: 3,
       parameters: [
         { name: "Aggression", value: 101.53217, c: 0.5 },
         { name: "Scale", value: 0.987654321, c: 0.0912345 },
@@ -98,6 +99,7 @@ describe("parameterRows", () => {
   it("shows no change as zero, unsigned", () => {
     const progress = {
       iterations: 0,
+      samples: 0,
       parameters: [
         { name: "Aggression", value: 100, c: 20 },
         { name: "Scale", value: 1, c: 0.1 },

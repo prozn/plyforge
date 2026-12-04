@@ -180,9 +180,10 @@ def spsa_progress_of(test: models.Test) -> SpsaProgress | None:
         return None
     return SpsaProgress(
         iterations=state.iterations,
+        samples=state.samples,
         parameters=[
             SpsaParameterProgress(name=p.name, value=p.value, c=p.c)
-            for p in tuning.current(state, test.pairs)
+            for p in tuning.current_parameters(state, test.pairs)
         ],
     )
 

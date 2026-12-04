@@ -320,5 +320,5 @@ export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: Spsa
     return [iterations, ...series.map((line) => line.values)];
   }, [spsa, samples]);
   const ref = useUPlot(options, data);
-  return <div ref={ref} data-testid="spsa-chart" data-samples={samples.length} />;
+  return <div ref={ref} data-testid="spsa-chart" />;
 }

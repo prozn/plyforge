@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { TestType } from "../src/api/generated/model";
+import type { TestCreate } from "../src/api/generated/model";
 
 export const CSRF = { "X-Plyforge-CSRF": "1" };
 
@@ -10,7 +10,7 @@ export const CSRF = { "X-Plyforge-CSRF": "1" };
  */
 export async function createTest(
   page: Page,
-  draft: { type?: TestType; overrides?: Record<string, unknown> } = {},
+  draft: Pick<TestCreate, "type" | "overrides"> = {},
 ): Promise<number> {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
   if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");

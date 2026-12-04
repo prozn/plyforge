@@ -60,6 +60,7 @@ async def test_a_new_spsa_test_shows_no_iterations_with_each_parameter_at_its_st
 
     test = await get_test(instance, test_id)
 
+    assert test["spsa_progress"]["samples"] == 0
     # c_1 = c_end · 1000^0.101; Depth's 0.40 is raised to the integer floor.
     assert progress_of(test) == (
         0,
@@ -122,6 +123,10 @@ async def test_with_gamma_0_each_magnitude_stays_at_c_end_or_the_integer_floor(
         8,
         [("Aggression", 10.0), ("Scale", 0.05), ("Depth", 0.5)],
     )
+    # The history is stamped with Iterations and games, not derived from c_k, so a
+    # schedule whose c_k never changes still charts each sample where it was played.
+    history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
+    assert [(s["iteration"], s["games"]) for s in history["samples"]] == [(4, 8), (8, 16)]
 
 
 async def test_a_finished_test_shows_the_magnitudes_of_its_last_iteration(
@@ -164,6 +169,10 @@ async def test_the_history_holds_a_sample_of_theta_for_each_accepted_perturbatio
         await worker.report(batch["id"], **report_of((first, won), (second, lost)))
 
     history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
+    # The test counts its samples, so a page can tell when its copy of them has a gap.
+    assert (await get_test(instance, test_id))["spsa_progress"]["samples"] == len(
+        history["samples"]
+    )
     after_first = schedule.update(STARTS, k=1, signs=signs_of(first, PARAMETERS), wins=2, losses=0)
     after_second = schedule.update(
         after_first, k=1, signs=signs_of(second, PARAMETERS), wins=0, losses=4

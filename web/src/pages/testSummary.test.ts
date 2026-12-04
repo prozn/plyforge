@@ -138,6 +138,7 @@ const tuning: Test = {
   spsa: spsaSettings,
   spsa_progress: {
     iterations: 6,
+    samples: 3,
     parameters: [{ name: "Aggression", value: 101.5, c: 16.2 }],
   },
   workers: 1,

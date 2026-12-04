@@ -178,13 +178,20 @@ export function followTest(
         workers.request();
         entries.request();
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
+        const historyKey = getGetTestHistoryQueryKey(test.id);
         if (point || samples.length > 0) {
           patch<TestHistory>(
             queryClient,
-            getGetTestHistoryQueryKey(test.id),
+            historyKey,
             (history) => history && withUpdate(history, point, samples),
           );
         }
+        // An event carries only its own report's samples. When two reports race, one
+        // event can carry the other's, so a copy holding fewer than the test counts has
+        // a gap that only a refetch fills.
+        const history = queryClient.getQueryData<TestHistory>(historyKey);
+        const counted = test.spsa_progress?.samples ?? 0;
+        if (history && history.samples.length < counted) refetch(queryClient, historyKey);
       },
     },
     connect,

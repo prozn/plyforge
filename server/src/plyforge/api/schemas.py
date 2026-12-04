@@ -692,6 +692,8 @@ class SpsaProgress(Model):
     and each parameter, in the order of the test's `spsa.parameters`."""
 
     iterations: int
+    # The samples in its history: a copy holding fewer has missed some.
+    samples: int
     parameters: list[SpsaParameterProgress]
 
 

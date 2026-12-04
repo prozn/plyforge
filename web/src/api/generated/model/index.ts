@@ -1362,6 +1362,7 @@ export interface SpsaParameterSettings {
 export interface SpsaProgress {
   iterations: number;
   parameters: SpsaParameterProgress[];
+  samples: number;
 }
 
 /**

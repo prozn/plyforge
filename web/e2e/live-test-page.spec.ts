@@ -17,8 +17,8 @@ type Batch = {
 };
 // The stub engine's bench on `main`, which both sides of the test play.
 const STUB_BENCH = 1234567;
-// The Elo line's colour in TestCharts.tsx.
-const ELO_COLOUR: [number, number, number] = [14, 165, 233];
+// The Elo line's colour in TestCharts.tsx, which the first SPSA parameter's line shares.
+const ACCENT: [number, number, number] = [14, 165, 233];
 
 /** A worker that speaks the protocol by hand, so the test decides when it reports. */
 async function fakeWorker(baseURL: string, token: string): Promise<APIRequestContext> {
@@ -83,10 +83,10 @@ async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch
   throw new Error(`the worker was never offered a Batch of test ${testId}`);
 }
 
-/** How many solid pixels of the Elo line's colour the Elo chart's canvas holds. */
-function eloPixels(page: Page): Promise<number> {
+/** How many solid pixels of the accent colour the canvas of the chart `testId` holds. */
+function accentPixels(page: Page, testId: string): Promise<number> {
   return page
-    .getByTestId("elo-chart")
+    .getByTestId(testId)
     .locator("canvas")
     .evaluate((canvas, [r, g, b]) => {
       if (!(canvas instanceof HTMLCanvasElement)) return 0;
@@ -99,7 +99,20 @@ function eloPixels(page: Page): Promise<number> {
         if ((data[i + 3] ?? 0) > 200 && close(i, r) && close(i + 1, g) && close(i + 2, b)) count++;
       }
       return count;
-    }, ELO_COLOUR);
+    }, ACCENT);
+}
+
+/** How many solid pixels of the Elo line's colour the Elo chart's canvas holds. */
+function eloPixels(page: Page): Promise<number> {
+  return accentPixels(page, "elo-chart");
+}
+
+/** The SPSA chart's canvas as an image, to tell when it has been drawn anew. */
+function spsaImage(page: Page): Promise<string> {
+  return page
+    .getByTestId("spsa-chart")
+    .locator("canvas")
+    .evaluate((canvas) => (canvas instanceof HTMLCanvasElement ? canvas.toDataURL() : ""));
 }
 
 test("the test page updates live as a worker reports", async ({ page, baseURL }) => {
@@ -183,7 +196,9 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
       pairs_per_perturbation: 2,
       parameters: [
         { name: "Aggression", kind: "int", start: 100, min: 0, max: 200, c_end: 10, r_end: 0.002 },
-        { name: "Scale", kind: "float", start: 1, min: 0.5, max: 1.5, c_end: 0.05, r_end: 0.002 },
+        // Its r_end differs from Aggression's, so their normalised lines never coincide
+        // and Scale, drawn last, can't hide Aggression's.
+        { name: "Scale", kind: "float", start: 1, min: 0.5, max: 1.5, c_end: 0.05, r_end: 0.004 },
       ],
     },
   });
@@ -197,7 +212,6 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
   await bench(worker, batch);
   await page.goto(`/tests/${testId}`);
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 0 of 100");
-  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "0");
   const table = page.getByTestId("spsa-parameter-table");
   await expect(table.getByRole("row", { name: /Aggression/ })).toContainText("100");
   await page.evaluate(() => document.body.setAttribute("data-loaded-once", "yes"));
@@ -208,22 +222,25 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
     worker.post(`/worker/batch/${batch.id}/report`, { data: perturbationsReport(perturbations) });
   expect((await reportOf([first])).ok()).toBe(true);
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 2 of 100");
-  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "1");
+  // The first sample draws Aggression's line from Iteration 0.
+  await expect.poll(() => accentPixels(page, "spsa-chart")).toBeGreaterThan(0);
   // Dev won every pair, so each parameter moved its sign's way: Δ is no longer 0.
   await expect(table.getByRole("row", { name: /Scale/ }).getByRole("cell").nth(3)).not.toHaveText(
     "0",
   );
+  const oneSample = await spsaImage(page);
   expect((await reportOf([first, second])).ok()).toBe(true);
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 4 of 100");
-  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "2");
+  await expect.poll(() => spsaImage(page)).not.toBe(oneSample);
   await expect(page.locator("body")).toHaveAttribute("data-loaded-once", "yes");
 
   // Clicking a legend entry shows that parameter alone; clicking it again, all of them.
   const legend = page.getByTestId("spsa-chart").locator(".u-legend .u-series");
   await legend.filter({ hasText: "Scale" }).click();
   await expect(legend.filter({ hasText: "Aggression" })).toHaveClass(/u-off/);
-  await expect(legend.filter({ hasText: "Scale" })).not.toHaveClass(/u-off/);
+  await expect.poll(() => accentPixels(page, "spsa-chart")).toBe(0);
   await legend.filter({ hasText: "Scale" }).click();
   await expect(legend.filter({ hasText: "Aggression" })).not.toHaveClass(/u-off/);
+  await expect.poll(() => accentPixels(page, "spsa-chart")).toBeGreaterThan(0);
   await worker.dispose();
 });

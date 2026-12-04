@@ -131,6 +131,14 @@ function updated(
   return { type: "test.updated", test, point: latest, samples };
 }
 
+/** A running SPSA test whose history holds `samples` samples. */
+function tuning(samples: number): Test {
+  return makeTest({
+    type: "spsa",
+    spsa_progress: { iterations: 4 * samples, samples, parameters: [] },
+  });
+}
+
 function sample(iteration: number, values: number[]): SpsaSample {
   return { iteration, games: 2 * iteration, at: "2026-01-01T12:00:00Z", values };
 }
@@ -340,6 +348,38 @@ describe("followTest", () => {
     source().open();
 
     await vi.waitFor(() => expect(server.data()).toEqual({ points: [], samples: [a, b, c] }));
+    server.stop();
+  });
+
+  it("refetches the history when an event shows its SPSA samples have a gap", async () => {
+    const queryClient = new QueryClient();
+    const [a, b, c] = [sample(4, [101, 1]), sample(8, [102, 0.98]), sample(12, [99, 1.01])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+      { points: [], samples: [a, b, c] },
+    ]);
+    followTest(queryClient, 7, connect);
+
+    // Two reports raced: b's event went out carrying c, so b never arrived.
+    source().send(updated(tuning(3), null, [c]));
+
+    await vi.waitFor(() => expect(server.data()).toEqual({ points: [], samples: [a, b, c] }));
+    expect(server.fetches()).toBe(2);
+    server.stop();
+  });
+
+  it("leaves a history that holds every SPSA sample alone", async () => {
+    const queryClient = new QueryClient();
+    const [a, b] = [sample(4, [101, 1]), sample(8, [102, 0.98])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+    ]);
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(tuning(2), null, [b]));
+
+    expect(server.data()).toEqual({ points: [], samples: [a, b] });
+    await vi.waitFor(() => expect(server.fetches()).toBe(1));
     server.stop();
   });
 

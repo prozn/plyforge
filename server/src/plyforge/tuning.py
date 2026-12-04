@@ -116,7 +116,7 @@ def _schedule(state: models.SpsaState) -> spsa.Schedule:
 
 
 @dataclass(frozen=True)
-class Current:
+class CurrentParameter:
     """One parameter as an SPSA test has it now: θ and the magnitude c_k its next
     Perturbation is issued with."""
 
@@ -125,13 +125,13 @@ class Current:
     c: float
 
 
-def current(state: models.SpsaState, last_iteration: int) -> list[Current]:
+def current_parameters(state: models.SpsaState, last_iteration: int) -> list[CurrentParameter]:
     """Each parameter's θ and c_k, in order. k is the Iteration the next Perturbation
     is issued at, or `last_iteration`, the test's budget, once it has played them all."""
     schedule = _schedule(state)
     k = min(state.iterations + 1, last_iteration)
     return [
-        Current(p.name, value, coefficients.c)
+        CurrentParameter(p.name, value, coefficients.c)
         for p, value, coefficients in zip(
             schedule.parameters, state.theta, schedule.coefficients(k), strict=True
         )
@@ -324,6 +324,7 @@ def apply(
         )
     state.theta = list(theta)
     state.iterations = iterations
+    state.samples += len(finished)
 
 
 @dataclass(frozen=True)

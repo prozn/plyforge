@@ -3706,10 +3706,15 @@
             },
             "title": "Parameters",
             "type": "array"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
           }
         },
         "required": [
           "iterations",
+          "samples",
           "parameters"
         ],
         "title": "SpsaProgress",
