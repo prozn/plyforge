@@ -27,6 +27,9 @@ from plyforge_protocol import (
     BenchReply,
     BenchReport,
     BenchResult,
+    BookFormat,
+    BookSpec,
+    BookVariant,
     BuildSpec,
     Capabilities,
     Compiled,
@@ -195,9 +198,22 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
     )
 
 
-def batch_files(test: models.Test) -> list[str]:
-    """The SHA-256 of each file the test's snapshot plays with: its Book, if it has one."""
-    return [] if test.book is None else [BookSnapshot.stored(test.book).sha256]
+def batch_files(book: BookSpec | None) -> list[str]:
+    """The SHA-256 of each file a test's snapshot plays with: its `book`, if it has one."""
+    return [] if book is None else [book.sha256]
+
+
+def _book_spec(test: models.Test) -> BookSpec | None:
+    """The test's Book as its snapshot names it, for its Batches to play from."""
+    if test.book is None:
+        return None
+    book = BookSnapshot.stored(test.book)
+    return BookSpec(
+        sha256=book.sha256,
+        format=BookFormat(book.format),
+        variant=BookVariant(book.variant),
+        plies=book.plies,
+    )
 
 
 def _batch_pairs(batch: models.Batch) -> range:
@@ -342,6 +358,7 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
     if test.state == models.TestState.PENDING:
         test.state = models.TestState.RUNNING
     await db.flush()
+    book = _book_spec(test)
     offer = Batch(
         id=batch.id,
         test_id=test.id,
@@ -358,7 +375,8 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),
         base=_build_spec(test.base_engine, models.Side.BASE, test),
         lease_seconds=LEASE.total_seconds(),
-        files=batch_files(test),
+        files=batch_files(book),
+        book=book,
     )
     await db.commit()
     return BatchOffer(batch=offer)
@@ -669,7 +687,7 @@ async def record_failure(
         await _end_lease(db, batch, now)
         return StopBatch()
     if isinstance(failure, FileFailure):
-        if failure.file not in batch_files(test):
+        if failure.file not in batch_files(_book_spec(test)):
             raise _invalid("The failed file is not one of the Batch's files.")
         block = models.TestBlock(
             reason=models.BlockReason.FILE_FAILED, file=failure.file, detail=failure.error

@@ -70,7 +70,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 9
+PROTOCOL_VERSION = 10
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -329,12 +329,40 @@ class BuildSpec(Message):
     cpu_flags: list[CpuFlag] = Field(default_factory=list)
 
 
+class BookFormat(enum.StrEnum):
+    """How fastchess reads a Book: one position per line, or one game per opening."""
+
+    EPD = "epd"
+    PGN = "pgn"
+
+
+class BookVariant(enum.StrEnum):
+    """The chess a Book's openings are for: FRC Books are played as Fischer Random."""
+
+    STANDARD = "standard"
+    FRC = "frc"
+
+
+class BookSpec(Message):
+    """The Book a test's games open from: one of the Batch's `files`, and how
+    fastchess plays it."""
+
+    sha256: Sha256
+    format: BookFormat
+    variant: BookVariant
+    # PGN only: how many plies of each game to play; None plays every move given.
+    plies: Annotated[int, Field(ge=1)] | None = None
+
+
 class Batch(Message):
     """A contiguous run of game pairs from one test, leased to one worker.
 
-    A pair's number fixes its opening: pair n plays position n of the test's Book
-    shuffled with `opening_seed`, wrapping round when the Book runs out. A Batch
-    reissued after an expired lease keeps its pair numbers, and so its openings.
+    A pair's number fixes its opening: pair n plays position n of the test's `book`
+    shuffled with `opening_seed`, wrapping round when the Book runs out, and both games
+    of the pair start from it with colours swapped. fastchess does this given
+    `-openings ... order=random start=<pair_start + 1>` and `-srand <opening_seed>`. A
+    Batch reissued after an expired lease keeps its pair numbers, and so its openings.
+    Without a Book, games start from the initial position.
     """
 
     id: int
@@ -360,6 +388,13 @@ class Batch(Message):
     # The files the test plays with, such as its Book, by SHA-256: fetch them from
     # `GET /worker/files/{sha256}` before building.
     files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
+    book: BookSpec | None = None
+
+    @model_validator(mode="after")
+    def _book_is_one_of_the_files(self) -> Batch:
+        if self.book is not None and self.book.sha256 not in self.files:
+            raise ValueError("book must be one of the Batch's files")
+        return self
 
 
 class BatchOffer(Message):
@@ -543,6 +578,9 @@ __all__ = [
     "BenchReply",
     "BenchReport",
     "BenchResult",
+    "BookFormat",
+    "BookSpec",
+    "BookVariant",
     "BuildDir",
     "BuildFailure",
     "BuildSpec",

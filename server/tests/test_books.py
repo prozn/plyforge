@@ -35,6 +35,13 @@ EPD = (
 )
 
 
+async def set_instance_book(client: httpx2.AsyncClient, book: str | None) -> httpx2.Response:
+    """Make `book`, by SHA-256, the instance's default Book for Fixed-games tests; None
+    for no Book."""
+    shipped = (await client.get("/api/v1/instance/defaults/fixed_games")).json()
+    return await client.put("/api/v1/instance/defaults/fixed_games", json={**shipped, "book": book})
+
+
 async def upload(
     browser: httpx2.AsyncClient,
     content: bytes,

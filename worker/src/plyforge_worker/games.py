@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from plyforge_protocol import Report, Termination, format_pair_ranges
+from plyforge_protocol import BookVariant, Report, Termination, format_pair_ranges
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -125,11 +125,16 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     tc: str,
     syzygy: str | None = None,
     *,
+    book: Path | None = None,
     affinity: Sequence[int] | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
-    `tc`: the test's time control scaled to this worker's speed. Without a Book, games
-    start from the initial position.
+    `tc`: the test's time control scaled to this worker's speed.
+
+    A Batch with a Book plays from `book`, the worker's verified copy of it: fastchess
+    shuffles it with the Batch's opening seed and starts at its first pair, so pair n
+    plays position n of the shuffle, wrapping round, whichever Batch plays it. Without
+    a Book, games start from the initial position.
 
     Each engine gets its side's `Threads` when that is more than the UCI default of one.
     A test that needs Syzygy tables adjudicates with the worker's, at `syzygy`.
@@ -152,6 +157,24 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     single_threaded = batch.dev_threads == batch.base_threads == 1
     if affinity and single_threaded and batch.concurrency <= len(affinity):
         pinned = ["-use-affinity", format_cpu_list(affinity)]
+    openings = []
+    if batch.book is not None:
+        if book is None:
+            raise ValueError("a Batch with a Book needs the Book's local copy")
+        plies = [] if batch.book.plies is None else [f"plies={batch.book.plies}"]
+        variant = "fischerandom" if batch.book.variant == BookVariant.FRC else "standard"
+        book_options = [
+            f"file={book}",
+            f"format={batch.book.format}",
+            "order=random",
+            *plies,
+            f"start={batch.pair_start + 1}",  # fastchess counts from one
+        ]
+        openings = [
+            "-variant", variant,
+            "-openings", *book_options,
+            "-srand", str(batch.opening_seed),
+        ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     return [
         str(fastchess),
         "-events", "file=-",
@@ -160,6 +183,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         "-games", "2",
         "-repeat",
         "-recover",
+        *openings,
         *tablebases,
         *pinned,
         "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,

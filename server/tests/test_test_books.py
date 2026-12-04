@@ -7,12 +7,11 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
-from test_books import EPD, PGN, upload
+from test_books import EPD, PGN, set_instance_book, upload
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    import httpx2
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
@@ -52,11 +51,6 @@ async def _books(instance: Instance) -> None:
         assert response.status_code == HTTPStatus.CREATED, response.text
 
 
-async def _set_instance_book(client: httpx2.AsyncClient, book: str | None) -> httpx2.Response:
-    shipped = (await client.get("/api/v1/instance/defaults/fixed_games")).json()
-    return await client.put("/api/v1/instance/defaults/fixed_games", json={**shipped, "book": book})
-
-
 async def _create(instance: Instance, draft: Mapping[str, object]) -> dict:
     response = await instance.client.post("/api/v1/tests", json=draft)
     assert response.status_code == HTTPStatus.CREATED, response.text
@@ -68,7 +62,7 @@ async def test_a_test_plays_the_instance_default_book_and_keeps_it(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    saved = await _set_instance_book(instance.client, EPD_SHA)
+    saved = await set_instance_book(instance.client, EPD_SHA)
 
     preview = await instance.client.post("/api/v1/tests/preview", json=DRAFT)
     test = await _create(instance, DRAFT)
@@ -80,7 +74,7 @@ async def test_a_test_plays_the_instance_default_book_and_keeps_it(
     assert test["book"] == EPD_SNAPSHOT
     assert test["sources"]["book"] == "instance"
     # A later default leaves the test's Book as it was.
-    await _set_instance_book(instance.client, PGN_SHA)
+    await set_instance_book(instance.client, PGN_SHA)
     shown = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
     assert shown["book"] == EPD_SNAPSHOT
 
@@ -90,7 +84,7 @@ async def test_a_member_overrides_the_default_book_with_a_pgn_book(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    await _set_instance_book(instance.client, EPD_SHA)
+    await set_instance_book(instance.client, EPD_SHA)
     member = await instance.join("bea")
     draft = {**DRAFT, "overrides": {"book": PGN_SHA}}
 
@@ -114,7 +108,7 @@ async def test_an_override_of_no_book_plays_from_the_start_position(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    await _set_instance_book(instance.client, EPD_SHA)
+    await set_instance_book(instance.client, EPD_SHA)
 
     test = await _create(instance, {**DRAFT, "overrides": {"book": None}})
 
@@ -143,8 +137,8 @@ async def test_only_a_live_book_may_be_a_default(
     await _delete(instance, PGN_SHA)
     client = instance.client
 
-    unknown = await _set_instance_book(client, UNKNOWN_SHA)
-    deleted = await _set_instance_book(client, PGN_SHA)
+    unknown = await set_instance_book(client, UNKNOWN_SHA)
+    deleted = await set_instance_book(client, PGN_SHA)
     engine = await client.put("/api/v1/engines/stub/defaults/sprt", json={"book": PGN_SHA})
     preset = await client.post(
         "/api/v1/engines/stub/presets", json={"name": "Openings", "settings": {"book": PGN_SHA}}
@@ -164,16 +158,16 @@ async def test_only_a_live_book_may_be_a_default(
     assert live.status_code == HTTPStatus.OK, live.text
     # A Book whose file went missing is no default either, until it is added again.
     _lose_file(instance, EPD_SHA)
-    missing = await _set_instance_book(client, EPD_SHA)
+    missing = await set_instance_book(client, EPD_SHA)
     assert [e["type"] for e in missing.json()["errors"]] == ["book_missing"]
     assert (await upload(client, EPD, name="Three moves")).status_code == HTTPStatus.OK
-    assert (await _set_instance_book(client, EPD_SHA)).status_code == HTTPStatus.OK
+    assert (await set_instance_book(client, EPD_SHA)).status_code == HTTPStatus.OK
 
 
 async def test_a_draft_needs_a_live_book(instance: Instance, stub_engine: StubEngineRepo) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    await _set_instance_book(instance.client, EPD_SHA)
+    await set_instance_book(instance.client, EPD_SHA)
     _lose_file(instance, EPD_SHA)
 
     default = await instance.client.post("/api/v1/tests/preview", json=DRAFT)
@@ -251,9 +245,9 @@ async def test_a_clone_flags_a_default_book_that_changed(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     await _books(instance)
-    await _set_instance_book(instance.client, EPD_SHA)
+    await set_instance_book(instance.client, EPD_SHA)
     test = await _create(instance, DRAFT)
-    await _set_instance_book(instance.client, PGN_SHA)
+    await set_instance_book(instance.client, PGN_SHA)
 
     clone, draft = await _clone_draft(instance, test["id"])
     preview = await instance.client.post("/api/v1/tests/preview", json=draft)
@@ -293,7 +287,7 @@ async def test_a_test_created_before_books_shows_and_clones_with_no_book(
         text("UPDATE tests SET setting_sources = setting_sources - 'book' WHERE id = :id"),
         {"id": test["id"]},
     )
-    await _set_instance_book(instance.client, EPD_SHA)
+    await set_instance_book(instance.client, EPD_SHA)
 
     shown = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
     clone, draft = await _clone_draft(instance, test["id"])
