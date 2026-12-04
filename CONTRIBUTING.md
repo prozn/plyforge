@@ -176,6 +176,32 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
 
+### Keeping tests fast and deterministic
+
+- **Use the cheapest tier that shows the behaviour.** Test a pure module
+  (`books.take_in`, `spsa.Schedule`, `stats`) directly. A scenario test proves the
+  wiring once per outcome or error kind, not once per input. A `RawWorker` drives the
+  worker protocol call by call. Start a real `Worker`, which clones, compiles and plays,
+  only for what the worker loop alone does.
+- **Parametrize over code paths, not inputs.** Cases that differ only in the input to
+  one check belong in a unit test. Where one scenario case stands for several, say so
+  in its docstring.
+- **Set up only what the test asserts on.** Don't register the stub engine, join
+  members or start a worker for a test that never uses them. Session fixtures pay the
+  shared costs (the app, the stub engine template, engine builds), so per-test setup
+  should be copies and rows.
+- **Wait for events, not time.** Wait for the thing you mean (`hook.delivery_after`,
+  `stream.next_event`, an `anyio.Event`) under `anyio.fail_after`, and move time with
+  `instance.clock`. Where a real interval can't be avoided, such as
+  `worker.report_interval` or a fastchess pause, make it a generous multiple of what it
+  waits for and say why.
+- **Requests take turns on the test's connection.** Each session on the rolled-back
+  connection is a savepoint, so `Database` lets one task at a time use it. A test that
+  needs requests to really run at once, such as locks or races, takes `own_database`.
+- **Run timing-sensitive tests under load before pushing:**
+  `uv run python -m cProfile -o /dev/null -m pytest <test>` runs about 1.5× slower and
+  shows races that pass at full speed.
+
 New behaviour comes with tests; there is no coverage gate.
 
 ## Pull requests

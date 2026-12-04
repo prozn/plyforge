@@ -20,11 +20,36 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _Turns:
+    """Lets one task at a time use a connection. The task holding it may nest further
+    turns, as a request's dependencies open sessions inside the request's own."""
+
+    def __init__(self) -> None:
+        # A semaphore, not a lock: a dependency's exit may run in another task.
+        self._free = anyio.Semaphore(1)
+        self._holder: int | None = None
+
+    @asynccontextmanager
+    async def turn(self) -> AsyncGenerator[None]:
+        task = anyio.get_current_task().id
+        if self._holder == task:
+            yield
+            return
+        async with self._free:
+            self._holder = task
+            try:
+                yield
+            finally:
+                self._holder = None
+
+
 class Database:
     """Hands out sessions bound to an engine, or to one connection in tests.
 
     Bound to a connection that is already inside a transaction, every session
-    works in a savepoint, so the caller can roll everything back.
+    works in a savepoint, so the caller can roll everything back. Sessions on the
+    connection take turns: savepoints only nest, so two at once would interleave, and
+    releasing the outer one would end the inner one under its session.
     """
 
     def __init__(self, bind: AsyncEngine | AsyncConnection) -> None:
@@ -32,6 +57,7 @@ class Database:
         self._sessions = async_sessionmaker(
             bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
         )
+        self._turns = _Turns() if isinstance(bind, AsyncConnection) else None
 
     @classmethod
     def connect(cls, url: str) -> Database:
@@ -42,7 +68,11 @@ class Database:
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession]:
-        async with self._sessions() as session:
+        if self._turns is None:
+            async with self._sessions() as session:
+                yield session
+            return
+        async with self._turns.turn(), self._sessions() as session:
             yield session
 
     async def ping(self) -> None:
