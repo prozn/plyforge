@@ -378,21 +378,27 @@ def worker_client(
 
 
 @pytest.fixture
-async def own_database(database_url: str) -> AsyncGenerator[str]:
-    """A database of the test's own, migrated, whose commits are real: requests on it
-    run at once, each on a connection of its own. Dropped afterwards."""
-    name = f"books_{uuid.uuid4().hex}"
+async def empty_database(database_url: str) -> AsyncGenerator[str]:
+    """A database of the test's own with no schema, whose commits are real. Dropped
+    afterwards."""
+    name = f"scratch_{uuid.uuid4().hex}"
     server = create_async_engine(database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     async with server.connect() as connection:
         await connection.execute(text(f'CREATE DATABASE "{name}"'))
-    url = make_url(database_url).set(database=name).render_as_string(hide_password=False)
     try:
-        await anyio.to_thread.run_sync(run_migrations, url)
-        yield url
+        yield make_url(database_url).set(database=name).render_as_string(hide_password=False)
     finally:
         async with server.connect() as connection:
             await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
         await server.dispose()
+
+
+@pytest.fixture
+async def own_database(empty_database: str) -> str:
+    """A database of the test's own, migrated, whose commits are real: requests on it
+    run at once, each on a connection of its own. Dropped afterwards."""
+    await anyio.to_thread.run_sync(run_migrations, empty_database)
+    return empty_database
 
 
 @pytest.fixture

@@ -1,11 +1,12 @@
-"""Sessions on the one rolled-back connection every scenario test shares."""
+"""Migrations, and sessions on the one rolled-back connection every scenario test shares."""
 
 from typing import TYPE_CHECKING
 
 import anyio
+from alembic import command
 from sqlalchemy import text
 
-from plyforge.db import Database
+from plyforge.db import Database, alembic_config, run_migrations
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -41,3 +42,13 @@ async def test_a_task_may_open_a_session_inside_its_own(connection: AsyncConnect
             await inner.commit()
         await outer.execute(text("SELECT 1"))
         await outer.commit()
+
+
+async def test_an_existing_instance_upgrades_to_the_latest_schema(empty_database: str) -> None:
+    """An instance from early on catches up in one run, through the revisions that add
+    an enum value and those that then use it. A fresh database can't show this:
+    Postgres lets a transaction use an enum value it added only when the same
+    transaction created the type. 0002 creates the first enum types."""
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config(empty_database), "0002")
+
+    await anyio.to_thread.run_sync(run_migrations, empty_database)

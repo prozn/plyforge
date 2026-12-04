@@ -24,6 +24,10 @@ def run() -> None:
             connection=connection,
             target_metadata=Base.metadata,
             compare_type=True,
+            # Commit after each revision: Postgres refuses to use an enum value added by
+            # `ALTER TYPE ... ADD VALUE` until that transaction commits, so a later
+            # revision that uses the value must not share its transaction.
+            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()
