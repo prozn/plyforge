@@ -14,9 +14,9 @@ from pydantic import (
     PositiveInt,
     StringConstraints,
     model_validator,
+    with_config,
 )
 
-from plyforge import spsa
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
     Hash,
@@ -652,27 +652,22 @@ class SprtSettings(Model):
     upper: float
 
 
-class SpsaParameterSettings(Model):
+@with_config(ConfigDict(extra="forbid"))
+class SpsaParameterSettings(SpsaParameter):
     """A tuned parameter as the test was created with it, and the constants derived for
     it then: c_k = c / k^gamma and a_k = a / (A + k)^alpha."""
 
-    name: str
-    kind: spsa.ParameterKind
-    start: float
-    min: float
-    max: float
-    c_end: float
-    r_end: float
     c: float
     a: float
 
 
 class SpsaSettings(Model):
-    """An SPSA test's schedule, fixed at creation. One Iteration is one game pair."""
+    """An SPSA test's schedule, fixed at creation, its settings named as the defaults
+    stack names them. One Iteration is one game pair."""
 
     iterations: int
-    alpha: float
-    gamma: float
+    spsa_alpha: float
+    spsa_gamma: float
     a_ratio: float
     # A, in Iterations: the A-ratio times the Iterations.
     a_offset: float

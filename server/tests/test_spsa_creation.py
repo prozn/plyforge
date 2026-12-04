@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 from test_spsa_perturbations import progress
 
-from conftest import draft
+from conftest import edit_instance_defaults, spsa_draft
 from plyforge import spsa
 
 if TYPE_CHECKING:
@@ -38,12 +38,9 @@ FUTILITY = {
 }
 DEPTH = {"name": "Depth", "kind": "int", "start": 6, "min": 1, "max": 12, "c_end": 1, "r_end": 0.5}
 ITERATIONS = 100
+# The A-ratio the instance's SPSA defaults ship with.
+SHIPPED_A_RATIO = 0.1
 WORKED = {"iterations": ITERATIONS, "spsa_alpha": 0.5, "spsa_gamma": 0.5, "a_ratio": 0.21}
-
-
-def spsa_draft(**settings: object) -> dict[str, object]:
-    """An SPSA draft of `patch` against `main` on the stub engine."""
-    return draft({"type": "spsa", "dev_ref": "patch", "base_ref": "main", **settings})
 
 
 async def test_a_member_creates_an_spsa_test_with_its_constants_fixed(
@@ -59,7 +56,11 @@ async def test_a_member_creates_an_spsa_test_with_its_constants_fixed(
     assert (test["type"], test["games"]) == ("spsa", 200)
     settings = test["spsa"]
     assert settings["iterations"] == ITERATIONS
-    assert (settings["alpha"], settings["gamma"], settings["a_ratio"]) == (0.5, 0.5, 0.21)
+    assert (settings["spsa_alpha"], settings["spsa_gamma"], settings["a_ratio"]) == (
+        0.5,
+        0.5,
+        0.21,
+    )
     assert settings["a_offset"] == pytest.approx(21)
     assert settings["pairs_per_perturbation"] is None
     [parameter] = settings["parameters"]
@@ -94,12 +95,9 @@ async def test_the_parameters_come_from_an_engine_never_the_instance(
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     client = instance.client
-    shipped = (await client.get("/api/v1/instance/defaults/spsa")).json()
     without = await client.post("/api/v1/tests/preview", json=spsa_draft())
 
-    on_instance = await client.put(
-        "/api/v1/instance/defaults/spsa", json={**shipped, "parameters": [FUTILITY]}
-    )
+    on_instance = await edit_instance_defaults(client, "spsa", parameters=[FUTILITY])
     on_engine = await client.put(
         "/api/v1/engines/stub/defaults/spsa", json={"parameters": [FUTILITY, DEPTH]}
     )
@@ -260,6 +258,6 @@ async def test_a_clone_flags_spsa_settings_the_defaults_now_resolve_otherwise(
     assert body["overrides"]["iterations"] == ITERATIONS
     assert body["original"]["parameters"] == [FUTILITY]
     assert body["original"]["iterations"] == ITERATIONS
-    assert body["original"]["a_ratio"] == spsa.Settings(iterations=ITERATIONS).a_ratio
+    assert body["original"]["a_ratio"] == SHIPPED_A_RATIO
     assert body["original"]["pairs_per_perturbation"] is None
     assert body["changed"] == ["spsa_gamma", "parameters"]

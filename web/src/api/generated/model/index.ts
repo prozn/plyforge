@@ -1336,22 +1336,28 @@ export interface SpsaParameterSettings {
   kind: ParameterKind;
   max: number;
   min: number;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[^\s=]+$
+   */
   name: string;
   r_end: number;
   start: number;
 }
 
 /**
- * An SPSA test's schedule, fixed at creation. One Iteration is one game pair.
+ * An SPSA test's schedule, fixed at creation, its settings named as the defaults
+ * stack names them. One Iteration is one game pair.
  */
 export interface SpsaSettings {
   a_offset: number;
   a_ratio: number;
-  alpha: number;
-  gamma: number;
   iterations: number;
   pairs_per_perturbation: number | null;
   parameters: SpsaParameterSettings[];
+  spsa_alpha: number;
+  spsa_gamma: number;
 }
 
 export type TestSources = { [key: string]: Source };

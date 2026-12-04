@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from conftest import CSRF
+from conftest import CSRF, edit_instance_defaults
 from plyforge.db import Database
 
 if TYPE_CHECKING:
@@ -38,8 +38,7 @@ EPD = (
 async def set_instance_book(client: httpx2.AsyncClient, book: str | None) -> httpx2.Response:
     """Make `book`, by SHA-256, the instance's default Book for Fixed-games tests; None
     for no Book."""
-    shipped = (await client.get("/api/v1/instance/defaults/fixed_games")).json()
-    return await client.put("/api/v1/instance/defaults/fixed_games", json={**shipped, "book": book})
+    return await edit_instance_defaults(client, "fixed_games", book=book)
 
 
 async def upload(

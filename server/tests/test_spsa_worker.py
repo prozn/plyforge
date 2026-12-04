@@ -23,6 +23,7 @@ from test_books import EPD, upload
 from test_openings import EPD_SHA, flag_values
 from test_spsa_perturbations import PARAMETERS, create_spsa_test, progress
 
+from conftest import edit_instance_defaults
 from plyforge_worker import worker as worker_loop
 from plyforge_worker.games import GamesError
 
@@ -86,10 +87,7 @@ class SpsaTest:
         client = self.instance.client
         uploaded = await upload(client, EPD, name="Three moves")
         assert uploaded.is_success, uploaded.text
-        shipped = (await client.get("/api/v1/instance/defaults/spsa")).json()
-        saved = await client.put(
-            "/api/v1/instance/defaults/spsa", json={**shipped, "book": EPD_SHA}
-        )
+        saved = await edit_instance_defaults(client, "spsa", book=EPD_SHA)
         assert saved.is_success, saved.text
         self.id = await create_spsa_test(self.instance, iterations, pairs_per_perturbation)
         self.token = (await self.instance.new_worker_token())["token"]

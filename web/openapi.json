@@ -3613,6 +3613,7 @@
         "type": "object"
       },
       "SpsaParameterSettings": {
+        "additionalProperties": false,
         "description": "A tuned parameter as the test was created with it, and the constants derived for\nit then: c_k = c / k^gamma and a_k = a / (A + k)^alpha.",
         "properties": {
           "a": {
@@ -3639,6 +3640,9 @@
             "type": "number"
           },
           "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\s=]+$",
             "title": "Name",
             "type": "string"
           },
@@ -3666,7 +3670,7 @@
         "type": "object"
       },
       "SpsaSettings": {
-        "description": "An SPSA test's schedule, fixed at creation. One Iteration is one game pair.",
+        "description": "An SPSA test's schedule, fixed at creation, its settings named as the defaults\nstack names them. One Iteration is one game pair.",
         "properties": {
           "a_offset": {
             "title": "A Offset",
@@ -3674,14 +3678,6 @@
           },
           "a_ratio": {
             "title": "A Ratio",
-            "type": "number"
-          },
-          "alpha": {
-            "title": "Alpha",
-            "type": "number"
-          },
-          "gamma": {
-            "title": "Gamma",
             "type": "number"
           },
           "iterations": {
@@ -3705,12 +3701,20 @@
             },
             "title": "Parameters",
             "type": "array"
+          },
+          "spsa_alpha": {
+            "title": "Spsa Alpha",
+            "type": "number"
+          },
+          "spsa_gamma": {
+            "title": "Spsa Gamma",
+            "type": "number"
           }
         },
         "required": [
           "iterations",
-          "alpha",
-          "gamma",
+          "spsa_alpha",
+          "spsa_gamma",
           "a_ratio",
           "a_offset",
           "pairs_per_perturbation",

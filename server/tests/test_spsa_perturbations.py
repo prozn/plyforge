@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 import pytest
 
-from conftest import draft, raw_worker, setup_test
+from conftest import raw_worker, setup_test, spsa_draft
 from plyforge import spsa, tuning
 from plyforge.db import Database
 
@@ -52,15 +52,10 @@ async def create_spsa_test(
 ) -> int:
     """Create an SPSA test of PARAMETERS on the stub engine, `patch` against `main`,
     over `iterations`, with the instance's other SPSA defaults; returns its ID."""
-    body = draft(
-        {
-            "type": "spsa",
-            "dev_ref": "patch",
-            "base_ref": "main",
-            "parameters": parameter_settings(PARAMETERS),
-            "iterations": iterations,
-            "pairs_per_perturbation": pairs_per_perturbation,
-        }
+    body = spsa_draft(
+        parameters=parameter_settings(PARAMETERS),
+        iterations=iterations,
+        pairs_per_perturbation=pairs_per_perturbation,
     )
     created = await instance.client.post("/api/v1/tests", json=body)
     assert created.status_code == HTTPStatus.CREATED, created.text

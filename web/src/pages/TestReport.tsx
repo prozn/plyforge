@@ -493,7 +493,7 @@ function spsaRows(spsa: NonNullable<Test["spsa"]>): ConfigRow[] {
     { term: "Iterations", value: spsa.iterations.toLocaleString(), paths: ["iterations"] },
     {
       term: "α, γ",
-      value: `${spsa.alpha}, ${spsa.gamma}`,
+      value: `${spsa.spsa_alpha}, ${spsa.spsa_gamma}`,
       paths: ["spsa_alpha", "spsa_gamma"],
     },
     {

@@ -13,7 +13,7 @@ load the layers, pin the Revisions and handle Bench.
 """
 
 import enum
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Annotated, TypedDict, get_type_hints
@@ -68,35 +68,32 @@ MIN_BOUND_GAP = 0.01
 
 # SPSA. `spsa.Schedule.derive` holds the rules of a schedule, so each value is checked
 # by deriving the schedule it would give with the other settings at their defaults.
+#
+# Checking each value alone holds while no rule of `derive` ties two settings together.
+# A rule that does, such as one on Iterations and the A-ratio together, needs a check
+# of the resolved settings in `resolved_issues` too; otherwise `tuning.start_spsa`
+# raises at creation and the draft gets a 500 rather than a 422.
 
 
-def _checked_iterations(value: int) -> int:
-    spsa.Schedule.derive([], spsa.Settings(iterations=value))
-    return value
+def _schedule_check[T: (int, float)](settings: Callable[[T], spsa.Settings]) -> AfterValidator:
+    """Checks a value by deriving the schedule of no parameters that `settings` gives."""
 
+    def check(value: T) -> T:
+        spsa.Schedule.derive([], settings(value))
+        return value
 
-def _checked_alpha(value: float) -> float:
-    spsa.Schedule.derive([], spsa.Settings(iterations=1, alpha=value))
-    return value
-
-
-def _checked_gamma(value: float) -> float:
-    spsa.Schedule.derive([], spsa.Settings(iterations=1, gamma=value))
-    return value
-
-
-def _checked_a_ratio(value: float) -> float:
-    spsa.Schedule.derive([], spsa.Settings(iterations=1, a_ratio=value))
-    return value
+    return AfterValidator(check)
 
 
 # The run length of an SPSA test, in Iterations: one Iteration is one game pair, so at
 # most as many pairs as a test's games allow.
 MAX_ITERATIONS = 500_000
-Iterations = Annotated[int, Field(le=MAX_ITERATIONS), AfterValidator(_checked_iterations)]
-SpsaAlpha = Annotated[float, AfterValidator(_checked_alpha)]
-SpsaGamma = Annotated[float, AfterValidator(_checked_gamma)]
-ARatio = Annotated[float, AfterValidator(_checked_a_ratio)]
+Iterations = Annotated[
+    int, Field(le=MAX_ITERATIONS), _schedule_check(lambda n: spsa.Settings(iterations=n))
+]
+SpsaAlpha = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, alpha=x))]
+SpsaGamma = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, gamma=x))]
+ARatio = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, a_ratio=x))]
 PairsPerPerturbation = Annotated[int, Field(ge=1, le=10_000)]
 MAX_PARAMETERS = 256
 

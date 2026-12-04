@@ -13,7 +13,7 @@ from typing import NamedTuple
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,6 +92,7 @@ from plyforge.defaults import (
     Resolution,
     Resolved,
     Source,
+    SpsaParameter,
     StackEntry,
     book_issues,
     books_named,
@@ -158,26 +159,32 @@ def spsa_settings_of(test: models.Test) -> SpsaSettings | None:
         return None
     return SpsaSettings(
         iterations=test.pairs,
-        alpha=state.alpha,
-        gamma=state.gamma,
+        spsa_alpha=state.alpha,
+        spsa_gamma=state.gamma,
         a_ratio=state.a_ratio,
         a_offset=state.a_offset,
         pairs_per_perturbation=state.pairs_per_perturbation,
         parameters=[
-            SpsaParameterSettings(
-                name=p.name,
-                kind=p.kind,
-                start=p.start,
-                min=p.minimum,
-                max=p.maximum,
-                c_end=p.c_end,
-                r_end=p.r_end,
-                c=p.c,
-                a=p.a,
-            )
+            SpsaParameterSettings(**_configured(p), c=p.c, a=p.a)
             for p in tuning.stored_parameters(state)
         ],
     )
+
+
+def _configured(parameter: tuning.StoredParameter) -> SpsaParameter:
+    """A stored parameter as its test's author gave it."""
+    return SpsaParameter(
+        name=parameter.name,
+        kind=parameter.kind,
+        start=parameter.start,
+        min=parameter.minimum,
+        max=parameter.maximum,
+        c_end=parameter.c_end,
+        r_end=parameter.r_end,
+    )
+
+
+_PARAMETER_LIST = TypeAdapter(list[SpsaParameter])
 
 
 def stats_of(test: models.Test) -> TestStats | None:
@@ -699,18 +706,10 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "priority": test.priority,
         "throughput": test.throughput,
     }
-    if (spsa_settings := spsa_settings_of(test)) is not None:
-        values.update(
-            {
-                "iterations": spsa_settings.iterations,
-                "spsa_alpha": spsa_settings.alpha,
-                "spsa_gamma": spsa_settings.gamma,
-                "a_ratio": spsa_settings.a_ratio,
-                "pairs_per_perturbation": spsa_settings.pairs_per_perturbation,
-                "parameters": [
-                    p.model_dump(mode="json", exclude={"c", "a"}) for p in spsa_settings.parameters
-                ],
-            }
+    if test.spsa is not None and (spsa_settings := spsa_settings_of(test)) is not None:
+        values.update(spsa_settings.model_dump(mode="json", exclude={"a_offset", "parameters"}))
+        values["parameters"] = _PARAMETER_LIST.dump_python(
+            [_configured(p) for p in tuning.stored_parameters(test.spsa)], mode="json"
         )
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
     # Every test created before Books played from the start position.
