@@ -24,12 +24,13 @@ import {
 } from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
-import { AuditPager, AuditTable } from "./AuditEntries";
+import { AuditTable } from "./AuditEntries";
 import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
 import { type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
+import { Pager } from "./Pager";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
 import { bookLabel, mayRetry, stateLabel } from "./testLabels";
@@ -193,7 +194,7 @@ function History({ testId }: { testId: number }) {
       </summary>
       <div className="p-3">
         <AuditTable entries={page?.items ?? []} />
-        <AuditPager page={page} size={HISTORY_PAGE} onOffset={setOffset} />
+        <Pager page={page} size={HISTORY_PAGE} onOffset={setOffset} newestFirst />
       </div>
     </details>
   );

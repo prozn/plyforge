@@ -329,6 +329,92 @@ export const useUploadBook = <TError = ValidationProblemDetail | ProblemDetail, 
 > => {
   return useMutation(getUploadBookMutationOptions(options), queryClient);
 };
+export const getDeleteBookUrl = (sha256: string) => {
+  return `/api/v1/books/${sha256}`;
+};
+
+/**
+ * Delete a Book: its file goes and its row stays, so old tests still show what they
+ * used. Adding the same plain text again restores it.
+ * @summary Delete Book
+ */
+export const deleteBook = async (
+  sha256: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Book> => {
+  return apiFetch<Book>(getDeleteBookUrl(sha256), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteBookMutationKey = () => ["deleteBook"] as const;
+
+export const getDeleteBookMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteBook>>,
+    TError,
+    DeleteBookMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteBook>>,
+  TError,
+  DeleteBookMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteBookMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteBook>>,
+    DeleteBookMutationVariables
+  > = (props) => {
+    const { sha256 } = props ?? {};
+
+    return deleteBook(sha256, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteBookMutationResult = NonNullable<Awaited<ReturnType<typeof deleteBook>>>;
+
+export type DeleteBookMutationError = ValidationProblemDetail | ProblemDetail;
+export type DeleteBookMutationVariables = { sha256: string };
+
+/**
+ * Delete a Book: its file goes and its row stays, so old tests still show what they
+ * used. Adding the same plain text again restores it.
+ * @summary Delete Book
+ */
+export const useDeleteBook = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteBook>>,
+      TError,
+      DeleteBookMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteBook>>,
+  TError,
+  DeleteBookMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteBookMutationOptions(options), queryClient);
+};
 export const getGetBookUrl = (sha256: string) => {
   return `/api/v1/books/${sha256}`;
 };

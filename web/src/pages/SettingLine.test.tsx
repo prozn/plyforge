@@ -160,6 +160,10 @@ describe("a setting line", () => {
       filename: null,
       added_by: "ada",
       added_at: "2026-01-01T12:00:00Z",
+      deleted_by: null,
+      deleted_at: null,
+      in_use_by: [],
+      defaults: [],
     });
     const live = "a".repeat(64);
     const deleted = "b".repeat(64);

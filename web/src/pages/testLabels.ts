@@ -1,4 +1,4 @@
-import type { Test, TestAction, TestBook, User } from "@/api/generated/model";
+import type { Test, TestAction, TestBook, TestState, User } from "@/api/generated/model";
 import { count } from "@/lib/format";
 
 const MINUTE = 60;
@@ -52,7 +52,7 @@ export const VERDICT_LABELS: Record<NonNullable<Test["verdict"]>, string> = {
   failed: "Failed",
 };
 
-const STATE_LABELS: Record<Test["state"], string> = {
+export const TEST_STATE_LABELS: Record<TestState, string> = {
   // Waiting for a worker: new, or resumed after a pause.
   pending: "Queued",
   running: "Running",
@@ -61,9 +61,13 @@ const STATE_LABELS: Record<Test["state"], string> = {
   cancelled: "Cancelled",
 };
 
+export function isTestState(value: unknown): value is TestState {
+  return typeof value === "string" && Object.hasOwn(TEST_STATE_LABELS, value);
+}
+
 /** The test's state, or an SPRT's verdict once it has one. */
 export function stateLabel(test: Pick<Test, "state" | "verdict">): string {
-  return test.verdict ? VERDICT_LABELS[test.verdict] : STATE_LABELS[test.state];
+  return test.verdict ? VERDICT_LABELS[test.verdict] : TEST_STATE_LABELS[test.state];
 }
 
 /**

@@ -12,6 +12,7 @@ import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";
 import { AwaitingApproval } from "@/pages/AwaitingApproval";
+import { Books } from "@/pages/Books";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { EnginePage } from "@/pages/EnginePage";
@@ -76,6 +77,13 @@ const enginesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/engines",
   component: Engines,
+});
+
+// Before the Engine route in meaning: no Engine may have the slug `books`.
+const booksRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/engines/books",
+  component: Books,
 });
 
 const engineRoute = createRoute({
@@ -218,6 +226,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
     enginesRoute,
+    booksRoute,
     engineRoute,
     newTestRoute,
     testRoute,

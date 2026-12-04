@@ -19,6 +19,10 @@ function book(n: number): Book {
     filename: null,
     added_by: "ada",
     added_at: "2026-01-01T12:00:00Z",
+    deleted_by: null,
+    deleted_at: null,
+    in_use_by: [],
+    defaults: [],
   };
 }
 
