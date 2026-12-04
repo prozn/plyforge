@@ -38,6 +38,21 @@ const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
 
 const axis = { stroke: AXIS, grid: { stroke: GRID }, ticks: { stroke: GRID }, font: FONT };
 
+/**
+ * The options every line chart against a count shares: a cursor that reads values
+ * without zooming, and a whole-number x-axis named `label` beside a plain y-axis.
+ */
+function byCount(label: string): Pick<ChartOptions, "cursor" | "scales" | "axes"> {
+  return {
+    cursor: { drag: { x: false, y: false } },
+    scales: { x: { time: false } },
+    axes: [
+      { ...axis, label, labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+      { ...axis, size: 50 },
+    ],
+  };
+}
+
 /** Draws `text` at canvas position (x, y) in the chart's own font and colour. */
 function label(u: uPlot, text: string, x: number, y: number) {
   const ctx = u.ctx;
@@ -163,12 +178,7 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
     () => ({
       height: 260,
       legend: { show: false },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
-      axes: [
-        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
-        { ...axis, size: 50 },
-      ],
+      ...byCount("Pairs"),
       series: [
         {},
         { label: "Elo", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
@@ -245,12 +255,7 @@ export function LlrChart({
     () => ({
       height: 260,
       legend: { show: false },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
-      axes: [
-        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
-        { ...axis, size: 50 },
-      ],
+      ...byCount("Pairs"),
       series: [
         {},
         { label: "LLR", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
@@ -296,12 +301,7 @@ export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: Spsa
     () => ({
       height: 300,
       legend: { isolate: true },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
-      axes: [
-        { ...axis, label: "Iterations", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
-        { ...axis, size: 50 },
-      ],
+      ...byCount("Iterations"),
       series: [
         { label: "Iterations" },
         ...names.map((name, index) => ({
