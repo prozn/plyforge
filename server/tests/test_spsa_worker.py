@@ -12,6 +12,7 @@ an SPSA test, as creation will.
 
 import json
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import anyio
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
+LEASE = timedelta(minutes=5)
 # The first two rounds of the recording: WW, then DD.
 TWO_ROUNDS = {"pentanomial": [0, 0, 1, 0, 1], "wins": 2, "losses": 0, "draws": 2}
 
@@ -278,6 +280,44 @@ async def test_lost_reports_are_retried_and_each_perturbation_applies_once(
     assert len(flaky.delivered[0]["perturbations"]) == 1  # the first, retried till it got in
     state = await spsa_test.progress()
     assert [sample.iteration for sample in state.samples] == [2, 4]  # each applied once
+    test = await spsa_test.from_api()
+    assert test["state"] == "finished"
+    assert test["results"]["pentanomial"] == [0, 0, 2, 0, 2]
+
+
+async def test_a_late_report_drops_the_batch_and_its_pairs_return_with_new_perturbations(
+    instance: Instance, spsa_test: SpsaTest, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    await spsa_test.start(iterations=4, pairs_per_perturbation=2)
+
+    def stall_the_first(n: int, _: httpx2.Request) -> None:
+        if n == 1:  # the first Perturbation's report arrives after the lease ran out
+            instance.clock.advance(LEASE + timedelta(minutes=1))
+
+    spy, hook = spy_on(instance, stall_the_first)
+    # The second Perturbation is still playing when the lease is lost.
+    staging = Staging(pause_after=1, pause_seconds=1.0, run=2)
+
+    async with start_worker(spsa_test.token, threads=1, transport=spy, staging=staging) as worker:
+        assert await worker.work_once() is None  # dropped
+        dropped = await spsa_test.progress()
+        assert await worker.work_once() is None  # the same pairs, reissued
+
+    assert dropped.iterations == 0
+    lost, reissued = spy.batches
+    assert len(recorded_runs(tmp_path)) == 4  # noqa: PLR2004  # two Perturbations, twice
+    # The same pairs, under new Perturbations: issued afresh, so their signs are drawn again.
+    ranges = [(p["pair_start"], p["pair_count"]) for p in reissued["perturbations"]]
+    assert ranges == [(p["pair_start"], p["pair_count"]) for p in lost["perturbations"]]
+    lost_ids = {p["id"] for p in lost["perturbations"]}
+    assert lost_ids.isdisjoint(p["id"] for p in reissued["perturbations"])
+    # Only the reissued Perturbations ever reached the instance, and counted once.
+    assert all(
+        r["id"] not in lost_ids for report in hook.delivered for r in report["perturbations"]
+    )
+    assert listed(hook.delivered[-1]) == [issued(p) for p in reissued["perturbations"]]
+    state = await spsa_test.progress()
+    assert [sample.iteration for sample in state.samples] == [2, 4]
     test = await spsa_test.from_api()
     assert test["state"] == "finished"
     assert test["results"]["pentanomial"] == [0, 0, 2, 0, 2]

@@ -114,6 +114,17 @@ class PairTally:
         except ValueError:
             logger.warning("Unknown fastchess termination %r", termination)
 
+    def absorb(self, other: PairTally) -> None:
+        """Count `other`'s finished pairs too, which are disjoint from these."""
+        self.pentanomial = [
+            mine + theirs for mine, theirs in zip(self.pentanomial, other.pentanomial, strict=True)
+        ]
+        self.wins += other.wins
+        self.losses += other.losses
+        self.draws += other.draws
+        self.endings.update(other.endings)
+        self.finished |= other.finished
+
     def report(self) -> Report:
         return Report(
             finished=format_pair_ranges(self.finished),
@@ -143,34 +154,30 @@ class PerturbationTally:
         self.whole.append((perturbation, pairs))
         return True
 
+    def _total(self) -> PairTally:
+        """Every whole Perturbation's pairs, counted together."""
+        total = PairTally(pair_start=0)
+        for _, pairs in self.whole:
+            total.absorb(pairs)
+        return total
+
     @property
     def finished(self) -> set[int]:
-        return {pair for _, pairs in self.whole for pair in pairs.finished}
+        return self._total().finished
 
     def report(self) -> Report:
-        tallies = [pairs for _, pairs in self.whole]
-        endings: Counter[Termination] = Counter()
-        for pairs in tallies:
-            endings.update(pairs.endings)
-        return Report(
-            finished=format_pair_ranges(self.finished),
-            pentanomial=[sum(pairs.pentanomial[i] for pairs in tallies) for i in range(5)],
-            wins=sum(pairs.wins for pairs in tallies),
-            losses=sum(pairs.losses for pairs in tallies),
-            draws=sum(pairs.draws for pairs in tallies),
-            endings=dict(endings),
-            perturbations=[
-                PerturbationResult(
-                    id=perturbation.id,
-                    signs={p.name: p.sign for p in perturbation.parameters},
-                    pentanomial=list(pairs.pentanomial),
-                    wins=pairs.wins,
-                    losses=pairs.losses,
-                    draws=pairs.draws,
-                )
-                for perturbation, pairs in self.whole
-            ],
-        )
+        results = [
+            PerturbationResult(
+                id=perturbation.id,
+                signs={p.name: p.sign for p in perturbation.parameters},
+                pentanomial=list(pairs.pentanomial),
+                wins=pairs.wins,
+                losses=pairs.losses,
+                draws=pairs.draws,
+            )
+            for perturbation, pairs in self.whole
+        ]
+        return self._total().report().model_copy(update={"perturbations": results})
 
 
 def _option_value(value: OptionValue) -> str:
