@@ -258,9 +258,9 @@ def test_creation_refuses_settings_with_no_sensible_schedule(
 def test_theta_signs_and_draws_need_one_value_per_parameter() -> None:
     schedule = spsa.Schedule.derive([FLOAT, INT], WORKED)
 
-    with pytest.raises(ValueError, match="shorter"):
+    with pytest.raises(ValueError, match="signs has 1 values for 2 parameters"):
         schedule.update((50, 10), k=4, signs=(1,), wins=1, losses=0)
-    with pytest.raises(ValueError, match="shorter"):
+    with pytest.raises(ValueError, match="draws has 1 values for 2 parameters"):
         schedule.perturb((50, 10), k=4, signs=(1, 1), draws=(0.5,))
 
 

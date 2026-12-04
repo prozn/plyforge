@@ -136,6 +136,7 @@ class Schedule:
 
         θ ← clip(θ + R_k · c_k · (W - L) · flip), kept as floats for every parameter.
         """
+        self._check_lengths(theta=theta, signs=signs)
         result = wins - losses
         return tuple(
             _clip(value + at.r * at.c * result * sign, parameter)
@@ -154,6 +155,7 @@ class Schedule:
         is floor(value + draw). Then both are clipped to the bounds. A float parameter
         ignores its draw.
         """
+        self._check_lengths(theta=theta, signs=signs, draws=draws)
         if any(not 0 <= draw < 1 for draw in draws):
             msg = "each rounding draw must lie in [0, 1)"
             raise ValueError(msg)
@@ -170,6 +172,12 @@ class Schedule:
                 dev.append(_clip(plus, parameter))
                 base.append(_clip(minus, parameter))
         return Perturbation(tuple(dev), tuple(base))
+
+    def _check_lengths(self, **values: Sequence[object]) -> None:
+        for name, sequence in values.items():
+            if len(sequence) != len(self.parameters):
+                msg = f"{name} has {len(sequence)} values for {len(self.parameters)} parameters"
+                raise ValueError(msg)
 
 
 def _check_settings(settings: Settings) -> None:
