@@ -59,7 +59,7 @@ def fastchess_args(tmp_path: Path) -> list[str]:
     return (tmp_path / "fastchess.args").read_text().splitlines()
 
 
-def flag(args: list[str], name: str) -> list[str]:
+def flag_values(args: list[str], name: str) -> list[str]:
     """The values that follow `name`, up to the next flag."""
     values = args[args.index(name) + 1 :]
     end = next((i for i, value in enumerate(values) if value.startswith("-")), len(values))
@@ -98,12 +98,12 @@ async def test_a_reissued_batch_and_the_next_play_on_through_the_shuffled_book(
         following = fastchess_args(tmp_path)
 
     openings = f"file={book}", "format=epd", "order=random"
-    assert flag(reissued, "-openings") == [*openings, "start=1"]
-    assert flag(reissued, "-rounds") == [str(lost["pair_count"])]
-    assert flag(following, "-openings") == [*openings, f"start={lost['pair_count'] + 1}"]
+    assert flag_values(reissued, "-openings") == [*openings, "start=1"]
+    assert flag_values(reissued, "-rounds") == [str(lost["pair_count"])]
+    assert flag_values(following, "-openings") == [*openings, f"start={lost['pair_count'] + 1}"]
     for args in (reissued, following):
-        assert flag(args, "-srand") == [str(lost["opening_seed"])]
-        assert flag(args, "-variant") == ["standard"]
+        assert flag_values(args, "-srand") == [str(lost["opening_seed"])]
+        assert flag_values(args, "-variant") == ["standard"]
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["results"]["games"] > 0
 
@@ -119,14 +119,14 @@ async def test_an_frc_pgn_book_plays_its_plies_as_fischer_random(
 
     args = fastchess_args(tmp_path)
     book = tmp_path / "worker" / "files" / PGN_SHA
-    assert flag(args, "-openings") == [
+    assert flag_values(args, "-openings") == [
         f"file={book}",
         "format=pgn",
         "order=random",
         "plies=8",
         "start=1",
     ]
-    assert flag(args, "-variant") == ["fischerandom"]
+    assert flag_values(args, "-variant") == ["fischerandom"]
 
 
 async def test_a_test_with_no_book_plays_from_the_initial_position(

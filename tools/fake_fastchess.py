@@ -20,9 +20,9 @@ The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
 `-engine` with `cmd=` and `name=` for each name in the recording, that each
 `cmd` answers the UCI handshake, and that any `-openings` names a Book file that is
-there, with `-srand` when its order is random. It doesn't play the Book's openings. It replays
-the requested number of `-rounds`, repeating the recording with renumbered games
-when more are asked for than it holds.
+there, with `-srand` when its order is random. It doesn't play the Book's openings.
+It replays the requested number of `-rounds`, repeating the recording with
+renumbered games when more are asked for than it holds.
 
 To record a new stream, run a real fastchess release with the worker's flags
 (see `plyforge_worker.games.fastchess_command`) and two engines that play legal
@@ -130,7 +130,8 @@ def _check_openings(openings: dict[str, str], args: list[str]) -> None:
         _fail("expected -openings format=epd or format=pgn")
     if openings.get("order") == "random" and _single_value(args, "-srand") is None:
         _fail("expected -srand with order=random")
-    if not openings.get("start", "1").isdigit() or int(openings.get("start", "1")) < 1:
+    start = openings.get("start", "1")
+    if not start.isdigit() or int(start) < 1:
         _fail("expected -openings start= of at least 1")
 
 

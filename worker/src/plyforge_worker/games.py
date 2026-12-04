@@ -158,7 +158,9 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     if affinity and single_threaded and batch.concurrency <= len(affinity):
         pinned = ["-use-affinity", format_cpu_list(affinity)]
     openings = []
-    if batch.book is not None and book is not None:
+    if batch.book is not None:
+        if book is None:
+            raise ValueError("a Batch with a Book needs the Book's local copy")
         plies = [] if batch.book.plies is None else [f"plies={batch.book.plies}"]
         variant = "fischerandom" if batch.book.variant == BookVariant.FRC else "standard"
         openings = [
