@@ -140,6 +140,8 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     instance: Instance, spsa_test: SpsaTest, start_worker: StartWorker, tmp_path: Path
 ) -> None:
     await spsa_test.start(iterations=4, pairs_per_perturbation=2)
+    # Opposite signs, so the two Perturbations' values differ for every parameter.
+    instance.draws.queue_signs(1, 1, -1, -1)
     spy, _ = spy_on(instance)
 
     async with start_worker(spsa_test.token, threads=1, transport=spy) as worker:
@@ -148,6 +150,10 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     (batch,) = spy.batches
     first, second = batch["perturbations"]
     assert [(p["pair_start"], p["pair_count"]) for p in (first, second)] == [(0, 2), (2, 2)]
+    assert [issued(p)["signs"] for p in (first, second)] == [
+        {"Aggression": 1, "Scale": 1},
+        {"Aggression": -1, "Scale": -1},
+    ]
     runs = recorded_runs(tmp_path)
     assert len(runs) == 2  # noqa: PLR2004  # one fastchess run per Perturbation
     book = tmp_path / "worker" / "files" / EPD_SHA
@@ -166,6 +172,9 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
             [f"option.Aggression={aggression['dev']}", f"option.Scale={scale['dev']!r}"],
             [f"option.Aggression={aggression['base']}", f"option.Scale={scale['base']!r}"],
         ]
+    first_run, second_run = (engine_options(args) for args in runs)
+    for dev_or_base in range(2):
+        assert set(first_run[dev_or_base]).isdisjoint(second_run[dev_or_base])
     # Both Perturbations applied, each with the recording's first two rounds.
     state = await spsa_test.progress()
     assert [sample.iteration for sample in state.samples] == [2, 4]

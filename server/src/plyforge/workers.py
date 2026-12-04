@@ -350,15 +350,19 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
                 draws=0,
                 endings={},
             )
-            return await _lease(db, test, batch)
+            return await _lease(db, services, test, batch)
     await db.commit()
     return BatchOffer(retry_after=IDLE_RETRY_SECONDS * _random.uniform(0.8, 1.2))
 
 
-async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> BatchOffer:
+async def _lease(
+    db: AsyncSession, services: Services, test: models.Test, batch: models.Batch
+) -> BatchOffer:
     """Store the Batch, with fresh Perturbations for an SPSA test, and offer it."""
     if test.spsa is not None:
-        batch.perturbations = tuning.issue(test.spsa, _batch_pairs(batch), batch.concurrency)
+        batch.perturbations = tuning.issue(
+            test.spsa, _batch_pairs(batch), batch.concurrency, services.draws
+        )
     db.add(batch)
     if test.state == models.TestState.PENDING:
         test.state = models.TestState.RUNNING

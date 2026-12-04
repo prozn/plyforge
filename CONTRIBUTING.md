@@ -140,13 +140,14 @@ count too.
 
 Test behaviour through the highest seam that can see it, never private functions or
 ORM internals. Fake only true external boundaries: processes such as fastchess and
-compilers, git hosts, the clock and outgoing HTTP.
+compilers, git hosts, the clock, randomness and outgoing HTTP.
 
 - **Server scenario tests** (`server/tests/`): the real app over the httpx2 ASGI
   transport against a real Postgres from testcontainers. Migrations run once per
   session and each test runs in a transaction that is rolled back. The `instance`
   fixture is a running instance; `start_instance` starts one, and starting it again
-  in the same test is a restart. `instance.clock` controls time.
+  in the same test is a restart. `instance.clock` controls time, and
+  `instance.draws` chooses the signs an SPSA test draws next.
   `instance.events(path)` reads an event stream event by event, as a browser would.
   Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays

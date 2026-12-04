@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from plyforge.books import BookStore
     from plyforge.clock import Clock
     from plyforge.db import Database
+    from plyforge.draws import Draws
     from plyforge.github import GitHub
     from plyforge.mirrors import Mirrors
     from plyforge.settings import Settings
@@ -20,6 +21,8 @@ class Services:
     settings: Settings
     database: Database
     clock: Clock
+    # Where an SPSA test's signs and rounding come from.
+    draws: Draws
     mirrors: Mirrors
     github: GitHub
     books: BookStore

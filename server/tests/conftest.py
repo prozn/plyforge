@@ -11,6 +11,7 @@ import logging
 import re
 import secrets
 import uuid
+from collections import deque
 from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -35,10 +36,13 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
 
+    from plyforge_protocol import Sign
+
 from sse_client import EventStream, event_stream
 
 from plyforge.app import create_app
 from plyforge.db import Database, run_migrations
+from plyforge.draws import SystemDraws
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
@@ -148,12 +152,33 @@ class FakeClock:
         self._now += delta
 
 
+class FakeDraws:
+    """An SPSA test's random draws, as a test chooses them. Queued signs are drawn
+    first, in order; the rest of the draws are random, as on a real instance."""
+
+    def __init__(self) -> None:
+        self._signs: deque[Sign] = deque()
+        self._random = SystemDraws()
+
+    def queue_signs(self, *signs: Sign) -> None:
+        """Draw `signs` next: one per parameter, in parameter order, for each
+        Perturbation issued in turn."""
+        self._signs.extend(signs)
+
+    def sign(self) -> Sign:
+        return self._signs.popleft() if self._signs else self._random.sign()
+
+    def fraction(self) -> float:
+        return self._random.fraction()
+
+
 @dataclass
 class Instance:
     """A running instance as a browser would see it."""
 
     client: httpx2.AsyncClient
     clock: FakeClock
+    draws: FakeDraws
     caplog: pytest.LogCaptureFixture
     # The app's transport, for clients other than the browser, such as workers.
     transport: httpx2.ASGITransport
@@ -449,6 +474,7 @@ def start_instance(
     """Start an instance. Starting it again in the same test models a restart."""
     caplog.set_level(logging.INFO, logger="plyforge")
     clock = FakeClock()
+    draws = FakeDraws()
 
     @asynccontextmanager
     async def start(
@@ -469,6 +495,7 @@ def start_instance(
             settings,
             database=database or Database(connection),
             clock=clock,
+            draws=draws,
             migrate=False,
             github_transport=github.transport,
         )
@@ -481,6 +508,7 @@ def start_instance(
             yield Instance(
                 client=client,
                 clock=clock,
+                draws=draws,
                 caplog=caplog,
                 transport=transport,
                 url=url,

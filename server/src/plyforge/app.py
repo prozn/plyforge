@@ -26,6 +26,7 @@ from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
 from plyforge.db import Database, run_migrations, wait_for_database
+from plyforge.draws import Draws, SystemDraws
 from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
 from plyforge.services import Services
@@ -47,20 +48,23 @@ def _operation_id(route: APIRoute) -> str:
     return route.name
 
 
-def create_app(
+def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with defaults
     settings: Settings,
     *,
     database: Database | None = None,
     clock: Clock | None = None,
+    draws: Draws | None = None,
     migrate: bool = True,
     github_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Build the app. Nothing touches the database until the app starts. GitHub is
-    reached over `github_transport`, the network by default."""
+    reached over `github_transport`, the network by default, and SPSA tests draw their
+    signs from `draws`, the operating system's randomness by default."""
     services = Services(
         settings=settings,
         database=database or Database.connect(settings.database_url),
         clock=clock or SystemClock(),
+        draws=draws or SystemDraws(),
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
         books=BookStore(settings.data_dir / "books"),
