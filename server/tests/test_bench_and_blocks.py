@@ -12,6 +12,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from fake_fastchess import recorded_args
 from stub_engine import DEFAULT_BENCH
 
 from conftest import PATCH_BENCH, draft, drawn_pairs, hello, raw_worker
@@ -426,7 +427,7 @@ async def test_a_real_worker_benches_its_batch_and_plays_it_scaled(
     [row] = await workers_of(instance, test_id)
     assert (row["nps_factor"], row["pairs"], row["threads"]) == (DOUBLED, 6, THREADS)
     assert row["cpu"]  # whatever this machine's CPU is called
-    args = (tmp_path / "fastchess.args").read_text().splitlines()
+    args = recorded_args(tmp_path)
     dev = args.index("name=dev")
     base = args.index("name=base")
     assert [arg for arg in args[dev:base] if arg.startswith("option.Hash=")] == ["option.Hash=64"]

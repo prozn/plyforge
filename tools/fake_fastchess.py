@@ -19,8 +19,9 @@ starts with the run it came from in its name:
 The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
 `-engine` with `cmd=` and `name=` for each name in the recording, that each
-`cmd` answers the UCI handshake, and that any `-openings` names a Book file that is
-there, with `-srand` when its order is random. It doesn't play the Book's openings.
+`cmd` answers the UCI handshake, that any `-variant` is one fastchess knows, and
+that any `-openings` names a Book file that is there, with `-srand` when its order
+is random. It doesn't play the Book's openings.
 It replays the requested number of `-rounds`, repeating the recording with
 renumbered games when more are asked for than it holds.
 
@@ -49,6 +50,9 @@ STREAMS = Path(__file__).with_name("fastchess_streams")
 SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
 SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
 SIX_PAIRS_CRASHES = STREAMS / "six-pairs-crashes.txt"
+# Where the launcher writes the arguments it was run with, one per line.
+ARGS_FILE = "fastchess.args"
+VARIANTS = frozenset({"standard", "fischerandom"})
 
 
 @dataclass(frozen=True)
@@ -77,12 +81,18 @@ def fake_fastchess(
     staged = f"--stage {staging.pause_after} {staging.pause_seconds} {staging.exit_after}"
     launcher.write_text(
         "#!/bin/sh\n"
-        f'printf "%s\\n" "$@" > {shlex.quote(str(directory / "fastchess.args"))}\n'
+        f'printf "%s\\n" "$@" > {shlex.quote(str(directory / ARGS_FILE))}\n'
         f"exec {shlex.quote(sys.executable)} {shlex.quote(__file__)} "
         f'--replay {shlex.quote(str(stream))} {staged} "$@"\n'
     )
     launcher.chmod(0o755)
     return launcher
+
+
+def recorded_args(directory: Path) -> list[str]:
+    """The arguments that the launcher written by `fake_fastchess(directory)` was last
+    run with."""
+    return (directory / ARGS_FILE).read_text().splitlines()
 
 
 def _fail(message: str) -> None:
@@ -147,6 +157,9 @@ def main(argv: list[str]) -> None:
     # The recordings pair the two games of each round: same opening, colours swapped.
     if _single_value(args, "-games") != "2" or "-repeat" not in args:
         _fail("expected -games 2 -repeat")
+    variant = _single_value(args, "-variant")
+    if variant is not None and variant not in VARIANTS:
+        _fail(f"unknown -variant {variant!r}")
     for openings in _option_groups(args, "-openings"):
         _check_openings(openings, args)
     engines = {g.get("name"): g.get("cmd", "") for g in _option_groups(args, "-engine")}

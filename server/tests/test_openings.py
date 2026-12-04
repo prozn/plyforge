@@ -14,7 +14,8 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
-from test_books import EPD, PGN, upload
+from fake_fastchess import recorded_args
+from test_books import EPD, EPD_POSITIONS, PGN, upload
 
 from conftest import raw_worker
 
@@ -54,11 +55,6 @@ async def book_test(
     return test["id"]
 
 
-def fastchess_args(tmp_path: Path) -> list[str]:
-    """The arguments the real worker last ran fastchess with."""
-    return (tmp_path / "fastchess.args").read_text().splitlines()
-
-
 def flag_values(args: list[str], name: str) -> list[str]:
     """The values that follow `name`, up to the next flag."""
     values = args[args.index(name) + 1 :]
@@ -79,7 +75,7 @@ async def test_a_batch_carries_its_tests_book(
     assert batch["book"] == {"sha256": PGN_SHA, "format": "pgn", "variant": "frc", "plies": 8}
 
 
-async def test_a_reissued_batch_and_the_next_play_on_through_the_shuffled_book(
+async def test_a_reissued_batch_and_the_next_play_on_through_the_shuffled_book_past_its_end(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
     test_id = await book_test(instance, stub_engine, EPD_SHA, games=2000)
@@ -93,11 +89,14 @@ async def test_a_reissued_batch_and_the_next_play_on_through_the_shuffled_book(
 
     async with start_worker(token, threads=1) as worker:
         assert await worker.work_once() is None  # the lost Batch, reissued
-        reissued = fastchess_args(tmp_path)
+        reissued = recorded_args(tmp_path)
         assert await worker.work_once() is None  # the Batch after it
-        following = fastchess_args(tmp_path)
+        following = recorded_args(tmp_path)
 
     openings = f"file={book}", "format=epd", "order=random"
+    # The next Batch starts past the Book's end. Its start stays its own pair number:
+    # fastchess wraps it round the Book, so no worker must.
+    assert lost["pair_count"] > EPD_POSITIONS
     assert flag_values(reissued, "-openings") == [*openings, "start=1"]
     assert flag_values(reissued, "-rounds") == [str(lost["pair_count"])]
     assert flag_values(following, "-openings") == [*openings, f"start={lost['pair_count'] + 1}"]
@@ -117,7 +116,7 @@ async def test_an_frc_pgn_book_plays_its_plies_as_fischer_random(
     async with start_worker(token, threads=1) as worker:
         assert await worker.work_once() is None
 
-    args = fastchess_args(tmp_path)
+    args = recorded_args(tmp_path)
     book = tmp_path / "worker" / "files" / PGN_SHA
     assert flag_values(args, "-openings") == [
         f"file={book}",
@@ -138,7 +137,7 @@ async def test_a_test_with_no_book_plays_from_the_initial_position(
     async with start_worker(token, threads=1) as worker:
         assert await worker.work_once() is None
 
-    args = fastchess_args(tmp_path)
+    args = recorded_args(tmp_path)
     assert "-openings" not in args
     assert "-srand" not in args
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()

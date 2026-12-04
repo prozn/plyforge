@@ -333,7 +333,9 @@ class Worker:
             tasks.cancel_scope.cancel()
         if refused is not None:
             raise refused
-        return failure or paths
+        if failure is not None:
+            return failure
+        return paths
 
     async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
         """Tell the instance, which Blocks this worker from the test. The failure is sent
