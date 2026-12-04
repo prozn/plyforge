@@ -235,7 +235,7 @@ export const DefaultKind = {
 } as const;
 
 /**
- * A test's type. SPSA tests can't be created yet.
+ * A test's type.
  */
 export type TestType = (typeof TestType)[keyof typeof TestType];
 
@@ -509,6 +509,31 @@ export const EloModel = {
   normalized: "normalized",
 } as const;
 
+export type ParameterKind = (typeof ParameterKind)[keyof typeof ParameterKind];
+
+export const ParameterKind = {
+  int: "int",
+  float: "float",
+} as const;
+
+/**
+ * One tuned engine option: whole start and bounds for an integer one.
+ */
+export interface SpsaParameter {
+  c_end: number;
+  kind: ParameterKind;
+  max: number;
+  min: number;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[^\s=,]+$
+   */
+  name: string;
+  r_end: number;
+  start: number;
+}
+
 /**
  * Whose bench speed scales a test's time control: Base's, Dev's, or the mean of the
  * two factors.
@@ -522,9 +547,11 @@ export const ScaleMethod = {
 } as const;
 
 /**
- * A draft's settings as resolved. The SPRT ones are None for other types.
+ * A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
+ * ones for other types than SPSA, and `games` for SPSA tests.
  */
 export interface EffectiveSettings {
+  a_ratio: number | null;
   alpha: number | null;
   base: BaseValues;
   beta: number | null;
@@ -534,9 +561,14 @@ export interface EffectiveSettings {
   elo1: number | null;
   elo_model: EloModel | null;
   games: number | null;
+  iterations: number | null;
+  pairs_per_perturbation: number | null;
+  parameters: SpsaParameter[] | null;
   priority: number;
   reference_nps: number;
   scale_method: ScaleMethod;
+  spsa_alpha: number | null;
+  spsa_gamma: number | null;
   syzygy: number | null;
   tc: string;
   throughput: number;
@@ -594,6 +626,7 @@ export interface Fork {
  * A Preset's settings. Its per-side values apply to both sides.
  */
 export interface PresetSettings {
+  a_ratio?: number;
   /**
    * @minimum 0.001
    * @exclusiveMaximum 0.5
@@ -622,6 +655,14 @@ export interface PresetSettings {
    * @maximum 65536
    */
   hash?: number;
+  /** @maximum 500000 */
+  iterations?: number;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
   /**
    * @minimum -1000
    * @maximum 1000
@@ -634,6 +675,8 @@ export interface PresetSettings {
    */
   profile?: string;
   scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
   syzygy?: number | null;
   /**
    * @maxLength 64
@@ -805,6 +848,7 @@ export interface GitHubIdentity {
  * every setting of the type; per-side defaults apply to both sides.
  */
 export interface InstanceDefaults {
+  a_ratio?: number;
   /**
    * @minimum 0.001
    * @exclusiveMaximum 0.5
@@ -833,12 +877,22 @@ export interface InstanceDefaults {
    * @maximum 65536
    */
   hash?: number;
+  /** @maximum 500000 */
+  iterations?: number;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
   /**
    * @minimum -1000
    * @maximum 1000
    */
   priority?: number;
   scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
   syzygy?: number | null;
   /**
    * @maxLength 64
@@ -1038,6 +1092,7 @@ export interface SideSettings {
  * its `base` values when it plays Base, and its test-wide ones when it plays Dev.
  */
 export interface SidedSettings {
+  a_ratio?: number;
   /**
    * @minimum 0.001
    * @exclusiveMaximum 0.5
@@ -1063,12 +1118,22 @@ export interface SidedSettings {
   elo1?: number;
   elo_model?: EloModel;
   games?: number | null;
+  /** @maximum 500000 */
+  iterations?: number;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
   /**
    * @minimum -1000
    * @maximum 1000
    */
   priority?: number;
   scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
   syzygy?: number | null;
   /**
    * @maxLength 64
@@ -1260,6 +1325,41 @@ export interface SprtStats {
   los: number;
 }
 
+/**
+ * A tuned parameter as the test was created with it, and the constants derived for
+ * it then: c_k = c / k^gamma and a_k = a / (A + k)^alpha.
+ */
+export interface SpsaParameterSettings {
+  a: number;
+  c: number;
+  c_end: number;
+  kind: ParameterKind;
+  max: number;
+  min: number;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[^\s=,]+$
+   */
+  name: string;
+  r_end: number;
+  start: number;
+}
+
+/**
+ * An SPSA test's schedule, fixed at creation, its settings named as the defaults
+ * stack names them. One Iteration is one game pair.
+ */
+export interface SpsaSettings {
+  a_offset: number;
+  a_ratio: number;
+  iterations: number;
+  pairs_per_perturbation: number | null;
+  parameters: SpsaParameterSettings[];
+  spsa_alpha: number;
+  spsa_gamma: number;
+}
+
 export type TestSources = { [key: string]: Source };
 
 /**
@@ -1351,6 +1451,7 @@ export interface Test {
   scale_method: ScaleMethod;
   sources: TestSources;
   sprt: SprtSettings | null;
+  spsa: SpsaSettings | null;
   state: TestState;
   stats: TestStats | null;
   syzygy: number | null;

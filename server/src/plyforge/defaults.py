@@ -13,8 +13,8 @@ load the layers, pin the Revisions and handle Bench.
 """
 
 import enum
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Annotated, TypedDict, get_type_hints
 
@@ -28,11 +28,15 @@ from pydantic import (
     with_config,
 )
 
+from plyforge import spsa
 from plyforge.models import BookState, ScaleMethod, Side, TestType
 from plyforge.problems import ValidationIssue
 from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
 from plyforge.time_control import TIME_CONTROL, checked_time_control
-from plyforge_protocol import SyzygyPieces  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
+from plyforge_protocol import (
+    RESERVED_OPTION_NAMES,
+    SyzygyPieces,  # Pydantic reads the TypedDicts' annotations at runtime
+)
 
 # A fastchess time control: `[moves/]seconds[+increment]`, such as `10+0.1`.
 TimeControl = Annotated[
@@ -62,6 +66,100 @@ ErrorRate = Annotated[float, Field(ge=0.001, lt=0.5)]
 MIN_BOUND_GAP = 0.01
 
 
+# SPSA. `spsa.Schedule.derive` holds the rules of a schedule, so each value is checked
+# by deriving the schedule it would give with the other settings at their defaults, and
+# `resolved_issues` derives the schedule of the settings together, since some only fail
+# together: gamma = 200 is fine over one Iteration but beyond a float over a hundred.
+
+
+def _schedule_check[T: (int, float)](settings: Callable[[T], spsa.Settings]) -> AfterValidator:
+    """Checks a value by deriving the schedule of no parameters that `settings` gives."""
+
+    def check(value: T) -> T:
+        spsa.Schedule.derive([], settings(value))
+        return value
+
+    return AfterValidator(check)
+
+
+# The run length of an SPSA test, in Iterations: one Iteration is one game pair, so at
+# most as many pairs as a test's games allow.
+MAX_ITERATIONS = 500_000
+Iterations = Annotated[
+    int, Field(le=MAX_ITERATIONS), _schedule_check(lambda n: spsa.Settings(iterations=n))
+]
+SpsaAlpha = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, alpha=x))]
+SpsaGamma = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, gamma=x))]
+ARatio = Annotated[float, _schedule_check(lambda x: spsa.Settings(iterations=1, a_ratio=x))]
+PairsPerPerturbation = Annotated[int, Field(ge=1, le=10_000)]
+MAX_PARAMETERS = 256
+
+
+def _not_reserved_option(name: str) -> str:
+    if name.lower() in RESERVED_OPTION_NAMES:
+        msg = f"{name} is an option the worker sets itself"
+        raise ValueError(msg)
+    return name
+
+
+# A tuned parameter's UCI option name, which the worker passes to fastchess as
+# `option.<name>=<value>`: no spaces or `=`, no commas, which separate a parameter's
+# fields as the form edits them, and not an option the worker sets.
+ParameterName = Annotated[
+    str,
+    Field(min_length=1, max_length=100, pattern=r"^[^\s=,]+$"),
+    AfterValidator(_not_reserved_option),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class SpsaParameter(TypedDict):
+    """One tuned engine option: whole start and bounds for an integer one."""
+
+    name: ParameterName
+    kind: spsa.ParameterKind
+    start: float
+    min: float
+    max: float
+    c_end: float
+    r_end: float
+
+
+def spsa_parameter(parameter: SpsaParameter) -> spsa.Parameter:
+    return spsa.Parameter(
+        parameter["name"],
+        parameter["kind"],
+        start=parameter["start"],
+        minimum=parameter["min"],
+        maximum=parameter["max"],
+        c_end=parameter["c_end"],
+        r_end=parameter["r_end"],
+    )
+
+
+def _checked_parameter(parameter: SpsaParameter) -> SpsaParameter:
+    spsa.Schedule.derive([spsa_parameter(parameter)], spsa.Settings(iterations=1))
+    return parameter
+
+
+def _distinct_names(parameters: list[SpsaParameter]) -> list[SpsaParameter]:
+    seen: set[str] = set()
+    for parameter in parameters:
+        name = parameter["name"]
+        if name.lower() in seen:
+            msg = f"{name} is tuned twice; UCI option names ignore case"
+            raise ValueError(msg)
+        seen.add(name.lower())
+    return parameters
+
+
+SpsaParameters = Annotated[
+    list[Annotated[SpsaParameter, AfterValidator(_checked_parameter)]],
+    Field(min_length=1, max_length=MAX_PARAMETERS),
+    AfterValidator(_distinct_names),
+]
+
+
 # The layers. Each is sparse: a setting left out passes the lower layer's value
 # through. A null is a value, where a setting allows one: `games: null` is "no
 # maximum", which lifts a lower layer's maximum for an SPRT test, and `syzygy: null`
@@ -80,12 +178,13 @@ class SideSettings(TypedDict, total=False):
 
 @with_config(ConfigDict(extra="forbid"))
 class TestWideSettings(TypedDict, total=False):
-    """Settings of the test as a whole. The SPRT ones apply only to SPRT tests."""
+    """Settings of the test as a whole. The SPRT ones apply only to SPRT tests, the
+    SPSA ones only to SPSA tests."""
 
     # The time control at Reference NPS.
     tc: TimeControl
     # Every game a Fixed-games test plays, or the most an SPRT test may play; null for
-    # no maximum, which only an SPRT test may have.
+    # no maximum, which only an SPRT test may have. An SPSA test runs for `iterations`.
     games: Games | None
     elo0: EloBound
     elo1: EloBound
@@ -99,6 +198,19 @@ class TestWideSettings(TypedDict, total=False):
     book: BookHash | None
     priority: Priority
     throughput: Throughput
+    # An SPSA test's run length, in Iterations (game pairs).
+    iterations: Iterations
+    # The SPSA schedule's exponents for the gain (alpha) and the magnitude (gamma), and A as a
+    # fraction of the Iterations.
+    spsa_alpha: SpsaAlpha
+    spsa_gamma: SpsaGamma
+    a_ratio: ARatio
+    # The pairs each Perturbation covers; null for twice the concurrency of the Batch
+    # it goes out with.
+    pairs_per_perturbation: PairsPerPerturbation | None
+    # The engine options an SPSA test tunes. Never an instance default: they belong to
+    # an Engine.
+    parameters: SpsaParameters
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -141,19 +253,12 @@ class Scope(enum.StrEnum):
     SIDE = "side"
 
 
-# The types members create tests of, each with its own defaults. SPSA tests join them
-# once they can be created.
-CREATABLE_TYPES = frozenset({TestType.FIXED_GAMES, TestType.SPRT})
-
-
-def check_creatable(test_type: TestType) -> None:
-    """Raise ValueError for a type members can't create tests of, or set defaults for."""
-    if test_type not in CREATABLE_TYPES:
-        msg = "SPSA tests can't be created yet"
-        raise ValueError(msg)
-
-
+ALL_TYPES = frozenset(TestType)
+# The types that play a number of games, rather than of Iterations.
+GAMES_TYPES = frozenset({TestType.FIXED_GAMES, TestType.SPRT})
 SPRT_ONLY = frozenset({TestType.SPRT})
+SPSA_ONLY = frozenset({TestType.SPSA})
+TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT", TestType.SPSA: "SPSA"}
 
 
 @dataclass(frozen=True)
@@ -170,21 +275,27 @@ class Setting:
 
 # Every setting the stack resolves, in the order a test's settings list them.
 SETTINGS = (
-    Setting("tc", Scope.TEST, CREATABLE_TYPES, "Time control"),
-    Setting("games", Scope.TEST, CREATABLE_TYPES, "Games"),
+    Setting("tc", Scope.TEST, ALL_TYPES, "Time control"),
+    Setting("games", Scope.TEST, GAMES_TYPES, "Games"),
     Setting("elo0", Scope.TEST, SPRT_ONLY, "Elo0"),
     Setting("elo1", Scope.TEST, SPRT_ONLY, "Elo1"),
     Setting("elo_model", Scope.TEST, SPRT_ONLY, "Elo model"),
     Setting("alpha", Scope.TEST, SPRT_ONLY, "Alpha"),
     Setting("beta", Scope.TEST, SPRT_ONLY, "Beta"),
-    Setting("scale_method", Scope.TEST, CREATABLE_TYPES, "Scale method"),
-    Setting("syzygy", Scope.TEST, CREATABLE_TYPES, "Syzygy tables"),
-    Setting("book", Scope.TEST, CREATABLE_TYPES, "Book"),
-    Setting("priority", Scope.TEST, CREATABLE_TYPES, "Priority"),
-    Setting("throughput", Scope.TEST, CREATABLE_TYPES, "Throughput"),
-    Setting("profile", Scope.SIDE, CREATABLE_TYPES, "Build profile", in_instance=False),
-    Setting("threads", Scope.SIDE, CREATABLE_TYPES, "Threads"),
-    Setting("hash", Scope.SIDE, CREATABLE_TYPES, "Hash"),
+    Setting("iterations", Scope.TEST, SPSA_ONLY, "Iterations"),
+    Setting("spsa_alpha", Scope.TEST, SPSA_ONLY, "SPSA alpha"),
+    Setting("spsa_gamma", Scope.TEST, SPSA_ONLY, "SPSA gamma"),
+    Setting("a_ratio", Scope.TEST, SPSA_ONLY, "A-ratio"),
+    Setting("pairs_per_perturbation", Scope.TEST, SPSA_ONLY, "Pairs per Perturbation"),
+    Setting("parameters", Scope.TEST, SPSA_ONLY, "Parameters", in_instance=False),
+    Setting("scale_method", Scope.TEST, ALL_TYPES, "Scale method"),
+    Setting("syzygy", Scope.TEST, ALL_TYPES, "Syzygy tables"),
+    Setting("book", Scope.TEST, ALL_TYPES, "Book"),
+    Setting("priority", Scope.TEST, ALL_TYPES, "Priority"),
+    Setting("throughput", Scope.TEST, ALL_TYPES, "Throughput"),
+    Setting("profile", Scope.SIDE, ALL_TYPES, "Build profile", in_instance=False),
+    Setting("threads", Scope.SIDE, ALL_TYPES, "Threads"),
+    Setting("hash", Scope.SIDE, ALL_TYPES, "Hash"),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 
@@ -203,8 +314,9 @@ def _adapter(name: str) -> TypeAdapter[object]:
     return TypeAdapter(hints[name])
 
 
-def _sprt_only(setting: Setting) -> str:
-    return f"{setting.label} applies only to SPRT tests."
+def _only_for(setting: Setting) -> str:
+    types = " and ".join(TYPE_LABELS[t] for t in TestType if t in setting.types)
+    return f"{setting.label} applies only to {types} tests."
 
 
 class Source(enum.StrEnum):
@@ -404,7 +516,7 @@ def resolve(
                         )
             applied = [entry for entry in stack if entry.applied]
             if not applied:
-                errors.append(_issue(loc, f"No default gives a {setting.label}.", "missing"))
+                errors.append(_issue(loc, f"No default gives the {setting.label}.", "missing"))
                 invalid.add(path)
                 continue
             found = [
@@ -491,7 +603,61 @@ def resolved_issues(
                     "value_error",
                 )
             )
+    if test_type == TestType.SPSA:
+        issues += _schedule_issues(values, at, skip)
     return issues
+
+
+_PARAMETER_LIST = TypeAdapter(SpsaParameters)
+_COUNT = TypeAdapter(int)
+_NUMBER = TypeAdapter(float)
+
+
+def _schedule_issues(
+    values: Mapping[str, JsonValue], at: tuple[str | int, ...], skip: Collection[str]
+) -> list[ValidationIssue]:
+    """Whether the SPSA settings give a schedule together, each problem at the setting
+    that causes it: an exponent too large for the Iterations, then a parameter whose
+    gains a float can't hold. A check needing a setting in `skip`, or one not given, as
+    the parameters aren't in the instance's defaults, is left out."""
+
+    def given(*names: str) -> bool:
+        return all(name in values and name not in skip for name in names)
+
+    if not given("iterations", "spsa_alpha", "spsa_gamma", "a_ratio"):
+        return []
+    settings = spsa.Settings(
+        iterations=_COUNT.validate_python(values["iterations"]),
+        alpha=_NUMBER.validate_python(values["spsa_alpha"]),
+        gamma=_NUMBER.validate_python(values["spsa_gamma"]),
+        a_ratio=_NUMBER.validate_python(values["a_ratio"]),
+    )
+    exponents = (
+        ("spsa_gamma", replace(settings, alpha=0, a_ratio=0)),
+        ("spsa_alpha", replace(settings, gamma=0)),
+    )
+    issues = [
+        _issue((*at, name), message, "value_error")
+        for name, alone in exponents
+        if (message := _underivable([], alone)) is not None
+    ]
+    if issues or not given("parameters"):
+        return issues
+    parameters = _PARAMETER_LIST.validate_python(values["parameters"])
+    return [
+        _issue((*at, "parameters", index), message, "value_error")
+        for index, parameter in enumerate(parameters)
+        if (message := _underivable([spsa_parameter(parameter)], settings)) is not None
+    ]
+
+
+def _underivable(parameters: list[spsa.Parameter], settings: spsa.Settings) -> str | None:
+    """Why `spsa.Schedule.derive` finds no schedule, or None if it finds one."""
+    try:
+        spsa.Schedule.derive(parameters, settings)
+    except ValueError as error:
+        return str(error)
+    return None
 
 
 def _not_applicable(
@@ -500,7 +666,7 @@ def _not_applicable(
     if not isinstance(keys, Mapping):
         return []
     return [
-        _issue((*at, key), _sprt_only(SETTINGS_BY_NAME[key]), "not_applicable")
+        _issue((*at, key), _only_for(SETTINGS_BY_NAME[key]), "not_applicable")
         for key in keys
         if key in SETTINGS_BY_NAME and test_type not in SETTINGS_BY_NAME[key].types
     ]
@@ -517,6 +683,17 @@ def instance_issues(test_type: TestType, defaults: InstanceDefaults) -> list[Val
     ]
     issues = [_issue((*at, name), "Field required", "missing") for name in missing]
     issues += _not_applicable(test_type, defaults, at)
+    issues += [
+        _issue(
+            (*at, key),
+            f"{SETTINGS_BY_NAME[key].label} can't be an instance default.",
+            "not_applicable",
+        )
+        for key in defaults
+        if key in SETTINGS_BY_NAME
+        and not SETTINGS_BY_NAME[key].in_instance
+        and test_type in SETTINGS_BY_NAME[key].types
+    ]
     values = INSTANCE_DEFAULTS.dump_python(defaults, mode="json")
     return issues + resolved_issues(test_type, values, at, skip=missing)
 
@@ -558,9 +735,6 @@ def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
     return PRESET_SETTINGS.validate_python(
         {**_test_values(given), **_side_values(given, Side.BASE), **_side_values(given, Side.DEV)}
     )
-
-
-TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT", TestType.SPSA: "SPSA"}
 
 
 def _profile_paths(layer: RawLayer, name: str) -> list[str]:

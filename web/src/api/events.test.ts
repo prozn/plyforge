@@ -88,6 +88,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     throughput: 100,
     games: 200,
     sprt: null,
+    spsa: null,
     verdict: null,
     results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
     endings: {

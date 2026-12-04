@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 const TEST_TYPES: { type: TestType; label: string }[] = [
   { type: "fixed_games", label: "Fixed-games" },
   { type: "sprt", label: "SPRT" },
+  { type: "spsa", label: "SPSA" },
 ];
 
 /**

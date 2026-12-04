@@ -25,7 +25,7 @@ type Sign = Literal[1, -1]
 _INT_FLOOR = 0.5
 
 
-class Kind(enum.StrEnum):
+class ParameterKind(enum.StrEnum):
     INT = "int"
     FLOAT = "float"
 
@@ -45,7 +45,7 @@ class Parameter:
     """One tuned engine option, as the member gives it."""
 
     name: str
-    kind: Kind
+    kind: ParameterKind
     start: float
     minimum: float
     maximum: float
@@ -100,34 +100,62 @@ class Schedule:
 
     @classmethod
     def derive(cls, parameters: Sequence[Parameter], settings: Settings) -> Schedule:
-        """The schedule for a new test. Raises ValueError for settings with none."""
+        """The schedule for a new test. Raises ValueError for settings with none,
+        including those whose numbers a float can't hold."""
         _check_settings(settings)
         for parameter in parameters:
             _check_parameter(parameter)
         iterations = settings.iterations
         a_offset = settings.a_ratio * iterations
-        constants = tuple(
-            Constants(
-                c=parameter.c_end * iterations**settings.gamma,
-                a=parameter.r_end * parameter.c_end**2 * (a_offset + iterations) ** settings.alpha,
-            )
-            for parameter in parameters
+        constants = []
+        for parameter in parameters:
+            try:
+                constants.append(
+                    Constants(
+                        c=parameter.c_end * float(iterations) ** settings.gamma,
+                        a=parameter.r_end
+                        * parameter.c_end**2
+                        * (a_offset + iterations) ** settings.alpha,
+                    )
+                )
+            except ArithmeticError as error:
+                raise _beyond_floats(parameter, iterations) from error
+        schedule = cls(
+            tuple(parameters), tuple(constants), settings.alpha, settings.gamma, a_offset
         )
-        return cls(tuple(parameters), constants, settings.alpha, settings.gamma, a_offset)
+        schedule._check_computable(iterations)
+        return schedule
 
     def coefficients(self, k: int) -> tuple[Coefficients, ...]:
         """Each parameter's magnitude and gain at schedule index k, counting from 1."""
         if k < 1:
             msg = f"the schedule index k counts from 1, not {k}"
             raise ValueError(msg)
-        coefficients = []
+        return tuple(
+            self._coefficients(parameter, constants, k)
+            for parameter, constants in zip(self.parameters, self.constants, strict=True)
+        )
+
+    def _coefficients(self, parameter: Parameter, constants: Constants, k: int) -> Coefficients:
+        c = constants.c / k**self.gamma
+        if parameter.kind is ParameterKind.INT:
+            c = max(c, _INT_FLOOR)
+        a = constants.a / (self.a_offset + k) ** self.alpha
+        return Coefficients(c, a / c**2)
+
+    def _check_computable(self, iterations: int) -> None:
+        """Raise ValueError for a parameter whose magnitude or gain a float can't hold at
+        the first or the last Iteration, where c_k and a_k are at their extremes."""
         for parameter, constants in zip(self.parameters, self.constants, strict=True):
-            c = constants.c / k**self.gamma
-            if parameter.kind is Kind.INT:
-                c = max(c, _INT_FLOOR)
-            a = constants.a / (self.a_offset + k) ** self.alpha
-            coefficients.append(Coefficients(c, a / c**2))
-        return tuple(coefficients)
+            for k in (1, iterations):
+                try:
+                    coefficients = self._coefficients(parameter, constants, k)
+                except ArithmeticError as error:
+                    raise _beyond_floats(parameter, iterations) from error
+                if not all(
+                    math.isfinite(value) and value > 0 for value in (coefficients.c, coefficients.r)
+                ):
+                    raise _beyond_floats(parameter, iterations)
 
     def update(
         self, theta: Sequence[float], *, k: int, signs: Sequence[Sign], wins: int, losses: int
@@ -165,7 +193,7 @@ class Schedule:
             theta, signs, draws, self.coefficients(k), self.parameters, strict=True
         ):
             plus, minus = value + coefficient.c * sign, value - coefficient.c * sign
-            if parameter.kind is Kind.INT:
+            if parameter.kind is ParameterKind.INT:
                 dev.append(_clip_int(math.floor(plus + draw), parameter))
                 base.append(_clip_int(math.floor(minus + draw), parameter))
             else:
@@ -192,6 +220,27 @@ def _check_settings(settings: Settings) -> None:
     if min(settings.alpha, settings.gamma, settings.a_ratio) < 0:
         msg = "alpha, gamma and the A-ratio can't be negative"
         raise ValueError(msg)
+    iterations = settings.iterations
+    if not _finite_power(iterations, settings.gamma):
+        msg = f"gamma is too large for {iterations} Iterations: N^gamma is beyond a float"
+        raise ValueError(msg)
+    if not _finite_power(settings.a_ratio * iterations + iterations, settings.alpha):
+        msg = f"alpha is too large for {iterations} Iterations: (A + N)^alpha is beyond a float"
+        raise ValueError(msg)
+
+
+def _finite_power(base: float, exponent: float) -> bool:
+    try:
+        return math.isfinite(float(base) ** exponent)
+    except OverflowError:
+        return False
+
+
+def _beyond_floats(parameter: Parameter, iterations: int) -> ValueError:
+    return ValueError(
+        f"{parameter.name}: c_end and r_end give a schedule too large or too small to "
+        f"compute over {iterations} Iterations"
+    )
 
 
 def _check_parameter(parameter: Parameter) -> None:
@@ -215,7 +264,9 @@ def _check_parameter(parameter: Parameter) -> None:
         msg = f"{parameter.name}: c_end and r_end must be positive"
         raise ValueError(msg)
     bounds = (parameter.start, parameter.minimum, parameter.maximum)
-    if parameter.kind is Kind.INT and not all(float(value).is_integer() for value in bounds):
+    if parameter.kind is ParameterKind.INT and not all(
+        float(value).is_integer() for value in bounds
+    ):
         msg = f"{parameter.name}: an integer parameter needs whole start and bounds"
         raise ValueError(msg)
 

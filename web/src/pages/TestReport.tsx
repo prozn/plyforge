@@ -29,7 +29,7 @@ import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
-import { type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
+import { formatParameters, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { Pager } from "./Pager";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
@@ -282,11 +282,15 @@ function Configuration({ test }: { test: Test }) {
       value: SCALE_METHOD_LABELS[test.scale_method],
       paths: ["scale_method"],
     },
-    {
-      term: test.sprt ? "Maximum games" : "Games",
-      value: test.games?.toLocaleString() ?? "None",
-      paths: ["games"],
-    },
+    ...(test.spsa
+      ? []
+      : [
+          {
+            term: test.sprt ? "Maximum games" : "Games",
+            value: test.games?.toLocaleString() ?? "None",
+            paths: ["games" as const],
+          },
+        ]),
     {
       term: "Syzygy",
       value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
@@ -300,6 +304,7 @@ function Configuration({ test }: { test: Test }) {
     { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },
     { term: "Throughput", value: test.throughput, testId: "throughput", paths: ["throughput"] },
     ...(test.sprt ? sprtRows(test.sprt) : []),
+    ...(test.spsa ? spsaRows(test.spsa) : []),
     { term: "Author", value: test.author },
     { term: "Created", value: dateTime(test.created_at) },
     { term: "Finished", value: test.finished_at ? dateTime(test.finished_at) : "–" },
@@ -479,6 +484,38 @@ function sprtRows(sprt: NonNullable<Test["sprt"]>): ConfigRow[] {
       paths: ["elo0", "elo1", "elo_model"],
     },
     { term: "α, β", value: `${sprt.alpha}, ${sprt.beta}`, paths: ["alpha", "beta"] },
+  ];
+}
+
+/** An SPSA test's schedule as it was fixed at creation. */
+function spsaRows(spsa: NonNullable<Test["spsa"]>): ConfigRow[] {
+  return [
+    { term: "Iterations", value: spsa.iterations.toLocaleString(), paths: ["iterations"] },
+    {
+      term: "α, γ",
+      value: `${spsa.spsa_alpha}, ${spsa.spsa_gamma}`,
+      paths: ["spsa_alpha", "spsa_gamma"],
+    },
+    {
+      term: "A-ratio",
+      value: `${spsa.a_ratio} (A = ${spsa.a_offset.toLocaleString()})`,
+      paths: ["a_ratio"],
+    },
+    {
+      term: "Pairs per Perturbation",
+      value: spsa.pairs_per_perturbation ?? "automatic",
+      paths: ["pairs_per_perturbation"],
+    },
+    {
+      term: "Parameters",
+      value: (
+        <span title={formatParameters(spsa.parameters)}>
+          {spsa.parameters.map((p) => p.name).join(", ")}
+        </span>
+      ),
+      testId: "spsa-parameters",
+      paths: ["parameters"],
+    },
   ];
 }
 

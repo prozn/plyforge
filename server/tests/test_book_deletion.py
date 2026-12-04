@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from test_books import EPD, PGN, upload
 
-from conftest import draft, raw_worker
+from conftest import draft, edit_instance_defaults, raw_worker
 from plyforge.db import Database
 
 if TYPE_CHECKING:
@@ -170,9 +170,7 @@ async def test_a_book_only_ended_tests_opened_from_may_be_deleted_and_they_keep_
 
 
 async def _set_instance_book(client: httpx2.AsyncClient, test_type: str, book: str | None) -> None:
-    path = f"/api/v1/instance/defaults/{test_type}"
-    shipped = (await client.get(path)).json()
-    response = await client.put(path, json={**shipped, "book": book})
+    response = await edit_instance_defaults(client, test_type, book=book)
     assert response.status_code == HTTPStatus.OK, response.text
 
 

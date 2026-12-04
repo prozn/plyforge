@@ -141,6 +141,21 @@ def draft(settings: Mapping[str, object]) -> dict[str, object]:
     return body
 
 
+def spsa_draft(**settings: object) -> dict[str, object]:
+    """An SPSA draft of `patch` against `main` on the stub engine, from flat settings
+    as `draft` takes them."""
+    return draft({"type": "spsa", "dev_ref": "patch", "base_ref": "main", **settings})
+
+
+async def edit_instance_defaults(
+    client: httpx2.AsyncClient, test_type: str, **changes: object
+) -> httpx2.Response:
+    """Save the instance's defaults for `test_type` as they are, with `changes`."""
+    path = f"/api/v1/instance/defaults/{test_type}"
+    current = (await client.get(path)).json()
+    return await client.put(path, json={**current, **changes})
+
+
 class FakeClock:
     def __init__(self) -> None:
         self._now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)

@@ -1,9 +1,8 @@
 """SPSA Perturbations: leased with Batches, checked and applied as each one finishes.
 
 Each worker here is a bare protocol client, as in `test_batch_leases.py`, so a test
-decides exactly what a worker reports and when it goes quiet. Members can't create
-SPSA tests yet, so each starts as a Fixed-games test that `start_spsa_test` turns into
-an SPSA test, as creation will.
+decides exactly what a worker reports and when it goes quiet. Each test is created as
+a member creates one, through the API.
 """
 
 from datetime import timedelta
@@ -12,11 +11,14 @@ from typing import TYPE_CHECKING, TypedDict
 
 import pytest
 
-from conftest import draft, raw_worker, setup_test
-from plyforge import models, spsa, tuning
+from conftest import raw_worker, setup_test, spsa_draft
+from plyforge import spsa, tuning
 from plyforge.db import Database
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    import httpx2
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
@@ -25,27 +27,54 @@ if TYPE_CHECKING:
 LEASE = timedelta(minutes=5)
 THREADS = 2
 PARAMETERS = (
-    spsa.Parameter("Aggression", spsa.Kind.INT, 100, 0, 200, c_end=10, r_end=0.002),
-    spsa.Parameter("Scale", spsa.Kind.FLOAT, 1.0, 0.5, 1.5, c_end=0.05, r_end=0.002),
+    spsa.Parameter("Aggression", spsa.ParameterKind.INT, 100, 0, 200, c_end=10, r_end=0.002),
+    spsa.Parameter("Scale", spsa.ParameterKind.FLOAT, 1.0, 0.5, 1.5, c_end=0.05, r_end=0.002),
 )
+
+
+def parameter_settings(parameters: Iterable[spsa.Parameter]) -> list[dict[str, object]]:
+    """Parameters as a draft gives them."""
+    return [
+        {
+            "name": p.name,
+            "kind": p.kind.value,
+            "start": p.start,
+            "min": p.minimum,
+            "max": p.maximum,
+            "c_end": p.c_end,
+            "r_end": p.r_end,
+        }
+        for p in parameters
+    ]
+
+
+async def create_spsa_test(
+    client: httpx2.AsyncClient, iterations: int, pairs_per_perturbation: int | None = None
+) -> int:
+    """Create an SPSA test of PARAMETERS on the stub engine, `patch` against `main`,
+    over `iterations`, with the instance's other SPSA defaults, as `client`'s account;
+    returns its ID."""
+    body = spsa_draft(
+        parameters=parameter_settings(PARAMETERS),
+        iterations=iterations,
+        pairs_per_perturbation=pairs_per_perturbation,
+    )
+    created = await client.post("/api/v1/tests", json=body)
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    return created.json()["id"]
 
 
 async def start_spsa_test(
     instance: Instance,
     stub_engine: StubEngineRepo,
-    connection: AsyncConnection,
     iterations: int,
     pairs_per_perturbation: int | None = None,
 ) -> tuple[int, str]:
     """An SPSA test of PARAMETERS over `iterations` and a worker token; returns the
-    test's ID and the token. Its Batches are 10+0.1 like any test's."""
-    test_id, token = await setup_test(instance, stub_engine, games=2 * iterations)
-    async with Database(connection).session() as db:
-        test = await db.get_one(models.Test, test_id)
-        tuning.start_spsa(
-            test, PARAMETERS, spsa.Settings(iterations=iterations), pairs_per_perturbation
-        )
-        await db.commit()
+    test's ID and the token. Its Batches are 10+0.1, the instance's SPSA default."""
+    await instance.register_stub_engine(stub_engine)
+    test_id = await create_spsa_test(instance.client, iterations, pairs_per_perturbation)
+    token = (await instance.new_worker_token())["token"]
     return test_id, token
 
 
@@ -116,9 +145,9 @@ def report_of(*results: tuple[dict, Result]) -> dict[str, object]:
 
 
 async def test_a_batch_carries_perturbations_of_twice_its_concurrency_issued_at_k_1(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    _, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
@@ -144,11 +173,9 @@ async def test_a_batch_carries_perturbations_of_twice_its_concurrency_issued_at_
 
 
 async def test_a_set_pairs_per_perturbation_sizes_the_perturbations_and_a_gap_shortens_one(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await start_spsa_test(
-        instance, stub_engine, connection, iterations=30, pairs_per_perturbation=8
-    )
+    _, token = await start_spsa_test(instance, stub_engine, iterations=30, pairs_per_perturbation=8)
 
     async with (
         raw_worker(instance, token, threads=THREADS) as first,
@@ -172,7 +199,7 @@ async def test_a_set_pairs_per_perturbation_sizes_the_perturbations_and_a_gap_sh
 async def test_a_finished_perturbation_is_applied_once_at_its_issued_k(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
     schedule = spsa.Schedule.derive(PARAMETERS, spsa.Settings(iterations=1000))
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
@@ -202,7 +229,7 @@ async def test_a_finished_perturbation_is_applied_once_at_its_issued_k(
 async def test_a_perturbation_reported_with_other_signs_is_refused_and_not_applied(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
@@ -221,7 +248,7 @@ async def test_a_perturbation_reported_with_other_signs_is_refused_and_not_appli
 async def test_reports_that_disagree_with_their_perturbations_are_refused(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
@@ -281,7 +308,7 @@ async def test_a_report_on_a_batch_with_no_perturbations_may_not_list_any(
 async def test_concurrent_perturbations_apply_at_the_k_they_were_issued_with(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
     schedule = spsa.Schedule.derive(PARAMETERS, spsa.Settings(iterations=1000))
 
     async with (
@@ -316,7 +343,7 @@ async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_pert
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
     test_id, token = await start_spsa_test(
-        instance, stub_engine, connection, iterations=1000, pairs_per_perturbation=4
+        instance, stub_engine, iterations=1000, pairs_per_perturbation=4
     )
 
     async with (
@@ -353,7 +380,7 @@ async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_pert
 async def test_a_gap_left_by_an_expired_lease_goes_out_as_a_shortened_perturbation(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with (
         raw_worker(instance, token, threads=THREADS) as dies,
@@ -376,7 +403,7 @@ async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
     test_id, token = await start_spsa_test(
-        instance, stub_engine, connection, iterations=30, pairs_per_perturbation=8
+        instance, stub_engine, iterations=30, pairs_per_perturbation=8
     )
 
     async with (
@@ -409,28 +436,10 @@ async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(
     ]
 
 
-async def test_members_cant_create_spsa_tests_or_set_their_defaults_yet(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    await instance.register_stub_engine(stub_engine)
-    body = draft({"type": "spsa", "dev_ref": "patch", "base_ref": "main", "games": 20})
-
-    created = await instance.client.post("/api/v1/tests", json=body)
-    previewed = await instance.client.post("/api/v1/tests/preview", json=body)
-    defaults = [
-        await instance.client.get("/api/v1/instance/defaults/spsa"),
-        await instance.client.put("/api/v1/engines/stub/defaults/spsa", json={}),
-    ]
-
-    assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, created.text
-    assert previewed.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, previewed.text
-    assert [r.json()["type"] for r in defaults] == ["test-type-unavailable"] * 2
-
-
 async def test_an_older_report_arriving_late_changes_nothing(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    test_id, token = await start_spsa_test(instance, stub_engine, connection, iterations=1000)
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()

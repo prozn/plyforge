@@ -5,10 +5,12 @@ import {
   type DraftSide,
   EloModel,
   type JsonValue,
+  ParameterKind,
   ScaleMethod,
   type SettingLayer,
   type SidedSettings,
   type SideSettings,
+  type SpsaParameter,
   type TestPreview,
   type TestType,
 } from "@/api/generated/model";
@@ -23,14 +25,14 @@ import { SCALE_METHOD_LABELS } from "./engineSettings";
 
 export type Side = "dev" | "base";
 
-export type Group = "Time & games" | "Statistics" | "Scheduling" | "Rules" | "Per side";
+export type Group = "Time & games" | "Statistics" | "SPSA" | "Scheduling" | "Rules" | "Per side";
 
 type Choice = { value: string; label: string };
 
 /**
  * How a setting is edited: free text, a number, one of a few values, a side's Build
- * profile, a live Book or none, or a number that may also be explicitly none (`null`),
- * as an SPRT's maximum games is "no maximum".
+ * profile, a live Book or none, a number that may also be explicitly none (`null`),
+ * as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
  */
 export type Editor =
   | { kind: "text" }
@@ -38,7 +40,8 @@ export type Editor =
   | { kind: "choice"; choices: Choice[] }
   | { kind: "profile" }
   | { kind: "book" }
-  | { kind: "nullable"; none: string };
+  | { kind: "nullable"; none: string }
+  | { kind: "parameters" };
 
 interface SettingDef {
   path: string;
@@ -46,10 +49,15 @@ interface SettingDef {
   group: Group;
   types: readonly TestType[];
   editor: Editor;
+  // False for a setting the instance's defaults never give.
+  inInstance?: boolean;
 }
 
-const BOTH: readonly TestType[] = ["fixed_games", "sprt"];
+const ALL: readonly TestType[] = ["fixed_games", "sprt", "spsa"];
+// The types that play a number of games, rather than of Iterations.
+const GAMES: readonly TestType[] = ["fixed_games", "sprt"];
 const SPRT: readonly TestType[] = ["sprt"];
+const SPSA: readonly TestType[] = ["spsa"];
 
 const ELO_MODEL_LABELS: Record<EloModel, string> = {
   normalized: "Normalised Elo",
@@ -78,7 +86,7 @@ export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
     snapshotKey: `${side}_${setting.key}` as const,
     label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
     group: "Per side" as const,
-    types: BOTH,
+    types: ALL,
   })),
 );
 
@@ -88,14 +96,14 @@ const ROWS = [
     path: "tc",
     label: "Time control",
     group: "Time & games",
-    types: BOTH,
+    types: ALL,
     editor: { kind: "text" },
   },
   {
     path: "games",
     label: "Games",
     group: "Time & games",
-    types: BOTH,
+    types: GAMES,
     editor: { kind: "nullable", none: "no maximum" },
   },
   { path: "elo0", label: "Elo0", group: "Statistics", types: SPRT, editor: { kind: "number" } },
@@ -113,24 +121,50 @@ const ROWS = [
   { path: "alpha", label: "α", group: "Statistics", types: SPRT, editor: { kind: "number" } },
   { path: "beta", label: "β", group: "Statistics", types: SPRT, editor: { kind: "number" } },
   {
+    path: "iterations",
+    label: "Iterations",
+    group: "Time & games",
+    types: SPSA,
+    editor: { kind: "number" },
+  },
+  {
+    path: "parameters",
+    label: "Parameters",
+    group: "SPSA",
+    types: SPSA,
+    editor: { kind: "parameters" },
+    // An Engine's own: the instance has no parameters to tune.
+    inInstance: false,
+  },
+  { path: "spsa_alpha", label: "α", group: "SPSA", types: SPSA, editor: { kind: "number" } },
+  { path: "spsa_gamma", label: "γ", group: "SPSA", types: SPSA, editor: { kind: "number" } },
+  { path: "a_ratio", label: "A-ratio", group: "SPSA", types: SPSA, editor: { kind: "number" } },
+  {
+    path: "pairs_per_perturbation",
+    label: "Pairs per Perturbation",
+    group: "SPSA",
+    types: SPSA,
+    editor: { kind: "nullable", none: "automatic" },
+  },
+  {
     path: "priority",
     label: "Priority",
     group: "Scheduling",
-    types: BOTH,
+    types: ALL,
     editor: { kind: "number" },
   },
   {
     path: "throughput",
     label: "Throughput",
     group: "Scheduling",
-    types: BOTH,
+    types: ALL,
     editor: { kind: "number" },
   },
   {
     path: "scale_method",
     label: "Scale by",
     group: "Scheduling",
-    types: BOTH,
+    types: ALL,
     editor: {
       kind: "choice",
       choices: Object.values(ScaleMethod).map((m) => ({ value: m, label: SCALE_METHOD_LABELS[m] })),
@@ -140,10 +174,10 @@ const ROWS = [
     path: "syzygy",
     label: "Syzygy tables",
     group: "Rules",
-    types: BOTH,
+    types: ALL,
     editor: { kind: "nullable", none: "none" },
   },
-  { path: "book", label: "Book", group: "Rules", types: BOTH, editor: { kind: "book" } },
+  { path: "book", label: "Book", group: "Rules", types: ALL, editor: { kind: "book" } },
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
@@ -171,7 +205,7 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
   return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
 }
 
-export type OverrideValue = string | number | null;
+export type OverrideValue = string | number | null | SpsaParameter[];
 
 /**
  * The Overrides of a draft of one type, by path. A path that is present is an Override,
@@ -237,6 +271,11 @@ function nullableAt(overrides: Overrides, path: SettingPath): number | null | un
   return value === null || typeof value === "number" ? value : undefined;
 }
 
+function parametersAt(overrides: Overrides, path: SettingPath): SpsaParameter[] | undefined {
+  const value = overrides[path];
+  return Array.isArray(value) ? value : undefined;
+}
+
 function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
   const value = overrides[path];
   return typeof value === "string" ? value : undefined;
@@ -278,10 +317,26 @@ export function sidedSettings(given: Overrides): SidedSettings {
   const base = sideOf(given, "base");
   if (tc !== undefined) sent.tc = tc;
   if (games !== undefined) sent.games = games;
-  for (const key of ["elo0", "elo1", "alpha", "beta", "priority", "throughput"] as const) {
+  const numbers = [
+    "elo0",
+    "elo1",
+    "alpha",
+    "beta",
+    "iterations",
+    "spsa_alpha",
+    "spsa_gamma",
+    "a_ratio",
+    "priority",
+    "throughput",
+  ] as const;
+  for (const key of numbers) {
     const value = numberAt(given, key);
     if (value !== undefined) sent[key] = value;
   }
+  const pairs = nullableAt(given, "pairs_per_perturbation");
+  if (pairs !== undefined) sent.pairs_per_perturbation = pairs;
+  const parameters = parametersAt(given, "parameters");
+  if (parameters !== undefined) sent.parameters = parameters;
   if (eloModel !== undefined) sent.elo_model = eloModel;
   if (scaleMethod !== undefined) sent.scale_method = scaleMethod;
   if (syzygy !== undefined) sent.syzygy = syzygy;
@@ -332,6 +387,8 @@ export function formatValue(
 ): string {
   if (value === undefined) return "–";
   if (path === "book") return typeof value === "string" ? bookNameOf(value, books) : "No Book";
+  const parameters = path === "parameters" ? asParameters(value) : undefined;
+  if (parameters) return parameters.map((p) => p.name).join(", ");
   const row = SETTING_ROWS.find((r) => r.path === path);
   if (value === null) {
     if (row?.editor.kind === "nullable") return row.editor.none;
@@ -343,6 +400,97 @@ export function formatValue(
     if (choice) return choice.label;
   }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether two settings' values are the same, comparing lists item by item and objects
+ * key by key, whatever order the keys come in: the database may reorder an object's.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+    );
+  }
+  return a === b;
+}
+
+/** A parameter's kind, if `value` names one. */
+function parameterKindOf(value: unknown): ParameterKind | undefined {
+  return Object.values(ParameterKind).find((kind) => kind === value);
+}
+
+function asParameter(value: unknown): SpsaParameter | undefined {
+  if (!isRecord(value)) return undefined;
+  const { name, kind, start, min, max, c_end, r_end } = value;
+  const parameterKind = parameterKindOf(kind);
+  if (typeof name !== "string" || parameterKind === undefined) return undefined;
+  if (
+    typeof start !== "number" ||
+    typeof min !== "number" ||
+    typeof max !== "number" ||
+    typeof c_end !== "number" ||
+    typeof r_end !== "number"
+  ) {
+    return undefined;
+  }
+  return { name, kind: parameterKind, start, min, max, c_end, r_end };
+}
+
+/** A layer's value as SPSA parameters, if it is a list of them. */
+export function asParameters(value: unknown): SpsaParameter[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const parameters = value.map(asParameter);
+  return parameters.every((p) => p !== undefined) ? parameters : undefined;
+}
+
+const PARAMETER_FIELDS = "name, int or float, start, min, max, c_end and r_end";
+const NUMBER_FIELDS = ["start", "min", "max", "c_end", "r_end"] as const;
+
+/**
+ * An SPSA test's parameters as the form edits them: one per line, as OpenBench takes
+ * them, `name, int or float, start, min, max, c_end, r_end`. The server checks the
+ * values; the form checks only that each line has them.
+ */
+export function parseParameters(text: string): { parameters: SpsaParameter[] } | { error: string } {
+  const parameters: SpsaParameter[] = [];
+  const lines = text.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    const at = `Line ${index + 1}`;
+    const [name, kind, ...rest] = line.split(",").map((field) => field.trim());
+    if (name === undefined || kind === undefined || rest.length !== NUMBER_FIELDS.length) {
+      return { error: `${at}: give ${PARAMETER_FIELDS}.` };
+    }
+    const parameterKind = parameterKindOf(kind);
+    if (parameterKind === undefined)
+      return { error: `${at}: the kind is int or float, not ${kind}.` };
+    const numbers: number[] = [];
+    for (const [i, field] of NUMBER_FIELDS.entries()) {
+      const value = rest[i] === "" ? Number.NaN : Number(rest[i]);
+      if (!Number.isFinite(value)) return { error: `${at}: ${field} is not a number.` };
+      numbers.push(value);
+    }
+    const [start = 0, min = 0, max = 0, c_end = 0, r_end = 0] = numbers;
+    parameters.push({ name, kind: parameterKind, start, min, max, c_end, r_end });
+  }
+  return { parameters };
+}
+
+/** Parameters as the form edits them, one per line. */
+export function formatParameters(parameters: readonly SpsaParameter[]): string {
+  return parameters
+    .map((p) => [p.name, p.kind, p.start, p.min, p.max, p.c_end, p.r_end].join(", "))
+    .join("\n");
 }
 
 /** The layer that gives a setting its value: the last one that applies. */

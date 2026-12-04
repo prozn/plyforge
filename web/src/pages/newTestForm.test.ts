@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
-import type { SettingLayer } from "@/api/generated/model";
+import type { SettingLayer, SpsaParameter } from "@/api/generated/model";
 import {
   BLANK_SIDES,
   bookNames,
@@ -10,9 +10,12 @@ import {
   type Editing,
   editorOf,
   fieldErrors,
+  formatParameters,
   formatValue,
   overridesOf,
   parseEdit,
+  parseParameters,
+  rowsOf,
   SETTING_ROWS,
   sourceTag,
   splitRows,
@@ -179,16 +182,25 @@ describe("the draft's Overrides", () => {
     const sample = (row: (typeof SETTING_ROWS)[number]) => {
       if (row.editor.kind === "choice") return row.editor.choices[0]?.value ?? "";
       if (row.editor.kind === "book") return "a".repeat(64);
+      if (row.editor.kind === "parameters") {
+        return [{ name: "P", kind: "int", start: 1, min: 0, max: 2, c_end: 1, r_end: 1 }];
+      }
       return row.editor.kind === "text" || row.editor.kind === "profile" ? "x" : 2;
     };
-    const edits = Object.fromEntries(SETTING_ROWS.map((row) => [row.path, sample(row)]));
-    const sent = draftOverrides(withOverride(edits, "games", "sprt", 2), "sprt");
-    const paths = Object.entries(sent).flatMap(([key, value]) =>
-      typeof value === "object" && value !== null
-        ? Object.keys(value).map((name) => `${key}.${name}`)
-        : [key],
+    const edits = withOverride(
+      Object.fromEntries(SETTING_ROWS.map((row) => [row.path, sample(row)])),
+      "games",
+      "sprt",
+      2,
     );
-    expect(paths.sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
+    const paths = (["sprt", "spsa"] as const).flatMap((type) =>
+      Object.entries(draftOverrides(edits, type)).flatMap(([key, value]) =>
+        typeof value === "object" && value !== null && !Array.isArray(value)
+          ? Object.keys(value).map((name) => `${key}.${name}`)
+          : [key],
+      ),
+    );
+    expect([...new Set(paths)].sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
   });
 
   it("send a Book by hash, and no Book as an explicit none", () => {
@@ -294,5 +306,84 @@ describe("Books", () => {
       applied: true,
     };
     expect(stackTitle("book", [layer], books)).toBe("Instance: Old openings (Deleted)");
+  });
+});
+
+describe("SPSA settings", () => {
+  const futility: SpsaParameter = {
+    name: "Futility",
+    kind: "float",
+    start: 50,
+    min: 0,
+    max: 100,
+    c_end: 2,
+    r_end: 0.25,
+  };
+  const depth: SpsaParameter = {
+    name: "Depth",
+    kind: "int",
+    start: 6,
+    min: 1,
+    max: 12,
+    c_end: 1,
+    r_end: 0.5,
+  };
+
+  it("list an SPSA test's schedule and parameters in place of games and hypotheses", () => {
+    const paths = rowsOf("spsa").map((row) => row.path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "tc",
+        "iterations",
+        "spsa_alpha",
+        "spsa_gamma",
+        "a_ratio",
+        "pairs_per_perturbation",
+        "parameters",
+        "dev.threads",
+      ]),
+    );
+    expect(paths).not.toContain("games");
+    expect(paths).not.toContain("elo0");
+    expect(rowsOf("sprt").map((row) => row.path)).not.toContain("parameters");
+  });
+
+  it("read parameters one per line: name, kind, start, min, max, c_end and r_end", () => {
+    const text = "Futility, float, 50, 0, 100, 2, 0.25\n\n  Depth,int,6,1,12,1,0.5  \n";
+    expect(parseParameters(text)).toEqual({ parameters: [futility, depth] });
+    expect(formatParameters([futility, depth])).toBe(
+      "Futility, float, 50, 0, 100, 2, 0.25\nDepth, int, 6, 1, 12, 1, 0.5",
+    );
+  });
+
+  it("say which line of parameters it can't read", () => {
+    expect(parseParameters("Futility, float, 50, 0, 100, 2")).toEqual({
+      error: "Line 1: give name, int or float, start, min, max, c_end and r_end.",
+    });
+    expect(
+      parseParameters("Futility, float, 50, 0, 100, 2, 0.25\nDepth, long, 6, 1, 12, 1, 1"),
+    ).toEqual({
+      error: "Line 2: the kind is int or float, not long.",
+    });
+    expect(parseParameters("Depth, int, six, 1, 12, 1, 1")).toEqual({
+      error: "Line 1: start is not a number.",
+    });
+  });
+
+  it("send the parameters, the schedule and automatic Perturbations as Overrides", () => {
+    let edits = withOverride({}, "parameters", "spsa", [futility]);
+    edits = withOverride(edits, "iterations", "spsa", 500);
+    edits = withOverride(edits, "pairs_per_perturbation", "spsa", null);
+    expect(draftOverrides(edits, "spsa")).toEqual({
+      parameters: [futility],
+      iterations: 500,
+      pairs_per_perturbation: null,
+    });
+    expect(draftOverrides(edits, "sprt")).toEqual({});
+  });
+
+  it("show parameters by name, and automatic Perturbations as automatic", () => {
+    expect(formatValue("parameters", [futility, depth])).toBe("Futility, Depth");
+    expect(formatValue("pairs_per_perturbation", null)).toBe("automatic");
   });
 });

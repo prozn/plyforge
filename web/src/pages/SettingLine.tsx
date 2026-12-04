@@ -4,13 +4,18 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import {
+  asParameters,
   bookNames,
   defaultLayer,
   type Editor,
+  formatParameters,
   formatValue,
   type Overrides,
+  type OverrideValue,
   parseEdit,
+  parseParameters,
   type SettingRow,
+  sameValue,
   sourceTag,
   stackTitle,
   stackWith,
@@ -102,7 +107,7 @@ export function SettingLine({
   // In a clone, the original's value where the setting now differs from it.
   changed?: { was: JsonValue | null; test: number };
   onEdit: () => void;
-  onDone: (value: string | number | null | undefined) => void;
+  onDone: (value: OverrideValue | undefined) => void;
   onReset: () => void;
 }) {
   const overridden = row.path in overrides;
@@ -112,8 +117,7 @@ export function SettingLine({
   const tag = sourceTag(layers, overridden);
   const names = bookNames(books);
   const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value, names);
-  const sameAsDefault =
-    overridden && below !== undefined && JSON.stringify(below.value) === JSON.stringify(value);
+  const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
   return (
     <div
       className={cn(
@@ -139,6 +143,7 @@ export function SettingLine({
             onClick={onEdit}
             className="truncate text-left"
             aria-label={`${label}: ${shown}. Change`}
+            title={editor.kind === "parameters" ? parametersTitle(value) : undefined}
           >
             <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>
               {shown}
@@ -213,7 +218,37 @@ export function SettingEditor({
   initial: unknown;
   profiles: string[];
   books: readonly Book[];
-  onDone: (value: string | number | null | undefined) => void;
+  onDone: (value: OverrideValue | undefined) => void;
+}) {
+  if (editor.kind === "parameters") {
+    return <ParametersEditor label={label} initial={initial} onDone={onDone} />;
+  }
+  return (
+    <ValueEditor
+      editor={editor}
+      label={label}
+      initial={initial}
+      profiles={profiles}
+      books={books}
+      onDone={onDone}
+    />
+  );
+}
+
+function ValueEditor({
+  editor,
+  label,
+  initial,
+  profiles,
+  books,
+  onDone,
+}: {
+  editor: Exclude<Editor, { kind: "parameters" }>;
+  label: string;
+  initial: unknown;
+  profiles: string[];
+  books: readonly Book[];
+  onDone: (value: OverrideValue | undefined) => void;
 }) {
   const start = typeof initial === "string" || typeof initial === "number" ? String(initial) : "";
   const [text, setText] = useState(start);
@@ -297,5 +332,70 @@ export function SettingEditor({
         </button>
       )}
     </fieldset>
+  );
+}
+
+function parametersTitle(value: unknown): string | undefined {
+  const parameters = asParameters(value);
+  return parameters && formatParameters(parameters);
+}
+
+/**
+ * An SPSA test's parameters, one per line, as OpenBench takes them. The edit finishes
+ * on leaving the field or on Ctrl+Enter, if anything was typed and every line reads;
+ * otherwise it says which line it can't read and stays open. Escape leaves the setting
+ * as it was.
+ */
+function ParametersEditor({
+  label,
+  initial,
+  onDone,
+}: {
+  label: string;
+  initial: unknown;
+  onDone: (value: OverrideValue | undefined) => void;
+}) {
+  const [text, setText] = useState(() => formatParameters(asParameters(initial) ?? []));
+  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const finish = () => {
+    if (!touched) return onDone(undefined);
+    const parsed = parseParameters(text);
+    if ("error" in parsed) setError(parsed.error);
+    else onDone(parsed.parameters);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      finish();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onDone(undefined);
+    }
+  };
+  return (
+    <div className="grid min-w-0 gap-1">
+      <textarea
+        aria-label={label}
+        // biome-ignore lint/a11y/noAutofocus: the field opens because it was clicked to edit
+        autoFocus
+        rows={Math.max(3, text.split("\n").length + 1)}
+        spellCheck={false}
+        placeholder="Futility, int, 100, 0, 200, 10, 0.002"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setTouched(true);
+          setError(null);
+        }}
+        onKeyDown={onKeyDown}
+        onBlur={finish}
+        className="border-input bg-background focus-visible:ring-ring/50 w-full rounded-md border px-2 py-1 font-mono text-[13px] outline-none focus-visible:ring-[3px]"
+      />
+      <p className="text-muted-foreground font-sans text-xs">
+        One per line: name, int or float, start, min, max, c_end, r_end. Ctrl+Enter to finish.
+      </p>
+      {error && <Messages errors={[error]} />}
+    </div>
   );
 }
