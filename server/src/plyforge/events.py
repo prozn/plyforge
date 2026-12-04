@@ -21,7 +21,8 @@ BACKLOG = 64
 
 
 class Broker[E]:
-    """Hands each event to the subscribers of its test and to those of every test."""
+    """Hands each event to the subscribers of its test and to those of every test, and an
+    instance-wide event to the latter only."""
 
     def __init__(self, backlog: int = BACKLOG) -> None:
         self._backlog = backlog
@@ -31,9 +32,11 @@ class Broker[E]:
         # if any.
         self._credentials: dict[MemoryObjectSendStream[E], bytes] = {}
 
-    def publish(self, test_id: int, event: E) -> None:
+    def publish(self, test_id: int | None, event: E) -> None:
+        """Hand on an event of a test, or with `test_id` None, one for the subscribers of
+        every test only."""
         for stream, follows in list(self._subscribers.items()):
-            if follows not in (None, test_id):
+            if follows is not None and follows != test_id:
                 continue
             try:
                 stream.send_nowait(event)

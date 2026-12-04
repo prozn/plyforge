@@ -73,6 +73,13 @@ _LAST_PAIR = 2**31 - 1
 _OFFER_LOCK = 0x504C59  # "PLY"
 
 
+async def inactive_since(db: AsyncSession, now: datetime) -> datetime:
+    """The time before which a worker last seen is offline, by the instance's inactive
+    threshold."""
+    settings = await db.get_one(models.InstanceSettings, 1)
+    return now - timedelta(minutes=settings.inactive_minutes)
+
+
 def new_worker_token() -> str:
     return WORKER_TOKEN_PREFIX + new_token()
 
@@ -114,6 +121,8 @@ async def say_hello(
     if worker is None:
         worker = models.Worker(id=worker_id, created_at=now)
         db.add(worker)
+    if not new and _slots(worker) != _slots_of(hello.capabilities):
+        worker.slot_nps = None  # benched on other slots
     worker.name = hello.name
     worker.token_id = token.id
     worker.version = hello.version
@@ -135,6 +144,15 @@ async def say_hello(
         retry_after=IDLE_RETRY_SECONDS,
     )
     return welcome, test_ids
+
+
+def _slots_of(capabilities: Capabilities) -> tuple[int, list[int] | None]:
+    """A worker's game slots: how many, and the CPUs they are pinned to."""
+    return capabilities.threads, capabilities.cpu_list
+
+
+def _slots(worker: models.Worker) -> tuple[int, list[int] | None]:
+    return _slots_of(Capabilities.model_validate(worker.capabilities))
 
 
 async def reset_time_loss_counts(
@@ -645,6 +663,9 @@ async def record_bench(
             ProblemType.BENCH_INVALID,
             f"Bench each engine on all {batch.concurrency} game slots at once.",
         )
+    worker.slot_nps = [
+        (dev + base) / 2 for dev, base in zip(report.dev.nps, report.base.nps, strict=True)
+    ]
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor

@@ -35,6 +35,7 @@ from plyforge_worker.cpus import (
     CpuListError,
     CpuRequest,
     choose_cpus,
+    core_layout,
     parse_cpu_list,
     probe_topology,
 )
@@ -46,6 +47,7 @@ from plyforge_worker.worker import WORKER_VERSION, Worker
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from plyforge_protocol import CoreLayout
     from plyforge_worker.cpus import CpuPlan
 
 logger = logging.getLogger(__name__)
@@ -147,8 +149,9 @@ def cpu_request(args: argparse.Namespace) -> CpuRequest:
     return CpuRequest(threads=args.threads, cores=args.cores, cpus=args.cpus)
 
 
-def _choose_cpus(args: argparse.Namespace) -> CpuPlan:
-    """The CPUs to play on, logging the topology and what the worker leaves idle."""
+def _choose_cpus(args: argparse.Namespace) -> tuple[CpuPlan, CoreLayout]:
+    """The CPUs to play on and the Core classes they lie in, logging the topology and
+    what the worker leaves idle."""
     topology = probe_topology()
     logger.info("CPU topology (%s): %s", topology.source, topology.describe())
     try:
@@ -161,7 +164,7 @@ def _choose_cpus(args: argparse.Namespace) -> CpuPlan:
             "Can't tell which CPUs are SMT siblings, so each counts as a core and the "
             "worker may play on both threads of one: choose with --threads or --cpus"
         )
-    return plan
+    return plan, core_layout(topology, plan)
 
 
 def _opt_out_of_ecoqos() -> None:
@@ -197,7 +200,7 @@ def main(argv: list[str] | None = None) -> None:
         config = load_or_create(args.home, url=args.url, token=args.token, name=args.name)
     except ConfigError as error:
         sys.exit(f"plyforge-worker: {error}")
-    plan = _choose_cpus(args)
+    plan, layout = _choose_cpus(args)
     _opt_out_of_ecoqos()
     options = ProbeOptions(
         threads=plan.threads,
@@ -206,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
         cxx=args.cxx,
         hidden=frozenset(args.hide),
         syzygy=args.syzygy,
+        layout=layout,
     )
 
     async def run() -> None:

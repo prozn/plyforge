@@ -11,6 +11,7 @@ from plyforge_protocol import (
     MAX_SYZYGY_PIECES,
     MIN_SYZYGY_PIECES,
     Capabilities,
+    CoreLayout,
     operating_system,
 )
 from plyforge_worker.toolchain import Runner, Toolchain, probe_toolchain, run_tool
@@ -118,6 +119,8 @@ class ProbeOptions:
     hidden: frozenset[str] = frozenset()
     # Syzygy table directories, separated as in PATH.
     syzygy: str | None = None
+    # The Core classes and the cores it plays on.
+    layout: CoreLayout | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +152,7 @@ def machine_of(
             cpu_flags=toolchain.cpu_flags(),
             syzygy=pieces,
             cpu_list=None if options.cpus is None else list(options.cpus),
+            topology=options.layout,
         ),
         toolchain=toolchain,
         syzygy_path=options.syzygy if pieces is not None else None,

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from plyforge.events import Broker
 
 if TYPE_CHECKING:
-    from plyforge.api.schemas import TestEvent
+    from plyforge.api.schemas import InstanceEvent
     from plyforge.books import BookStore
     from plyforge.clock import Clock
     from plyforge.db import Database
@@ -31,6 +31,6 @@ class Services:
     pgns: PgnStore
     passwords: Passwords
     # Live updates for the event streams.
-    events: Broker[TestEvent] = field(default_factory=Broker)
+    events: Broker[InstanceEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.
     session_secret: bytes = b""

@@ -932,7 +932,7 @@ class TestWorkers(Model):
 class InstanceTotals(Model):
     """What the instance's workers are doing now."""
 
-    # Workers heard from within a lease period.
+    # Workers seen within the instance's inactive threshold.
     workers_connected: int
     # Workers playing a Batch now, and the game slots they play on.
     workers_playing: int
@@ -1004,6 +1004,18 @@ class TestDeleted(Model):
 
 # What an event stream sends about a test.
 TestEvent = Annotated[TestUpdated | TestDeleted, Field(discriminator="type")]
+
+
+class WorkerUpdated(Model):
+    """A worker connected, or its Blocks changed, in ways no test event shows. Refetch
+    what you show of it."""
+
+    type: Literal["worker.updated"] = "worker.updated"
+    worker_id: uuid.UUID
+
+
+# What the instance's event stream sends: every test's events, and the workers'.
+InstanceEvent = Annotated[TestUpdated | TestDeleted | WorkerUpdated, Field(discriminator="type")]
 
 
 class SideValues(Model):
@@ -1288,7 +1300,8 @@ class WorkerEligibility(Model):
 
 
 class Eligibility(Model):
-    """How many active workers, heard from within a lease period, could play a test.
+    """How many active workers, seen within the instance's inactive threshold, could play
+    a test.
     Workers that qualify come first, then by name."""
 
     active: int
@@ -1331,3 +1344,189 @@ class AuditFilters(Paging):
 
 
 AuditFiltersQuery = Annotated[AuditFilters, Query()]
+
+
+class WorkerState(enum.StrEnum):
+    PLAYING = "playing"
+    IDLE = "idle"
+    # Not seen within the instance's inactive threshold.
+    OFFLINE = "offline"
+
+
+class WorkerSection(enum.StrEnum):
+    """The Workers table's sections: Playing and Idle workers, or Offline ones."""
+
+    ACTIVE = "active"
+    OFFLINE = "offline"
+
+
+class WorkerProblem(enum.StrEnum):
+    # Blocked from at least one test.
+    BLOCKED = "blocked"
+    # Plays on cores of more than one Core class.
+    MIXED_CORE_TYPES = "mixed_core_types"
+    # Can't tell its Core classes or SMT siblings, or can't pin its games to CPUs.
+    TOPOLOGY_UNKNOWN = "topology_unknown"
+    # Its slowest slot benched over 15% below its fastest.
+    UNEVEN_SPEED = "uneven_speed"
+    # Its latest NPS factor is over the instance's slow-worker limit.
+    TOO_SLOW = "too_slow"
+
+
+class WorkerFilters(Paging):
+    """One page of a section of the Workers table: Playing workers first, then Idle, each
+    by name; Offline workers most recently seen first. `mine` keeps the signed-in
+    member's own."""
+
+    section: WorkerSection = WorkerSection.ACTIVE
+    mine: bool = False
+
+
+WorkerFiltersQuery = Annotated[WorkerFilters, Query()]
+
+
+class WorkerTest(Model):
+    """A test as the worker pages name it."""
+
+    id: int
+    type: TestType
+    # The author's title; empty if they gave none.
+    title: str
+    # Dev's Engine and Revision.
+    engine: str
+    dev_ref: str
+
+
+class WorkerCoreClass(Model):
+    """Physical cores of one speed, and how many the worker plays on."""
+
+    # As its probe names it, such as `P-cores` or `Performance`.
+    name: str
+    cores: int
+    # Logical CPUs: more than `cores` with SMT.
+    cpus: int
+    in_use: int
+
+
+class WorkerRow(Model):
+    """A row of the Workers table."""
+
+    id: uuid.UUID
+    name: str
+    # The member whose worker token it connects with, and that token's label.
+    owner: str
+    token: str
+    token_revoked: bool
+    state: WorkerState
+    # The test of the Batch it plays now.
+    current_test: WorkerTest | None
+    cpu: str | None
+    os: OperatingSystem
+    arch: str
+    # The game slots it plays on, one thread each.
+    threads: int
+    # Fastest first; empty from a worker too old to send them.
+    core_classes: list[WorkerCoreClass]
+    # Its latest bench's mean nodes per second over its slots; None before its first.
+    bench_nps: float | None
+    version: str
+    # Its version differs from the instance's.
+    out_of_date: bool
+    # Games it finished in the last 7 days.
+    games_7d: int
+    last_seen_at: datetime
+    # The tests it is Blocked from.
+    block_count: int
+    problems: list[WorkerProblem]
+
+
+class WorkerPage(Page[WorkerRow]):
+    pass
+
+
+class WorkerTotals(Model):
+    """The whole fleet at a glance."""
+
+    # Connected: seen within the instance's inactive threshold.
+    connected: int
+    playing: int
+    # The game slots of the Batches being played.
+    threads_busy: int
+    # Workers Blocked from at least one test.
+    blocked: int
+    # Workers whose version differs from the instance's.
+    out_of_date: int
+    server_version: str
+
+
+class WorkerBlock(Model):
+    """A test the worker is Blocked from."""
+
+    test: WorkerTest
+    block: Block
+    # Its failed build's log is at `GET /tests/{test_id}/workers/{worker_id}/build-log`.
+    build_log: bool
+    # Whether the signed-in member may retry it.
+    may_retry: bool
+
+
+class WorkerBatchStatus(enum.StrEnum):
+    PLAYING = "playing"
+    # Every pair finished.
+    FINISHED = "finished"
+    # Its lease ended before every pair finished, and the rest went back to the test.
+    EXPIRED = "expired"
+
+
+class WorkerBatch(Model):
+    id: int
+    test: WorkerTest
+    pairs: int
+    finished_pairs: int
+    # From Dev's point of view, over its finished pairs.
+    wins: int
+    losses: int
+    draws: int
+    status: WorkerBatchStatus
+    created_at: datetime
+    reported_at: datetime | None
+
+
+class Contribution(Model):
+    """The games a worker finished, by the time of each Batch's latest report."""
+
+    games: int
+    games_7d: int
+    games_30d: int
+    # Each Batch's game slots times the time from handing it out to its latest report.
+    cpu_hours: float
+    # The last 14 days', oldest first, ending today (UTC).
+    games_per_day: list[int]
+
+
+class WorkerDetail(WorkerRow):
+    """The worker page."""
+
+    created_at: datetime
+    # Logical CPUs and memory, if it could tell.
+    cpus: int | None
+    ram_mb: int | None
+    syzygy: int | None
+    # Tools and compilers it found, with their versions.
+    tools: dict[str, str]
+    # The CPU flags any of its compilers may use.
+    cpu_flags: list[str]
+    # The logical CPUs it plays on, slot i on the i-th; None where it can't pin.
+    cpu_list: list[int] | None
+    # Each class's logical CPUs, in `core_classes` order; None for a class, or for all,
+    # where the OS gives only counts.
+    class_cpus: list[list[int] | None]
+    topology_known: bool
+    # Its latest bench's nodes per second on each slot, in slot order.
+    slot_nps: list[float] | None
+    blocks: list[WorkerBlock]
+    # Whether the signed-in member may retry every Block at once.
+    may_retry_all: bool
+    contribution: Contribution
+    # Its 8 newest Batches, newest first.
+    batches: list[WorkerBatch]

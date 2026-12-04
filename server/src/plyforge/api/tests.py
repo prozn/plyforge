@@ -1020,7 +1020,9 @@ async def stream_test_events(test_id: int, events: TestEvents) -> AsyncIterable[
     """One test's changes as Server-Sent Events. Refetch the test once the stream opens:
     events carry no IDs and are not replayed."""
     async for event in events:
-        yield event
+        # A test's stream is never sent instance-wide events.
+        if isinstance(event, TestUpdated | TestDeleted):
+            yield event
 
 
 async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
@@ -1239,7 +1241,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
     await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)
 
 
-def _block_of(block: models.TestBlock) -> Block:
+def block_of(block: models.TestBlock) -> Block:
     return Block(
         reason=block.reason,
         side=block.side,
@@ -1300,7 +1302,7 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 compiler=None if compiled is None else _compilers_label(compiled),
                 pairs=sum(pace.finished_pairs(batch) for batch in batches),
                 status=status,
-                block=None if block is None else _block_of(block),
+                block=None if block is None else block_of(block),
                 last_report_at=max(reports, default=None),
             )
         )

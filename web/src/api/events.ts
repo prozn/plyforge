@@ -11,8 +11,11 @@ import {
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
+  getGetWorkerQueryKey,
+  getGetWorkerTotalsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
+  getListWorkersQueryKey,
   getStreamEventsUrl,
   getStreamTestEventsUrl,
 } from "./generated";
@@ -24,6 +27,7 @@ import type {
   TestHistory,
   TestPage,
   TestUpdated,
+  WorkerUpdated,
 } from "./generated/model";
 
 /** The part of the browser's EventSource that {@link subscribe} uses. */
@@ -65,11 +69,30 @@ export function isTestDeleted(value: unknown): value is TestDeleted {
   );
 }
 
-/** What a test's stream, or the instance's, sends. */
+/** Whether a payload is a `worker.updated` event. */
+export function isWorkerUpdated(value: unknown): value is WorkerUpdated {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "worker.updated" &&
+    "worker_id" in value &&
+    typeof value.worker_id === "string"
+  );
+}
+
+/** What a test's stream, or the instance's, sends about tests. */
 export type TestEvent = TestUpdated | TestDeleted;
 
 function isTestEvent(value: unknown): value is TestEvent {
   return isTestUpdated(value) || isTestDeleted(value);
+}
+
+/** Everything the instance's stream sends. */
+export type InstanceEvent = TestEvent | WorkerUpdated;
+
+function isInstanceEvent(value: unknown): value is InstanceEvent {
+  return isTestEvent(value) || isWorkerUpdated(value);
 }
 
 /**
@@ -286,6 +309,47 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
     totals.stop();
     unsubscribe();
   };
+}
+
+/**
+ * Keeps the Workers table, its totals and, given `workerId`, that worker's page current
+ * while the instance's stream is open. Events don't carry workers, and nearly any of
+ * them, a report or a Block, may change one, so each refetches them, throttled.
+ */
+export function followWorkers(
+  queryClient: QueryClient,
+  workerId?: string,
+  connect?: Connect,
+): () => void {
+  const keys = [
+    getListWorkersQueryKey(),
+    getGetWorkerTotalsQueryKey(),
+    ...(workerId ? [getGetWorkerQueryKey(workerId)] : []),
+  ];
+  const refetches = keys.map((key) => throttledRefetch(queryClient, key));
+  const unsubscribe = subscribe(
+    getStreamEventsUrl(),
+    {
+      isEvent: isInstanceEvent,
+      onOpen: () => {
+        for (const key of keys) refetch(queryClient, key);
+      },
+      onEvent: () => {
+        for (const throttled of refetches) throttled.request();
+      },
+    },
+    connect,
+  );
+  return () => {
+    for (const throttled of refetches) throttled.stop();
+    unsubscribe();
+  };
+}
+
+/** Follows the instance's stream for the Workers pages while mounted. */
+export function useLiveWorkers(workerId?: string) {
+  const queryClient = useQueryClient();
+  useEffect(() => followWorkers(queryClient, workerId), [queryClient, workerId]);
 }
 
 /** Follows one test's stream while the calling component is mounted. */

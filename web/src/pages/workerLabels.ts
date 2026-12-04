@@ -1,4 +1,4 @@
-import type { TestWorker } from "@/api/generated/model";
+import type { Block, TestWorker, WorkerCoreClass, WorkerProblem } from "@/api/generated/model";
 import { count, share } from "@/lib/format";
 
 const SIDES = { dev: "Dev", base: "Base" };
@@ -7,6 +7,11 @@ const SIDES = { dev: "Dev", base: "Base" };
 export function workerStatusLabel(worker: TestWorker): string {
   const block = worker.block;
   if (!block) return worker.status === "playing" ? "Playing" : "Idle";
+  return blockLabel(block);
+}
+
+/** Why a worker is Blocked from a test, such as `Blocked: Dev build failed: …`. */
+export function blockLabel(block: Block): string {
   if (block.reason === "too_slow") {
     return `Too slow: NPS factor ${(block.nps_factor ?? 0).toFixed(2)}`;
   }
@@ -29,4 +34,91 @@ export function workerStatusLabel(worker: TestWorker): string {
     return `Blocked: ${side} bench ${reported.map(count).join(", ")} differs between slots`;
   }
   return `Blocked: ${side} bench ${distinct.map(count).join(", ")}, expected ${count(block.expected)}`;
+}
+
+/** Short names of the Core classes the worker probes name, as in `8P+16E`. */
+const CLASS_SHORT_NAMES: Record<string, string> = {
+  "P-cores": "P",
+  "E-cores": "E",
+  "LP E-cores": "LPE",
+  Performance: "P",
+  Efficiency: "E",
+  Super: "S",
+};
+/** Short names by speed, fastest first, for classes named otherwise. */
+const BY_SPEED = ["P", "E", "LPE"];
+
+/**
+ * The cores a worker plays on out of its machine's, such as `16 of 16 cores` or, with
+ * more than one Core class, `8 of 8P+16E cores`. Null from a worker too old to say.
+ */
+export function coreUseLabel(classes: WorkerCoreClass[]): string | null {
+  if (classes.length === 0) return null;
+  const inUse = classes.reduce((sum, c) => sum + c.in_use, 0);
+  const [only] = classes;
+  if (only && classes.length === 1) return `${inUse} of ${only.cores} cores`;
+  const known = classes.every((c) => c.name in CLASS_SHORT_NAMES);
+  const parts = classes.map(
+    (c, i) => `${c.cores}${known ? CLASS_SHORT_NAMES[c.name] : (BY_SPEED[i] ?? `C${i}`)}`,
+  );
+  return `${inUse} of ${parts.join("+")} cores`;
+}
+
+const PROBLEM_LABELS: Record<Exclude<WorkerProblem, "blocked">, string> = {
+  mixed_core_types: "Mixed core types",
+  topology_unknown: "Topology unknown",
+  uneven_speed: "Uneven speed",
+  too_slow: "Too slow",
+};
+
+/** What a problem badge says: `Blocked ×n`, counting the tests, or the problem's name. */
+export function problemLabel(problem: WorkerProblem, blockCount: number): string {
+  return problem === "blocked" ? `Blocked ×${blockCount}` : PROBLEM_LABELS[problem];
+}
+
+/** What each problem badge means, for its tooltip. */
+export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
+  blocked: "Blocked from tests until it restarts or someone retries",
+  mixed_core_types: "Plays on cores of more than one speed, so games run at different speeds",
+  topology_unknown: "Can't tell its core types or SMT siblings, or can't pin games to CPUs (macOS)",
+  uneven_speed: "Its slowest slot benched more than 15% below its fastest",
+  too_slow: "Over the instance's slow-worker limit for the tests it last benched",
+};
+
+/** A slot is slow when it benched this share or more below the fastest. */
+export const UNEVEN_SPEED = 0.15;
+
+/**
+ * A worker's bench speeds per slot: their mean, the slowest slot's shortfall from the
+ * fastest as a fraction, and which slots are over {@link UNEVEN_SPEED} below it.
+ */
+export function slotSpeeds(nps: number[]): { mean: number; spread: number; slow: boolean[] } {
+  const max = Math.max(...nps);
+  const min = Math.min(...nps);
+  return {
+    mean: nps.reduce((sum, n) => sum + n, 0) / nps.length,
+    spread: max > 0 ? (max - min) / max : 0,
+    slow: nps.map((n) => n < max * (1 - UNEVEN_SPEED)),
+  };
+}
+
+/** Nodes per second, shortened: `1.72M`, `302k` or `950`. */
+export function npsLabel(nps: number): string {
+  if (nps >= 1e6) return `${(nps / 1e6).toFixed(2)}M`;
+  if (nps >= 1e3) return `${Math.round(nps / 1e3)}k`;
+  return String(Math.round(nps));
+}
+
+/** CPU numbers in the order given, ascending runs joined as ranges: `0,2,4-6,12`. */
+export function cpuListLabel(cpus: number[]): string {
+  const parts: string[] = [];
+  let start = 0;
+  cpus.forEach((cpu, i) => {
+    const next = cpus[i + 1];
+    if (next === cpu + 1) return;
+    const first = cpus[start];
+    parts.push(first === cpu ? String(cpu) : `${first}-${cpu}`);
+    start = i + 1;
+  });
+  return parts.join(",");
 }

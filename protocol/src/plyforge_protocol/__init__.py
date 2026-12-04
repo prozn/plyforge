@@ -236,6 +236,38 @@ MAX_SYZYGY_PIECES = 7
 SyzygyPieces = Annotated[int, Field(ge=MIN_SYZYGY_PIECES, le=MAX_SYZYGY_PIECES)]
 
 
+class CoreClassUse(Message):
+    """Physical cores of one speed on the worker's machine, and how many it plays on."""
+
+    # As the probe names it, such as `P-cores`, `E-cores` or `Performance`.
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    cores: Annotated[int, Field(ge=1)]
+    # Logical CPUs: more than `cores` with SMT.
+    cpus: Annotated[int, Field(ge=1)]
+    # The cores it plays on: those holding a CPU of its `cpu_list`, or where it can't
+    # pin, the fastest classes' cores first, one per thread.
+    in_use: Annotated[int, Field(ge=0)]
+    # Its logical CPUs; None where the OS gives only counts (macOS).
+    cpu_list: (
+        Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1024)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> CoreClassUse:
+        if self.cpus < self.cores or self.in_use > self.cores:
+            raise ValueError("a Core class has at least one CPU per core and uses at most all")
+        return self
+
+
+class CoreLayout(Message):
+    """The machine's Core classes, fastest first."""
+
+    classes: Annotated[list[CoreClassUse], Field(min_length=1, max_length=16)]
+    # False when the probe fell back to one class of unknown cores, or couldn't tell
+    # which CPUs are SMT siblings.
+    known: bool
+
+
 class Capabilities(Message):
     """What the worker can do, used to decide which tests it may be given."""
 
@@ -261,6 +293,8 @@ class Capabilities(Message):
     cpu_list: (
         Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1024)] | None
     ) = None
+    # Its Core classes; None from a worker too old to send them.
+    topology: CoreLayout | None = None
 
     @model_validator(mode="after")
     def _one_cpu_per_thread(self) -> Capabilities:
@@ -690,6 +724,8 @@ __all__ = [
     "Companion",
     "Compiled",
     "Compiler",
+    "CoreClassUse",
+    "CoreLayout",
     "CpuFlag",
     "Failure",
     "FileFailure",

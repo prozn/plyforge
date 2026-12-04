@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from fake_topology import cpuinfo, macos_sysctl, sysfs_tree, windows_buffer
 
+from plyforge_protocol import CoreClassUse, CoreLayout
 from plyforge_worker.cpus import (
     CoreClass,
     Cores,
@@ -17,6 +18,7 @@ from plyforge_worker.cpus import (
     CpuRequest,
     Topology,
     choose_cpus,
+    core_layout,
     linux_topology,
     macos_topology,
     probe_topology,
@@ -250,6 +252,50 @@ def test_macos_defaults_to_its_performance_cores_unpinned() -> None:
 def test_cpus_on_macos_is_an_error() -> None:
     with pytest.raises(CpuChoiceError, match="macOS"):
         choose_cpus(mac(), CpuRequest(cpus=(0, 1)), platform_name="darwin")
+
+
+def test_the_core_layout_counts_the_cores_each_class_plays_on(tmp_path: Path) -> None:
+    topology = hybrid(tmp_path)
+    default = choose_cpus(topology, CpuRequest(), platform_name="linux")
+    every_core = choose_cpus(topology, CpuRequest(cores=Cores.ALL), platform_name="linux")
+
+    assert core_layout(topology, default) == CoreLayout(
+        classes=[
+            CoreClassUse(name="P-cores", cores=6, cpus=12, in_use=6, cpu_list=list(range(12))),
+            CoreClassUse(name="E-cores", cores=8, cpus=8, in_use=0, cpu_list=list(range(12, 20))),
+        ],
+        known=True,
+    )
+    assert [c.in_use for c in core_layout(topology, every_core).classes] == [6, 8]
+
+
+def test_smt_siblings_named_with_cpus_count_as_one_core_in_use(tmp_path: Path) -> None:
+    topology = hybrid(tmp_path)
+
+    plan = choose_cpus(topology, CpuRequest(cpus=(0, 1, 12)), platform_name="linux")
+
+    assert [c.in_use for c in core_layout(topology, plan).classes] == [1, 1]
+
+
+def test_unpinned_a_layout_fills_the_fastest_classes_first() -> None:
+    plan = choose_cpus(mac(), CpuRequest(threads=9, cores=Cores.ALL), platform_name="darwin")
+
+    layout = core_layout(mac(), plan)
+
+    assert layout.classes == [
+        CoreClassUse(name="Performance", cores=8, cpus=8, in_use=8),
+        CoreClassUse(name="Efficiency", cores=2, cpus=2, in_use=1),
+    ]
+    assert layout.known
+
+
+def test_a_layout_is_unknown_when_the_probe_fell_back_or_cant_tell_smt(tmp_path: Path) -> None:
+    no_perflevels = macos_topology({"hw.physicalcpu": 4, "hw.logicalcpu": 8}.get)
+    smt_unknown = linux_topology(tmp_path / "missing", allowed={0, 1, 2, 3})
+
+    for topology, platform_name in ((no_perflevels, "darwin"), (smt_unknown, "linux")):
+        plan = choose_cpus(topology, CpuRequest(), platform_name=platform_name)
+        assert not core_layout(topology, plan).known
 
 
 @pytest.mark.native

@@ -90,6 +90,9 @@ class InstanceSettings(Base):
     # A worker whose NPS factor (Reference NPS over its bench speed) is above this is
     # too slow to play a test at its time control, and is refused that test.
     max_nps_factor: Mapped[float] = mapped_column(Float, default=3.0, server_default=text("3.0"))
+    # A worker not seen for this long is offline: it isn't counted as connected and
+    # moves to the Offline section of the Workers table.
+    inactive_minutes: Mapped[int] = mapped_column(default=5, server_default=text("5"))
     # Whether people may register without an Invite. Their accounts wait, pending, for
     # an admin's approval.
     open_registration: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
@@ -762,6 +765,10 @@ class Worker(Base):
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
+    # Its latest bench's nodes per second on each game slot, in slot order: the mean of
+    # Dev's and Base's. None until it benches, and again when a restart changes its
+    # slots.
+    slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
 
     # The Engines an admin pinned it to, whose tests alone it plays; empty for any.
     pinned_engines: Mapped[list[Engine]] = relationship(

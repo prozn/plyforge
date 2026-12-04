@@ -11,7 +11,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge.api.schemas import TestEvent
+from plyforge.api.schemas import InstanceEvent
 from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
@@ -268,7 +268,7 @@ def test_not_found(test_id: int) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
 
 
-type Events = ObjectReceiveStream[TestEvent]
+type Events = ObjectReceiveStream[InstanceEvent]
 
 
 async def subscribe_to_instance(

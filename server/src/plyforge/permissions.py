@@ -27,6 +27,12 @@ def may_retry(user: User, test: Test) -> bool:
     return may_control(user, test) or user.id in owners
 
 
+def may_retry_worker(user: User, owner_id: int) -> bool:
+    """Retry every Block of a worker at once: its owner, who knows the machine is fixed,
+    or an approver."""
+    return user.id == owner_id or has_role(user, Role.APPROVER)
+
+
 def may_edit_engine(user: User, engine: Engine) -> bool:
     """Edit the Engine, its Build profiles and credential, add co-owners, archive it:
     its Owners, or an approver."""

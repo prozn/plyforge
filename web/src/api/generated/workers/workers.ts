@@ -24,13 +24,17 @@ import { apiFetch } from "../../fetcher";
 import type {
   Eligibility,
   GetEligibilityParams,
+  ListWorkersParams,
   ListWorkerTokensParams,
   NewWorkerToken,
   ProblemDetail,
   ValidationProblemDetail,
+  WorkerDetail,
+  WorkerPage,
   WorkerPins,
   WorkerTokenCreate,
   WorkerTokenPage,
+  WorkerTotals,
 } from "../model/index";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -322,6 +326,150 @@ export const useCreateWorkerToken = <
 > => {
   return useMutation(getCreateWorkerTokenMutationOptions(options), queryClient);
 };
+export const getListWorkersUrl = (params?: ListWorkersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/workers?${stringifiedParams}` : `/api/v1/workers`;
+};
+
+/**
+ * One page of a section of the Workers table. Workers are never deleted.
+ * @summary List Workers
+ */
+export const listWorkers = async (
+  params?: ListWorkersParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerPage> => {
+  return apiFetch<WorkerPage>(getListWorkersUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListWorkersQueryKey = (params?: ListWorkersParams) => {
+  return [`/api/v1/workers`, ...(params ? [params] : [])] as const;
+};
+
+export const getListWorkersQueryOptions = <
+  TData = Awaited<ReturnType<typeof listWorkers>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListWorkersParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListWorkersQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listWorkers>>> = ({ signal }) =>
+    listWorkers(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listWorkers>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ListWorkersQueryResult = NonNullable<Awaited<ReturnType<typeof listWorkers>>>;
+export type ListWorkersQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * One page of a section of the Workers table. Workers are never deleted.
+ * @summary List Workers
+ */
+export function useListWorkers<
+  TData = Awaited<ReturnType<typeof listWorkers>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params: undefined | ListWorkersParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkers>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkers>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkers>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One page of a section of the Workers table. Workers are never deleted.
+ * @summary List Workers
+ */
+export function useListWorkers<
+  TData = Awaited<ReturnType<typeof listWorkers>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListWorkersParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkers>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkers>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkers>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One page of a section of the Workers table. Workers are never deleted.
+ * @summary List Workers
+ */
+export function useListWorkers<
+  TData = Awaited<ReturnType<typeof listWorkers>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListWorkersParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One page of a section of the Workers table. Workers are never deleted.
+ * @summary List Workers
+ */
+export function useListWorkers<
+  TData = Awaited<ReturnType<typeof listWorkers>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListWorkersParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkers>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListWorkersQueryOptions(params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getGetEligibilityUrl = (params: GetEligibilityParams) => {
   const normalizedParams = new URLSearchParams();
 
@@ -473,6 +621,368 @@ export function useGetEligibility<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getGetWorkerTotalsUrl = () => {
+  return `/api/v1/workers/totals`;
+};
+
+/**
+ * The fleet at a glance: connected and playing workers, the threads they play on,
+ * and how many are Blocked or out of date.
+ * @summary Get Worker Totals
+ */
+export const getWorkerTotals = async (
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerTotals> => {
+  return apiFetch<WorkerTotals>(getGetWorkerTotalsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetWorkerTotalsQueryKey = () => {
+  return [`/api/v1/workers/totals`] as const;
+};
+
+export const getGetWorkerTotalsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getWorkerTotals>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerTotals>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetWorkerTotalsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkerTotals>>> = ({ signal }) =>
+    getWorkerTotals({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getWorkerTotals>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetWorkerTotalsQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkerTotals>>>;
+export type GetWorkerTotalsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The fleet at a glance: connected and playing workers, the threads they play on,
+ * and how many are Blocked or out of date.
+ * @summary Get Worker Totals
+ */
+export function useGetWorkerTotals<
+  TData = Awaited<ReturnType<typeof getWorkerTotals>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerTotals>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerTotals>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerTotals>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The fleet at a glance: connected and playing workers, the threads they play on,
+ * and how many are Blocked or out of date.
+ * @summary Get Worker Totals
+ */
+export function useGetWorkerTotals<
+  TData = Awaited<ReturnType<typeof getWorkerTotals>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerTotals>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerTotals>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerTotals>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The fleet at a glance: connected and playing workers, the threads they play on,
+ * and how many are Blocked or out of date.
+ * @summary Get Worker Totals
+ */
+export function useGetWorkerTotals<
+  TData = Awaited<ReturnType<typeof getWorkerTotals>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerTotals>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The fleet at a glance: connected and playing workers, the threads they play on,
+ * and how many are Blocked or out of date.
+ * @summary Get Worker Totals
+ */
+export function useGetWorkerTotals<
+  TData = Awaited<ReturnType<typeof getWorkerTotals>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerTotals>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetWorkerTotalsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGetWorkerUrl = (workerId: string) => {
+  return `/api/v1/workers/${workerId}`;
+};
+
+/**
+ * The worker page.
+ * @summary Get Worker
+ */
+export const getWorker = async (
+  workerId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerDetail> => {
+  return apiFetch<WorkerDetail>(getGetWorkerUrl(workerId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetWorkerQueryKey = (workerId: string) => {
+  return [`/api/v1/workers/${workerId}`] as const;
+};
+
+export const getGetWorkerQueryOptions = <
+  TData = Awaited<ReturnType<typeof getWorker>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetWorkerQueryKey(workerId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorker>>> = ({ signal }) =>
+    getWorker(workerId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: workerId !== null && workerId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetWorkerQueryResult = NonNullable<Awaited<ReturnType<typeof getWorker>>>;
+export type GetWorkerQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The worker page.
+ * @summary Get Worker
+ */
+export function useGetWorker<
+  TData = Awaited<ReturnType<typeof getWorker>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  workerId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorker>>,
+          TError,
+          Awaited<ReturnType<typeof getWorker>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The worker page.
+ * @summary Get Worker
+ */
+export function useGetWorker<
+  TData = Awaited<ReturnType<typeof getWorker>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorker>>,
+          TError,
+          Awaited<ReturnType<typeof getWorker>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The worker page.
+ * @summary Get Worker
+ */
+export function useGetWorker<
+  TData = Awaited<ReturnType<typeof getWorker>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The worker page.
+ * @summary Get Worker
+ */
+export function useGetWorker<
+  TData = Awaited<ReturnType<typeof getWorker>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorker>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetWorkerQueryOptions(workerId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getRetryWorkerBlockUrl = (workerId: string, testId: number) => {
+  return `/api/v1/workers/${workerId}/blocks/${testId}/retry`;
+};
+
+/**
+ * Clear the worker's Block on one test. Open to the worker's owner, and to whoever
+ * may retry the test: its author, an Owner of its Engines and approvers. Returns the
+ * worker page.
+ * @summary Retry Worker Block
+ */
+export const retryWorkerBlock = async (
+  workerId: string,
+  testId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerDetail> => {
+  return apiFetch<WorkerDetail>(getRetryWorkerBlockUrl(workerId, testId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRetryWorkerBlockMutationKey = () => ["retryWorkerBlock"] as const;
+
+export const getRetryWorkerBlockMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof retryWorkerBlock>>,
+    TError,
+    RetryWorkerBlockMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof retryWorkerBlock>>,
+  TError,
+  RetryWorkerBlockMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRetryWorkerBlockMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof retryWorkerBlock>>,
+    RetryWorkerBlockMutationVariables
+  > = (props) => {
+    const { workerId, testId } = props ?? {};
+
+    return retryWorkerBlock(workerId, testId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RetryWorkerBlockMutationResult = NonNullable<
+  Awaited<ReturnType<typeof retryWorkerBlock>>
+>;
+
+export type RetryWorkerBlockMutationError = ValidationProblemDetail | ProblemDetail;
+export type RetryWorkerBlockMutationVariables = { workerId: string; testId: number };
+
+/**
+ * Clear the worker's Block on one test. Open to the worker's owner, and to whoever
+ * may retry the test: its author, an Owner of its Engines and approvers. Returns the
+ * worker page.
+ * @summary Retry Worker Block
+ */
+export const useRetryWorkerBlock = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof retryWorkerBlock>>,
+      TError,
+      RetryWorkerBlockMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof retryWorkerBlock>>,
+  TError,
+  RetryWorkerBlockMutationVariables,
+  TContext
+> => {
+  return useMutation(getRetryWorkerBlockMutationOptions(options), queryClient);
+};
 export const getGetWorkerPinsUrl = (workerId: string) => {
   return `/api/v1/workers/${workerId}/pins`;
 };
@@ -701,4 +1211,95 @@ export const useSetWorkerPins = <
   TContext
 > => {
   return useMutation(getSetWorkerPinsMutationOptions(options), queryClient);
+};
+export const getRetryWorkerBlocksUrl = (workerId: string) => {
+  return `/api/v1/workers/${workerId}/retry`;
+};
+
+/**
+ * Clear every Block of the worker, so it may be given those tests' Batches again.
+ * Open to the worker's owner and approvers. Returns the worker page.
+ * @summary Retry Worker Blocks
+ */
+export const retryWorkerBlocks = async (
+  workerId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerDetail> => {
+  return apiFetch<WorkerDetail>(getRetryWorkerBlocksUrl(workerId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRetryWorkerBlocksMutationKey = () => ["retryWorkerBlocks"] as const;
+
+export const getRetryWorkerBlocksMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof retryWorkerBlocks>>,
+    TError,
+    RetryWorkerBlocksMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof retryWorkerBlocks>>,
+  TError,
+  RetryWorkerBlocksMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRetryWorkerBlocksMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof retryWorkerBlocks>>,
+    RetryWorkerBlocksMutationVariables
+  > = (props) => {
+    const { workerId } = props ?? {};
+
+    return retryWorkerBlocks(workerId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RetryWorkerBlocksMutationResult = NonNullable<
+  Awaited<ReturnType<typeof retryWorkerBlocks>>
+>;
+
+export type RetryWorkerBlocksMutationError = ValidationProblemDetail | ProblemDetail;
+export type RetryWorkerBlocksMutationVariables = { workerId: string };
+
+/**
+ * Clear every Block of the worker, so it may be given those tests' Batches again.
+ * Open to the worker's owner and approvers. Returns the worker page.
+ * @summary Retry Worker Blocks
+ */
+export const useRetryWorkerBlocks = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof retryWorkerBlocks>>,
+      TError,
+      RetryWorkerBlocksMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof retryWorkerBlocks>>,
+  TError,
+  RetryWorkerBlocksMutationVariables,
+  TContext
+> => {
+  return useMutation(getRetryWorkerBlocksMutationOptions(options), queryClient);
 };
