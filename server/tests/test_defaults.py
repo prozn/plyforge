@@ -140,6 +140,13 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "elo_model": "normalized",
         "alpha": 0.05,
         "beta": 0.05,
+        # An SPRT has no SPSA settings.
+        "iterations": None,
+        "spsa_alpha": None,
+        "spsa_gamma": None,
+        "a_ratio": None,
+        "pairs_per_perturbation": None,
+        "parameters": None,
         "scale_method": "base",
         "syzygy": None,
         "book": None,

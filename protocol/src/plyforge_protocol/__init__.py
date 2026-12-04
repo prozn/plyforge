@@ -423,6 +423,9 @@ class Batch(Message):
 Sign = Literal[1, -1]
 # An engine option's name, as its UCI `setoption name` takes it.
 OptionName = Annotated[str, Field(min_length=1, max_length=100)]
+# The engine options the worker sets itself, lower-cased: UCI option names ignore case.
+# A tuned SPSA parameter may not take one of these names.
+RESERVED_OPTION_NAMES = frozenset({"threads", "hash"})
 # An SPSA parameter's value: whole for an integer parameter.
 OptionValue = int | float
 
@@ -646,6 +649,7 @@ __all__ = [
     "PROTOCOL_VERSION",
     "PROTOCOL_VERSION_HEADER",
     "RESERVED_MAKE_VARIABLES",
+    "RESERVED_OPTION_NAMES",
     "SHA256_PATTERN",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",

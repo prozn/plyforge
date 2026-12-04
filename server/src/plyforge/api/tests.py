@@ -1,4 +1,4 @@
-"""Tests: creating Fixed-games and SPRT tests and following their results."""
+"""Tests: creating Fixed-games, SPRT and SPSA tests and following their results."""
 
 import math
 import secrets
@@ -19,7 +19,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from plyforge import models, pace, stats
+from plyforge import models, pace, spsa, stats, tuning
 from plyforge.api.audit import entries_page
 from plyforge.api.books import book_refs, books_by_sha256
 from plyforge.api.deps import (
@@ -56,6 +56,8 @@ from plyforge.api.schemas import (
     SprtEta,
     SprtSettings,
     SprtStats,
+    SpsaParameterSettings,
+    SpsaSettings,
     Test,
     TestBook,
     TestClone,
@@ -94,6 +96,7 @@ from plyforge.defaults import (
     book_issues,
     books_named,
     resolve,
+    spsa_parameter,
 )
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_priority
@@ -146,6 +149,34 @@ def sprt_stats_of(
         elo_high=point.sprt_elo_high,
         los=point.sprt_los,
         eta=eta,
+    )
+
+
+def spsa_settings_of(test: models.Test) -> SpsaSettings | None:
+    state = test.spsa
+    if state is None or test.pairs is None:
+        return None
+    return SpsaSettings(
+        iterations=test.pairs,
+        alpha=state.alpha,
+        gamma=state.gamma,
+        a_ratio=state.a_ratio,
+        a_offset=state.a_offset,
+        pairs_per_perturbation=state.pairs_per_perturbation,
+        parameters=[
+            SpsaParameterSettings(
+                name=p.name,
+                kind=p.kind,
+                start=p.start,
+                min=p.minimum,
+                max=p.maximum,
+                c_end=p.c_end,
+                r_end=p.r_end,
+                c=p.c,
+                a=p.a,
+            )
+            for p in tuning.stored_parameters(state)
+        ],
     )
 
 
@@ -269,6 +300,7 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         throughput=test.throughput,
         games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
+        spsa=spsa_settings_of(test),
         verdict=test.verdict,
         results=TestResults(
             games=wins + losses + draws,
@@ -503,6 +535,19 @@ def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettin
     return EffectiveSettings.model_validate(values)
 
 
+def _spsa_schedule(settings: EffectiveSettings) -> tuple[list[spsa.Parameter], spsa.Settings]:
+    """An SPSA draft's parameters and schedule settings, which it resolved."""
+    parameters, iterations = settings.parameters, settings.iterations
+    alpha, gamma, a_ratio = settings.spsa_alpha, settings.spsa_gamma, settings.a_ratio
+    if parameters is None or iterations is None or alpha is None or gamma is None:
+        raise ValueError("an SPSA draft resolves its parameters, Iterations and exponents")
+    if a_ratio is None:
+        raise ValueError("an SPSA draft resolves its A-ratio")
+    return [spsa_parameter(p) for p in parameters], spsa.Settings(
+        iterations=iterations, alpha=alpha, gamma=gamma, a_ratio=a_ratio
+    )
+
+
 @router.post("/preview")
 async def preview_test(
     body: TestDraft, user: CurrentUser, db: Db, services: ServicesDep
@@ -617,6 +662,9 @@ async def create_test(
         description=body.description,
         batches=[],
     )
+    if body.type == models.TestType.SPSA:
+        parameters, schedule = _spsa_schedule(settings)
+        tuning.start_spsa(test, parameters, schedule, settings.pairs_per_perturbation)
     db.add(test)
     await db.flush()
     # A priority other than the default is an approver's call, so the log shows it.
@@ -651,6 +699,19 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "priority": test.priority,
         "throughput": test.throughput,
     }
+    if (spsa_settings := spsa_settings_of(test)) is not None:
+        values.update(
+            {
+                "iterations": spsa_settings.iterations,
+                "spsa_alpha": spsa_settings.alpha,
+                "spsa_gamma": spsa_settings.gamma,
+                "a_ratio": spsa_settings.a_ratio,
+                "pairs_per_perturbation": spsa_settings.pairs_per_perturbation,
+                "parameters": [
+                    p.model_dump(mode="json", exclude={"c", "a"}) for p in spsa_settings.parameters
+                ],
+            }
+        )
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
     # Every test created before Books played from the start position.
     settings["book"] = None if test.book is None else BookSnapshot.stored(test.book).sha256

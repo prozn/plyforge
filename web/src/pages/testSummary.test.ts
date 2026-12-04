@@ -26,6 +26,7 @@ const finished: Test = {
   throughput: 100,
   games: 12,
   sprt: null,
+  spsa: null,
   verdict: null,
   results: { games: 12, wins: 3, losses: 0, draws: 9, pentanomial: [0, 0, 4, 1, 1] },
   endings: {

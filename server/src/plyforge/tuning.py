@@ -40,7 +40,7 @@ class StoredParameter(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
-    kind: spsa.Kind
+    kind: spsa.ParameterKind
     start: float
     minimum: float
     maximum: float
@@ -88,6 +88,7 @@ def start_spsa(
         parameters=_PARAMETERS.dump_python(stored, mode="json"),
         alpha=schedule.alpha,
         gamma=schedule.gamma,
+        a_ratio=settings.a_ratio,
         a_offset=schedule.a_offset,
         pairs_per_perturbation=pairs_per_perturbation,
         theta=[float(p.start) for p in parameters],
@@ -95,12 +96,12 @@ def start_spsa(
     )
 
 
-def _parameters(state: models.SpsaState) -> list[StoredParameter]:
+def stored_parameters(state: models.SpsaState) -> list[StoredParameter]:
     return _PARAMETERS.validate_python(state.parameters)
 
 
 def _schedule(state: models.SpsaState) -> spsa.Schedule:
-    parameters = _parameters(state)
+    parameters = stored_parameters(state)
     return spsa.Schedule(
         parameters=tuple(
             spsa.Parameter(p.name, p.kind, p.start, p.minimum, p.maximum, p.c_end, p.r_end)
@@ -157,7 +158,7 @@ def protocol_perturbations(
 ) -> list[Perturbation]:
     """Stored Perturbations as their Batch carries them to the worker: each parameter
     by name, with its sign and values."""
-    names = [p.name for p in _parameters(state)]
+    names = [p.name for p in stored_parameters(state)]
     return [
         Perturbation(
             id=perturbation.id,
@@ -223,7 +224,7 @@ def finished_perturbations(
         if report.perturbations:
             raise ResultsError("The Batch has no Perturbations to report.")
         return []
-    names = [p.name for p in _parameters(state)]
+    names = [p.name for p in stored_parameters(state)]
     issued = {perturbation.id: perturbation for perturbation in batch.perturbations}
     seen: set[int] = set()
     covered: set[int] = set()

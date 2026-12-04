@@ -384,7 +384,7 @@ class Book(Base):
 
 
 class TestType(enum.StrEnum):
-    """A test's type. SPSA tests can't be created yet."""
+    """A test's type."""
 
     FIXED_GAMES = "fixed_games"
     SPRT = "sprt"
@@ -828,7 +828,9 @@ class SpsaState(Base):
     parameters: Mapped[list[dict[str, JsonValue]]] = mapped_column(JSONB)
     alpha: Mapped[float] = mapped_column(Float)
     gamma: Mapped[float] = mapped_column(Float)
-    # A, in Iterations.
+    # A as a fraction of the Iterations, as the test was created with.
+    a_ratio: Mapped[float] = mapped_column(Float)
+    # A, in Iterations: the A-ratio times the test's Iterations.
     a_offset: Mapped[float] = mapped_column(Float)
     # The pairs each Perturbation covers; None for twice the Batch's concurrency.
     pairs_per_perturbation: Mapped[int | None]

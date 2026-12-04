@@ -9,6 +9,7 @@ import type {
   TestType,
 } from "@/api/generated/model";
 import {
+  asParameters,
   type Editor,
   type Edits,
   editorOf,
@@ -26,6 +27,7 @@ import {
   withOverride,
   withSide,
 } from "./newTestForm";
+import { TEST_TYPE_LABELS } from "./testLabels";
 
 /**
  * The layers of the defaults stack people edit, and clones of tests, by the settings'
@@ -46,7 +48,7 @@ function isPath(path: string): path is SettingPath {
 function overrideValue(value: unknown): OverrideValue | undefined {
   return typeof value === "string" || typeof value === "number" || value === null
     ? value
-    : undefined;
+    : asParameters(value);
 }
 
 /** Whether a shared layer includes the side setting. */
@@ -109,6 +111,7 @@ export interface LayerRow {
 export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
   const rows = kind === "preset" ? SETTING_ROWS : rowsOf(type);
   return rows.flatMap((row) => {
+    if (kind === "instance" && row.inInstance === false) return [];
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
     const shared = side && kind !== "engine" ? side : undefined;
     if (shared && (shared.path !== shared.sharedPath || !hasSharedSetting(kind, shared))) {
@@ -116,11 +119,13 @@ export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
     }
 
     const preset = kind === "preset";
+    // A Preset applies to every type, so a setting of one type says which.
+    const onlyType = row.types.length === 1 ? row.types[0] : undefined;
     const label = shared?.sharedLabel ?? (preset ? row.label : labelOf(row, type));
     return [
       {
         path: row.path,
-        label: preset && !row.types.includes("fixed_games") ? `${label} (SPRT)` : label,
+        label: preset && onlyType ? `${label} (${TEST_TYPE_LABELS[onlyType]})` : label,
         editor: preset ? row.editor : editorOf(row, type),
       },
     ];

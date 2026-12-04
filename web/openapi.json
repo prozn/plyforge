@@ -1285,8 +1285,19 @@
         "type": "object"
       },
       "EffectiveSettings": {
-        "description": "A draft's settings as resolved. The SPRT ones are None for other types.",
+        "description": "A draft's settings as resolved. The SPRT ones are None for other types, the SPSA\nones for other types than SPSA, and `games` for SPSA tests.",
         "properties": {
+          "a_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A Ratio"
+          },
           "alpha": {
             "anyOf": [
               {
@@ -1369,6 +1380,42 @@
             ],
             "title": "Games"
           },
+          "iterations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iterations"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpsaParameter"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
           "priority": {
             "title": "Priority",
             "type": "integer"
@@ -1379,6 +1426,28 @@
           },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
+          },
+          "spsa_alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spsa Alpha"
+          },
+          "spsa_gamma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spsa Gamma"
           },
           "syzygy": {
             "anyOf": [
@@ -1408,6 +1477,12 @@
           "elo_model",
           "alpha",
           "beta",
+          "iterations",
+          "spsa_alpha",
+          "spsa_gamma",
+          "a_ratio",
+          "pairs_per_perturbation",
+          "parameters",
           "scale_method",
           "syzygy",
           "book",
@@ -1930,6 +2005,10 @@
         "additionalProperties": false,
         "description": "The instance's defaults for one test type, at the bottom of the stack. They give\nevery setting of the type; per-side defaults apply to both sides.",
         "properties": {
+          "a_ratio": {
+            "title": "A Ratio",
+            "type": "number"
+          },
           "alpha": {
             "exclusiveMaximum": 0.5,
             "minimum": 0.001,
@@ -1989,6 +2068,33 @@
             "title": "Hash",
             "type": "integer"
           },
+          "iterations": {
+            "maximum": 500000.0,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameter"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Parameters",
+            "type": "array"
+          },
           "priority": {
             "maximum": 1000.0,
             "minimum": -1000.0,
@@ -1997,6 +2103,14 @@
           },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
+          },
+          "spsa_alpha": {
+            "title": "Spsa Alpha",
+            "type": "number"
+          },
+          "spsa_gamma": {
+            "title": "Spsa Gamma",
+            "type": "number"
           },
           "syzygy": {
             "anyOf": [
@@ -2529,6 +2643,14 @@
         "title": "OwnerAdd",
         "type": "object"
       },
+      "ParameterKind": {
+        "enum": [
+          "int",
+          "float"
+        ],
+        "title": "ParameterKind",
+        "type": "string"
+      },
       "PasswordResetRequest": {
         "properties": {
           "password": {
@@ -2609,6 +2731,10 @@
         "additionalProperties": false,
         "description": "A Preset's settings. Its per-side values apply to both sides.",
         "properties": {
+          "a_ratio": {
+            "title": "A Ratio",
+            "type": "number"
+          },
           "alpha": {
             "exclusiveMaximum": 0.5,
             "minimum": 0.001,
@@ -2668,6 +2794,33 @@
             "title": "Hash",
             "type": "integer"
           },
+          "iterations": {
+            "maximum": 500000.0,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameter"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Parameters",
+            "type": "array"
+          },
           "priority": {
             "maximum": 1000.0,
             "minimum": -1000.0,
@@ -2683,6 +2836,14 @@
           },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
+          },
+          "spsa_alpha": {
+            "title": "Spsa Alpha",
+            "type": "number"
+          },
+          "spsa_gamma": {
+            "title": "Spsa Gamma",
+            "type": "number"
           },
           "syzygy": {
             "anyOf": [
@@ -3105,6 +3266,10 @@
         "additionalProperties": false,
         "description": "An Engine's defaults for one test type, or a test's Overrides: test-wide\nsettings, and each side's own. An Engine's `dev` values apply when it plays Dev,\nits `base` values when it plays Base, and its test-wide ones when it plays Dev.",
         "properties": {
+          "a_ratio": {
+            "title": "A Ratio",
+            "type": "number"
+          },
           "alpha": {
             "exclusiveMaximum": 0.5,
             "minimum": 0.001,
@@ -3164,6 +3329,33 @@
             ],
             "title": "Games"
           },
+          "iterations": {
+            "maximum": 500000.0,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameter"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Parameters",
+            "type": "array"
+          },
           "priority": {
             "maximum": 1000.0,
             "minimum": -1000.0,
@@ -3172,6 +3364,14 @@
           },
           "scale_method": {
             "$ref": "#/components/schemas/ScaleMethod"
+          },
+          "spsa_alpha": {
+            "title": "Spsa Alpha",
+            "type": "number"
+          },
+          "spsa_gamma": {
+            "title": "Spsa Gamma",
+            "type": "number"
           },
           "syzygy": {
             "anyOf": [
@@ -3365,6 +3565,160 @@
         "title": "SprtStats",
         "type": "object"
       },
+      "SpsaParameter": {
+        "additionalProperties": false,
+        "description": "One tuned engine option: whole start and bounds for an integer one.",
+        "properties": {
+          "c_end": {
+            "title": "C End",
+            "type": "number"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ParameterKind"
+          },
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\s=]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "r_end": {
+            "title": "R End",
+            "type": "number"
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "start",
+          "min",
+          "max",
+          "c_end",
+          "r_end"
+        ],
+        "title": "SpsaParameter",
+        "type": "object"
+      },
+      "SpsaParameterSettings": {
+        "description": "A tuned parameter as the test was created with it, and the constants derived for\nit then: c_k = c / k^gamma and a_k = a / (A + k)^alpha.",
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "number"
+          },
+          "c": {
+            "title": "C",
+            "type": "number"
+          },
+          "c_end": {
+            "title": "C End",
+            "type": "number"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ParameterKind"
+          },
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "r_end": {
+            "title": "R End",
+            "type": "number"
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "start",
+          "min",
+          "max",
+          "c_end",
+          "r_end",
+          "c",
+          "a"
+        ],
+        "title": "SpsaParameterSettings",
+        "type": "object"
+      },
+      "SpsaSettings": {
+        "description": "An SPSA test's schedule, fixed at creation. One Iteration is one game pair.",
+        "properties": {
+          "a_offset": {
+            "title": "A Offset",
+            "type": "number"
+          },
+          "a_ratio": {
+            "title": "A Ratio",
+            "type": "number"
+          },
+          "alpha": {
+            "title": "Alpha",
+            "type": "number"
+          },
+          "gamma": {
+            "title": "Gamma",
+            "type": "number"
+          },
+          "iterations": {
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameterSettings"
+            },
+            "title": "Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iterations",
+          "alpha",
+          "gamma",
+          "a_ratio",
+          "a_offset",
+          "pairs_per_perturbation",
+          "parameters"
+        ],
+        "title": "SpsaSettings",
+        "type": "object"
+      },
       "Test": {
         "properties": {
           "actions": {
@@ -3553,6 +3907,16 @@
               }
             ]
           },
+          "spsa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpsaSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/TestState"
           },
@@ -3631,6 +3995,7 @@
           "throughput",
           "games",
           "sprt",
+          "spsa",
           "verdict",
           "results",
           "endings",
@@ -4086,7 +4451,7 @@
         "type": "object"
       },
       "TestType": {
-        "description": "A test's type. SPSA tests can't be created yet.",
+        "description": "A test's type.",
         "enum": [
           "fixed_games",
           "sprt",
@@ -5666,19 +6031,19 @@
         "parameters": [
           {
             "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
+            }
+          },
+          {
+            "in": "path",
             "name": "slug",
             "required": true,
             "schema": {
               "title": "Slug",
               "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "test_type",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/TestType"
             }
           }
         ],
@@ -5725,19 +6090,19 @@
         "parameters": [
           {
             "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
+            }
+          },
+          {
+            "in": "path",
             "name": "slug",
             "required": true,
             "schema": {
               "title": "Slug",
               "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "test_type",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/TestType"
             }
           }
         ],

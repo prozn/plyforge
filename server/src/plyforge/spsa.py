@@ -25,7 +25,7 @@ type Sign = Literal[1, -1]
 _INT_FLOOR = 0.5
 
 
-class Kind(enum.StrEnum):
+class ParameterKind(enum.StrEnum):
     INT = "int"
     FLOAT = "float"
 
@@ -45,7 +45,7 @@ class Parameter:
     """One tuned engine option, as the member gives it."""
 
     name: str
-    kind: Kind
+    kind: ParameterKind
     start: float
     minimum: float
     maximum: float
@@ -123,7 +123,7 @@ class Schedule:
         coefficients = []
         for parameter, constants in zip(self.parameters, self.constants, strict=True):
             c = constants.c / k**self.gamma
-            if parameter.kind is Kind.INT:
+            if parameter.kind is ParameterKind.INT:
                 c = max(c, _INT_FLOOR)
             a = constants.a / (self.a_offset + k) ** self.alpha
             coefficients.append(Coefficients(c, a / c**2))
@@ -165,7 +165,7 @@ class Schedule:
             theta, signs, draws, self.coefficients(k), self.parameters, strict=True
         ):
             plus, minus = value + coefficient.c * sign, value - coefficient.c * sign
-            if parameter.kind is Kind.INT:
+            if parameter.kind is ParameterKind.INT:
                 dev.append(_clip_int(math.floor(plus + draw), parameter))
                 base.append(_clip_int(math.floor(minus + draw), parameter))
             else:
@@ -215,7 +215,9 @@ def _check_parameter(parameter: Parameter) -> None:
         msg = f"{parameter.name}: c_end and r_end must be positive"
         raise ValueError(msg)
     bounds = (parameter.start, parameter.minimum, parameter.maximum)
-    if parameter.kind is Kind.INT and not all(float(value).is_integer() for value in bounds):
+    if parameter.kind is ParameterKind.INT and not all(
+        float(value).is_integer() for value in bounds
+    ):
         msg = f"{parameter.name}: an integer parameter needs whole start and bounds"
         raise ValueError(msg)
 

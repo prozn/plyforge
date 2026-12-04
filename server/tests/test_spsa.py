@@ -23,7 +23,7 @@ TOLERANCE = 1e-12
 
 WORKED = spsa.Settings(iterations=100, alpha=0.5, gamma=0.5, a_ratio=0.21)
 FLOAT = spsa.Parameter(
-    "Futility", spsa.Kind.FLOAT, start=50, minimum=0, maximum=100, c_end=2, r_end=0.25
+    "Futility", spsa.ParameterKind.FLOAT, start=50, minimum=0, maximum=100, c_end=2, r_end=0.25
 )
 
 
@@ -104,7 +104,7 @@ def test_with_gamma_and_alpha_zero_the_schedule_stays_at_c_end_and_r_end(k: int)
     # Fishtest's Autoselect: A = alpha = gamma = 0, so every k gives c = c_end and R = r_end.
     constant = spsa.Settings(iterations=50, alpha=0, gamma=0, a_ratio=0)
     parameter = spsa.Parameter(
-        "Margin", spsa.Kind.FLOAT, start=0, minimum=-10, maximum=10, c_end=3, r_end=0.5
+        "Margin", spsa.ParameterKind.FLOAT, start=0, minimum=-10, maximum=10, c_end=3, r_end=0.5
     )
     schedule = spsa.Schedule.derive([parameter], constant)
 
@@ -159,7 +159,7 @@ def test_a_fractional_a_is_kept_rather_than_truncated(k: int, r: float) -> None:
 # a = r_end · c_end² = 2 · 0.0625 = 0.125, so with c_k floored at 0.5, R_k = 0.125 / 0.25.
 CONSTANT = spsa.Settings(iterations=10, alpha=0, gamma=0, a_ratio=0)
 INT = spsa.Parameter(
-    "Reduction", spsa.Kind.INT, start=10, minimum=0, maximum=20, c_end=0.25, r_end=2
+    "Reduction", spsa.ParameterKind.INT, start=10, minimum=0, maximum=20, c_end=0.25, r_end=2
 )
 
 
@@ -183,7 +183,7 @@ def test_an_integer_parameter_updates_with_the_floored_magnitude_and_keeps_fract
 
 def test_a_float_parameter_has_no_floor() -> None:
     parameter = spsa.Parameter(
-        "Scale", spsa.Kind.FLOAT, start=1, minimum=0, maximum=2, c_end=0.25, r_end=2
+        "Scale", spsa.ParameterKind.FLOAT, start=1, minimum=0, maximum=2, c_end=0.25, r_end=2
     )
     schedule = spsa.Schedule.derive([parameter], CONSTANT)
 
@@ -251,7 +251,9 @@ def test_each_parameter_takes_its_own_sign_and_draw() -> None:
     assert perturbation.base == pytest.approx((40, 11), abs=TOLERANCE)
 
 
-def bounded(kind: spsa.Kind = spsa.Kind.FLOAT, **changes: float) -> spsa.Parameter:
+def bounded(
+    kind: spsa.ParameterKind = spsa.ParameterKind.FLOAT, **changes: float
+) -> spsa.Parameter:
     fields = {"start": 5, "minimum": 0, "maximum": 10, "c_end": 1, "r_end": 0.1} | changes
     return spsa.Parameter("P", kind, **fields)
 
@@ -271,7 +273,9 @@ def bounded(kind: spsa.Kind = spsa.Kind.FLOAT, **changes: float) -> spsa.Paramet
         pytest.param(bounded(start=11), WORKED, "within", id="start-outside"),
         pytest.param(bounded(c_end=0), WORKED, "positive", id="no-c"),
         pytest.param(bounded(r_end=0), WORKED, "positive", id="no-r"),
-        pytest.param(bounded(spsa.Kind.INT, maximum=10.5), WORKED, "whole", id="fractional"),
+        pytest.param(
+            bounded(spsa.ParameterKind.INT, maximum=10.5), WORKED, "whole", id="fractional"
+        ),
     ],
 )
 def test_creation_refuses_settings_with_no_sensible_schedule(

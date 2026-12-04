@@ -13,10 +13,10 @@ from pydantic import (
     JsonValue,
     PositiveInt,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
+from plyforge import spsa
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
     Hash,
@@ -25,9 +25,9 @@ from plyforge.defaults import (
     ProfileName,
     SidedSettings,
     Source,
+    SpsaParameter,
     Threads,
     Throughput,
-    check_creatable,
 )
 from plyforge.eligibility import Requirement
 from plyforge.models import (
@@ -652,6 +652,35 @@ class SprtSettings(Model):
     upper: float
 
 
+class SpsaParameterSettings(Model):
+    """A tuned parameter as the test was created with it, and the constants derived for
+    it then: c_k = c / k^gamma and a_k = a / (A + k)^alpha."""
+
+    name: str
+    kind: spsa.ParameterKind
+    start: float
+    min: float
+    max: float
+    c_end: float
+    r_end: float
+    c: float
+    a: float
+
+
+class SpsaSettings(Model):
+    """An SPSA test's schedule, fixed at creation. One Iteration is one game pair."""
+
+    iterations: int
+    alpha: float
+    gamma: float
+    a_ratio: float
+    # A, in Iterations: the A-ratio times the Iterations.
+    a_offset: float
+    # None for twice the concurrency of the Batch each Perturbation goes out with.
+    pairs_per_perturbation: int | None
+    parameters: list[SpsaParameterSettings]
+
+
 class SprtEta(Model):
     """Where a running SPRT is heading, if Dev keeps scoring as it has so far."""
 
@@ -751,6 +780,8 @@ class Test(Model):
     games: int | None
     # SPRT tests only.
     sprt: SprtSettings | None
+    # SPSA tests only.
+    spsa: SpsaSettings | None
     # Set when an SPRT's LLR crosses a bound. Its results and stats then stay as they
     # were at that moment.
     verdict: Verdict | None
@@ -938,16 +969,24 @@ class BaseValues(SideValues):
 
 
 class EffectiveSettings(Model):
-    """A draft's settings as resolved. The SPRT ones are None for other types."""
+    """A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
+    ones for other types than SPSA, and `games` for SPSA tests."""
 
     tc: str
     # None for no maximum.
-    games: int | None
+    games: int | None = None
     elo0: float | None = None
     elo1: float | None = None
     elo_model: EloModel | None = None
     alpha: float | None = None
     beta: float | None = None
+    iterations: int | None = None
+    spsa_alpha: float | None = None
+    spsa_gamma: float | None = None
+    a_ratio: float | None = None
+    # None for twice the concurrency of each Batch, and for other types.
+    pairs_per_perturbation: int | None = None
+    parameters: list[SpsaParameter] | None = None
     scale_method: ScaleMethod
     syzygy: int | None
     # The Book by hash; None for none.
@@ -1030,12 +1069,6 @@ class _DraftFields(Model):
         description="Source test ID for a clone. Its priority and throughput start from "
         "instance defaults unless the draft gives fresh Overrides.",
     )
-
-    @field_validator("type")
-    @classmethod
-    def _creatable(cls, value: TestType) -> TestType:
-        check_creatable(value)
-        return value
 
 
 class TestDraft(_DraftFields):

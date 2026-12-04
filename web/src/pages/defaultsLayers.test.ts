@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Engine, TestClone } from "@/api/generated/model";
+import type { Engine, SpsaParameter, TestClone } from "@/api/generated/model";
 import {
   changedSince,
   cloneInputs,
@@ -212,5 +212,51 @@ describe("a test's recorded Overrides", () => {
     expect(overriddenPaths("fixed_games", { tc: "10+0.1", elo0: 0, dev: { threads: 2 } })).toEqual(
       new Set(["tc", "dev.threads"]),
     );
+  });
+});
+
+describe("SPSA defaults", () => {
+  const futility: SpsaParameter = {
+    name: "Futility",
+    kind: "float",
+    start: 50,
+    min: 0,
+    max: 100,
+    c_end: 2,
+    r_end: 0.25,
+  };
+
+  it("keep an Engine's parameters and Perturbation size as given", () => {
+    const defaults = { parameters: [futility], pairs_per_perturbation: null, spsa_gamma: 0 };
+    const values = fromLayer("engine", defaults);
+    expect(values).toEqual(defaults);
+    expect(toLayer("engine", values)).toEqual(defaults);
+  });
+
+  it("leave the parameters out of the instance's rows, which an Engine gives", () => {
+    const paths = (rows: { path: string }[]) => rows.map((row) => row.path);
+    expect(paths(layerRows("instance", "spsa"))).not.toContain("parameters");
+    expect(paths(layerRows("instance", "spsa"))).toContain("spsa_alpha");
+    expect(paths(layerRows("engine", "spsa"))).toContain("parameters");
+    const preset = layerRows("preset", "sprt").find((row) => row.path === "parameters");
+    expect(preset?.label).toBe("Parameters (SPSA)");
+  });
+
+  it("open a clone of an SPSA test with its parameters as an edit", () => {
+    const clone: TestClone = {
+      type: "spsa",
+      dev: { engine: "stub", ref: "patch", bench: null },
+      base: { engine: "stub", ref: null, bench: null },
+      preset: null,
+      overrides: { parameters: [futility], iterations: 500 },
+      title: "",
+      description: "",
+      original: {},
+      changed: [],
+    };
+    expect(draftOverrides(cloneInputs(clone).edits, "spsa")).toEqual({
+      parameters: [futility],
+      iterations: 500,
+    });
   });
 });

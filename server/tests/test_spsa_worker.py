@@ -6,8 +6,7 @@ Perturbation as soon as it is whole and leaves a Perturbation it didn't finish o
 every report. The fake fastchess replays `six-pairs-dev-ahead.txt`, whose first two
 rounds are a pair Dev won outright and a drawn pair, whatever each run is given.
 
-Members can't create SPSA tests yet, so each starts as a Fixed-games test turned into
-an SPSA test, as creation will.
+Each test is created as a member creates one, through the API.
 """
 
 import json
@@ -20,12 +19,10 @@ import httpx2
 import pytest
 from fake_fastchess import Staging, recorded_runs
 from report_hook import ReportHook, lose
-from test_books import EPD, set_instance_book, upload
+from test_books import EPD, upload
 from test_openings import EPD_SHA, flag_values
-from test_spsa_perturbations import PARAMETERS, progress
+from test_spsa_perturbations import PARAMETERS, create_spsa_test, progress
 
-from plyforge import models, spsa, tuning
-from plyforge.db import Database
 from plyforge_worker import worker as worker_loop
 from plyforge_worker.games import GamesError
 
@@ -37,6 +34,7 @@ if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
+    from plyforge import tuning
 
 pytestmark = pytest.mark.anyio
 
@@ -82,21 +80,18 @@ class SpsaTest:
     id: int = 0
     token: str = field(default="", repr=False)
 
-    async def start(self, iterations: int, pairs_per_perturbation: int) -> None:
+    async def start(self, iterations: int, pairs_per_perturbation: int | None) -> None:
         """Create the test, of `iterations`, and a worker token."""
         await self.instance.register_stub_engine(self.stub_engine)
         client = self.instance.client
         uploaded = await upload(client, EPD, name="Three moves")
         assert uploaded.is_success, uploaded.text
-        saved = await set_instance_book(client, EPD_SHA)
+        shipped = (await client.get("/api/v1/instance/defaults/spsa")).json()
+        saved = await client.put(
+            "/api/v1/instance/defaults/spsa", json={**shipped, "book": EPD_SHA}
+        )
         assert saved.is_success, saved.text
-        test = await self.instance.create_test("stub", "patch", "main", games=2 * iterations)
-        self.id = test["id"]
-        async with Database(self.connection).session() as db:
-            stored = await db.get_one(models.Test, self.id)
-            settings = spsa.Settings(iterations=iterations)
-            tuning.start_spsa(stored, PARAMETERS, settings, pairs_per_perturbation)
-            await db.commit()
+        self.id = await create_spsa_test(self.instance, iterations, pairs_per_perturbation)
         self.token = (await self.instance.new_worker_token())["token"]
 
     async def progress(self) -> tuning.Progress:
@@ -181,6 +176,24 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     test = await spsa_test.from_api()
     assert test["state"] == "finished"
     assert test["results"]["pentanomial"] == [0, 0, 2, 0, 2]
+
+
+async def test_automatic_perturbations_cover_twice_the_workers_concurrency(
+    spsa_test: SpsaTest, start_worker: StartWorker
+) -> None:
+    await spsa_test.start(iterations=4, pairs_per_perturbation=None)
+    spy, _ = spy_on(spsa_test.instance)
+
+    async with start_worker(spsa_test.token, threads=2, transport=spy) as worker:
+        assert await worker.work_once() is None
+
+    (batch,) = spy.batches
+    # Two game slots, so each Perturbation covers four pairs: all four Iterations.
+    assert [(p["pair_start"], p["pair_count"]) for p in batch["perturbations"]] == [(0, 4)]
+    state = await spsa_test.progress()
+    assert [sample.iteration for sample in state.samples] == [4]
+    test = await spsa_test.from_api()
+    assert test["state"] == "finished"
 
 
 async def test_each_perturbation_is_reported_with_its_signs_as_soon_as_it_is_whole(
