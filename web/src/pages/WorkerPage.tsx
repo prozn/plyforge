@@ -325,7 +325,7 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
             </ul>
             {!worker.topology_known && (
               <p className="text-xs text-amber-600 dark:text-amber-400">
-                The worker couldn't tell its core types or SMT siblings.
+                The worker couldn't tell its Core classes or SMT siblings.
               </p>
             )}
           </div>
@@ -457,7 +457,8 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
               <td
                 className={cn(
                   "pl-4",
-                  batch.status === "expired" && "text-amber-600 dark:text-amber-400",
+                  (batch.status === "expired" || batch.status === "blocked") &&
+                    "text-amber-600 dark:text-amber-400",
                   batch.status === "playing" && "text-green-600 dark:text-green-400",
                 )}
               >
@@ -477,6 +478,7 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
 function batchResult(batch: WorkerBatch): string {
   const wld = `+${batch.wins} −${batch.losses} =${batch.draws}`;
   if (batch.status === "expired") return `lease expired, pairs returned (${wld})`;
+  if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
   if (batch.status === "playing") return `playing (${wld})`;
   return wld;
 }

@@ -1747,6 +1747,7 @@ export const WorkerBatchStatus = {
   playing: "playing",
   finished: "finished",
   expired: "expired",
+  blocked: "blocked",
 } as const;
 
 /**
@@ -1799,7 +1800,7 @@ export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
 
 export const WorkerProblem = {
   blocked: "blocked",
-  mixed_core_types: "mixed_core_types",
+  mixed_core_classes: "mixed_core_classes",
   topology_unknown: "topology_unknown",
   uneven_speed: "uneven_speed",
   too_slow: "too_slow",

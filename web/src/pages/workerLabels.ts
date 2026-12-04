@@ -65,7 +65,7 @@ export function coreUseLabel(classes: WorkerCoreClass[]): string | null {
 }
 
 const PROBLEM_LABELS: Record<Exclude<WorkerProblem, "blocked">, string> = {
-  mixed_core_types: "Mixed core types",
+  mixed_core_classes: "Mixed core types",
   topology_unknown: "Topology unknown",
   uneven_speed: "Uneven speed",
   too_slow: "Too slow",
@@ -79,8 +79,9 @@ export function problemLabel(problem: WorkerProblem, blockCount: number): string
 /** What each problem badge means, for its tooltip. */
 export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
   blocked: "Blocked from tests until it restarts or someone retries",
-  mixed_core_types: "Plays on cores of more than one speed, so games run at different speeds",
-  topology_unknown: "Can't tell its core types or SMT siblings, or can't pin games to CPUs (macOS)",
+  mixed_core_classes: "Plays on more than one Core class, so its games run at different speeds",
+  topology_unknown:
+    "Can't tell its Core classes or SMT siblings, or can't pin games to CPUs (macOS)",
   uneven_speed: "Its slowest slot benched more than 15% below its fastest",
   too_slow: "Over the instance's slow-worker limit for the tests it last benched",
 };

@@ -200,7 +200,7 @@ describe("problemLabel", () => {
   });
 
   it("names every other problem", () => {
-    expect(problemLabel("mixed_core_types", 0)).toBe("Mixed core types");
+    expect(problemLabel("mixed_core_classes", 0)).toBe("Mixed core types");
     expect(problemLabel("topology_unknown", 0)).toBe("Topology unknown");
     expect(problemLabel("uneven_speed", 0)).toBe("Uneven speed");
     expect(problemLabel("too_slow", 0)).toBe("Too slow");

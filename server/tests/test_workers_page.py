@@ -156,7 +156,7 @@ async def test_core_layout_problems_show_as_badges(instance: Instance) -> None:
 
     assert {w["name"]: w["problems"] for w in rows} == {
         "fine": [],
-        "mixed": ["mixed_core_types"],
+        "mixed": ["mixed_core_classes"],
         "too-old": ["topology_unknown"],
         "fell-back": ["topology_unknown"],
         "unpinned": ["topology_unknown"],
@@ -371,6 +371,8 @@ async def test_the_page_lists_blocks_with_their_build_log_and_retry(
     assert block["may_retry"] is True
     assert page["may_retry_all"] is True
     assert page["problems"] == ["blocked", "topology_unknown"]
+    # Its Batch ended at the Block, not by its lease running out.
+    assert [b["status"] for b in page["batches"]] == ["blocked"]
 
 
 async def test_retry_all_clears_every_block_and_tells_the_streams(

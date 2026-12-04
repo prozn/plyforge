@@ -627,7 +627,7 @@ export const getGetWorkerTotalsUrl = () => {
 
 /**
  * The fleet at a glance: connected and playing workers, the threads they play on,
- * and how many are Blocked or out of date.
+ * and how many of the connected are Blocked or out of date.
  * @summary Get Worker Totals
  */
 export const getWorkerTotals = async (
@@ -669,7 +669,7 @@ export type GetWorkerTotalsQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
  * The fleet at a glance: connected and playing workers, the threads they play on,
- * and how many are Blocked or out of date.
+ * and how many of the connected are Blocked or out of date.
  * @summary Get Worker Totals
  */
 export function useGetWorkerTotals<
@@ -692,7 +692,7 @@ export function useGetWorkerTotals<
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The fleet at a glance: connected and playing workers, the threads they play on,
- * and how many are Blocked or out of date.
+ * and how many of the connected are Blocked or out of date.
  * @summary Get Worker Totals
  */
 export function useGetWorkerTotals<
@@ -715,7 +715,7 @@ export function useGetWorkerTotals<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The fleet at a glance: connected and playing workers, the threads they play on,
- * and how many are Blocked or out of date.
+ * and how many of the connected are Blocked or out of date.
  * @summary Get Worker Totals
  */
 export function useGetWorkerTotals<
@@ -730,7 +730,7 @@ export function useGetWorkerTotals<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The fleet at a glance: connected and playing workers, the threads they play on,
- * and how many are Blocked or out of date.
+ * and how many of the connected are Blocked or out of date.
  * @summary Get Worker Totals
  */
 export function useGetWorkerTotals<

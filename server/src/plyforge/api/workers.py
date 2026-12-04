@@ -150,7 +150,7 @@ class _Activity:
     max_nps_factor: float
 
 
-async def test_refs(db: Db, test_ids: set[int]) -> dict[int, WorkerTest]:
+async def worker_tests(db: Db, test_ids: set[int]) -> dict[int, WorkerTest]:
     rows = await db.execute(
         select(
             models.Test.id,
@@ -197,7 +197,7 @@ async def _activity(db: Db, ids: list[uuid.UUID], now: datetime) -> _Activity:
     settings = await db.get_one(models.InstanceSettings, 1)
     return _Activity(
         playing=playing,
-        tests=await test_refs(db, {batch.test_id for batch in playing.values()}),
+        tests=await worker_tests(db, {batch.test_id for batch in playing.values()}),
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
         nps_factors={worker_id: factor for worker_id, factor in factors if factor is not None},
@@ -217,7 +217,7 @@ def _problems(
         problems.append(WorkerProblem.BLOCKED)
     layout = capabilities.topology
     if layout is not None and sum(1 for c in layout.classes if c.in_use) > 1:
-        problems.append(WorkerProblem.MIXED_CORE_TYPES)
+        problems.append(WorkerProblem.MIXED_CORE_CLASSES)
     if layout is None or not layout.known or capabilities.cpu_list is None:
         problems.append(WorkerProblem.TOPOLOGY_UNKNOWN)
     if slot_nps and min(slot_nps) < max(slot_nps) * (1 - UNEVEN_SPEED):
@@ -279,28 +279,19 @@ async def _rows(db: Db, listed: list[_Listed], now: datetime, active: bool) -> l
 @router.get("/totals")
 async def get_worker_totals(_: CurrentUser, db: Db, services: ServicesDep) -> WorkerTotals:
     """The fleet at a glance: connected and playing workers, the threads they play on,
-    and how many are Blocked or out of date."""
+    and how many of the connected are Blocked or out of date."""
     now = services.clock.now()
     rows = await db.execute(
         _listed().where(models.Worker.last_seen_at > await inactive_since(db, now))
     )
-    connected = [_Listed(worker, owner, token) for worker, owner, token in rows]
-    activity = await _activity(db, [entry.worker.id for entry in connected], now)
-    blocked = await db.scalar(select(func.count(func.distinct(models.TestBlock.worker_id))))
-    out_of_date = await db.scalar(
-        select(func.count())
-        .select_from(models.Worker)
-        .where(
-            models.Worker.last_seen_at > await inactive_since(db, now),
-            models.Worker.version != SERVER_VERSION,
-        )
-    )
+    connected = [worker for worker, _, _ in rows]
+    activity = await _activity(db, [worker.id for worker in connected], now)
     return WorkerTotals(
         connected=len(connected),
         playing=len(activity.playing),
         threads_busy=sum(batch.concurrency for batch in activity.playing.values()),
-        blocked=blocked or 0,
-        out_of_date=out_of_date or 0,
+        blocked=sum(1 for worker in connected if activity.blocks.get(worker.id)),
+        out_of_date=sum(1 for worker in connected if worker.version != SERVER_VERSION),
         server_version=SERVER_VERSION,
     )
 
@@ -424,11 +415,15 @@ async def _contribution(db: Db, worker_id: uuid.UUID, now: datetime) -> Contribu
     )
 
 
-def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
+def _batch_status(batch: models.Batch, now: datetime, blocked_tests: set[int]) -> WorkerBatchStatus:
+    """A Block ends its Batch's lease at once, so an unfinished Batch of a test the
+    worker is Blocked from ended for that, not by running out."""
     if pace.finished_pairs(batch) >= batch.pair_count:
         return WorkerBatchStatus.FINISHED
     if now < batch.lease_expires_at:
         return WorkerBatchStatus.PLAYING
+    if batch.test_id in blocked_tests:
+        return WorkerBatchStatus.BLOCKED
     return WorkerBatchStatus.EXPIRED
 
 
@@ -441,7 +436,12 @@ async def _recent_batches(db: Db, worker_id: uuid.UUID, now: datetime) -> list[W
             .limit(RECENT_BATCHES)
         )
     )
-    tests = await test_refs(db, {batch.test_id for batch in batches})
+    tests = await worker_tests(db, {batch.test_id for batch in batches})
+    blocked = set(
+        await db.scalars(
+            select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker_id)
+        )
+    )
     return [
         WorkerBatch(
             id=batch.id,
@@ -451,7 +451,7 @@ async def _recent_batches(db: Db, worker_id: uuid.UUID, now: datetime) -> list[W
             wins=batch.wins,
             losses=batch.losses,
             draws=batch.draws,
-            status=_batch_status(batch, now),
+            status=_batch_status(batch, now, blocked),
             created_at=batch.created_at,
             reported_at=batch.reported_at,
         )
@@ -484,7 +484,7 @@ async def _detail(db: Db, user: models.User, worker_id: uuid.UUID, now: datetime
     row = _row(_Listed(worker, owner, token), activity, active=worker.last_seen_at > since)
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await _blocked_tests(db, worker.id)
-    tests = await test_refs(db, {test.id for _, test in blocked})
+    tests = await worker_tests(db, {test.id for _, test in blocked})
     may_retry_all = may_retry_worker(user, token.user_id)
     layout = capabilities.topology
     return WorkerDetail(

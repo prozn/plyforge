@@ -5187,7 +5187,8 @@
         "enum": [
           "playing",
           "finished",
-          "expired"
+          "expired",
+          "blocked"
         ],
         "title": "WorkerBatchStatus",
         "type": "string"
@@ -5607,7 +5608,7 @@
       "WorkerProblem": {
         "enum": [
           "blocked",
-          "mixed_core_types",
+          "mixed_core_classes",
           "topology_unknown",
           "uneven_speed",
           "too_slow"
@@ -10140,7 +10141,7 @@
     },
     "/api/v1/workers/totals": {
       "get": {
-        "description": "The fleet at a glance: connected and playing workers, the threads they play on,\nand how many are Blocked or out of date.",
+        "description": "The fleet at a glance: connected and playing workers, the threads they play on,\nand how many of the connected are Blocked or out of date.",
         "operationId": "get_worker_totals",
         "responses": {
           "200": {

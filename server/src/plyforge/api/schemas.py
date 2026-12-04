@@ -1364,7 +1364,7 @@ class WorkerProblem(enum.StrEnum):
     # Blocked from at least one test.
     BLOCKED = "blocked"
     # Plays on cores of more than one Core class.
-    MIXED_CORE_TYPES = "mixed_core_types"
+    MIXED_CORE_CLASSES = "mixed_core_classes"
     # Can't tell its Core classes or SMT siblings, or can't pin its games to CPUs.
     TOPOLOGY_UNKNOWN = "topology_unknown"
     # Its slowest slot benched over 15% below its fastest.
@@ -1452,9 +1452,9 @@ class WorkerTotals(Model):
     playing: int
     # The game slots of the Batches being played.
     threads_busy: int
-    # Workers Blocked from at least one test.
+    # Connected workers Blocked from at least one test.
     blocked: int
-    # Workers whose version differs from the instance's.
+    # Connected workers whose version differs from the instance's.
     out_of_date: int
     server_version: str
 
@@ -1476,6 +1476,8 @@ class WorkerBatchStatus(enum.StrEnum):
     FINISHED = "finished"
     # Its lease ended before every pair finished, and the rest went back to the test.
     EXPIRED = "expired"
+    # Ended early because the worker is Blocked from its test; the rest went back.
+    BLOCKED = "blocked"
 
 
 class WorkerBatch(Model):
