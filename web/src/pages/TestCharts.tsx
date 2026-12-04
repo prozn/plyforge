@@ -1,9 +1,10 @@
 // The test page's charts. Both update in place as live events patch the caches.
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
-import type { ResultsPoint } from "@/api/generated/model";
+import type { ResultsPoint, SpsaSample, SpsaSettings } from "@/api/generated/model";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
 import { eloSeries } from "./eloSeries";
+import { spsaSeries } from "./spsaProgress";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
 
@@ -16,6 +17,19 @@ const BAND = "rgba(14, 165, 233, 0.15)";
 const PASS = "#22c55e";
 const FAIL = "#ef4444";
 const FONT = "12px ui-sans-serif, system-ui, sans-serif";
+// One colour per SPSA parameter, repeating after ten.
+const PALETTE = [
+  "#0ea5e9",
+  "#f97316",
+  "#22c55e",
+  "#a855f7",
+  "#ef4444",
+  "#eab308",
+  "#14b8a6",
+  "#ec4899",
+  "#6366f1",
+  "#84cc16",
+];
 
 // Tick steps for counts: 1, 2, 5, 10, 20, 50 and so on, never a fraction of a pair.
 const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
@@ -255,4 +269,43 @@ export function LlrChart({
   }, [points, lower, upper]);
   const ref = useUPlot(options, data);
   return <div ref={ref} data-testid="llr-chart" data-points={points.length} />;
+}
+
+/**
+ * Each SPSA parameter's (value − start) / c against Iterations played, one line per
+ * parameter. Clicking a legend entry shows that parameter alone; clicking it again
+ * shows them all.
+ */
+export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: SpsaSample[] }) {
+  // A new chart only when the parameters change, which they don't once a test exists.
+  const names = spsa.parameters.map((p) => p.name).join("\n");
+  const options = useMemo<ChartOptions>(
+    () => ({
+      height: 300,
+      legend: { isolate: true },
+      cursor: { drag: { x: false, y: false } },
+      scales: { x: { time: false } },
+      axes: [
+        { ...axis, label: "Iterations", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+        { ...axis, size: 50 },
+      ],
+      series: [
+        { label: "Iterations" },
+        ...names.split("\n").map((name, index) => ({
+          label: name,
+          stroke: PALETTE[index % PALETTE.length],
+          width: 2,
+          points: { show: lonePoint, size: 6 },
+          value: (_u: uPlot, value: number | null) => (value == null ? "–" : value.toFixed(3)),
+        })),
+      ],
+    }),
+    [names],
+  );
+  const data = useMemo<uPlot.AlignedData>(() => {
+    const { iterations, series } = spsaSeries(spsa, samples);
+    return [iterations, ...series.map((line) => line.values)];
+  }, [spsa, samples]);
+  const ref = useUPlot(options, data);
+  return <div ref={ref} data-testid="spsa-chart" data-samples={samples.length} />;
 }

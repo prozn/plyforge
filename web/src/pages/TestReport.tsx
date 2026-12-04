@@ -12,7 +12,13 @@ import {
   useGetTestWorkers,
   useListTestAuditEntries,
 } from "@/api/generated";
-import type { Test, TestWorker, TestWorkers } from "@/api/generated/model";
+import type {
+  SpsaProgress,
+  SpsaSettings,
+  Test,
+  TestWorker,
+  TestWorkers,
+} from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Table,
@@ -31,8 +37,9 @@ import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
 import { formatParameters, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { Pager } from "./Pager";
+import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
-import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
+import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
 import { bookLabel, mayRetry, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
@@ -139,12 +146,28 @@ export function TestReport() {
         </Panel>
       )}
 
-      <Panel
-        title={test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)"}
-        note="With its 95% interval, by pairs played"
-      >
-        <EloChart points={history?.points ?? []} />
-      </Panel>
+      {test.spsa ? (
+        <>
+          <Panel
+            title="Parameters"
+            note="(value − start) / c by Iterations played; click a name to show it alone"
+          >
+            <SpsaChart spsa={test.spsa} samples={history?.samples ?? []} />
+          </Panel>
+          {test.spsa_progress && (
+            <Panel title="Parameter values" note="c is the magnitude of the next Perturbation">
+              <ParameterTable spsa={test.spsa} progress={test.spsa_progress} />
+            </Panel>
+          )}
+        </>
+      ) : (
+        <Panel
+          title={test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)"}
+          note="With its 95% interval, by pairs played"
+        >
+          <EloChart points={history?.points ?? []} />
+        </Panel>
+      )}
 
       <Panel title="Workers" note="Blocked workers first">
         <WorkersTable test={test} />
@@ -463,6 +486,38 @@ function WorkerRow({
   );
 }
 
+/** Each SPSA parameter's start, current value, change, bounds and current c. */
+function ParameterTable({ spsa, progress }: { spsa: SpsaSettings; progress: SpsaProgress }) {
+  return (
+    <Table data-testid="spsa-parameter-table">
+      <TableHeader>
+        <TableRow>
+          <TableHead>Parameter</TableHead>
+          <TableHead className="text-right">Start</TableHead>
+          <TableHead className="text-right">Current</TableHead>
+          <TableHead className="text-right">Δ</TableHead>
+          <TableHead className="text-right">Min</TableHead>
+          <TableHead className="text-right">Max</TableHead>
+          <TableHead className="text-right">Current c</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {parameterRows(spsa, progress).map((row) => (
+          <TableRow key={row.name}>
+            <TableCell className="font-mono">{row.name}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.start}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.current}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.delta}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.min}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.max}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.c}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
 function GameEndingsList({ test }: { test: Test }) {
   return (
     <dl className="grid gap-x-6 text-sm sm:grid-cols-2" data-testid="game-endings">
@@ -488,7 +543,7 @@ function sprtRows(sprt: NonNullable<Test["sprt"]>): ConfigRow[] {
 }
 
 /** An SPSA test's schedule as it was fixed at creation. */
-function spsaRows(spsa: NonNullable<Test["spsa"]>): ConfigRow[] {
+function spsaRows(spsa: SpsaSettings): ConfigRow[] {
   return [
     { term: "Iterations", value: spsa.iterations.toLocaleString(), paths: ["iterations"] },
     {

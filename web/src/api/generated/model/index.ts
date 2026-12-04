@@ -1326,6 +1326,15 @@ export interface SprtStats {
 }
 
 /**
+ * A tuned parameter as the test has it now.
+ */
+export interface SpsaParameterProgress {
+  c: number;
+  name: string;
+  value: number;
+}
+
+/**
  * A tuned parameter as the test was created with it, and the constants derived for
  * it then: c_k = c / k^gamma and a_k = a / (A + k)^alpha.
  */
@@ -1344,6 +1353,26 @@ export interface SpsaParameterSettings {
   name: string;
   r_end: number;
   start: number;
+}
+
+/**
+ * How far an SPSA test has tuned: the Iterations played in accepted Perturbations
+ * and each parameter, in the order of the test's `spsa.parameters`.
+ */
+export interface SpsaProgress {
+  iterations: number;
+  parameters: SpsaParameterProgress[];
+}
+
+/**
+ * An SPSA test's parameters after an accepted Perturbation: one sample of its
+ * history, stamped with the Iterations played then, as the chart's x-axis.
+ */
+export interface SpsaSample {
+  at: string;
+  games: number;
+  iteration: number;
+  values: number[];
 }
 
 /**
@@ -1452,6 +1481,7 @@ export interface Test {
   sources: TestSources;
   sprt: SprtSettings | null;
   spsa: SpsaSettings | null;
+  spsa_progress: SpsaProgress | null;
   state: TestState;
   stats: TestStats | null;
   syzygy: number | null;
@@ -1527,10 +1557,12 @@ export interface TestDraft {
 }
 
 /**
- * How the results grew, oldest first: a point each time finished pairs were added.
+ * How the results grew, oldest first: a point each time finished pairs were added,
+ * and for an SPSA test a sample each time a Perturbation was accepted.
  */
 export interface TestHistory {
   points: ResultsPoint[];
+  samples: SpsaSample[];
 }
 
 export interface TestPage {
@@ -1567,10 +1599,12 @@ export interface TestUpdate {
 
 /**
  * A test changed. `point` is its latest history point, None before any pair finishes,
- * so a repeated event adds nothing to a chart that already has it.
+ * and `samples` the SPSA samples its latest accepted report added, so a repeated event
+ * adds nothing to a chart that already has them.
  */
 export interface TestUpdated {
   point: ResultsPoint | null;
+  samples: SpsaSample[];
   test: Test;
   type: "test.updated";
 }

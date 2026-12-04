@@ -2,7 +2,19 @@ import { type APIRequestContext, expect, type Page, request, test } from "@playw
 import { signIn } from "./admin";
 import { CSRF, createTest } from "./fixtures";
 
-type Batch = { id: number; test_id: number; pair_start: number; concurrency: number };
+type Perturbation = {
+  id: number;
+  pair_start: number;
+  pair_count: number;
+  parameters: { name: string; sign: number }[];
+};
+type Batch = {
+  id: number;
+  test_id: number;
+  pair_start: number;
+  concurrency: number;
+  perturbations: Perturbation[];
+};
 // The stub engine's bench on `main`, which both sides of the test play.
 const STUB_BENCH = 1234567;
 // The Elo line's colour in TestCharts.tsx.
@@ -129,5 +141,89 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   // Now a line from the first point to the second.
   await expect.poll(() => eloPixels(page)).toBeGreaterThan(onePoint);
   await expect(page.locator("body")).toHaveAttribute("data-loaded-once", "yes");
+  await worker.dispose();
+});
+
+/** A cumulative report of whole Perturbations, Dev winning every pair of each. */
+function perturbationsReport(perturbations: Perturbation[]) {
+  const results = perturbations.map((p) => ({
+    id: p.id,
+    signs: Object.fromEntries(p.parameters.map(({ name, sign }) => [name, sign])),
+    pentanomial: [0, 0, 0, 0, p.pair_count],
+    wins: 2 * p.pair_count,
+    losses: 0,
+    draws: 0,
+  }));
+  const finished = perturbations.flatMap((p) =>
+    Array.from({ length: p.pair_count }, (_, i) => p.pair_start + i),
+  );
+  const pairs = finished.length;
+  return {
+    finished: finished.join(","),
+    pentanomial: [0, 0, 0, 0, pairs],
+    wins: 2 * pairs,
+    losses: 0,
+    draws: 0,
+    endings: { normal: 2 * pairs },
+    perturbations: results,
+  };
+}
+
+test("an SPSA test's page follows its Iterations and parameters live", async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("no baseURL; run `just e2e`");
+  await signIn(page);
+  const testId = await createTest(page, {
+    type: "spsa",
+    overrides: {
+      tc: "10+0.1",
+      iterations: 100,
+      pairs_per_perturbation: 2,
+      parameters: [
+        { name: "Aggression", kind: "int", start: 100, min: 0, max: 200, c_end: 10, r_end: 0.002 },
+        { name: "Scale", kind: "float", start: 1, min: 0.5, max: 1.5, c_end: 0.05, r_end: 0.002 },
+      ],
+    },
+  });
+  const token = await page.request.post("/api/v1/worker-tokens", {
+    headers: CSRF,
+    data: { label: "e2e-spsa" },
+  });
+  const worker = await fakeWorker(baseURL, (await token.json()).token);
+
+  const batch = await batchOf(worker, testId);
+  await bench(worker, batch);
+  await page.goto(`/tests/${testId}`);
+  await expect(page.getByTestId("test-stats")).toContainText("Iterations: 0 of 100");
+  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "0");
+  const table = page.getByTestId("spsa-parameter-table");
+  await expect(table.getByRole("row", { name: /Aggression/ })).toContainText("100");
+  await page.evaluate(() => document.body.setAttribute("data-loaded-once", "yes"));
+
+  const [first, second] = batch.perturbations;
+  if (!first || !second) throw new Error("the Batch has fewer than two Perturbations");
+  const reportOf = (perturbations: Perturbation[]) =>
+    worker.post(`/worker/batch/${batch.id}/report`, { data: perturbationsReport(perturbations) });
+  expect((await reportOf([first])).ok()).toBe(true);
+  await expect(page.getByTestId("test-stats")).toContainText("Iterations: 2 of 100");
+  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "1");
+  // Dev won every pair, so each parameter moved its sign's way: Δ is no longer 0.
+  await expect(table.getByRole("row", { name: /Scale/ }).getByRole("cell").nth(3)).not.toHaveText(
+    "0",
+  );
+  expect((await reportOf([first, second])).ok()).toBe(true);
+  await expect(page.getByTestId("test-stats")).toContainText("Iterations: 4 of 100");
+  await expect(page.getByTestId("spsa-chart")).toHaveAttribute("data-samples", "2");
+  await expect(page.locator("body")).toHaveAttribute("data-loaded-once", "yes");
+
+  // Clicking a legend entry shows that parameter alone; clicking it again, all of them.
+  const legend = page.getByTestId("spsa-chart").locator(".u-legend .u-series");
+  await legend.filter({ hasText: "Scale" }).click();
+  await expect(legend.filter({ hasText: "Aggression" })).toHaveClass(/u-off/);
+  await expect(legend.filter({ hasText: "Scale" })).not.toHaveClass(/u-off/);
+  await legend.filter({ hasText: "Scale" }).click();
+  await expect(legend.filter({ hasText: "Aggression" })).not.toHaveClass(/u-off/);
   await worker.dispose();
 });
