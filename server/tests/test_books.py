@@ -81,6 +81,32 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
     assert listed == {"items": [book], "total": 1, "limit": 50, "offset": 0}
 
 
+@pytest.mark.parametrize("compression", [None, "gzip"])
+async def test_a_byte_order_mark_is_left_out_of_the_stored_book(
+    instance: Instance, compression: str | None
+) -> None:
+    """fastchess reads a byte order mark as part of the first position, so the Book is
+    stored, hashed and counted without it: the same Book as one that never had it."""
+    await instance.create_first_admin()
+    plain = b"\xef\xbb\xbf" + EPD
+    content, filename = (
+        (plain, "book.epd")
+        if compression is None
+        else (
+            gzip.compress(plain),
+            "book.epd.gz",
+        )
+    )
+
+    response = await upload(instance.client, content, filename=filename)
+
+    assert response.status_code == HTTPStatus.CREATED, response.text
+    sha256 = hashlib.sha256(EPD).hexdigest()
+    book = response.json()
+    assert (book["sha256"], book["size"], book["positions"]) == (sha256, len(EPD), 3)
+    assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
+
+
 def zipped(content: bytes, *names: str) -> bytes:
     """A ZIP archive holding `content` under each name, `book.epd` by default."""
     buffer = io.BytesIO()
