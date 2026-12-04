@@ -1,4 +1,5 @@
-"""The Workers page: each worker's bench speed per slot, and the inactive threshold.
+"""The Workers page: each worker's bench speed per slot, the inactive threshold, and
+why the instance ended a Batch early.
 
 Revision ID: 0027
 Revises: 0026
@@ -20,6 +21,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    batch_end = sa.Enum("blocked", "stopped", name="batch_end")
+    batch_end.create(op.get_bind())
+    op.add_column("batches", sa.Column("ended", batch_end, nullable=True))
     op.add_column("workers", sa.Column("slot_nps", postgresql.ARRAY(sa.Float()), nullable=True))
     op.add_column(
         "instance_settings",

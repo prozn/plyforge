@@ -680,12 +680,21 @@ async def _block(
         test,
         {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
     )
-    await _end_lease(db, batch, now)
+    await _end_lease(db, batch, now, models.BatchEnd.BLOCKED)
 
 
-async def _end_lease(db: AsyncSession, batch: models.Batch, now: datetime) -> None:
-    """End the Batch's lease now, if it hasn't ended already, so its unfinished pairs go
-    back to the test, and commit."""
+def _mark_ended(batch: models.Batch, now: datetime, why: models.BatchEnd) -> None:
+    """Note why the instance ended the Batch, unless it ended already."""
+    if batch.ended is None and now < batch.lease_expires_at:
+        batch.ended = why
+
+
+async def _end_lease(
+    db: AsyncSession, batch: models.Batch, now: datetime, why: models.BatchEnd
+) -> None:
+    """End the Batch's lease now, if it hasn't ended already, noting why, so its
+    unfinished pairs go back to the test, and commit."""
+    _mark_ended(batch, now, why)
     batch.lease_expires_at = min(batch.lease_expires_at, now)
     await db.commit()
 
@@ -709,7 +718,7 @@ async def record_bench(
     if test.state not in models.OPEN_STATES:
         # Paused or ended while the worker built or benched: nothing to play, nothing to
         # Block.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     _record_compilers(batch, report)
     if isinstance(report, BenchFailure):
@@ -773,7 +782,7 @@ async def record_failure(
     if test.state in models.CLOSED_STATES:
         # Ended while the worker built: nothing to play, nothing to Block. A paused test
         # still Blocks it, so it isn't handed the same build once the test resumes.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     if isinstance(failure, FileFailure):
         if failure.file not in batch_files(_book_spec(test)):
@@ -876,7 +885,10 @@ async def record_report(
         stop = True
     elif test.state == models.TestState.PAUSED:
         # The unfinished pairs go back at once, for when the test resumes.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
     else:
+        if stop:
+            # Closed: the worker stops, though its lease runs on for its last report.
+            _mark_ended(batch, now, models.BatchEnd.STOPPED)
         await db.commit()
     return ReportReply(action="stop" if stop else "continue", lease_seconds=LEASE.total_seconds())

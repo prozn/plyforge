@@ -166,6 +166,7 @@ describe("coreUseLabel", () => {
     cores,
     cpus: cores,
     in_use,
+    cpu_list: null,
   });
 
   it("counts one class's cores plainly", () => {

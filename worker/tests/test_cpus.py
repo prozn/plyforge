@@ -290,7 +290,10 @@ def test_unpinned_a_layout_fills_the_fastest_classes_first() -> None:
 
 
 def test_a_layout_is_unknown_when_the_probe_fell_back_or_cant_tell_smt(tmp_path: Path) -> None:
-    no_perflevels = macos_topology({"hw.physicalcpu": 4, "hw.logicalcpu": 8}.get)
+    # As the probe falls back when the OS names no Core classes.
+    no_perflevels = Topology(
+        (CoreClass("all cores", counts=(4, 8)),), "sysctl hw.physicalcpu", classes_known=False
+    )
     smt_unknown = linux_topology(tmp_path / "missing", allowed={0, 1, 2, 3})
 
     for topology, platform_name in ((no_perflevels, "darwin"), (smt_unknown, "linux")):

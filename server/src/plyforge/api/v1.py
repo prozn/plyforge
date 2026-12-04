@@ -189,7 +189,7 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
     return InstanceTotals(
         workers_connected=connected or 0,
         workers_playing=len({batch.worker_id for batch, _ in playing}),
-        threads_busy=sum(batch.concurrency for batch, _ in playing),
+        threads_busy=sum(batch.concurrency * test.game_threads for batch, test in playing),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
         tests_running=running or 0,
     )

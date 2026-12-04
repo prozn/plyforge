@@ -59,7 +59,7 @@ export function WorkerPage() {
         <RetryAll worker={worker} />
       </div>
       <p className="text-muted-foreground text-sm">
-        {worker.owner} · token “{worker.token}”{worker.token_revoked && " (revoked)"} ·{" "}
+        {worker.owner} · token “{worker.token_label}”{worker.token_revoked && " (revoked)"} ·{" "}
         {worker.cpu ?? "Unknown CPU"}
         {coreUse && ` · ${coreUse}`} ·{" "}
         {worker.current_test ? (
@@ -313,16 +313,13 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
               </span>
             </div>
             <ul className="text-muted-foreground text-xs">
-              {worker.core_classes.map((c, i) => {
-                const cpus = worker.class_cpus[i];
-                return (
-                  <li key={c.name}>
-                    {c.name}: {c.in_use} of {c.cores} cores in use
-                    {c.cpus > c.cores && `, ${c.cpus} CPUs`}
-                    {cpus && <span className="font-mono"> ({cpuListLabel(cpus)})</span>}
-                  </li>
-                );
-              })}
+              {worker.core_classes.map((c) => (
+                <li key={c.name}>
+                  {c.name}: {c.in_use} of {c.cores} cores in use
+                  {c.cpus > c.cores && `, ${c.cpus} CPUs`}
+                  {c.cpu_list && <span className="font-mono"> ({cpuListLabel(c.cpu_list)})</span>}
+                </li>
+              ))}
             </ul>
             {!worker.topology_known && (
               <p className="text-xs text-amber-600 dark:text-amber-400">
@@ -340,7 +337,7 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
 /** A bar per game slot, its height the slot's bench speed, slow slots marked. */
 function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
   if (!speeds) return <p className="text-muted-foreground text-xs">No bench yet.</p>;
-  const max = Math.max(...speeds.nps);
+  const max = Math.max(...speeds.slots.map((slot) => slot.nps));
   return (
     <div>
       <div className="text-muted-foreground mb-1 text-xs">
@@ -348,16 +345,16 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
         %)
       </div>
       <div className="flex h-14 items-end gap-0.5" data-testid="slot-nps">
-        {speeds.nps.map((nps, i) => (
+        {speeds.slots.map((slot, i) => (
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: slot i is the i-th bar
             key={i}
-            title={`slot ${i}: ${count(Math.round(nps))} nps${speeds.slow[i] ? ", slow" : ""}`}
+            title={`slot ${i}: ${count(Math.round(slot.nps))} nps${slot.slow ? ", slow" : ""}`}
             className={cn(
               "min-w-[3px] flex-1 rounded-t",
-              speeds.slow[i] ? "bg-amber-500" : "bg-sky-500/70",
+              slot.slow ? "bg-amber-500" : "bg-sky-500/70",
             )}
-            style={{ height: `${(nps / max) * 100}%` }}
+            style={{ height: `${(slot.nps / max) * 100}%` }}
           />
         ))}
       </div>
@@ -478,6 +475,7 @@ function batchResult(batch: WorkerBatch): string {
   const wld = `+${batch.wins} −${batch.losses} =${batch.draws}`;
   if (batch.status === "expired") return `lease expired, pairs returned (${wld})`;
   if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
+  if (batch.status === "stopped") return `test paused or finished, pairs returned (${wld})`;
   if (batch.status === "playing") return `playing (${wld})`;
   return wld;
 }

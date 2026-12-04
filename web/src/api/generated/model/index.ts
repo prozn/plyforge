@@ -1313,13 +1313,19 @@ export interface SignInRequest {
 }
 
 /**
- * A worker's latest bench, the mean of Dev's and Base's nodes per second on each
- * slot.
+ * One game slot's latest bench: the mean of Dev's and Base's nodes per second.
+ */
+export interface SlotSpeed {
+  nps: number;
+  slow: boolean;
+}
+
+/**
+ * A worker's latest bench on each slot.
  */
 export interface SlotSpeeds {
   mean: number;
-  nps: number[];
-  slow: boolean[];
+  slots: SlotSpeed[];
   spread: number;
 }
 
@@ -1759,6 +1765,7 @@ export const WorkerBatchStatus = {
   finished: "finished",
   expired: "expired",
   blocked: "blocked",
+  stopped: "stopped",
 } as const;
 
 /**
@@ -1800,6 +1807,7 @@ export interface WorkerBlock {
  */
 export interface WorkerCoreClass {
   cores: number;
+  cpu_list: number[] | null;
   cpus: number;
   in_use: number;
   name: string;
@@ -1834,7 +1842,6 @@ export interface WorkerDetail {
   bench_nps: number | null;
   block_count: number;
   blocks: WorkerBlock[];
-  class_cpus: (number[] | null)[];
   contribution: Contribution;
   core_classes: WorkerCoreClass[];
   cpu: string | null;
@@ -1857,7 +1864,7 @@ export interface WorkerDetail {
   state: WorkerState;
   syzygy: number | null;
   threads: number;
-  token: string;
+  token_label: string;
   token_revoked: boolean;
   tools: WorkerDetailTools;
   topology_known: boolean;
@@ -1884,7 +1891,7 @@ export interface WorkerRow {
   problems: WorkerProblem[];
   state: WorkerState;
   threads: number;
-  token: string;
+  token_label: string;
   token_revoked: boolean;
   version: string;
 }

@@ -15,6 +15,7 @@ from plyforge import models, pace
 from plyforge.api.schemas import (
     Block,
     Contribution,
+    SlotSpeed,
     SlotSpeeds,
     WorkerBatch,
     WorkerBatchStatus,
@@ -31,7 +32,7 @@ from plyforge.api.schemas import (
     WorkerTotals,
     WorkerUpdated,
 )
-from plyforge.permissions import may_retry, may_retry_worker
+from plyforge.permissions import may_retry_block, may_retry_worker
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import SERVER_VERSION, SlotBench, inactive_since, slot_bench
@@ -65,6 +66,8 @@ class _Activity:
     """What the rows of some workers need beyond the workers themselves."""
 
     playing: dict[uuid.UUID, models.Batch]
+    # The CPU threads each playing worker's games take.
+    threads_busy: dict[uuid.UUID, int]
     tests: dict[int, WorkerTest]
     blocks: dict[uuid.UUID, int]
     games_7d: dict[uuid.UUID, int]
@@ -91,12 +94,23 @@ async def _worker_tests(db: AsyncSession, test_ids: set[int]) -> dict[int, Worke
 
 
 async def _activity(db: AsyncSession, ids: list[uuid.UUID], now: datetime) -> _Activity:
-    leased = await db.scalars(
-        select(models.Batch).where(
-            models.Batch.worker_id.in_(ids), models.Batch.lease_expires_at > now
+    leased = (
+        await db.execute(
+            select(
+                models.Batch, models.Test.state, models.Test.dev_threads, models.Test.base_threads
+            )
+            .join(models.Test, models.Test.id == models.Batch.test_id)
+            .where(models.Batch.worker_id.in_(ids), models.Batch.lease_expires_at > now)
         )
-    )
-    playing = {batch.worker_id: batch for batch in pace.playing(leased, now)}
+    ).all()
+    tests = {batch.id: (state, max(dev, base)) for batch, state, dev, base in leased}
+    # Each worker's newest leased Batch, unless the instance told it to stop or its test
+    # has closed since.
+    playing = {
+        batch.worker_id: batch
+        for batch in pace.playing((batch for batch, *_ in leased), now)
+        if batch.ended is None and tests[batch.id][0] not in models.CLOSED_STATES
+    }
     blocks = await db.execute(
         select(models.TestBlock.worker_id, func.count())
         .where(models.TestBlock.worker_id.in_(ids))
@@ -119,6 +133,10 @@ async def _activity(db: AsyncSession, ids: list[uuid.UUID], now: datetime) -> _A
     settings = await db.get_one(models.InstanceSettings, 1)
     return _Activity(
         playing=playing,
+        threads_busy={
+            worker_id: batch.concurrency * tests[batch.id][1]
+            for worker_id, batch in playing.items()
+        },
         tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}),
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
@@ -163,7 +181,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         id=worker.id,
         name=worker.name,
         owner=listed.owner,
-        token=listed.token.label,
+        token_label=listed.token.label,
         token_revoked=listed.token.revoked_at is not None,
         state=state,
         current_test=None if batch is None else activity.tests.get(batch.test_id),
@@ -174,7 +192,9 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         core_classes=[]
         if layout is None
         else [
-            WorkerCoreClass(name=c.name, cores=c.cores, cpus=c.cpus, in_use=c.in_use)
+            WorkerCoreClass(
+                name=c.name, cores=c.cores, cpus=c.cpus, in_use=c.in_use, cpu_list=c.cpu_list
+            )
             for c in layout.classes
         ],
         bench_nps=None if speeds is None else speeds.mean,
@@ -210,7 +230,7 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
     return WorkerTotals(
         connected=len(connected),
         playing=len(activity.playing),
-        threads_busy=sum(batch.concurrency for batch in activity.playing.values()),
+        threads_busy=sum(activity.threads_busy.values()),
         blocked=sum(1 for worker in connected if activity.blocks.get(worker.id)),
         out_of_date=sum(1 for worker in connected if worker.version != SERVER_VERSION),
         server_version=SERVER_VERSION,
@@ -277,6 +297,9 @@ def publish_worker(services: Services, worker_id: uuid.UUID) -> None:
 async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> Contribution:
     games = models.Batch.wins + models.Batch.losses + models.Batch.draws
     mine = models.Batch.worker_id == worker_id
+    threads = models.Batch.concurrency * func.greatest(
+        models.Test.dev_threads, models.Test.base_threads
+    )
     seconds = func.extract("epoch", models.Batch.reported_at - models.Batch.created_at)
     total, games_7d, games_30d, cpu_seconds = (
         await db.execute(
@@ -288,8 +311,10 @@ async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -
                 func.coalesce(
                     func.sum(games).filter(models.Batch.reported_at > now - timedelta(days=30)), 0
                 ),
-                func.coalesce(func.sum(models.Batch.concurrency * seconds), 0),
-            ).where(mine, models.Batch.reported_at.is_not(None))
+                func.coalesce(func.sum(threads * seconds), 0),
+            )
+            .join(models.Test, models.Test.id == models.Batch.test_id)
+            .where(mine, models.Batch.reported_at.is_not(None))
         )
     ).one()
     today = now.astimezone(UTC).date()
@@ -313,15 +338,19 @@ async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -
     )
 
 
-def _batch_status(batch: models.Batch, now: datetime, blocked_tests: set[int]) -> WorkerBatchStatus:
-    """A Block ends its Batch's lease at once, so an unfinished Batch of a test the
-    worker is Blocked from ended for that, not by running out."""
+_ENDED = {
+    models.BatchEnd.BLOCKED: WorkerBatchStatus.BLOCKED,
+    models.BatchEnd.STOPPED: WorkerBatchStatus.STOPPED,
+}
+
+
+def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
     if pace.finished_pairs(batch) >= batch.pair_count:
         return WorkerBatchStatus.FINISHED
+    if batch.ended is not None:
+        return _ENDED[batch.ended]
     if now < batch.lease_expires_at:
         return WorkerBatchStatus.PLAYING
-    if batch.test_id in blocked_tests:
-        return WorkerBatchStatus.BLOCKED
     return WorkerBatchStatus.EXPIRED
 
 
@@ -337,11 +366,6 @@ async def _recent_batches(
         )
     )
     tests = await _worker_tests(db, {batch.test_id for batch in batches})
-    blocked = set(
-        await db.scalars(
-            select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker_id)
-        )
-    )
     return [
         WorkerBatch(
             id=batch.id,
@@ -351,7 +375,7 @@ async def _recent_batches(
             wins=batch.wins,
             losses=batch.losses,
             draws=batch.draws,
-            status=_batch_status(batch, now, blocked),
+            status=_batch_status(batch, now),
             created_at=batch.created_at,
             reported_at=batch.reported_at,
         )
@@ -400,15 +424,20 @@ async def detail(
         tools=dict(capabilities.tools),
         cpu_flags=sorted({flag for flags in capabilities.cpu_flags.values() for flag in flags}),
         cpu_list=capabilities.cpu_list,
-        class_cpus=[] if layout is None else [c.cpu_list for c in layout.classes],
         topology_known=layout is not None and layout.known,
-        slot_speeds=None if speeds is None else SlotSpeeds.model_validate(speeds),
+        slot_speeds=None
+        if speeds is None
+        else SlotSpeeds(
+            slots=[SlotSpeed(nps=n, slow=s) for n, s in zip(speeds.nps, speeds.slow, strict=True)],
+            mean=speeds.mean,
+            spread=speeds.spread,
+        ),
         blocks=[
             WorkerBlock(
                 test=tests[test.id],
                 block=block_of(block),
                 build_log=block.log is not None,
-                may_retry=may_retry_all or may_retry(user, test),
+                may_retry=may_retry_block(user, token.user_id, test),
             )
             for block, test in blocked
         ],

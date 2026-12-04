@@ -40,7 +40,7 @@ from plyforge.api.worker_views import (
 from plyforge.audit import Auditor, of_worker
 from plyforge.builds import BuildSnapshot
 from plyforge.eligibility import Requirements, SideRequirements, pins_of, unmet
-from plyforge.permissions import may_retry, may_retry_worker
+from plyforge.permissions import may_retry_block, may_retry_worker
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
 from plyforge.workers import block_not_found, inactive_since, retry_blocks
@@ -215,8 +215,7 @@ async def retry_worker_block(
     if not blocked:
         raise block_not_found(worker_id, test_id)
     [(_, test)] = blocked
-    actor = auditor.actor
-    if not (may_retry_worker(actor, await _owner_id(db, worker)) or may_retry(actor, test)):
+    if not may_retry_block(auditor.actor, await _owner_id(db, worker), test):
         raise Problem(
             HTTPStatus.FORBIDDEN,
             "retry-forbidden",

@@ -3551,25 +3551,37 @@
         "title": "SignInRequest",
         "type": "object"
       },
+      "SlotSpeed": {
+        "description": "One game slot's latest bench: the mean of Dev's and Base's nodes per second.",
+        "properties": {
+          "nps": {
+            "title": "Nps",
+            "type": "number"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nps",
+          "slow"
+        ],
+        "title": "SlotSpeed",
+        "type": "object"
+      },
       "SlotSpeeds": {
-        "description": "A worker's latest bench, the mean of Dev's and Base's nodes per second on each\nslot.",
+        "description": "A worker's latest bench on each slot.",
         "properties": {
           "mean": {
             "title": "Mean",
             "type": "number"
           },
-          "nps": {
+          "slots": {
             "items": {
-              "type": "number"
+              "$ref": "#/components/schemas/SlotSpeed"
             },
-            "title": "Nps",
-            "type": "array"
-          },
-          "slow": {
-            "items": {
-              "type": "boolean"
-            },
-            "title": "Slow",
+            "title": "Slots",
             "type": "array"
           },
           "spread": {
@@ -3578,10 +3590,9 @@
           }
         },
         "required": [
-          "nps",
+          "slots",
           "mean",
-          "spread",
-          "slow"
+          "spread"
         ],
         "title": "SlotSpeeds",
         "type": "object"
@@ -5223,7 +5234,8 @@
           "playing",
           "finished",
           "expired",
-          "blocked"
+          "blocked",
+          "stopped"
         ],
         "title": "WorkerBatchStatus",
         "type": "string"
@@ -5262,6 +5274,20 @@
             "title": "Cores",
             "type": "integer"
           },
+          "cpu_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu List"
+          },
           "cpus": {
             "title": "Cpus",
             "type": "integer"
@@ -5279,7 +5305,8 @@
           "name",
           "cores",
           "cpus",
-          "in_use"
+          "in_use",
+          "cpu_list"
         ],
         "title": "WorkerCoreClass",
         "type": "object"
@@ -5318,23 +5345,6 @@
               "$ref": "#/components/schemas/WorkerBlock"
             },
             "title": "Blocks",
-            "type": "array"
-          },
-          "class_cpus": {
-            "items": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "integer"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Class Cpus",
             "type": "array"
           },
           "contribution": {
@@ -5484,8 +5494,8 @@
             "title": "Threads",
             "type": "integer"
           },
-          "token": {
-            "title": "Token",
+          "token_label": {
+            "title": "Token Label",
             "type": "string"
           },
           "token_revoked": {
@@ -5512,7 +5522,7 @@
           "id",
           "name",
           "owner",
-          "token",
+          "token_label",
           "token_revoked",
           "state",
           "current_test",
@@ -5535,7 +5545,6 @@
           "tools",
           "cpu_flags",
           "cpu_list",
-          "class_cpus",
           "topology_known",
           "slot_speeds",
           "blocks",
@@ -5740,8 +5749,8 @@
             "title": "Threads",
             "type": "integer"
           },
-          "token": {
-            "title": "Token",
+          "token_label": {
+            "title": "Token Label",
             "type": "string"
           },
           "token_revoked": {
@@ -5757,7 +5766,7 @@
           "id",
           "name",
           "owner",
-          "token",
+          "token_label",
           "token_revoked",
           "state",
           "current_test",

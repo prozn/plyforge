@@ -934,7 +934,7 @@ class InstanceTotals(Model):
 
     # Workers seen within the instance's inactive threshold.
     workers_connected: int
-    # Workers playing a Batch now, and the game slots they play on.
+    # Workers playing a Batch now, and the CPU threads their games take.
     workers_playing: int
     threads_busy: int
     # At the pace behind each test's ETA (ADR 0004).
@@ -1406,6 +1406,8 @@ class WorkerCoreClass(Model):
     # Logical CPUs: more than `cores` with SMT.
     cpus: int
     in_use: int
+    # Its logical CPUs; None where the OS gives only counts (macOS).
+    cpu_list: list[int] | None
 
 
 class WorkerRow(Model):
@@ -1415,7 +1417,7 @@ class WorkerRow(Model):
     name: str
     # The member whose worker token it connects with, and that token's label.
     owner: str
-    token: str
+    token_label: str
     token_revoked: bool
     state: WorkerState
     # The test of the Batch it plays now.
@@ -1450,7 +1452,7 @@ class WorkerTotals(Model):
     # Connected: seen within the instance's inactive threshold.
     connected: int
     playing: int
-    # The game slots of the Batches being played.
+    # The CPU threads the games being played take.
     threads_busy: int
     # Connected workers Blocked from at least one test.
     blocked: int
@@ -1474,10 +1476,12 @@ class WorkerBatchStatus(enum.StrEnum):
     PLAYING = "playing"
     # Every pair finished.
     FINISHED = "finished"
-    # Its lease ended before every pair finished, and the rest went back to the test.
+    # Its lease ran out before every pair finished, and the rest went back to the test.
     EXPIRED = "expired"
-    # Ended early because the worker is Blocked from its test; the rest went back.
+    # Ended early because the worker was Blocked from its test; the rest went back.
     BLOCKED = "blocked"
+    # Ended early because its test was paused or closed.
+    STOPPED = "stopped"
 
 
 class WorkerBatch(Model):
@@ -1500,24 +1504,29 @@ class Contribution(Model):
     games: int
     games_7d: int
     games_30d: int
-    # Each Batch's game slots times the time from handing it out to its latest report.
+    # Each Batch's games at once, times the threads one takes, times the time from
+    # handing it out to its latest report.
     cpu_hours: float
     # The last 14 days', oldest first, ending today (UTC).
     games_per_day: list[int]
 
 
+class SlotSpeed(Model):
+    """One game slot's latest bench: the mean of Dev's and Base's nodes per second."""
+
+    nps: float
+    # Benched over 15% below the worker's fastest slot, which makes its speed uneven.
+    slow: bool
+
+
 class SlotSpeeds(Model):
-    """A worker's latest bench, the mean of Dev's and Base's nodes per second on each
-    slot."""
+    """A worker's latest bench on each slot."""
 
     # In slot order.
-    nps: list[float]
+    slots: list[SlotSpeed]
     mean: float
     # The slowest slot's shortfall from the fastest, as a fraction.
     spread: float
-    # Each slot, in order: whether it benched over 15% below the fastest, which makes
-    # the worker's speed uneven.
-    slow: list[bool]
 
 
 class WorkerDetail(WorkerRow):
@@ -1534,9 +1543,6 @@ class WorkerDetail(WorkerRow):
     cpu_flags: list[str]
     # The logical CPUs it plays on, slot i on the i-th; None where it can't pin.
     cpu_list: list[int] | None
-    # Each class's logical CPUs, in `core_classes` order; None for a class, or for all,
-    # where the OS gives only counts.
-    class_cpus: list[list[int] | None]
     topology_known: bool
     # Its latest bench's speed on each slot; None before it benches on its current
     # slots.

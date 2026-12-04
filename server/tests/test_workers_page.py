@@ -54,19 +54,18 @@ async def test_a_connected_worker_is_idle_until_the_inactive_threshold_then_offl
         instance.clock.advance(timedelta(minutes=5, seconds=1))
         offline = await workers(instance, section="offline")
 
-    assert {k: row[k] for k in ("name", "owner", "token", "state", "cpu", "os", "threads")} == {
+    assert {
+        k: row[k] for k in ("name", "owner", "token_label", "state", "cpu", "os", "threads")
+    } == {
         "name": "forge-01",
         "owner": "ada",
-        "token": "home lab",
+        "token_label": "home lab",
         "state": "idle",
         "cpu": "Intel Core i9-13900K",
         "os": "linux",
         "threads": 8,
     }
-    assert row["core_classes"] == [
-        {"name": "P-cores", "cores": 8, "cpus": 16, "in_use": 8},
-        {"name": "E-cores", "cores": 16, "cpus": 16, "in_use": 0},
-    ]
+    assert row["core_classes"] == [P_CORES, E_CORES]
     assert row["current_test"] is None
     assert row["problems"] == []
     assert await workers(instance, section="active") == []
@@ -123,7 +122,59 @@ async def test_mine_keeps_the_members_own_workers(instance: Instance) -> None:
         mine = await workers(instance, mine="true")
 
     assert sorted(w["name"] for w in everyone) == ["adas", "bobs"]
-    assert [(w["name"], w["owner"], w["token"]) for w in mine] == [("adas", "ada", "home lab")]
+    assert [(w["name"], w["owner"], w["token_label"]) for w in mine] == [
+        ("adas", "ada", "home lab")
+    ]
+
+
+async def test_threads_busy_counts_every_thread_of_each_game(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_stub_test(stub_engine, 200, dev_threads=2, base_threads=1)
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, 8, hello_body=hello(8)) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        totals = (await instance.client.get("/api/v1/workers/totals")).json()
+
+    assert batch["concurrency"] == 4  # noqa: PLR2004  # 8 threads, 2 per game
+    assert totals["threads_busy"] == 8  # noqa: PLR2004  # every thread
+
+
+async def test_a_worker_on_a_finished_test_is_not_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        await instance.client.post(f"/api/v1/tests/{test_id}/finish")
+        # Its lease runs on until its next report, but it has nothing left to play.
+        [row] = await workers(instance)
+        totals = (await instance.client.get("/api/v1/workers/totals")).json()
+
+    assert (row["state"], row["current_test"]) == ("idle", None)
+    assert (totals["playing"], totals["threads_busy"]) == (0, 0)
+
+
+async def test_a_batch_stopped_by_a_pause_shows_as_stopped(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        await instance.client.post(f"/api/v1/tests/{test_id}/pause")
+        reply = await worker.report(batch["id"], **drawn_pairs("0", 1))
+        page = await worker_page(instance, str(worker.client.headers[WORKER_ID_HEADER]))
+
+    assert reply.status_code == HTTPStatus.OK, reply.text
+    assert reply.json()["action"] == "stop"
+    assert page["state"] == "idle"
+    assert [b["status"] for b in page["batches"]] == ["stopped"]
 
 
 async def test_core_layout_problems_show_as_badges(instance: Instance) -> None:
@@ -200,10 +251,9 @@ async def test_blocks_slow_benches_and_uneven_slots_show_as_badges(
         page = await worker_page(instance, row["id"])
 
     assert page["slot_speeds"] == {
-        "nps": [250_000, 200_000],
+        "slots": [{"nps": 250_000, "slow": False}, {"nps": 200_000, "slow": True}],
         "mean": 225_000,
         "spread": 0.2,
-        "slow": [False, True],
     }
     assert row["block_count"] == 2  # noqa: PLR2004  # both tests
     assert row["problems"] == ["blocked", "uneven_speed", "too_slow"]
@@ -241,14 +291,14 @@ async def test_the_worker_page_shows_its_capabilities_and_core_layout(instance: 
         page = await worker_page(instance, row["id"])
 
     assert {
-        k: page[k] for k in ("cpus", "ram_mb", "syzygy", "tools", "cpu_list", "class_cpus")
+        k: page[k] for k in ("cpus", "ram_mb", "syzygy", "tools", "cpu_list", "core_classes")
     } == {
         "cpus": 32,
         "ram_mb": 65536,
         "syzygy": 6,
         "tools": {"git": "2.53.0", "make": "4.4.1", "gcc": "15.2.0"},
         "cpu_list": list(range(0, 16, 2)),
-        "class_cpus": [list(range(16)), list(range(16, 32))],
+        "core_classes": [P_CORES, E_CORES],
     }
     assert "avx2" in page["cpu_flags"]
     assert page["topology_known"] is True
@@ -277,7 +327,8 @@ async def test_an_unknown_worker_is_a_404(instance: Instance) -> None:
 async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    test_id, token = await setup_test(instance, stub_engine, games=2000)
+    test_id = await instance.create_stub_test(stub_engine, 2000, dev_threads=2, base_threads=2)
+    token = (await instance.new_worker_token())["token"]
 
     async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
         batch = await worker.request_batch()
@@ -292,11 +343,12 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
         "games": 6,
         "games_7d": 6,
         "games_30d": 6,
-        "cpu_hours": pytest.approx(batch["concurrency"] * 3 / 60),
+        # Two threads per game, for three minutes.
+        "cpu_hours": pytest.approx(batch["concurrency"] * 2 * 3 / 60),
         "games_per_day": [0] * 13 + [6],
     }
     assert later["contribution"]["games_7d"] == 0
-    assert later["contribution"]["games_30d"] == 6  # noqa: PLR2004
+    assert later["contribution"]["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
     assert later["contribution"]["games_per_day"] == [0] * 5 + [6] + [0] * 8
     assert today["batches"] == [
         {
@@ -388,7 +440,7 @@ async def test_retry_all_clears_every_block_and_tells_the_streams(
     await instance.register_stub_engine(stub_engine)
     token = (await instance.new_worker_token())["token"]
     worker_id, test_ids = await blocked_worker(instance, token, tests=2)
-    assert len((await worker_page(instance, worker_id))["blocks"]) == 2  # noqa: PLR2004
+    assert len((await worker_page(instance, worker_id))["blocks"]) == 2  # noqa: PLR2004  # both tests
 
     async with instance.events("/api/v1/events") as stream:
         response = await instance.client.post(f"/api/v1/workers/{worker_id}/retry")

@@ -1,6 +1,6 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
 import type { WorkerRow, WorkerState } from "@/api/generated/model";
@@ -14,8 +14,8 @@ import { coreUseLabel, npsLabel, PROBLEM_HINTS, problemLabel } from "./workerLab
 
 const route = getRouteApi("/_app");
 
-// Playing and Idle workers are few enough to show in full, up to the API's page limit.
-const ACTIVE_LIMIT = 200;
+// Playing and Idle share one paged list, Playing first.
+const ACTIVE_PAGE = 50;
 const OFFLINE_PAGE = 25;
 /** Where this browser keeps a member's "Mine" toggle. */
 const mineKey = (username: string) => `plyforge.workers.mine.${username}`;
@@ -26,12 +26,13 @@ export function Workers() {
   const { me } = route.useRouteContext();
   const [mine, setMine] = useStoredToggle(mineKey(me.username));
   const [showOffline, setShowOffline] = useState(false);
+  const [activeOffset, setActiveOffset] = useState(0);
   const [offset, setOffset] = useState(0);
   // Refreshed each minute as well, since a worker going quiet sends no event but moves
   // it to Offline.
   const active = useListWorkers(
-    { section: "active", mine, limit: ACTIVE_LIMIT },
-    { query: { refetchInterval: 60_000 } },
+    { section: "active", mine, limit: ACTIVE_PAGE, offset: activeOffset },
+    { query: { placeholderData: keepPreviousData, refetchInterval: 60_000 } },
   );
   const offline = useListWorkers(
     { section: "offline", mine, limit: OFFLINE_PAGE, offset },
@@ -43,6 +44,9 @@ export function Workers() {
     ["Playing", rows.filter((w) => w.state === "playing")],
     ["Idle", rows.filter((w) => w.state === "idle")],
   ];
+  const activeTotal = active.data?.total ?? 0;
+  // A page holds only part of a section, so its count would mislead.
+  const activePaged = activeTotal > ACTIVE_PAGE;
   const offlineTotal = offline.data?.total ?? 0;
   const none = active.data && offline.data && rows.length === 0 && offlineTotal === 0;
 
@@ -55,6 +59,7 @@ export function Workers() {
             checked={mine}
             onChange={(event) => {
               setMine(event.target.checked);
+              setActiveOffset(0);
               setOffset(0);
             }}
           />
@@ -85,12 +90,19 @@ export function Workers() {
             </thead>
             {sections.map(([title, items]) =>
               items.length === 0 ? null : (
-                <Section key={title} title={title} total={items.length}>
+                <Section key={title} title={title} total={activePaged ? undefined : items.length}>
                   {items.map((worker) => (
                     <Row key={worker.id} worker={worker} />
                   ))}
                 </Section>
               ),
+            )}
+            {activePaged && (
+              <PagerRow
+                page={{ total: activeTotal, offset: activeOffset }}
+                size={ACTIVE_PAGE}
+                onOffset={setActiveOffset}
+              />
             )}
             {offlineTotal > 0 && (
               <Section
@@ -110,21 +122,16 @@ export function Workers() {
                   offline.data?.items.map((worker) => <Row key={worker.id} worker={worker} />)}
               </Section>
             )}
+            {showOffline && (
+              <PagerRow
+                page={{ total: offlineTotal, offset }}
+                size={OFFLINE_PAGE}
+                onOffset={setOffset}
+                newestFirst
+              />
+            )}
           </table>
         </div>
-      )}
-      {showOffline && offlineTotal > OFFLINE_PAGE && (
-        <Pager
-          page={{ total: offlineTotal, offset }}
-          size={OFFLINE_PAGE}
-          onOffset={setOffset}
-          newestFirst
-        />
-      )}
-      {active.data && active.data.total > rows.length && (
-        <p className="text-muted-foreground mt-2 text-sm">
-          Showing {rows.length} of {active.data.total} connected workers.
-        </p>
       )}
     </>
   );
@@ -221,6 +228,20 @@ const HEADINGS = [
   ["Last seen", ""],
 ] as const;
 
+/** A Pager under a section of the table, once the section doesn't fit on one page. */
+function PagerRow(props: ComponentProps<typeof Pager>) {
+  if (props.page && props.page.total <= props.size) return null;
+  return (
+    <tbody>
+      <tr>
+        <td colSpan={HEADINGS.length}>
+          <Pager {...props} />
+        </td>
+      </tr>
+    </tbody>
+  );
+}
+
 function Section({
   title,
   total,
@@ -228,7 +249,7 @@ function Section({
   children,
 }: {
   title: string;
-  total: number;
+  total?: number;
   toggle?: ReactNode;
   children: ReactNode;
 }) {
@@ -239,7 +260,7 @@ function Section({
           colSpan={HEADINGS.length}
           className="text-muted-foreground px-2 pt-4 pb-1 text-xs font-medium tracking-wider uppercase"
         >
-          {title} <span className="tabular-nums opacity-70">{total}</span>
+          {title} {total !== undefined && <span className="tabular-nums opacity-70">{total}</span>}
           {toggle}
         </td>
       </tr>
@@ -271,7 +292,7 @@ function Row({ worker }: { worker: WorkerRow }) {
       <td className="px-2 py-1.5">
         {worker.owner}
         <div className="text-muted-foreground text-xs">
-          {worker.token}
+          {worker.token_label}
           {worker.token_revoked && " (revoked)"}
         </div>
       </td>

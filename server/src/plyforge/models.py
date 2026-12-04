@@ -625,6 +625,11 @@ class Test(Base):
     spsa: Mapped[SpsaState | None] = relationship(lazy="selectin")
 
     @property
+    def game_threads(self) -> int:
+        """The CPU threads one of its games takes: the more of its two sides'."""
+        return max(self.dev_threads, self.base_threads)
+
+    @property
     def sprt(self) -> stats.Sprt | None:
         """An SPRT test's hypotheses and error rates; None for other types."""
         if (
@@ -789,6 +794,15 @@ class WorkerEnginePin(Base):
     )
 
 
+class BatchEnd(enum.StrEnum):
+    """Why the instance ended a Batch before its lease ran out."""
+
+    # Its worker was Blocked from its test.
+    BLOCKED = "blocked"
+    # Its test was paused or closed.
+    STOPPED = "stopped"
+
+
 class Batch(Base):
     """Pairs leased to one worker, with the latest cumulative report it sent."""
 
@@ -821,6 +835,9 @@ class Batch(Base):
     base_compiler: Mapped[str | None] = mapped_column(String(64))
     # Its worker built both engines: it benched them, even if a bench failed.
     built: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Why the instance ended it early; None while it plays, and when every pair finished
+    # or its lease ran out.
+    ended: Mapped[BatchEnd | None] = mapped_column(_enum(BatchEnd, "batch_end"))
     # Left out of its worker's time-loss count, games and time forfeits alike: the
     # worker restarted or was retried on the test since.
     time_loss_count_reset: Mapped[bool] = mapped_column(server_default=text("false"))
