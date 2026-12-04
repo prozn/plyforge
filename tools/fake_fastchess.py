@@ -60,6 +60,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from plyforge_protocol.pgn import GAME_ID_TAG, game_id, games
+
 STREAMS = Path(__file__).with_name("fastchess_streams")
 SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
 SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
@@ -184,11 +186,9 @@ def _recorded_pgn(stream: Path) -> dict[int, str]:
     recording = stream.with_suffix(".pgn")
     if not recording.is_file():
         _fail(f"-pgnout needs a stream recorded with its PGN, {recording.name}")
-    games: dict[int, str] = {}
-    for game in re.split(r"(?m)^(?=\[Event )", recording.read_text()):
-        if match := re.search(r'(?m)^\[GameId "(\d+)"\]$', game):
-            games[int(match[1])] = game
-    return games
+    return {
+        found: game for game in games(recording.read_text()) if (found := game_id(game)) is not None
+    }
 
 
 @dataclass(frozen=True)
@@ -198,12 +198,12 @@ class PgnOut:
     path: Path | None = None
     games: dict[int, str] | None = None
 
-    def write(self, recorded_id: object, game_id: int, round_: int) -> None:
-        """Write the recorded game `recorded_id` as game `game_id` of round `round_`."""
+    def write(self, recorded_id: object, number: int, round_: int) -> None:
+        """Write the recorded game `recorded_id` as game `number` of round `round_`."""
         if self.path is None or self.games is None or not isinstance(recorded_id, int):
             return
         game = self.games[recorded_id]
-        game = re.sub(r'(?m)^\[GameId "\d+"\]$', f'[GameId "{game_id}"]', game)
+        game = GAME_ID_TAG.sub(f'[GameId "{number}"]', game)
         game = re.sub(r'(?m)^\[Round "\d+"\]$', f'[Round "{round_}"]', game)
         with self.path.open("a") as file:
             file.write(game)

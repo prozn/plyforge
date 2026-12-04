@@ -25,14 +25,23 @@ from typing import IO, TYPE_CHECKING
 
 import anyio
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import audit, models
 from plyforge.problems import Problem
 from plyforge.workers import workers_batch
 from plyforge_protocol import ProblemType
+from plyforge_protocol.pgn import GAME_START
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Generator
+    from collections.abc import (
+        AsyncGenerator,
+        AsyncIterable,
+        AsyncIterator,
+        Awaitable,
+        Callable,
+        Generator,
+    )
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,8 +53,7 @@ MB = 1024 * 1024
 MAX_PGN_BYTES = 256 * MB
 MAX_PGN_TEXT_BYTES = 4096 * MB
 _CHUNK_BYTES = MB
-# Every PGN game opens with its Seven Tag Roster, `Event` first.
-_GAME_START = b"[Event "
+_GAME_START = GAME_START.encode()
 
 
 class PgnInvalid(Exception):
@@ -123,7 +131,7 @@ class PgnStore:
     @contextlib.asynccontextmanager
     async def staged(self, body: AsyncIterable[bytes]) -> AsyncGenerator[Upload]:
         """Stage an upload as it arrives, checking it is gzip and counting its games.
-        The staged file is gone after the block unless `publish` moved it."""
+        The staged file is gone after the block unless `replacing` moved it."""
         self.staging.mkdir(parents=True, exist_ok=True)
         with self._scratch() as (path, file):
             digest = hashlib.sha256()
@@ -151,10 +159,36 @@ class PgnStore:
         finally:
             path.unlink(missing_ok=True)
 
-    def publish(self, upload: Upload, test_id: int, batch_id: int) -> None:
+    @contextlib.asynccontextmanager
+    async def replacing(
+        self,
+        upload: Upload,
+        test_id: int,
+        batch_id: int,
+        committed: Callable[[], Awaitable[bool]],
+    ) -> AsyncGenerator[None]:
+        """Put a staged upload in place of the Batch's file for the commit the block
+        makes, so the file always matches its committed row. Any file it replaces is
+        kept aside until the block ends: if the block fails, and `committed` says the
+        commit didn't go through after all, it goes back. Hold the test's lock."""
         target = self.path(test_id, batch_id)
+        kept = target.with_name(f"{target.name}.kept")
         target.parent.mkdir(parents=True, exist_ok=True)
+        replaced = target.is_file()
+        if replaced:
+            os.replace(target, kept)
         os.replace(upload.path, target)
+        try:
+            yield
+        except BaseException:
+            if not await committed():
+                if replaced:
+                    os.replace(kept, target)
+                else:
+                    target.unlink(missing_ok=True)
+            raise
+        finally:
+            kept.unlink(missing_ok=True)
 
     def remove_test(self, test_id: int) -> None:
         shutil.rmtree(self.root / str(test_id), ignore_errors=True)
@@ -204,8 +238,13 @@ async def record_upload(
             )
             db.add(row)
             # Under the test's lock, so a prune or delete can't pass it by.
-            store.publish(upload, test.id, batch.id)
-            await db.commit()
+            async with store.replacing(
+                upload,
+                test.id,
+                batch.id,
+                committed=lambda: _committed(services, batch_id, upload.sha256),
+            ):
+                await db.commit()
     except PgnInvalid as error:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -219,6 +258,18 @@ async def record_upload(
             f"A Batch's PGN may be at most {MAX_PGN_BYTES // MB} MB.",
         ) from error
     return test.id
+
+
+async def _committed(services: Services, batch_id: int, sha256: str) -> bool:
+    """Whether the Batch's row holds the upload after a commit that raised, as when
+    Postgres committed but the reply was lost. True when that can't be told: the worker
+    sends the upload again, which puts both right."""
+    try:
+        async with services.database.session() as session:
+            row = await session.get(models.PgnFile, batch_id)
+            return row is not None and row.sha256 == sha256
+    except SQLAlchemyError, OSError:
+        return True
 
 
 def _no_batch() -> Problem:

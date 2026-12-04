@@ -6,7 +6,6 @@ The protocol is driven call by call with a `RawWorker`; the real worker's upload
 
 import gzip
 import os
-import re
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING
 from fake_fastchess import SIX_PAIRS_PGN
 
 from conftest import drawn_pairs, raw_worker
+from plyforge_protocol.pgn import game_id, game_ids, games
 
 if TYPE_CHECKING:
     import httpx2
@@ -43,11 +43,10 @@ async def test_save_pgns_is_off_by_default_and_rides_on_the_batch(
     assert {b["test_id"]: b["save_pgns"] for b in batches if b} == {plain: False, saving: True}
 
 
-def pgn_of(*game_ids: int) -> bytes:
-    """The recorded games of `game_ids`, gzip-compressed as a worker uploads them."""
-    games = re.split(r"(?m)^(?=\[Event )", RECORDED_PGN.read_text())
-    wanted = {f'[GameId "{game_id}"]' for game_id in game_ids}
-    return gzip.compress("".join(g for g in games if wanted & set(g.splitlines())).encode())
+def pgn_of(*wanted: int) -> bytes:
+    """The recorded games `wanted`, by `GameId`, gzip-compressed as a worker uploads them."""
+    recorded = games(RECORDED_PGN.read_text())
+    return gzip.compress("".join(g for g in recorded if game_id(g) in wanted).encode())
 
 
 async def saving_test(instance: Instance, stub_engine: StubEngineRepo, games: int = 12) -> int:
@@ -56,7 +55,7 @@ async def saving_test(instance: Instance, stub_engine: StubEngineRepo, games: in
 
 async def upload(worker: RawWorker, batch_id: int, body: bytes) -> httpx2.Response:
     return await worker.client.put(
-        f"/worker/batches/{batch_id}/pgn",
+        f"/worker/batch/{batch_id}/pgn",
         content=body,
         headers={"Content-Type": "application/gzip"},
     )
@@ -112,10 +111,6 @@ async def test_an_upload_is_refused_for_a_test_without_pgns_another_workers_batc
     ]
 
 
-def game_ids(pgn: bytes) -> list[int]:
-    return [int(m) for m in re.findall(rb'(?m)^\[GameId "(\d+)"\]$', pgn)]
-
-
 async def test_a_read_token_downloads_the_pgns_mid_test_as_one_gzip_in_batch_order(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -145,7 +140,7 @@ async def test_a_read_token_downloads_the_pgns_mid_test_as_one_gzip_in_batch_ord
     assert f'filename="plyforge-test-{test_id}.pgn.gz"' in download.headers["content-disposition"]
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "running"
-    assert game_ids(gzip.decompress(download.content)) == [1, 2, 5, 6]
+    assert game_ids(gzip.decompress(download.content).decode()) == [1, 2, 5, 6]
 
 
 async def test_a_test_with_no_pgns_has_nothing_to_download(

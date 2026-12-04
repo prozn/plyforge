@@ -1,18 +1,14 @@
 """Which games of a fastchess PGN a Batch uploads: those of the pairs it reported."""
 
 import json
-import re
 
 from fake_fastchess import SIX_PAIRS_PGN
 
+from plyforge_protocol.pgn import game_ids
 from plyforge_worker.games import PairTally
 from plyforge_worker.pgns import kept_games
 
 RECORDED_PGN = SIX_PAIRS_PGN.with_suffix(".pgn").read_text()
-
-
-def game_ids(pgn: str) -> list[int]:
-    return [int(m) for m in re.findall(r'(?m)^\[GameId "(\d+)"\]$', pgn)]
 
 
 def test_only_the_wanted_games_are_kept_whole_in_the_order_fastchess_wrote_them() -> None:

@@ -116,7 +116,7 @@ async def report(
     return reply
 
 
-@router.put("/batches/{batch_id}/pgn", status_code=HTTPStatus.NO_CONTENT)
+@router.put("/batch/{batch_id}/pgn", status_code=HTTPStatus.NO_CONTENT)
 async def upload_pgn(
     batch_id: int, request: Request, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> None:

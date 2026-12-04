@@ -5,7 +5,6 @@ which writes the recorded games to the worker's PGN file as their events go out.
 """
 
 import gzip
-import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -13,6 +12,7 @@ import pytest
 from fake_fastchess import SIX_PAIRS_PGN, Staging, recorded_args
 from report_hook import ReportHook, lose
 
+from plyforge_protocol.pgn import game_ids
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
@@ -22,10 +22,6 @@ if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
-
-
-def game_ids(pgn: bytes) -> list[int]:
-    return [int(m) for m in re.findall(rb'(?m)^\[GameId "(\d+)"\]$', pgn)]
 
 
 async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
@@ -47,7 +43,7 @@ async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["results"]["games"] == 8  # noqa: PLR2004  # four whole pairs
     [upload] = hook.bodies
-    assert game_ids(gzip.decompress(upload)) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4, 5, 6, 7, 8]
     download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
     assert download.status_code == HTTPStatus.OK
     assert download.content == upload

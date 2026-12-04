@@ -35,7 +35,7 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    fastchess. The pairs reported so far are kept, and count in the results unless an
    SPRT verdict froze them first. A deleted test's Batches answer
    `batch-not-found`.
-5. `PUT /worker/batches/{id}/pgn` with a raw `application/gzip` body, for a Batch whose
+5. `PUT /worker/batch/{id}/pgn` with a raw `application/gzip` body, for a Batch whose
    test saves PGNs (`save_pgns`), once its final report is in: the games of the pairs
    that report finished, and no others. The reply is 204. Sending it again replaces
    what was sent. Retry it in the background, while the next Batch plays, for as long
@@ -411,7 +411,7 @@ class Batch(Message):
     # other tests.
     perturbations: list[Perturbation] = Field(default_factory=list)
     # Whether the test saves PGNs: if so, upload the games of the pairs reported
-    # finished once the final report is in, with `PUT /worker/batches/{id}/pgn`.
+    # finished once the final report is in, with `PUT /worker/batch/{id}/pgn`.
     save_pgns: bool = False
 
     @model_validator(mode="after")

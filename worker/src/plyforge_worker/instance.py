@@ -79,10 +79,10 @@ class InstanceClient:
         )
 
     async def upload_pgn(self, batch_id: int, body: bytes) -> None:
-        """`PUT /worker/batches/{id}/pgn` with a gzip PGN."""
+        """`PUT /worker/batch/{id}/pgn` with a gzip PGN."""
         headers = {**self._headers, "Content-Type": "application/gzip"}
         response = await self._http.put(
-            f"/worker/batches/{batch_id}/pgn", content=body, headers=headers
+            f"/worker/batch/{batch_id}/pgn", content=body, headers=headers
         )
         if response.is_error:
             raise _problem(response)
