@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-q
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { createEngine, getListEnginesQueryKey, useListEngines } from "@/api/generated";
-import type { Engine, EngineCreate, EnginePage } from "@/api/generated/model";
+import type { Engine, EngineCreate } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import { CredentialFields } from "./CredentialFields";
 import { EngineBadges } from "./EngineBadges";
 import { needsConfirming, testCountsLabel } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
 import { NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
 
 const PAGE_SIZE = 50;
@@ -72,7 +73,7 @@ export function Engines() {
           </Table>
         </div>
       )}
-      <EnginePager page={engines.data} onOffset={setOffset} />
+      <Pager page={engines.data} size={PAGE_SIZE} onOffset={setOffset} />
       {archivedCount > 0 && (
         <Button
           variant="ghost"
@@ -86,42 +87,6 @@ export function Engines() {
         </Button>
       )}
     </>
-  );
-}
-
-/** Previous and Next buttons, once the Engines don't fit on one page. */
-function EnginePager({
-  page,
-  onOffset,
-}: {
-  page: EnginePage | undefined;
-  onOffset: (offset: number) => void;
-}) {
-  if (!page || page.total <= PAGE_SIZE) return null;
-  const { offset } = page;
-  const last = Math.min(offset + PAGE_SIZE, page.total);
-  return (
-    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
-      <span className="text-muted-foreground tabular-nums">
-        {offset + 1}–{last} of {page.total}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={offset === 0}
-        onClick={() => onOffset(Math.max(0, offset - PAGE_SIZE))}
-      >
-        Previous
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={last >= page.total}
-        onClick={() => onOffset(offset + PAGE_SIZE)}
-      >
-        Next
-      </Button>
-    </div>
   );
 }
 

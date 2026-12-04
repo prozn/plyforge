@@ -1,5 +1,4 @@
-import type { AuditEntry, AuditPage } from "@/api/generated/model";
-import { Button } from "@/components/ui/button";
+import type { AuditEntry } from "@/api/generated/model";
 import {
   Table,
   TableBody,
@@ -43,43 +42,5 @@ export function AuditTable({ entries, subjects }: { entries: AuditEntry[]; subje
         ))}
       </TableBody>
     </Table>
-  );
-}
-
-/** Newer and Older buttons for a page of entries `size` long, once there is more than one. */
-export function AuditPager({
-  page,
-  size,
-  onOffset,
-}: {
-  page: AuditPage | undefined;
-  size: number;
-  onOffset: (offset: number) => void;
-}) {
-  if (!page || page.total <= size) return null;
-  const { offset } = page;
-  const last = Math.min(offset + size, page.total);
-  return (
-    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
-      <span className="text-muted-foreground tabular-nums">
-        {offset + 1}–{last} of {page.total}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={offset === 0}
-        onClick={() => onOffset(Math.max(0, offset - size))}
-      >
-        Newer
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={last >= page.total}
-        onClick={() => onOffset(offset + size)}
-      >
-        Older
-      </Button>
-    </div>
   );
 }

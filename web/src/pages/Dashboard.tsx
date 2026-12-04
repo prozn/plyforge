@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
+import { Pager } from "./Pager";
 import { StateBadge, TYPE_LABELS } from "./TestReport";
 import { eloLabel, formatDuration, gamesLabel, showsProgress } from "./testLabels";
 
@@ -74,7 +75,12 @@ export function Dashboard() {
           ) : (
             <TestTable tests={finished.page.items} />
           )}
-          <Pager finished={finished} />
+          <Pager
+            page={{ total: finished.page.total, offset: finished.offset }}
+            size={FINISHED_PAGE}
+            onOffset={finished.setOffset}
+            newestFirst
+          />
         </Section>
       </div>
     </>
@@ -442,35 +448,6 @@ function FinishedFilters({ finished }: { finished: Finished }) {
         onClick={() => setMine(!mine)}
       >
         Mine
-      </Button>
-    </div>
-  );
-}
-
-function Pager({ finished }: { finished: Finished }) {
-  const { page, offset, setOffset } = finished;
-  if (!page || page.total <= FINISHED_PAGE) return null;
-  const last = Math.min(offset + FINISHED_PAGE, page.total);
-  return (
-    <div className="mt-3 flex items-center justify-end gap-2 text-sm">
-      <span className="text-muted-foreground tabular-nums">
-        {offset + 1}–{last} of {page.total}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={offset === 0}
-        onClick={() => setOffset(Math.max(0, offset - FINISHED_PAGE))}
-      >
-        Newer
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={last >= page.total}
-        onClick={() => setOffset(offset + FINISHED_PAGE)}
-      >
-        Older
       </Button>
     </div>
   );

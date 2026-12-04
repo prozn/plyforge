@@ -8,7 +8,7 @@ import {
   uploadBook,
   useListBooks,
 } from "@/api/generated";
-import type { Book, BookDefault, BookPage, BookVariant, TestState } from "@/api/generated/model";
+import type { Book, BookDefault, BookVariant } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ import {
 import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import {
+  BOOK_STATE_LABELS,
   blockedReason,
   defaultLabel,
   isInstanceDefault,
@@ -35,17 +36,11 @@ import {
 } from "./bookLabels";
 import { Field } from "./Field";
 import { shortBookHash } from "./newTestForm";
+import { Pager } from "./Pager";
+import { TEST_STATE_LABELS } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
 const PAGE_SIZE = 50;
-const STATE_LABELS = { live: null, missing: "File missing", deleted: "Deleted" } as const;
-const TEST_STATE_LABELS: Record<TestState, string> = {
-  pending: "queued",
-  running: "running",
-  paused: "paused",
-  finished: "finished",
-  cancelled: "cancelled",
-};
 
 function Badge({ children }: { children: string }) {
   return (
@@ -98,7 +93,7 @@ export function Books() {
               </Table>
             </div>
           )}
-          <Pager page={books.data} onOffset={setOffset} />
+          <Pager page={books.data} size={PAGE_SIZE} onOffset={setOffset} />
         </section>
         <AddBook />
       </div>
@@ -124,7 +119,6 @@ function BookRow({ book }: { book: Book }) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: getListBooksQueryKey() }),
   });
   const blocked = checked === null ? null : blockedReason(checked);
-  const state = STATE_LABELS[book.state];
 
   return (
     <>
@@ -133,7 +127,7 @@ function BookRow({ book }: { book: Book }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{book.name}</span>
             {isInstanceDefault(book) && <Badge>Default</Badge>}
-            {state !== null && <Badge>{state}</Badge>}
+            {book.state !== "live" && <Badge>{BOOK_STATE_LABELS[book.state]}</Badge>}
           </div>
           <div className="text-muted-foreground text-xs">
             {book.format.toUpperCase()}, {VARIANT_LABELS[book.variant]}
@@ -220,7 +214,9 @@ function InUse({
               >
                 {test.title === "" ? `#${test.id}` : `#${test.id} ${test.title}`}
               </Link>{" "}
-              <span className="text-muted-foreground">({TEST_STATE_LABELS[test.state]})</span>
+              <span className="text-muted-foreground">
+                ({TEST_STATE_LABELS[test.state].toLowerCase()})
+              </span>
             </span>
           ))}
         </div>
@@ -327,41 +323,5 @@ function AddBook() {
         </form>
       </CardContent>
     </Card>
-  );
-}
-
-/** Previous and Next buttons, once the Books don't fit on one page. */
-function Pager({
-  page,
-  onOffset,
-}: {
-  page: BookPage | undefined;
-  onOffset: (offset: number) => void;
-}) {
-  if (!page || page.total <= PAGE_SIZE) return null;
-  const { offset } = page;
-  const last = Math.min(offset + PAGE_SIZE, page.total);
-  return (
-    <div className="flex items-center justify-end gap-2 text-sm">
-      <span className="text-muted-foreground tabular-nums">
-        {offset + 1}–{last} of {page.total}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={offset === 0}
-        onClick={() => onOffset(Math.max(0, offset - PAGE_SIZE))}
-      >
-        Previous
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={last >= page.total}
-        onClick={() => onOffset(offset + PAGE_SIZE)}
-      >
-        Next
-      </Button>
-    </div>
   );
 }

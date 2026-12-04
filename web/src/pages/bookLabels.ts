@@ -1,6 +1,7 @@
 import type {
   Book,
   BookDefault,
+  BookState,
   BookVariant,
   TestType,
   UploadBookParams,
@@ -8,6 +9,16 @@ import type {
 } from "@/api/generated/model";
 
 const TYPE_LABELS: Record<TestType, string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
+
+export const BOOK_STATE_LABELS: Record<BookState, string> = {
+  live: "Live",
+  missing: "File missing",
+  deleted: "Deleted",
+};
+
+export function isBookState(value: unknown): value is BookState {
+  return typeof value === "string" && Object.hasOwn(BOOK_STATE_LABELS, value);
+}
 
 export const VARIANT_LABELS: Record<BookVariant, string> = { standard: "Standard", frc: "FRC" };
 

@@ -6,8 +6,9 @@ import type {
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
-import { isVariant, VARIANT_LABELS } from "./bookLabels";
+import { BOOK_STATE_LABELS, isBookState, isVariant, VARIANT_LABELS } from "./bookLabels";
 import { shortBookHash } from "./newTestForm";
+import { isTestState, TEST_STATE_LABELS } from "./testLabels";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
 /** What each entry records, as the audit log and a test's History name it. */
@@ -213,7 +214,9 @@ function registered(details: Record<string, unknown>): string {
 
 function deleted(details: Record<string, unknown>): string {
   // A pending test is Queued, as people read it.
-  const state = details.state === "pending" ? "queued" : text(details.state);
+  const state = isTestState(details.state)
+    ? TEST_STATE_LABELS[details.state].toLowerCase()
+    : text(details.state);
   const parts = [`#${text(details.id)}`, state];
   if (typeof details.verdict === "string") parts.push(details.verdict);
   if (isRecord(details.results)) parts.push(`${text(details.results.games)} games`);
@@ -238,17 +241,11 @@ function bookAdded(details: Record<string, unknown>): string {
   return `${text(details.format).toUpperCase()}, ${positions}, ${variant}, from ${text(details.source)}`;
 }
 
-const BOOK_STATE_LABELS: Record<string, string> = {
-  live: "Live",
-  missing: "File missing",
-  deleted: "Deleted",
-};
-
 /** A Book's change of state: `File missing → Live`. */
 function bookState(change: unknown): string {
   if (typeof change !== "object" || change === null) return "";
   if (!("from" in change) || !("to" in change)) return "";
-  const label = (state: unknown) => BOOK_STATE_LABELS[text(state)] ?? text(state);
+  const label = (state: unknown) => (isBookState(state) ? BOOK_STATE_LABELS[state] : text(state));
   return `${label(change.from)} → ${label(change.to)}`;
 }
 

@@ -4,9 +4,10 @@ import { useListAuditEntries } from "@/api/generated";
 import { AuditAction, AuditSubject, type ListAuditEntriesParams } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { AuditPager, AuditTable } from "./AuditEntries";
+import { AuditTable } from "./AuditEntries";
 import { ACTION_LABELS, SUBJECT_LABELS } from "./auditLabels";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
 
 const PAGE = 50;
 
@@ -91,7 +92,7 @@ export function AuditLog() {
           <AuditTable entries={page?.items ?? []} subjects />
         </div>
       )}
-      <AuditPager page={page} size={PAGE} onOffset={setOffset} />
+      <Pager page={page} size={PAGE} onOffset={setOffset} newestFirst />
     </>
   );
 }

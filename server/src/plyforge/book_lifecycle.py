@@ -172,7 +172,6 @@ class BookInUse(Exception):
 
     def __init__(self, book: models.Book, usage: Usage) -> None:
         super().__init__(usage.explain(book.name))
-        self.usage = usage
 
 
 class BookNotFound(Exception):
