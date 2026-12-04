@@ -28,7 +28,7 @@ FLOAT = spsa.Parameter(
 def test_creation_derives_the_constants_from_the_settings() -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    assert schedule.big_a == pytest.approx(21, abs=TOLERANCE)
+    assert schedule.a_offset == pytest.approx(21, abs=TOLERANCE)
     [constants] = schedule.constants
     assert constants.c == pytest.approx(20, abs=TOLERANCE)
     assert constants.a == pytest.approx(11, abs=TOLERANCE)
@@ -253,6 +253,15 @@ def test_creation_refuses_settings_with_no_sensible_schedule(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         spsa.Schedule.derive([parameter], settings)
+
+
+def test_theta_signs_and_draws_need_one_value_per_parameter() -> None:
+    schedule = spsa.Schedule.derive([FLOAT, INT], WORKED)
+
+    with pytest.raises(ValueError, match="shorter"):
+        schedule.update((50, 10), k=4, signs=(1,), wins=1, losses=0)
+    with pytest.raises(ValueError, match="shorter"):
+        schedule.perturb((50, 10), k=4, signs=(1, 1), draws=(0.5,))
 
 
 def test_the_schedule_counts_from_one() -> None:

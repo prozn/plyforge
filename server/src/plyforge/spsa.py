@@ -92,7 +92,11 @@ class Schedule:
     constants: tuple[Constants, ...]
     alpha: float
     gamma: float
-    big_a: float
+    # A, in Iterations: A-ratio · Iterations, kept as a float as in OpenBench. Fishtest
+    # truncates it to a whole number of pairs; that changes the gain by under 0.3% at
+    # 1000 Iterations and under 1e-4 from 10 000, and only when A-ratio · Iterations
+    # isn't already whole.
+    a_offset: float
 
     @classmethod
     def derive(cls, parameters: Sequence[Parameter], settings: Settings) -> Schedule:
@@ -101,15 +105,15 @@ class Schedule:
         for parameter in parameters:
             _check_parameter(parameter)
         iterations = settings.iterations
-        big_a = settings.a_ratio * iterations
+        a_offset = settings.a_ratio * iterations
         constants = tuple(
             Constants(
                 c=parameter.c_end * iterations**settings.gamma,
-                a=parameter.r_end * parameter.c_end**2 * (big_a + iterations) ** settings.alpha,
+                a=parameter.r_end * parameter.c_end**2 * (a_offset + iterations) ** settings.alpha,
             )
             for parameter in parameters
         )
-        return cls(tuple(parameters), constants, settings.alpha, settings.gamma, big_a)
+        return cls(tuple(parameters), constants, settings.alpha, settings.gamma, a_offset)
 
     def coefficients(self, k: int) -> tuple[Coefficients, ...]:
         """Each parameter's magnitude and gain at schedule index k, counting from 1."""
@@ -121,7 +125,7 @@ class Schedule:
             c = constants.c / k**self.gamma
             if parameter.kind is Kind.INT:
                 c = max(c, _INT_FLOOR)
-            a = constants.a / (self.big_a + k) ** self.alpha
+            a = constants.a / (self.a_offset + k) ** self.alpha
             coefficients.append(Coefficients(c, a / c**2))
         return tuple(coefficients)
 
@@ -194,7 +198,8 @@ def _check_parameter(parameter: Parameter) -> None:
 
 
 def _clip_int(value: int, parameter: Parameter) -> int:
-    return min(max(value, int(parameter.minimum)), int(parameter.maximum))
+    # The bounds of an integer parameter are whole, so this stays on a whole value.
+    return int(_clip(value, parameter))
 
 
 def _clip(value: float, parameter: Parameter) -> float:
