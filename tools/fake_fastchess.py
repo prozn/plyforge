@@ -19,9 +19,10 @@ starts with the run it came from in its name:
 The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
 `-engine` with `cmd=` and `name=` for each name in the recording, that each
-`cmd` answers the UCI handshake, that any `-variant` is one fastchess knows, and
-that any `-openings` names a Book file that is there, with `format=epd` or
-`format=pgn`, a `start=` of at least 1 and `-srand` when its order is random. It
+`cmd` answers the UCI handshake, that each engine `option.` has a name and a value,
+that any `-variant` is one fastchess knows, and that any `-openings` names a Book
+file that is there, with `format=epd` or `format=pgn`, a `start=` of at least 1 and
+`-srand` when its order is random. It
 doesn't play the Book's openings. It replays the requested number of `-rounds`,
 repeating the recording with renumbered games when more are asked for than it holds.
 
@@ -33,9 +34,12 @@ moves, such as small python-chess movers, capturing stdout:
 few, and add the stream to the list above with fastchess's own summary of it.
 
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
-binary. To stage what a worker must survive, `pause_after` pauses for `pause_seconds`
-once that many games have finished, as a long game would, and `exit_after` makes
-fastchess fail with exit status 1 once that many games have finished.
+binary. `recorded_args(dir)` is what the last run was given, and `recorded_runs(dir)`
+what each run was given, in order. To stage what a worker must survive, `pause_after`
+pauses for `pause_seconds` once that many games have finished, as a long game would,
+and `exit_after` makes fastchess fail with exit status 1 once that many games have
+finished. Games count from each run's start, and `run` limits the staging to that run,
+counting from 1, such as one Perturbation of an SPSA Batch.
 """
 
 import json
@@ -52,16 +56,20 @@ SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
 SIX_PAIRS_CRASHES = STREAMS / "six-pairs-crashes.txt"
 # Where the launcher writes the arguments it was run with, one per line.
 ARGS_FILE = "fastchess.args"
+# Where it appends them on every run, each run's ending with a blank line.
+RUNS_FILE = "fastchess.runs"
 VARIANTS = frozenset({"standard", "fischerandom"})
 
 
 @dataclass(frozen=True)
 class Staging:
-    """When to pause or fail, counted in finished games; 0 never does."""
+    """When to pause or fail, counted in finished games; 0 never does. A `run` of 0
+    stages every run, and any other number only that run, counting from 1."""
 
     pause_after: int = 0
     pause_seconds: float = 0.0
     exit_after: int = 0
+    run: int = 0
 
     def after_game(self, finished: int) -> None:
         sys.stdout.flush()
@@ -78,10 +86,15 @@ def fake_fastchess(
     """Write an executable that behaves like fastchess replaying `stream`."""
     staging = staging or Staging()
     launcher = directory / "fastchess"
-    staged = f"--stage {staging.pause_after} {staging.pause_seconds} {staging.exit_after}"
+    staged = (
+        f"--stage {staging.pause_after} {staging.pause_seconds} {staging.exit_after} "
+        f"{staging.run} {shlex.quote(str(directory / RUNS_FILE))}"
+    )
+    runs = shlex.quote(str(directory / RUNS_FILE))
     launcher.write_text(
         "#!/bin/sh\n"
         f'printf "%s\\n" "$@" > {shlex.quote(str(directory / ARGS_FILE))}\n'
+        f'printf "%s\\n" "$@" "" >> {runs}\n'
         f"exec {shlex.quote(sys.executable)} {shlex.quote(__file__)} "
         f'--replay {shlex.quote(str(stream))} {staged} "$@"\n'
     )
@@ -93,6 +106,15 @@ def recorded_args(directory: Path) -> list[str]:
     """The arguments that the launcher written by `fake_fastchess(directory)` was last
     run with."""
     return (directory / ARGS_FILE).read_text().splitlines()
+
+
+def recorded_runs(directory: Path) -> list[list[str]]:
+    """The arguments of every run of the launcher written by `fake_fastchess(directory)`,
+    in order."""
+    runs = directory / RUNS_FILE
+    if not runs.is_file():
+        return []
+    return [run.splitlines() for run in runs.read_text().split("\n\n") if run]
 
 
 def _fail(message: str) -> None:
@@ -148,10 +170,14 @@ def _check_openings(openings: dict[str, str], args: list[str]) -> None:
 
 def main(argv: list[str]) -> None:
     if argv[:1] != ["--replay"] or argv[2:3] != ["--stage"]:
-        _fail("usage: fake_fastchess.py --replay STREAM --stage P S E [fastchess args]")
+        _fail("usage: fake_fastchess.py --replay STREAM --stage P S E RUN RUNS [fastchess args]")
     lines = Path(argv[1]).read_text().splitlines(keepends=True)
-    staging = Staging(int(argv[3]), float(argv[4]), int(argv[5]))
-    args = argv[6:]
+    staging = Staging(int(argv[3]), float(argv[4]), int(argv[5]), int(argv[6]))
+    # The launcher recorded this run before starting it.
+    this_run = len(recorded_runs(Path(argv[7]).parent))
+    if staging.run not in {0, this_run}:
+        staging = Staging()
+    args = argv[8:]
 
     if not any(g.get("file") == "-" for g in _option_groups(args, "-events")):
         _fail("expected -events file=-")
@@ -163,7 +189,12 @@ def main(argv: list[str]) -> None:
         _fail(f"unknown -variant {variant!r}")
     for openings in _option_groups(args, "-openings"):
         _check_openings(openings, args)
-    engines = {g.get("name"): g.get("cmd", "") for g in _option_groups(args, "-engine")}
+    engine_groups = _option_groups(args, "-engine")
+    for group in engine_groups:
+        for key, value in group.items():
+            if key.startswith("option.") and (key == "option." or not value):
+                _fail(f"expected option.NAME=VALUE, not {key}={value}")
+    engines = {g.get("name"): g.get("cmd", "") for g in engine_groups}
     events = [json.loads(line) for line in lines if line.startswith('{"event":')]
     started = next(e for e in events if e["event"] == "tournament_started")
     for name in started["engines"]:

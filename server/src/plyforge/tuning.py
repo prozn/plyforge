@@ -8,7 +8,6 @@ finished, once, at its stored k and with its stored signs, so neither the k nor 
 signs ever come from the worker.
 """
 
-import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -31,7 +30,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
-_random = secrets.SystemRandom()
+    from plyforge.draws import Draws
 
 
 class StoredParameter(BaseModel):
@@ -126,20 +125,20 @@ def batch_pairs(state: models.SpsaState, concurrency: int, target: int) -> int:
     return max(1, target // size) * size
 
 
-_SIGNS: tuple[Sign, Sign] = (1, -1)
-
-
-def issue(state: models.SpsaState, pairs: range, concurrency: int) -> list[models.Perturbation]:
+def issue(
+    state: models.SpsaState, pairs: range, concurrency: int, draws: Draws
+) -> list[models.Perturbation]:
     """Fresh Perturbations tiling `pairs`, each covering the state's pairs per
-    Perturbation, the last shortened to fit, and all issued at the next Iteration."""
+    Perturbation, the last shortened to fit, and all issued at the next Iteration. Each
+    Perturbation's signs and rounding come from `draws`, parameter by parameter."""
     schedule = _schedule(state)
     k = state.iterations + 1
     size = perturbation_pairs(state, concurrency)
     issued = []
     for start in range(pairs.start, pairs.stop, size):
-        signs = [_random.choice(_SIGNS) for _ in schedule.parameters]
-        draws = [_random.random() for _ in schedule.parameters]
-        options = schedule.perturb(state.theta, k=k, signs=signs, draws=draws)
+        signs = [draws.sign() for _ in schedule.parameters]
+        fractions = [draws.fraction() for _ in schedule.parameters]
+        options = schedule.perturb(state.theta, k=k, signs=signs, draws=fractions)
         issued.append(
             models.Perturbation(
                 k=k,

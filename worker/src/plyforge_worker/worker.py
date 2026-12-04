@@ -24,21 +24,28 @@ from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, build_engine
 from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
-from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
+from plyforge_worker.games import (
+    GamesError,
+    PairTally,
+    PerturbationTally,
+    fastchess_command,
+    play,
+)
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
     from pathlib import Path
 
-    from plyforge_protocol import Batch, BuildSpec, ReportReply, Side
+    from plyforge_protocol import Batch, BuildSpec, Perturbation, ReportReply, Side
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
 WORKER_VERSION = version("plyforge-worker")
-# Seconds between progress reports while fastchess plays.
+# Seconds between progress reports while fastchess plays. A Perturbation of an SPSA
+# Batch is reported as soon as it is whole.
 REPORT_INTERVAL = 30.0
 # How often the worker probes its machine again between Batches, saying hello again
 # when its Capabilities changed.
@@ -79,6 +86,37 @@ def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
         f"No accepted compiler: the Build profile wants {wanted}{flags}; this worker has "
         f"{_listed(machine.capabilities.tools)}"
     )
+
+
+async def _play_games(
+    batch: Batch,
+    tally: PairTally | PerturbationTally,
+    stop: anyio.Event,
+    report_now: Callable[[], None],
+    run: Callable[[Perturbation | None, PairTally], Awaitable[None]],
+) -> None:
+    """Play the Batch with `run`: once, or once per Perturbation of an SPSA Batch, in
+    order, until `stop` is set or one is cut short. `report_now` is called as each
+    Perturbation is whole."""
+    if isinstance(tally, PairTally):
+        await run(None, tally)
+        return
+    for perturbation in batch.perturbations:
+        if stop.is_set():
+            return
+        pairs = PairTally(pair_start=perturbation.pair_start)
+        await run(perturbation, pairs)
+        if not tally.add(perturbation, pairs):
+            if not stop.is_set():
+                logger.warning(
+                    "Batch %d: fastchess ended Perturbation %d after %d of its %d pairs",
+                    batch.id,
+                    perturbation.id,
+                    len(pairs.finished),
+                    perturbation.pair_count,
+                )
+            return
+        report_now()
 
 
 class Worker:
@@ -156,19 +194,28 @@ class Worker:
             batch.pair_start,
             batch.pair_start + batch.pair_count - 1,
         )
-        tally = PairTally(pair_start=batch.pair_start)
+        tally = (
+            PerturbationTally() if batch.perturbations else PairTally(pair_start=batch.pair_start)
+        )
         stop = anyio.Event()
         played = anyio.Event()
+        # Set to report before the interval is up, and when play is over.
+        wake = anyio.Event()
         dropped = False
         refused: InstanceProblem | None = None
 
+        def report_now() -> None:
+            wake.set()
+
         async def report_regularly() -> None:
-            nonlocal dropped, refused
+            nonlocal dropped, refused, wake
             while True:
                 with anyio.move_on_after(REPORT_INTERVAL):
-                    await played.wait()
+                    await wake.wait()
                 if played.is_set():
                     return
+                # Before the report, so a Perturbation finished during it wakes the next.
+                wake = anyio.Event()
                 try:
                     reply = await self._report(batch, tally)
                 except InstanceProblem as problem:
@@ -188,11 +235,12 @@ class Worker:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(report_regularly)
             try:
-                if not await self._build_and_play(batch, tally, stop):
+                if not await self._build_and_play(batch, tally, stop, report_now):
                     dropped = True
             except Exception as error:  # raised below, outside the task group
                 failure = error
             played.set()
+            wake.set()
         if refused is not None:
             raise refused
         # The pairs finished before a failure count too.
@@ -203,10 +251,17 @@ class Worker:
         if failure is not None:
             raise failure
 
-    async def _build_and_play(self, batch: Batch, tally: PairTally, stop: anyio.Event) -> bool:
+    async def _build_and_play(
+        self,
+        batch: Batch,
+        tally: PairTally | PerturbationTally,
+        stop: anyio.Event,
+        report_now: Callable[[], None],
+    ) -> bool:
         """Fetch the Batch's files, build both engines, bench them and play the Batch at
-        the time control the instance scales to the bench. Returns False when the Batch
-        is no longer this worker's: it is Blocked from the test, or the lease ran out."""
+        the time control the instance scales to the bench, calling `report_now` as each
+        Perturbation of an SPSA Batch is whole. Returns False when the Batch is no
+        longer this worker's: it is Blocked from the test, or the lease ran out."""
         files: dict[str, Path] = {}
         if batch.files:
             fetched = await self._fetch_files(batch, stop)
@@ -217,10 +272,15 @@ class Worker:
                 return True
             files = fetched
         book = None if batch.book is None else files[batch.book.sha256]
-        return await self._build_bench_and_play(batch, tally, stop, book)
+        return await self._build_bench_and_play(batch, tally, stop, report_now, book)
 
     async def _build_bench_and_play(
-        self, batch: Batch, tally: PairTally, stop: anyio.Event, book: Path | None
+        self,
+        batch: Batch,
+        tally: PairTally | PerturbationTally,
+        stop: anyio.Event,
+        report_now: Callable[[], None],
+        book: Path | None,
     ) -> bool:
         """`_build_and_play` once the Batch's files are in the cache, its Book at
         `book`."""
@@ -262,10 +322,23 @@ class Worker:
         logger.info(
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
-        command = fastchess_command(
-            fastchess, batch, (dev, base), reply.tc, machine.syzygy_path, book=book, affinity=cpus
-        )
-        await play(command, batch, tally, stop, cpus=cpus)
+
+        async def run(perturbation: Perturbation | None, pairs: PairTally) -> None:
+            """Play the Batch's pairs, or only the Perturbation's, into `pairs`."""
+            command = fastchess_command(
+                fastchess,
+                batch,
+                (dev, base),
+                reply.tc,
+                machine.syzygy_path,
+                book=book,
+                affinity=cpus,
+                perturbation=perturbation,
+            )
+            count = batch.pair_count if perturbation is None else perturbation.pair_count
+            await play(command, count, pairs, stop, cpus=cpus)
+
+        await _play_games(batch, tally, stop, report_now, run)
         return True
 
     async def _build_both(
@@ -352,7 +425,9 @@ class Worker:
             raise problem
         logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
 
-    async def _report(self, batch: Batch, tally: PairTally) -> ReportReply | None:
+    async def _report(
+        self, batch: Batch, tally: PairTally | PerturbationTally
+    ) -> ReportReply | None:
         """Send the cumulative report, retrying for as long as the instance can't take it.
 
         Returns None when the Batch is no longer this worker's, such as after its lease
