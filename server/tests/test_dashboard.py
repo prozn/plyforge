@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from conftest import draft, drawn_pairs, raw_worker, setup_test
-from plyforge.api import tests as tests_api
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -177,18 +176,14 @@ def is_subsequence(short: list[float], long: list[float]) -> bool:
     return all(any(item == candidate for candidate in remaining) for item in short)
 
 
-# The trend scenario samples at most TREND_POINTS points: 5 rather than the instance's
-# 50, so its reports, one point each, come in tens rather than hundreds.
-TREND_POINTS = 5
-# Reports in the trend scenario, and how many it checks along the way.
-REPORTS = 12
-SHORT_HISTORY = 3
+# Reports in the trend scenario, one point each, and how many it checks along the way.
+REPORTS = 120
+SHORT_HISTORY = 30
 
 
 async def test_an_sprts_trend_samples_the_llr_stored_with_its_history(
-    instance: Instance, stub_engine: StubEngineRepo, monkeypatch: pytest.MonkeyPatch
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    monkeypatch.setattr(tests_api, "TREND_POINTS", TREND_POINTS)
     fixed_id, token = await setup_test(instance, stub_engine, games=10)
     test_id = await create_sprt(instance, elo1=2)
     async with raw_worker(instance, token, threads=16) as worker:
@@ -212,7 +207,7 @@ async def test_an_sprts_trend_samples_the_llr_stored_with_its_history(
     assert (await get_test(instance, fixed_id))["llr_trend"] is None
     assert short["llr_trend"] == short_llrs
     assert len(llrs) == REPORTS
-    # Every third of 12 points, and the last.
+    # Every third of 120 points, and the last.
     assert len(long["llr_trend"]) == len(range(0, REPORTS, 3)) + 1
     assert long["llr_trend"][0] == llrs[0]
     assert long["llr_trend"][-1] == llrs[-1]

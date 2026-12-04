@@ -178,11 +178,12 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
 
 ### Keeping tests fast and deterministic
 
-- **Use the cheapest tier that shows the behaviour.** Test a pure module
-  (`books.take_in`, `spsa.Schedule`, `stats`) directly. A scenario test proves the
-  wiring once per outcome or error kind, not once per input. A `RawWorker` drives the
-  worker protocol call by call. Start a real `Worker`, which clones, compiles and plays,
-  only for what the worker loop alone does.
+- **Pick seams per behaviour, then the highest one that can see it.** Wiring,
+  permissions and error mapping show through the API: one scenario test per outcome or
+  error kind. A table of inputs to a deep module (`books.take_in`, `spsa.Schedule`,
+  `stats`) shows at that module's interface. A `RawWorker` drives the protocol call by
+  call; start a real `Worker` only for what the worker loop alone does. Put this split
+  in the seams you propose before a TDD cycle.
 - **Parametrize over code paths, not inputs.** Cases that differ only in the input to
   one check belong in a unit test. Where one scenario case stands for several, say so
   in its docstring.
