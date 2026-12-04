@@ -384,8 +384,11 @@ class Book(Base):
 
 
 class TestType(enum.StrEnum):
+    """A test's type. SPSA tests can't be created yet."""
+
     FIXED_GAMES = "fixed_games"
     SPRT = "sprt"
+    SPSA = "spsa"
 
 
 class ScaleMethod(enum.StrEnum):
@@ -602,6 +605,8 @@ class Test(Base):
     latest_point: Mapped[ResultsPoint | None] = relationship(
         foreign_keys=[latest_point_id], lazy="selectin", post_update=True
     )
+    # An SPSA test's parameters, schedule and current values; None for other types.
+    spsa: Mapped[SpsaState | None] = relationship(lazy="selectin")
 
     @property
     def sprt(self) -> stats.Sprt | None:
@@ -799,6 +804,81 @@ class Batch(Base):
     # Left out of its worker's time-loss count, games and time forfeits alike: the
     # worker restarted or was retried on the test since.
     time_loss_count_reset: Mapped[bool] = mapped_column(server_default=text("false"))
+
+    # An SPSA test's Perturbations issued with it, which tile its pairs in order.
+    perturbations: Mapped[list[Perturbation]] = relationship(
+        order_by="Perturbation.pair_start", lazy="selectin"
+    )
+
+
+class SpsaState(Base):
+    """An SPSA test's tuning state: its parameters, each with the constants derived for
+    it at creation, the schedule settings, the current θ and the Iterations completed.
+
+    `parameters` holds one `tuning.StoredParameter` per parameter, in order, and
+    `theta` one float per parameter in the same order, integer parameters included.
+    The test's `pairs` is its Iteration budget: one Iteration is one game pair.
+    """
+
+    __tablename__ = "spsa_states"
+
+    test_id: Mapped[int] = mapped_column(
+        ForeignKey("tests.id", ondelete="CASCADE"), primary_key=True
+    )
+    parameters: Mapped[list[dict[str, JsonValue]]] = mapped_column(JSONB)
+    alpha: Mapped[float] = mapped_column(Float)
+    gamma: Mapped[float] = mapped_column(Float)
+    # A, in Iterations.
+    a_offset: Mapped[float] = mapped_column(Float)
+    # The pairs each Perturbation covers; None for twice the Batch's concurrency.
+    pairs_per_perturbation: Mapped[int | None]
+    theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
+    # The pairs of every accepted Perturbation so far.
+    iterations: Mapped[int] = mapped_column(server_default=text("0"))
+
+
+class Perturbation(Base):
+    """One set of signs issued with a Batch of an SPSA test, for a contiguous run of its
+    pairs, and the exact option values Dev and Base play them with.
+
+    `k` is the schedule index it was issued at: the test's completed Iterations then,
+    plus one. It is applied once, as a whole, when a report finishes all its pairs; its
+    results are kept from then on. One whose Batch's lease ended before it finished
+    is never applied, and its pairs go out again with fresh signs.
+    """
+
+    __tablename__ = "perturbations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id", ondelete="CASCADE"), index=True)
+    k: Mapped[int]
+    signs: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    # Each side's value for each parameter, in parameter order: whole numbers for an
+    # integer parameter.
+    dev_options: Mapped[list[float]] = mapped_column(JSONB)
+    base_options: Mapped[list[float]] = mapped_column(JSONB)
+    pair_start: Mapped[int]
+    pair_count: Mapped[int]
+    # Set once it is applied, with its results from Dev's point of view.
+    accepted_at: Mapped[datetime | None]
+    pentanomial: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    wins: Mapped[int | None]
+    losses: Mapped[int | None]
+    draws: Mapped[int | None]
+
+
+class SpsaSample(Base):
+    """θ after an accepted Perturbation, for an SPSA test's history: stamped with the
+    Iterations completed, the games played and the time."""
+
+    __tablename__ = "spsa_samples"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"), index=True)
+    iteration: Mapped[int]
+    games: Mapped[int]
+    at: Mapped[datetime]
+    theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
 
 
 class BlockReason(enum.StrEnum):

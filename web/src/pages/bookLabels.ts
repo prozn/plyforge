@@ -3,12 +3,10 @@ import type {
   BookDefault,
   BookState,
   BookVariant,
-  TestType,
   UploadBookParams,
   User,
 } from "@/api/generated/model";
-
-const TYPE_LABELS: Record<TestType, string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
+import { TEST_TYPE_LABELS } from "./testLabels";
 
 export const BOOK_STATE_LABELS: Record<BookState, string> = {
   live: "Live",
@@ -42,7 +40,7 @@ export function mayDeleteBook(book: Book, viewer: Pick<User, "username" | "role"
 /** Where a Book is a default: `Instance, SPRT`, `stub, Fixed-games` or `stub, Preset Fast`. */
 export function defaultLabel(use: BookDefault): string {
   const owner = use.engine ?? "Instance";
-  const what = use.type === null ? `Preset ${use.preset ?? ""}` : TYPE_LABELS[use.type];
+  const what = use.type === null ? `Preset ${use.preset ?? ""}` : TEST_TYPE_LABELS[use.type];
   return `${owner}, ${what}`;
 }
 

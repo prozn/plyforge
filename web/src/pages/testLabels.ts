@@ -1,5 +1,20 @@
-import type { Test, TestAction, TestBook, TestState, User } from "@/api/generated/model";
+import type { Test, TestAction, TestBook, TestState, TestType, User } from "@/api/generated/model";
 import { count } from "@/lib/format";
+
+export const TEST_TYPE_LABELS: Record<TestType, string> = {
+  fixed_games: "Fixed-games",
+  sprt: "SPRT",
+  spsa: "SPSA",
+};
+
+function isTestType(value: string): value is TestType {
+  return Object.hasOwn(TEST_TYPE_LABELS, value);
+}
+
+/** A test type's label, or `type` itself for one this page doesn't know. */
+export function testTypeLabel(type: string): string {
+  return isTestType(type) ? TEST_TYPE_LABELS[type] : type;
+}
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;

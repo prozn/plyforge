@@ -33,17 +33,12 @@ import { type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { Pager } from "./Pager";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart } from "./TestCharts";
-import { bookLabel, mayRetry, stateLabel } from "./testLabels";
+import { bookLabel, mayRetry, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
 const appRoute = getRouteApi("/_app");
-
-export const TYPE_LABELS: Record<Test["type"], string> = {
-  fixed_games: "Fixed-games",
-  sprt: "SPRT",
-};
 
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",
@@ -76,7 +71,7 @@ export function TestReport() {
     <div className="max-w-5xl space-y-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-muted-foreground w-full text-sm">
-          {test.engine} · #{test.id} · {TYPE_LABELS[test.type]}
+          {test.engine} · #{test.id} · {TEST_TYPE_LABELS[test.type]}
           {test.title && (
             <>
               {" · "}

@@ -13,6 +13,7 @@ from pydantic import (
     JsonValue,
     PositiveInt,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -26,6 +27,7 @@ from plyforge.defaults import (
     Source,
     Threads,
     Throughput,
+    check_creatable,
 )
 from plyforge.eligibility import Requirement
 from plyforge.models import (
@@ -1028,6 +1030,12 @@ class _DraftFields(Model):
         description="Source test ID for a clone. Its priority and throughput start from "
         "instance defaults unless the draft gives fresh Overrides.",
     )
+
+    @field_validator("type")
+    @classmethod
+    def _creatable(cls, value: TestType) -> TestType:
+        check_creatable(value)
+        return value
 
 
 class TestDraft(_DraftFields):

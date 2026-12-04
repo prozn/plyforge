@@ -2,7 +2,8 @@
 
 Expected values come from two independent sources in `data/`: the worked examples in
 `docs/research/sprt-elo-maths.md` (`stats_fixtures.json`) and Fishtest's own code run by
-`tools/fishtest_golden.py` (`fishtest_golden.json`).
+`tools/fishtest_golden.py` (`fishtest_golden.json`). Whether game counts agree with
+their pairs is checked against cases worked by hand.
 """
 
 import json
@@ -169,3 +170,24 @@ def test_the_eta_is_a_probability_and_a_count(
 
     assert 0 <= eta.pass_probability <= 1
     assert eta.remaining_pairs >= 0
+
+
+# Each pair's two games, worked by hand from the buckets LL, LD, WL+DD, WD and WW.
+@pytest.mark.parametrize(
+    ("pentanomial", "wins", "losses", "draws", "agree"),
+    [
+        pytest.param([0, 0, 0, 0, 1], 2, 0, 0, True, id="WW"),
+        pytest.param([0, 0, 0, 0, 1], 1, 0, 1, False, id="WW counted as WD"),
+        pytest.param([0, 0, 1, 0, 0], 1, 1, 0, True, id="WL"),
+        pytest.param([0, 0, 1, 0, 0], 0, 0, 2, True, id="DD"),
+        pytest.param([0, 0, 1, 0, 0], 2, 0, 0, False, id="WL+DD counted as WW"),
+        pytest.param([0, 1, 0, 0, 0], 1, 1, 0, False, id="LD counted as WL"),
+        pytest.param([0, 0, 1, 0, 0], 1, 0, 0, False, id="one game for a pair"),
+        pytest.param([1, 1, 0, 1, 1], 3, 3, 2, True, id="LL LD WD WW"),
+        pytest.param([1, 0, 0, 0, 1], 2, 2, 0, True, id="LL WW"),
+    ],
+)
+def test_game_counts_agree_with_the_pairs_they_could_come_from(
+    pentanomial: list[int], wins: int, losses: int, draws: int, *, agree: bool
+) -> None:
+    assert stats.counts_agree(pentanomial, wins, losses, draws) is agree
