@@ -5,9 +5,11 @@ which writes the recorded games to the worker's PGN file as their events go out.
 """
 
 import gzip
+import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import httpx2
 import pytest
 from fake_fastchess import SIX_PAIRS_PGN, Staging, recorded_args
 from report_hook import ReportHook, lose
@@ -18,7 +20,6 @@ from plyforge_worker.games import GamesError
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import httpx2
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -80,3 +81,49 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
     for test_id in (first, second):
         test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
         assert test["pgns"]["games"] == 12  # noqa: PLR2004  # six whole pairs
+
+
+class PausingTransport(httpx2.AsyncBaseTransport):
+    """Pauses the test just before the first report with finished pairs reaches it, as
+    its author might while the Batch plays, and keeps every PGN upload."""
+
+    def __init__(self, instance: Instance, test_id: int) -> None:
+        self._instance = instance
+        self._test_id = test_id
+        self.paused = False
+        self.uploads: list[bytes] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path.endswith("/report") and not self.paused and json.loads(request.content)["finished"]:
+            self.paused = True
+            paused = await self._instance.client.post(f"/api/v1/tests/{self._test_id}/pause")
+            assert paused.is_success, paused.text
+        if path.endswith("/pgn"):
+            self.uploads.append(request.content)
+        return await self._instance.transport.handle_async_request(request)
+
+
+async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The final report is refused once the pause ends the lease, but the pairs an
+    earlier report finished count, and so do their games."""
+    test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    transport = PausingTransport(instance, test_id)
+    # Rounds 1 and 2 have finished after game 4; the pause leaves time to report them.
+    staging = Staging(pause_after=4, pause_seconds=1.0)
+
+    async with start_worker(
+        token, threads=2, transport=transport, staging=staging, stream=SIX_PAIRS_PGN
+    ) as worker:
+        worker.report_interval = 0.05
+        assert await worker.work_once() is None
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    [upload] = transport.uploads
+    games = game_ids(gzip.decompress(upload).decode())
+    assert test["state"] == "paused"
+    assert len(games) == test["results"]["games"] > 0
+    assert test["pgns"]["games"] == len(games)

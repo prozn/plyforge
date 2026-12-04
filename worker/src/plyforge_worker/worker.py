@@ -70,14 +70,13 @@ BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
 type PgnRun = tuple[PairTally, Path]
 
 
-def _reported_pgn(tally: PairTally | PerturbationTally, runs: list[PgnRun]) -> bytes | None:
-    """The games of the pairs `tally` reports, from the runs' PGN files, as one gzip
-    PGN; None if there are none. An SPSA Batch reports whole Perturbations only."""
-    reported = [tally] if isinstance(tally, PairTally) else [pairs for _, pairs in tally.whole]
+def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
+    """The games of the `reported` pairs, from the runs' PGN files, as one gzip PGN;
+    None if there are none."""
     text = "".join(
-        kept_games(path.read_text(errors="replace"), pairs.pgn_games)
+        kept_games(path.read_text(errors="replace"), pairs.games_of(reported))
         for pairs, path in runs
-        if path.is_file() and any(pairs is counted for counted in reported)
+        if path.is_file()
     )
     return gzip.compress(text.encode()) if text else None
 
@@ -242,6 +241,9 @@ class Worker:
         dropped = False
         refused: InstanceProblem | None = None
         pgn_runs: list[PgnRun] = []
+        # The pairs the instance last accepted as finished: their games are uploaded,
+        # even when a later report is refused, as after a pause. `_report` keeps it.
+        reported: set[int] = set()
 
         def report_now() -> None:
             wake.set()
@@ -256,7 +258,7 @@ class Worker:
                 # Before the report, so a Perturbation finished during it wakes the next.
                 wake = anyio.Event()
                 try:
-                    reply = await self._report(batch, tally)
+                    reply = await self._report(batch, tally, reported)
                 except InstanceProblem as problem:
                     refused = problem
                     stop.set()
@@ -286,39 +288,48 @@ class Worker:
                 raise refused
             # The pairs finished before a failure count too.
             if not dropped and (failure is None or tally.finished):
-                reply = await self._report(batch, tally)
+                reply = await self._report(batch, tally, reported)
                 if reply is not None and failure is None:
                     logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
         finally:
-            await self._send_pgn(batch, tally, pgn_runs, reported=reply is not None)
+            await self._send_pgn(batch, pgn_runs, reported)
         if failure is not None:
             raise failure
 
-    async def _send_pgn(
-        self,
-        batch: Batch,
-        tally: PairTally | PerturbationTally,
-        runs: list[PgnRun],
-        *,
-        reported: bool,
-    ) -> None:
-        """Upload the games of the pairs the final report finished, if it got in, in the
-        background; and remove the Batch's PGN files."""
+    async def _send_pgn(self, batch: Batch, runs: list[PgnRun], reported: set[int]) -> None:
+        """Upload the games of the `reported` pairs in the background, and remove the
+        Batch's PGN files. A file that can't be read or removed only leaves a gap in
+        the test's PGNs, never a reason to stop."""
         body = None
         try:
             if reported:
-                body = await anyio.to_thread.run_sync(_reported_pgn, tally, runs)
-        except OSError as error:  # a gap in the PGNs, never a reason to stop
+                body = await anyio.to_thread.run_sync(_reported_pgn, runs, reported)
+        except OSError as error:
             logger.warning("Batch %d: can't read its PGN: %s", batch.id, error)
         finally:
             for _, path in runs:
-                path.unlink(missing_ok=True)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
         if body is None:
             return
         if self._uploads is None:
             await self._upload_pgn(batch, body)
         else:
             self._uploads.start_soon(self._upload_pgn, batch, body)
+
+    def _pgnout(self, batch: Batch, run: int) -> Path | None:
+        """A fresh PGN file for one fastchess run of the Batch, or None, to play without
+        one, when it can't be made."""
+        path = self._pgn_dir / f"{batch.id}-{run}.pgn"
+        try:
+            self._pgn_dir.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)  # fastchess appends
+        except OSError as error:
+            logger.warning("Batch %d: playing without a PGN: %s", batch.id, error)
+            return None
+        return path
 
     async def _upload_pgn(self, batch: Batch, body: bytes) -> None:
         """Upload a Batch's PGN, retrying for as long as the instance can't take it. A
@@ -414,11 +425,8 @@ class Worker:
 
         async def run(perturbation: Perturbation | None, pairs: PairTally) -> None:
             """Play the Batch's pairs, or only the Perturbation's, into `pairs`."""
-            pgnout = None
-            if batch.save_pgns:
-                self._pgn_dir.mkdir(parents=True, exist_ok=True)
-                pgnout = self._pgn_dir / f"{batch.id}-{len(pgn_runs)}.pgn"
-                pgnout.unlink(missing_ok=True)  # fastchess appends
+            pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
+            if pgnout is not None:
                 pgn_runs.append((pairs, pgnout))
             command = fastchess_command(
                 fastchess,
@@ -522,15 +530,23 @@ class Worker:
         logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
 
     async def _report(
-        self, batch: Batch, tally: PairTally | PerturbationTally
+        self, batch: Batch, tally: PairTally | PerturbationTally, reported: set[int]
     ) -> ReportReply | None:
-        """Send the cumulative report, retrying for as long as the instance can't take it.
+        """Send the cumulative report, retrying for as long as the instance can't take it,
+        and once it is accepted make `reported` the pairs it finished.
 
         Returns None when the Batch is no longer this worker's, such as after its lease
         ran out: its unfinished pairs are someone else's now.
         """
         report = tally.report()
-        return await self._deliver(batch, "report", lambda: self._instance.report(batch.id, report))
+        finished = set(tally.finished)
+        reply = await self._deliver(
+            batch, "report", lambda: self._instance.report(batch.id, report)
+        )
+        if reply is not None:
+            reported.clear()
+            reported.update(finished)
+        return reply
 
     async def _deliver[T](
         self, batch: Batch, what: str, send: Callable[[], Awaitable[T]]

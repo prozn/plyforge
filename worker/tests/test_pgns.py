@@ -36,4 +36,4 @@ def test_a_tally_names_the_games_of_its_finished_pairs_only() -> None:
             break
 
     assert tally.finished == {40, 41, 42, 43}
-    assert tally.pgn_games == {1, 2, 3, 4, 5, 6, 7, 8}
+    assert tally.games_of({41, 42, 43, 44, 45}) == {3, 4, 5, 6, 7, 8}

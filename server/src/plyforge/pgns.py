@@ -30,7 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from plyforge import audit, models
 from plyforge.problems import Problem
 from plyforge.workers import workers_batch
-from plyforge_protocol import ProblemType
+from plyforge_protocol import ProblemType, parse_pair_ranges
 from plyforge_protocol.pgn import GAME_START
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         Generator,
     )
 
+    from anyio import AsyncFile
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.services import Services
@@ -54,6 +55,7 @@ MAX_PGN_BYTES = 256 * MB
 MAX_PGN_TEXT_BYTES = 4096 * MB
 _CHUNK_BYTES = MB
 _GAME_START = GAME_START.encode()
+_PRUNE_LOCK = 0x504C5950  # "PLYP"
 
 
 class PgnInvalid(Exception):
@@ -151,13 +153,12 @@ class PgnStore:
 
     @contextlib.contextmanager
     def _scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
-        file = tempfile.NamedTemporaryFile(dir=self.staging, prefix="upload-", delete=False)  # noqa: SIM115  # closed below, and removed unless published
-        path = Path(file.name)
-        try:
-            with file:
+        with tempfile.NamedTemporaryFile(dir=self.staging, prefix="upload-", delete=False) as file:
+            path = Path(file.name)
+            try:
                 yield path, file
-        finally:
-            path.unlink(missing_ok=True)
+            finally:
+                path.unlink(missing_ok=True)
 
     @contextlib.asynccontextmanager
     async def replacing(
@@ -177,11 +178,19 @@ class PgnStore:
         replaced = target.is_file()
         if replaced:
             os.replace(target, kept)
-        os.replace(upload.path, target)
+        try:
+            os.replace(upload.path, target)
+        except BaseException:
+            if replaced:
+                os.replace(kept, target)
+            raise
         try:
             yield
         except BaseException:
-            if not await committed():
+            # Even when the request is cancelled: the file must match the row.
+            with anyio.CancelScope(shield=True):
+                kept_row = await committed()
+            if not kept_row:
                 if replaced:
                     os.replace(kept, target)
                 else:
@@ -193,17 +202,35 @@ class PgnStore:
     def remove_test(self, test_id: int) -> None:
         shutil.rmtree(self.root / str(test_id), ignore_errors=True)
 
-    async def concatenated(self, paths: list[Path]) -> AsyncIterator[bytes]:
-        """The files at `paths` one after another, as one gzip file. One deleted since it
-        was listed is left out."""
-        for path in paths:
-            try:
-                handle = await anyio.open_file(path, "rb")
-            except FileNotFoundError:
-                continue
-            async with handle:
-                while chunk := await handle.read(_CHUNK_BYTES):
-                    yield chunk
+    async def concatenated(self, paths: list[Path]) -> AsyncIterator[bytes] | None:
+        """The files at `paths` one after another, as one gzip file, or None when none of
+        them is left. One deleted since it was listed is left out."""
+        for index, path in enumerate(paths):
+            if (first := await _opened(path)) is not None:
+                return _chunks(first, paths[index + 1 :])
+        return None
+
+
+async def _opened(path: Path) -> AsyncFile[bytes] | None:
+    try:
+        return await anyio.open_file(path, "rb")
+    except FileNotFoundError:
+        return None
+
+
+async def _chunks(first: AsyncFile[bytes], rest: list[Path]) -> AsyncIterator[bytes]:
+    async for chunk in _read(first):
+        yield chunk
+    for path in rest:
+        if (handle := await _opened(path)) is not None:
+            async for chunk in _read(handle):
+                yield chunk
+
+
+async def _read(handle: AsyncFile[bytes]) -> AsyncIterator[bytes]:
+    async with handle:
+        while chunk := await handle.read(_CHUNK_BYTES):
+            yield chunk
 
 
 async def record_upload(
@@ -221,12 +248,15 @@ async def record_upload(
     if batch is None or batch.worker_id != worker.id:
         raise _no_batch()
     _check_takes_pgns(await db.get_one(models.Test, batch.test_id))
+    _reported_pairs(batch)
     # Nothing is held while the body arrives.
     await db.commit()
     try:
         async with store.staged(body) as upload:
             batch, test, now = await workers_batch(db, services, worker, batch_id)
             _check_takes_pgns(test)
+            if upload.games > 2 * _reported_pairs(batch):
+                raise PgnInvalid("it holds more games than the Batch's reported pairs")
             row = await db.get(models.PgnFile, batch.id) or models.PgnFile(
                 batch_id=batch.id, test_id=test.id
             )
@@ -278,6 +308,18 @@ def _no_batch() -> Problem:
     )
 
 
+def _reported_pairs(batch: models.Batch) -> int:
+    """How many pairs the Batch's reports finished; refuse a PGN while there are none."""
+    pairs = sum(len(pairs) for pairs in parse_pair_ranges(batch.finished))
+    if not pairs:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            ProblemType.PAIRS_NOT_REPORTED,
+            "Report the Batch's finished pairs before sending their PGN.",
+        )
+    return pairs
+
+
 def _check_takes_pgns(test: models.Test) -> None:
     """Refuse a PGN for a test that saves none, or whose PGNs retention deleted."""
     if test.pgns_deleted_at is not None:
@@ -293,14 +335,17 @@ async def prune(db: AsyncSession, services: Services) -> list[int]:
     settings = await db.get_one(models.InstanceSettings, 1)
     if settings.pgn_retention_days is None and settings.pgn_max_mb is None:
         return []
+    # One prune at a time, so each sees what the last one left.
+    await db.execute(select(func.pg_advisory_xact_lock(_PRUNE_LOCK)))
     now = services.clock.now()
+    total = select(func.coalesce(func.sum(models.PgnFile.bytes), 0)).scalar_subquery()
     sizes = (
         select(models.PgnFile.test_id, func.sum(models.PgnFile.bytes).label("bytes"))
         .group_by(models.PgnFile.test_id)
         .subquery()
     )
     rows = await db.execute(
-        select(models.Test.id, models.Test.finished_at, sizes.c.bytes)
+        select(models.Test.id, models.Test.finished_at, sizes.c.bytes, total)
         .join(sizes, sizes.c.test_id == models.Test.id)
         .where(
             models.Test.state.in_(models.CLOSED_STATES),
@@ -309,7 +354,8 @@ async def prune(db: AsyncSession, services: Services) -> list[int]:
         )
         .order_by(models.Test.finished_at, models.Test.id)
     )
-    closed = [(test_id, finished_at, int(size)) for test_id, finished_at, size in rows]
+    found = rows.all()
+    closed = [(test_id, finished_at, int(size)) for test_id, finished_at, size, _ in found]
     doomed: list[int] = []
     if (days := settings.pgn_retention_days) is not None:
         cutoff = now - timedelta(days=days)
@@ -319,20 +365,26 @@ async def prune(db: AsyncSession, services: Services) -> list[int]:
             if finished_at is not None and finished_at <= cutoff
         ]
     if (cap := settings.pgn_max_mb) is not None:
-        total = await db.scalar(select(func.coalesce(func.sum(models.PgnFile.bytes), 0))) or 0
-        total -= sum(size for test_id, _, size in closed if test_id in doomed)
+        # Every test's PGNs count towards the size, running tests' too.
+        left = int(found[0][3]) if found else 0
+        left -= sum(size for test_id, _, size in closed if test_id in doomed)
         for test_id, _, size in closed:
-            if total <= cap * MB:
+            if left <= cap * MB:
                 break
             if test_id not in doomed:
                 doomed.append(test_id)
-                total -= size
+                left -= size
     if not doomed:
         await db.commit()
         return []
     tests = await db.scalars(
         select(models.Test)
-        .where(models.Test.id.in_(doomed), models.Test.pgns_deleted_at.is_(None))
+        .where(
+            models.Test.id.in_(doomed),
+            # Still closed: one resumed since it was listed keeps its PGNs.
+            models.Test.state.in_(models.CLOSED_STATES),
+            models.Test.pgns_deleted_at.is_(None),
+        )
         .order_by(models.Test.id)
         .with_for_update()
     )

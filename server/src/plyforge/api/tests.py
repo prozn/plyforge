@@ -746,7 +746,6 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "beta": test.beta,
         "scale_method": test.scale_method.value,
         "syzygy": test.syzygy,
-        "save_pgns": test.save_pgns,
         "priority": test.priority,
         "throughput": test.throughput,
     }
@@ -761,6 +760,8 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
     # Every test created before Books played from the start position.
     settings["book"] = None if test.book is None else BookSnapshot.stored(test.book).sha256
+    # And every test created before Save PGNs saved none.
+    settings["save_pgns"] = test.save_pgns
     edited = [
         path
         for path in SCHEDULING_SETTINGS
@@ -975,8 +976,11 @@ async def download_test_pgns(
     if not paths:
         raise Problem(HTTPStatus.NOT_FOUND, "no-pgns", "The test has no PGNs yet.")
     await db.commit()
+    # Gone since they were listed, as when retention or a delete got there first.
+    if (chunks := await services.pgns.concatenated(paths)) is None:
+        raise Problem(HTTPStatus.GONE, "pgns-deleted", "The test's PGNs were deleted.")
     return StreamingResponse(
-        services.pgns.concatenated(paths),
+        chunks,
         media_type="application/gzip",
         headers={"Content-Disposition": f'attachment; filename="plyforge-test-{test.id}.pgn.gz"'},
     )

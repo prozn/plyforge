@@ -36,7 +36,7 @@ import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
-import { formatParameters, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
+import { formatParameters, formatValue, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
@@ -349,7 +349,7 @@ function Configuration({ test }: { test: Test }) {
       paths: ["syzygy"],
     },
     { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
-    { term: "Save PGNs", value: test.save_pgns ? "On" : "Off", paths: ["save_pgns"] },
+    { term: "Save PGNs", value: formatValue("save_pgns", test.save_pgns), paths: ["save_pgns"] },
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
       return value == null ? [] : [{ term: label, value, paths: [path] }];

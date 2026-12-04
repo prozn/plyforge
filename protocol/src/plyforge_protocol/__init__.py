@@ -37,12 +37,16 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    `batch-not-found`.
 5. `PUT /worker/batch/{id}/pgn` with a raw `application/gzip` body, for a Batch whose
    test saves PGNs (`save_pgns`), once its final report is in: the games of the pairs
-   that report finished, and no others. The reply is 204. Sending it again replaces
+   the instance accepted as finished, and no others. When the final report is refused,
+   as when the test was paused, send the games of the pairs earlier reports finished.
+   The reply is 204. Sending it again replaces
    what was sent. Retry it in the background, while the next Batch plays, for as long
    as the instance is busy or out of reach; a lost upload only leaves a gap in the
-   test's PGNs, since results never depend on them. A body that isn't gzip gets
-   `pgn-invalid`, and one over 256 MB `pgn-too-large`; a test that doesn't save PGNs,
-   or whose PGNs were deleted, gets `pgns-not-saved` or `pgns-deleted`.
+   test's PGNs, since results never depend on them. A body that isn't gzip, or holds
+   more games than the reported pairs, gets `pgn-invalid`, and one over 256 MB
+   `pgn-too-large`; a Batch with no pairs reported gets `pairs-not-reported`; a test
+   that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
+   `pgns-deleted`.
 
 A Batch of an SPSA test carries `perturbations` that tile its pairs in order. Play
 each one's pairs with its option values, and report it, with the signs it was issued
@@ -112,6 +116,7 @@ class ProblemType(enum.StrEnum):
     PGN_TOO_LARGE = "pgn-too-large"
     PGNS_NOT_SAVED = "pgns-not-saved"
     PGNS_DELETED = "pgns-deleted"
+    PAIRS_NOT_REPORTED = "pairs-not-reported"
 
 
 class Message(BaseModel):

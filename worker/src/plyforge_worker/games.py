@@ -68,8 +68,8 @@ class PairTally:
     draws: int = 0
     endings: Counter[Termination] = field(default_factory=Counter)
     finished: set[int] = field(default_factory=set)
-    # The `GameId`s fastchess gives the finished pairs' games in its PGN.
-    pgn_games: set[int] = field(default_factory=set)
+    # The `GameId`s fastchess gives each finished pair's games in its PGN.
+    pgn_games: dict[int, tuple[int, ...]] = field(default_factory=dict)
     _games: dict[int, tuple[int, str]] = field(default_factory=dict)
     # The finished games of each round still missing its other game: points, ending
     # and PGN `GameId`.
@@ -105,8 +105,13 @@ class PairTally:
         for game_points, ending, _ in pair:
             self._count_game(game_points, ending)
         self.pentanomial[int(sum(game_points for game_points, _, _ in pair) * 2)] += 1
-        self.finished.add(self.pair_start + round_ - 1)
-        self.pgn_games.update(game_id for _, _, game_id in pair)
+        number = self.pair_start + round_ - 1
+        self.finished.add(number)
+        self.pgn_games[number] = tuple(game_id for _, _, game_id in pair)
+
+    def games_of(self, pairs: set[int]) -> set[int]:
+        """The PGN `GameId`s of those of `pairs` this tally finished."""
+        return {game for number in pairs & self.finished for game in self.pgn_games[number]}
 
     def _count_game(self, points: float, termination: object) -> None:
         if points == 1.0:

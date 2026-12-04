@@ -6,17 +6,20 @@ The protocol is driven call by call with a `RawWorker`; the real worker's upload
 
 import gzip
 import os
+import shutil
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from fake_fastchess import SIX_PAIRS_PGN
+from sqlalchemy import text
 
-from conftest import drawn_pairs, raw_worker
+from conftest import drawn_pairs, edit_instance_defaults, raw_worker
 from plyforge_protocol.pgn import game_id, game_ids, games
 
 if TYPE_CHECKING:
     import httpx2
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker
@@ -82,10 +85,12 @@ async def test_a_worker_uploads_a_batchs_pgn_and_sending_it_again_replaces_it(
     assert test["pgns"] == {"games": 4, "bytes": len(body), "deleted": False}
 
 
-async def test_an_upload_is_refused_for_a_test_without_pgns_another_workers_batch_or_no_gzip(
+async def test_an_upload_is_refused_unless_it_holds_the_reported_pairs_of_the_workers_batch(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """One refusal per kind of problem."""
+    """One refusal per kind of problem: a test that saves no PGNs, a Batch with no pairs
+    reported yet, a body that isn't gzip, more games than the reported pairs hold, and
+    another worker's Batch."""
     plain = await instance.create_stub_test(stub_engine, games=4)
     await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True)
     token = (await instance.new_worker_token())["token"]
@@ -99,13 +104,20 @@ async def test_an_upload_is_refused_for_a_test_without_pgns_another_workers_batc
             batch = await worker.request_batch()
             assert batch is not None
             batches[batch["test_id"] == plain] = batch["id"]
+        saving = batches[False]
         not_saved = await upload(worker, batches[True], pgn_of(1))
-        not_gzip = await upload(worker, batches[False], b'[Event "x"]\n')
-        not_theirs = await upload(other, batches[False], pgn_of(1))
+        unreported = await upload(worker, saving, pgn_of(1, 2))
+        await worker.report(saving, **drawn_pairs("0", 1))
+        not_gzip = await upload(worker, saving, b'[Event "x"]\n')
+        too_many = await upload(worker, saving, pgn_of(1, 2, 3))
+        not_theirs = await upload(other, saving, pgn_of(1, 2))
 
-    problems = [(r.status_code, r.json()["type"]) for r in (not_saved, not_gzip, not_theirs)]
+    refused = (not_saved, unreported, not_gzip, too_many, not_theirs)
+    problems = [(r.status_code, r.json()["type"]) for r in refused]
     assert problems == [
         (HTTPStatus.CONFLICT, "pgns-not-saved"),
+        (HTTPStatus.CONFLICT, "pairs-not-reported"),
+        (HTTPStatus.UNPROCESSABLE_CONTENT, "pgn-invalid"),
         (HTTPStatus.UNPROCESSABLE_CONTENT, "pgn-invalid"),
         (HTTPStatus.NOT_FOUND, "batch-not-found"),
     ]
@@ -130,6 +142,8 @@ async def test_a_read_token_downloads_the_pgns_mid_test_as_one_gzip_in_batch_ord
         early, late = [await w.request_batch() for w in (first, second)]
         assert early is not None
         assert late is not None
+        for worker, batch in ((first, early), (second, late)):
+            await worker.report(batch["id"], **drawn_pairs(str(batch["pair_start"]), 1))
         # Uploaded out of order: the download still follows the Batches.
         await upload(second, late["id"], pgn_of(5, 6))
         await upload(first, early["id"], pgn_of(2, 1))
@@ -247,3 +261,36 @@ async def test_deleting_a_test_deletes_its_pgns(
 
     assert deleted.status_code == HTTPStatus.NO_CONTENT, deleted.text
     assert not (instance.data_dir / "pgns" / str(test_id)).exists()
+
+
+async def test_a_download_whose_files_went_meanwhile_says_they_were_deleted(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """As when retention or a delete removes them between listing and reading."""
+    await instance.register_stub_engine(stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        test_id, _ = await played_test(instance, worker, pgn_of(1, 2), finish=False)
+    shutil.rmtree(instance.data_dir / "pgns" / str(test_id))
+
+    download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
+
+    assert (download.status_code, download.json()["type"]) == (HTTPStatus.GONE, "pgns-deleted")
+
+
+async def test_a_test_created_before_save_pgns_clones_as_saving_none(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    test_id = await instance.create_stub_test(stub_engine, games=4)
+    # As the upgrade leaves a test created before Save PGNs.
+    await connection.execute(
+        text("UPDATE tests SET setting_sources = setting_sources - 'save_pgns' WHERE id = :id"),
+        {"id": test_id},
+    )
+    saved = await edit_instance_defaults(instance.client, "fixed_games", save_pgns=True)
+    assert saved.is_success, saved.text
+
+    clone = (await instance.client.get(f"/api/v1/tests/{test_id}/clone")).json()
+
+    assert clone["original"]["save_pgns"] is False
+    assert "save_pgns" in clone["changed"]
