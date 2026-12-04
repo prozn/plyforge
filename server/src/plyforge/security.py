@@ -2,24 +2,34 @@ import hashlib
 import hmac
 import secrets
 
+import anyio
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
-_hasher = PasswordHasher()
 
-# Verified against when a username is unknown, so a miss costs as long as a hit.
-_DUMMY_HASH = _hasher.hash("plyforge-dummy-password")
+class Passwords:
+    """Hashes and checks passwords with Argon2, off the event loop. `hasher` sets the
+    cost: Argon2's recommended defaults unless given."""
 
+    def __init__(self, hasher: PasswordHasher | None = None) -> None:
+        self._hasher = hasher or PasswordHasher()
+        # Verified against when a username is unknown, so a miss costs as long as a hit.
+        self._dummy_hash = self._hasher.hash("plyforge-dummy-password")
 
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    async def hash(self, password: str) -> str:
+        return await anyio.to_thread.run_sync(self._hasher.hash, password)
 
+    async def verify(self, password_hash: str | None, password: str) -> bool:
+        return await anyio.to_thread.run_sync(self._verify, password_hash, password)
 
-def verify_password(password_hash: str | None, password: str) -> bool:
-    try:
-        return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
-    except VerifyMismatchError, InvalidHashError:
-        return False
+    def _verify(self, password_hash: str | None, password: str) -> bool:
+        try:
+            return (
+                self._hasher.verify(password_hash or self._dummy_hash, password)
+                and password_hash is not None
+            )
+        except VerifyMismatchError, InvalidHashError:
+            return False
 
 
 def new_token() -> str:

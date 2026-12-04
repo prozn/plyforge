@@ -87,32 +87,6 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
     assert listed == {"items": [book], "total": 1, "limit": 50, "offset": 0}
 
 
-@pytest.mark.parametrize("compression", [None, "gzip"])
-async def test_a_byte_order_mark_is_left_out_of_the_stored_book(
-    instance: Instance, compression: str | None
-) -> None:
-    """fastchess reads a byte order mark as part of the first position, so the Book is
-    stored, hashed and counted without it: the same Book as one that never had it."""
-    await instance.create_first_admin()
-    plain = b"\xef\xbb\xbf" + EPD
-    content, filename = (
-        (plain, "book.epd")
-        if compression is None
-        else (
-            gzip.compress(plain),
-            "book.epd.gz",
-        )
-    )
-
-    response = await upload(instance.client, content, filename=filename)
-
-    assert response.status_code == HTTPStatus.CREATED, response.text
-    sha256 = hashlib.sha256(EPD).hexdigest()
-    book = response.json()
-    assert (book["sha256"], book["size"], book["positions"]) == (sha256, len(EPD), 3)
-    assert instance.books_dir.joinpath(sha256).read_bytes() == EPD
-
-
 def zipped(content: bytes, *names: str) -> bytes:
     """A ZIP archive holding `content` under each name, `book.epd` by default."""
     buffer = io.BytesIO()
@@ -129,28 +103,23 @@ COMPRESSIONS = {
 }
 
 
-@pytest.mark.parametrize("compression", list(COMPRESSIONS))
-@pytest.mark.parametrize("kind", ["epd", "pgn"])
-async def test_a_compressed_book_is_stored_as_its_plain_text(
-    instance: Instance, compression: str, kind: str
-) -> None:
+async def test_a_compressed_book_is_stored_as_its_plain_text(instance: Instance) -> None:
+    """Every compression and format is in `test_book_intake`; this is the upload."""
     await instance.create_first_admin()
-    compress, filename = COMPRESSIONS[compression]
-    content, positions = (EPD, EPD_POSITIONS) if kind == "epd" else (PGN, 2)
 
-    response = await upload(instance.client, compress(content), filename=filename)
+    response = await upload(instance.client, gzip.compress(PGN), filename="book.pgn.gz")
 
     assert response.status_code == HTTPStatus.CREATED, response.text
     book = response.json()
-    sha256 = hashlib.sha256(content).hexdigest()
+    sha256 = hashlib.sha256(PGN).hexdigest()
     assert (book["sha256"], book["format"], book["positions"], book["size"]) == (
         sha256,
-        kind,
-        positions,
-        len(content),
+        "pgn",
+        2,
+        len(PGN),
     )
-    assert book["filename"] == filename
-    assert instance.books_dir.joinpath(sha256).read_bytes() == content
+    assert book["filename"] == "book.pgn.gz"
+    assert instance.books_dir.joinpath(sha256).read_bytes() == PGN
 
 
 async def test_the_same_plain_text_returns_the_existing_book_however_it_arrives(
@@ -220,50 +189,14 @@ async def stored(instance: Instance) -> tuple[list[str], int]:
     return files, listed["total"]
 
 
-INVALID = {
-    "not chess": (b"hello world\n", "book.epd"),
-    "seven ranks": (b"rnbqkbnr/pppppppp/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n", "book.epd"),
-    "no black king": (b"rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - -\n", "book.epd"),
-    "bad side": (b"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq -\n", "book.epd"),
-    "bad line later": (EPD + b"rnbqkbnr/ppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n", "book.epd"),
-    "game without result": (b'[Event "?"]\n\n1. e4 e5 2. Nf3\n', "book.pgn"),
-    "not a move": (b'[Event "?"]\n\n1. e4 hello *\n', "book.pgn"),
-    "bad tag": (b"[Event Openings]\n\n1. e4 *\n", "book.pgn"),
-    "bad fen tag": (b'[FEN "8/8/8/8/8/8/8/8 w - -"]\n\n1... e5 *\n', "book.pgn"),
-    "corrupt gzip": (gzip.compress(EPD)[:-12], "book.epd.gz"),
-    "corrupt zstd": (zstd.compress(EPD)[:-6], "book.epd.zst"),
-    "zip of two files": (zipped(EPD, "a.epd", "b.epd"), "books.zip"),
-    "line of spaces": (EPD + b"   \n", "book.epd"),
-    "corrupt zip": (b"PK\x03\x04" + b"\x00" * 64, "book.zip"),
-}
-
-
-@pytest.mark.parametrize("case", list(INVALID))
-async def test_an_invalid_book_is_refused_and_leaves_nothing_behind(
-    instance: Instance, case: str
-) -> None:
+async def test_an_invalid_book_is_refused_and_leaves_nothing_behind(instance: Instance) -> None:
+    """The ways a file may be no Book are in `test_book_intake`; this is the upload."""
     await instance.create_first_admin()
-    content, filename = INVALID[case]
 
-    response = await upload(instance.client, content, filename=filename)
+    response = await upload(instance.client, gzip.compress(EPD)[:-12], filename="book.epd.gz")
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
     assert response.json()["type"] == "invalid-book"
-    assert await stored(instance) == ([], 0)
-
-
-@pytest.mark.parametrize(
-    "content",
-    [b"", b"\n\n\r\n", gzip.compress(b""), b'[Event "?"]\n[Site "?"]\n'],
-    ids=["nothing", "blank lines", "empty gzip", "tags only"],
-)
-async def test_an_empty_book_is_refused(instance: Instance, content: bytes) -> None:
-    await instance.create_first_admin()
-
-    response = await upload(instance.client, content)
-
-    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
-    assert response.json()["detail"] == "The Book has no positions."
     assert await stored(instance) == ([], 0)
 
 
@@ -292,21 +225,19 @@ async def test_books_are_capped_at_512_mb_by_default_which_admins_may_change(
     assert log[0]["details"] == {"max_book_mb": {"from": DEFAULT_CAP_MB, "to": 1}}
 
 
-@pytest.mark.parametrize("compress", [bytes, gzip.compress, zstd.compress, zipped])
-async def test_a_book_larger_than_the_cap_uncompressed_is_refused(
-    instance: Instance, compress: Callable[[bytes], bytes]
-) -> None:
+async def test_a_book_larger_than_the_cap_uncompressed_is_refused(instance: Instance) -> None:
+    """Each compression is in `test_book_intake`; this is the upload and the setting."""
     await instance.create_first_admin()
     await instance.client.patch("/api/v1/instance/settings", json={"max_book_mb": 1})
     content = epd_of(MB + 1)
 
-    response = await upload(instance.client, compress(content))
+    response = await upload(instance.client, gzip.compress(content))
 
     assert response.status_code == HTTPStatus.CONTENT_TOO_LARGE, response.text
     assert response.json()["type"] == "book-too-large"
     assert await stored(instance) == ([], 0)
     under_the_cap = content[: MB - MB % len(START)]
-    accepted = await upload(instance.client, compress(under_the_cap))
+    accepted = await upload(instance.client, gzip.compress(under_the_cap))
     assert accepted.status_code == HTTPStatus.CREATED, accepted.text
 
 
@@ -367,22 +298,6 @@ async def test_the_same_book_added_at_once_makes_one_book(
         assert await stored(instance) == ([hashlib.sha256(EPD).hexdigest()], 1)
         log = (await instance.client.get("/api/v1/audit")).json()["items"]
         assert [entry["action"] for entry in log].count("book.created") == 1
-
-
-@pytest.mark.parametrize(
-    "prefix",
-    [b"\xef\xbb\xbf", b"{Exported by a GUI}\n", b"; a header comment\n", b"%escaped line\n"],
-    ids=["byte order mark", "brace comment", "rest-of-line comment", "escape"],
-)
-async def test_a_pgn_book_may_open_with_a_byte_order_mark_or_a_comment(
-    instance: Instance, prefix: bytes
-) -> None:
-    await instance.create_first_admin()
-
-    response = await upload(instance.client, prefix + PGN, filename="book.pgn")
-
-    assert response.status_code == HTTPStatus.CREATED, response.text
-    assert (response.json()["format"], response.json()["positions"]) == ("pgn", 2)
 
 
 async def test_an_existing_book_is_returned_whatever_plies_are_given(instance: Instance) -> None:

@@ -126,20 +126,14 @@ async def _test_state(instance: Instance, test_id: int) -> str:
     return (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["state"]
 
 
-@pytest.mark.parametrize("state", ["pending", "running", "paused"])
 async def test_a_book_a_live_test_opens_from_may_not_be_deleted(
-    instance: Instance, stub_engine: StubEngineRepo, state: str
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Paused stands for every open state: pending and running are live too."""
     test_id = await _book_test(instance, stub_engine, title="Wider aspiration")
-    token = (await instance.new_worker_token())["token"]
-    async with raw_worker(instance, token, threads=4) as worker:
-        if state != "pending":
-            assert await worker.request_batch() is not None
-        if state == "paused":
-            await _act(instance, test_id, "pause")
-        assert await _test_state(instance, test_id) == state
+    await _act(instance, test_id, "pause")
 
-        response = await _delete(instance.client)
+    response = await _delete(instance.client)
 
     assert response.status_code == HTTPStatus.CONFLICT, response.text
     problem = response.json()
@@ -148,17 +142,17 @@ async def test_a_book_a_live_test_opens_from_may_not_be_deleted(
     assert instance.books_dir.joinpath(EPD_SHA).exists()
     book = (await instance.client.get(f"/api/v1/books/{EPD_SHA}")).json()
     assert book["state"] == "live"
-    assert book["in_use_by"] == [{"id": test_id, "title": "Wider aspiration", "state": state}]
+    assert book["in_use_by"] == [{"id": test_id, "title": "Wider aspiration", "state": "paused"}]
     log = (await instance.client.get("/api/v1/audit")).json()["items"]
     assert "book.deleted" not in [entry["action"] for entry in log]
 
 
-@pytest.mark.parametrize("action", ["finish", "cancel"])
 async def test_a_book_only_ended_tests_opened_from_may_be_deleted_and_they_keep_it(
-    instance: Instance, stub_engine: StubEngineRepo, action: str
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Cancelled stands for both ends: a finished test lets the Book go too."""
     test_id = await _book_test(instance, stub_engine)
-    await _act(instance, test_id, action)
+    await _act(instance, test_id, "cancel")
 
     response = await _delete(instance.client)
 

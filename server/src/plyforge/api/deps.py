@@ -43,7 +43,7 @@ from plyforge_protocol import (
 def get_services(request: Request) -> Services:
     services = request.app.state.services
     if not isinstance(services, Services):
-        raise TypeError("the app was not built by create_app")
+        raise TypeError("no Instance is bound to the app: see bind_instance")
     return services
 
 

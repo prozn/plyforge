@@ -8,6 +8,7 @@ clone it over `file://`; `just e2e` mounts one into the instance's container.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -27,6 +28,10 @@ _GIT_ENV = {
     "GIT_AUTHOR_EMAIL": "stub@plyforge.invalid",
     "GIT_COMMITTER_NAME": "Stub Author",
     "GIT_COMMITTER_EMAIL": "stub@plyforge.invalid",
+    # One date for every commit, so the same commits make the same SHAs in every repo,
+    # and a worker's build of a Revision serves every test that commits it.
+    "GIT_AUTHOR_DATE": "2026-01-01T12:00:00Z",
+    "GIT_COMMITTER_DATE": "2026-01-01T12:00:00Z",
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
 }
@@ -73,6 +78,18 @@ class StubEngineRepo:
         repo = cls(path=path, _work=work)
         repo.commit(bench=bench, message="Stub engine", branch=branch)
         return repo
+
+    def copy(self, path: Path) -> StubEngineRepo:
+        """A copy of this repo at `path`, with its own scratch clone: a few milliseconds
+        where `create` runs git eight times."""
+        work = path.with_name(f"{path.name}.work")
+        shutil.copytree(self.path, path)
+        shutil.copytree(self._work, work)
+        config = work / ".git" / "config"
+        config.write_text(
+            config.read_text().replace(f"url = {self.url}\n", f"url = {path.as_uri()}\n")
+        )
+        return StubEngineRepo(path=path, _work=work)
 
     def commit(
         self,

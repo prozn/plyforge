@@ -60,6 +60,14 @@ class Compilers:
 
 
 @pytest.fixture
+def shared_builds(tmp_path: Path) -> Path:
+    """These tests count compiler runs, so each test's worker builds for itself."""
+    builds = tmp_path / "own-builds"
+    builds.mkdir()
+    return builds
+
+
+@pytest.fixture
 def compilers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Compilers:
     found = Compilers(tmp_path / "bin", monkeypatch)
     found.add("gcc", "g++", "clang", "clang++")

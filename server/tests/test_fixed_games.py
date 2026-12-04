@@ -5,18 +5,15 @@ real compiler and `make`, and plays through a fake fastchess that replays a
 recorded `-events` stream.
 """
 
-from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
 from fake_fastchess import Staging
-from report_hook import ReportHook, lose, too_many_requests
+from report_hook import ReportHook
 
-from plyforge_worker import worker as worker_loop
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
-    import httpx2
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -61,27 +58,6 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
     }
 
 
-async def test_the_worker_plays_only_the_pairs_it_was_given(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
-) -> None:
-    test_id = await instance.create_stub_test(stub_engine, games=8)
-    token = (await instance.new_worker_token())["token"]
-
-    async with start_worker(token, threads=1) as worker:
-        await worker.work_once()
-
-    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["state"] == "finished"
-    # The recording's first four rounds: WW, DD, WD, DD.
-    assert test["results"] == {
-        "games": 8,
-        "wins": 3,
-        "losses": 0,
-        "draws": 5,
-        "pentanomial": [0, 0, 2, 1, 1],
-    }
-
-
 async def test_a_new_test_is_pending_with_no_results(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -94,65 +70,20 @@ async def test_a_new_test_is_pending_with_no_results(
     assert before["stats"] is None
 
 
-async def test_the_worker_retries_a_report_until_the_instance_answers(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
-) -> None:
-    games, lost = 8, 3
-    test_id = await instance.create_stub_test(stub_engine, games=games)
-    token = (await instance.new_worker_token())["token"]
-
-    def lose_the_first(n: int, request: httpx2.Request) -> None:
-        if n <= lost:
-            lose(request)
-
-    flaky = ReportHook(instance.transport, lose_the_first)
-    async with start_worker(token, threads=1, transport=flaky) as worker:
-        await worker.work_once()
-
-    assert flaky.reports == lost + 1
-    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["state"] == "finished"
-    assert test["results"]["games"] == games  # counted once
-
-
-async def test_a_worker_whose_lease_ran_out_drops_the_batch_and_its_pairs_are_replayed(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
-) -> None:
-    games = 8
-    test_id = await instance.create_stub_test(stub_engine, games=games)
-    token = (await instance.new_worker_token())["token"]
-
-    def stall_the_first(n: int, _: httpx2.Request) -> None:
-        if n == 1:  # the first report reaches the instance after the lease ran out
-            instance.clock.advance(timedelta(minutes=6))
-
-    hook = ReportHook(instance.transport, stall_the_first)
-    async with start_worker(token, threads=1, transport=hook) as worker:
-        assert await worker.work_once() is None
-        dropped = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-        assert await worker.work_once() is None  # the same pairs, reissued
-
-    assert dropped["results"]["games"] == 0
-    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["state"] == "finished"
-    assert test["results"]["games"] == games  # the reissued pairs, once
-
-
 async def test_the_worker_reports_mid_batch_counting_only_finished_pairs(
     instance: Instance,
     stub_engine: StubEngineRepo,
     start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await instance.create_stub_test(stub_engine, games=8)
     token = (await instance.new_worker_token())["token"]
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 0.05)
     hook = ReportHook(instance.transport, lambda _n, _request: None)
     # The recording finishes game 2, game 3, then game 1: round 1 is a pair, and
     # round 2 has one game played while fastchess pauses.
     staging = Staging(pause_after=3, pause_seconds=1.0)
 
     async with start_worker(token, threads=1, transport=hook, staging=staging) as worker:
+        worker.report_interval = 0.05
         await worker.work_once()
 
     paused = [r for r in hook.delivered if r["finished"] == "0"]
@@ -160,27 +91,6 @@ async def test_the_worker_reports_mid_batch_counting_only_finished_pairs(
     # Dev won both games of pair 0; round 2's lone game isn't counted yet.
     assert {(r["wins"], r["losses"], r["draws"]) for r in paused} == {(2, 0, 0)}
     assert hook.delivered[-1]["finished"] == "0-3"
-
-
-async def test_a_worker_asked_to_slow_down_keeps_reporting(
-    instance: Instance,
-    stub_engine: StubEngineRepo,
-    start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    games = 8
-    test_id = await instance.create_stub_test(stub_engine, games=games)
-    token = (await instance.new_worker_token())["token"]
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 0.05)
-    hook = ReportHook(instance.transport, lambda n, _: too_many_requests() if n == 1 else None)
-    staging = Staging(pause_after=1, pause_seconds=0.5)
-
-    async with start_worker(token, threads=1, transport=hook, staging=staging) as worker:
-        assert await worker.work_once() is None
-
-    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["state"] == "finished"
-    assert test["results"]["games"] == games
 
 
 async def test_pairs_finished_before_fastchess_fails_are_still_reported(

@@ -6,6 +6,8 @@ A modern take on OpenBench: a lightweight web UI and orchestrator that distribut
 
 The layout, recipes and coding standards are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run `uv run just lint` before you finish, and `uv run just ci` when the change touches behaviour.
 
+Before adding or changing a test, read "Tests" in `CONTRIBUTING.md`, especially "Keeping tests fast and deterministic".
+
 ## Research
 
 Background on OpenBench, SPRT/Elo maths, SPSA, fastchess, workers and the stack is in `docs/research/<topic>.md`. Where research and an ADR in `docs/adr/` disagree, the ADR wins.

@@ -16,12 +16,14 @@ from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
 import httpx2
 import pytest
+from argon2 import PasswordHasher
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
 from fake_github import FakeGitHub
@@ -40,11 +42,13 @@ if TYPE_CHECKING:
 
 from sse_client import EventStream, event_stream
 
-from plyforge.app import create_app
+from plyforge.app import bind_instance, build_app, instance_services
 from plyforge.db import Database, run_migrations
 from plyforge.draws import SystemDraws
+from plyforge.security import Passwords
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import WorkerConfig
 from plyforge_worker.worker import Worker
@@ -477,6 +481,16 @@ def drawn_pairs(pairs: str, count: int) -> dict[str, object]:
 
 StartInstance = Callable[..., AbstractAsyncContextManager[Instance]]
 
+# Argon2 at its lowest cost: the real hashing, at a fraction of a millisecond.
+CHEAP_PASSWORDS = Passwords(PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
+
+
+@cache
+def shared_app() -> FastAPI:
+    """The app every test's Instance runs on. Building its routes costs ~75 ms, so it
+    is built once and each Instance binds its own Services to it."""
+    return build_app()
+
 
 @pytest.fixture
 def start_instance(
@@ -490,6 +504,7 @@ def start_instance(
     caplog.set_level(logging.INFO, logger="plyforge")
     clock = FakeClock()
     draws = FakeDraws()
+    running = False
 
     @asynccontextmanager
     async def start(
@@ -506,32 +521,40 @@ def start_instance(
                 **overrides,
             }
         )
-        app = create_app(
+        services = instance_services(
             settings,
             database=database or Database(connection),
             clock=clock,
             draws=draws,
-            migrate=False,
+            passwords=CHEAP_PASSWORDS,
             github_transport=github.transport,
         )
+        nonlocal running
+        assert not running, "Instances share the session's app, so run one at a time"
+        app = shared_app()
+        bind_instance(app, services, migrate=False)
         transport = httpx2.ASGITransport(app=app)
-        async with (
-            LifespanManager(app),
-            httpx2.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
-            AsyncExitStack() as stack,
-        ):
-            yield Instance(
-                client=client,
-                clock=clock,
-                draws=draws,
-                caplog=caplog,
-                transport=transport,
-                url=url,
-                app=app,
-                stack=stack,
-                github=github,
-                data_dir=settings.data_dir,
-            )
+        running = True
+        try:
+            async with (
+                LifespanManager(app),
+                httpx2.AsyncClient(transport=transport, base_url=url, headers=CSRF) as client,
+                AsyncExitStack() as stack,
+            ):
+                yield Instance(
+                    client=client,
+                    clock=clock,
+                    draws=draws,
+                    caplog=caplog,
+                    transport=transport,
+                    url=url,
+                    app=app,
+                    stack=stack,
+                    github=github,
+                    data_dir=settings.data_dir,
+                )
+        finally:
+            running = False
 
     return start
 
@@ -548,10 +571,23 @@ async def instance(start_instance: StartInstance) -> AsyncGenerator[Instance]:
         yield running
 
 
+@pytest.fixture(scope="session")
+def stub_engine_template(tmp_path_factory: pytest.TempPathFactory) -> StubEngineRepo:
+    """The stub engine's repo as it starts, which every test's copy starts from."""
+    return StubEngineRepo.create(tmp_path_factory.mktemp("template") / "stub-engine.git")
+
+
 @pytest.fixture
-def stub_engine(tmp_path: Path) -> StubEngineRepo:
+def stub_engine(tmp_path: Path, stub_engine_template: StubEngineRepo) -> StubEngineRepo:
     """An engine's git repo, served over `file://` as its git host."""
-    return StubEngineRepo.create(tmp_path / "hosts" / "stub-engine.git")
+    return stub_engine_template.copy(tmp_path / "hosts" / "stub-engine.git")
+
+
+@pytest.fixture(scope="session")
+def shared_builds(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Engine builds every test's real worker shares. The stub engine's commits have the
+    same SHAs in every test, so each Revision is compiled once per run."""
+    return tmp_path_factory.mktemp("builds")
 
 
 StartWorker = Callable[..., AbstractAsyncContextManager[Worker]]
@@ -565,9 +601,13 @@ def host_cc_as_gcc() -> FakeTools:
 
 
 @pytest.fixture
-def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
+def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> StartWorker:
     """Start a real worker loop against the instance, with the fake fastchess replaying
-    `stream`."""
+    `stream`. Its home keeps engine builds in `shared_builds`."""
+    home = tmp_path / "worker"
+    builds = binary_cache_dir(home)
+    builds.parent.mkdir(parents=True)
+    builds.symlink_to(shared_builds, target_is_directory=True)
 
     @asynccontextmanager
     async def start(  # noqa: PLR0913  # one keyword option per faked boundary
@@ -593,7 +633,7 @@ def start_worker(instance: Instance, tmp_path: Path) -> StartWorker:
             worker = Worker(
                 config,
                 http=http,
-                home=tmp_path / "worker",
+                home=home,
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
