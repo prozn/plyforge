@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
 import { ApiProblem } from "@/api/fetcher";
 import {
+  getDownloadTestPgnsUrl,
   getGetTestWorkersQueryKey,
   retryWorker,
   useGetEngine,
@@ -40,7 +41,7 @@ import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
-import { bookLabel, mayRetry, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
+import { bookLabel, mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
@@ -113,6 +114,7 @@ export function TestReport() {
             Build failing
           </span>
         )}
+        <Pgns test={test} />
         <TestActions test={test} />
         {test.description && (
           <p className="text-muted-foreground w-full text-sm whitespace-pre-wrap">
@@ -231,6 +233,33 @@ function Gone({ testId }: { testId: number }) {
   );
 }
 
+/** The download of the games its workers uploaded so far, or that they were deleted. */
+function Pgns({ test }: { test: Test }) {
+  const label = pgnsLabel(test.pgns);
+  if (label === null) return null;
+  if ("note" in label) {
+    return (
+      <span
+        className="text-muted-foreground text-xs"
+        data-testid="pgns-deleted"
+        title="The instance's PGN retention settings deleted this test's games; its results stay"
+      >
+        {label.note}
+      </span>
+    );
+  }
+  return (
+    <a
+      href={getDownloadTestPgnsUrl(test.id)}
+      download
+      className={buttonVariants({ variant: "outline", size: "sm" })}
+      data-testid="download-pgns"
+    >
+      {label.download}
+    </a>
+  );
+}
+
 export function StateBadge({ test }: { test: Test }) {
   return (
     <span
@@ -320,6 +349,7 @@ function Configuration({ test }: { test: Test }) {
       paths: ["syzygy"],
     },
     { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
+    { term: "Save PGNs", value: test.save_pgns ? "On" : "Off", paths: ["save_pgns"] },
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
       return value == null ? [] : [{ term: label, value, paths: [path] }];

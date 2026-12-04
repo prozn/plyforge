@@ -26,7 +26,8 @@ from plyforge.api.deps import (
     WorkerId,
     check_worker,
 )
-from plyforge.api.tests import publish_test
+from plyforge.api.tests import prune_pgns, publish_test
+from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
@@ -113,6 +114,17 @@ async def report(
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
+
+
+@router.put("/batches/{batch_id}/pgn", status_code=HTTPStatus.NO_CONTENT)
+async def upload_pgn(
+    batch_id: int, request: Request, worker: CurrentWorker, db: Db, services: ServicesDep
+) -> None:
+    """The games of the pairs the Batch's final report finished, as one gzip PGN. The
+    retention settings then apply, as the PGNs grew."""
+    test_id = await record_upload(db, services, worker, batch_id, request.stream())
+    await publish_test(db, services, test_id)
+    await prune_pgns(db, services)
 
 
 async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:

@@ -8,6 +8,7 @@ import {
   gamesLabel,
   mayRetry,
   maySetPriority,
+  pgnsLabel,
   showsProgress,
   stateLabel,
   testTypeLabel,
@@ -166,5 +167,21 @@ describe("testTypeLabel", () => {
       "SPSA",
       "gauntlet",
     ]);
+  });
+});
+
+describe("pgnsLabel", () => {
+  it("offers the download with its games and size once there are games", () => {
+    expect(pgnsLabel({ games: 1234, bytes: 5_767_168, deleted: false })).toEqual({
+      download: "Download PGNs (1,234 games, 5.5 MB)",
+    });
+    expect(pgnsLabel({ games: 2, bytes: 900, deleted: false })).toEqual({
+      download: "Download PGNs (2 games, 0.0 MB)",
+    });
+  });
+
+  it("says when retention deleted them, and nothing before any game is in", () => {
+    expect(pgnsLabel({ games: 0, bytes: 0, deleted: true })).toEqual({ note: "PGNs deleted" });
+    expect(pgnsLabel({ games: 0, bytes: 0, deleted: false })).toBeNull();
   });
 });

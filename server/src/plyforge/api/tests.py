@@ -10,7 +10,9 @@ from datetime import datetime
 from http import HTTPStatus
 from typing import NamedTuple
 
+import anyio
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
 from pydantic import JsonValue
@@ -72,6 +74,7 @@ from plyforge.api.schemas import (
     TestFiltersQuery,
     TestHistory,
     TestPage,
+    TestPgns,
     TestPreview,
     TestResults,
     TestStats,
@@ -104,6 +107,7 @@ from plyforge.defaults import (
 )
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_priority
+from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import reset_time_loss_counts
@@ -285,6 +289,11 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
     sprt = test.sprt
     test_stats = stats_of(test)
     remaining = _remaining_pairs(test, test_stats)
+    pgns = TestPgns(
+        games=sum(file.games for file in test.pgn_files),
+        bytes=sum(file.bytes for file in test.pgn_files),
+        deleted=test.pgns_deleted_at is not None,
+    )
     return Test(
         id=test.id,
         type=test.type,
@@ -317,6 +326,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         book=None
         if test.book is None
         else TestBook.model_validate(BookSnapshot.stored(test.book), from_attributes=True),
+        save_pgns=test.save_pgns,
+        pgns=pgns,
         priority=test.priority,
         throughput=test.throughput,
         games=None if test.pairs is None else test.pairs * 2,
@@ -403,6 +414,13 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         ),
     )
     await db.commit()
+
+
+async def prune_pgns(db: AsyncSession, services: Services) -> None:
+    """Apply the PGN retention settings, and tell the event streams of each test whose
+    PGNs they deleted."""
+    for test_id in await prune(db, services):
+        await publish_test(db, services, test_id)
 
 
 async def _checked_bench(
@@ -672,6 +690,7 @@ async def create_test(
         base_hash=settings.base.hash,
         syzygy=settings.syzygy,
         book=book,
+        save_pgns=settings.save_pgns,
         priority=settings.priority,
         throughput=settings.throughput,
         tc=settings.tc,
@@ -727,6 +746,7 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "beta": test.beta,
         "scale_method": test.scale_method.value,
         "syzygy": test.syzygy,
+        "save_pgns": test.save_pgns,
         "priority": test.priority,
         "throughput": test.throughput,
     }
@@ -936,6 +956,30 @@ async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test
 @router.get("/{test_id}")
 async def get_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
     return await _test_view(db, services, test_id)
+
+
+@router.get(
+    "/{test_id}/pgn.gz",
+    response_class=StreamingResponse,
+    responses={HTTPStatus.OK: {"content": {"application/gzip": {}}}},
+)
+async def download_test_pgns(
+    test_id: int, _: CurrentUser, db: Db, services: ServicesDep
+) -> StreamingResponse:
+    """The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+    works while the test runs."""
+    test = await _find_test(db, test_id)
+    if test.pgns_deleted_at is not None:
+        raise Problem(HTTPStatus.GONE, "pgns-deleted", "The test's PGNs were deleted.")
+    paths = [services.pgns.path(test.id, row.batch_id) for row in test.pgn_files]
+    if not paths:
+        raise Problem(HTTPStatus.NOT_FOUND, "no-pgns", "The test has no PGNs yet.")
+    await db.commit()
+    return StreamingResponse(
+        services.pgns.concatenated(paths),
+        media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="plyforge-test-{test.id}.pgn.gz"'},
+    )
 
 
 # Not paged, unlike lists: the Elo chart draws every point at once, and it is the
@@ -1188,6 +1232,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
         delete(models.AuditEntry).where(*history_of(test_id), ~models.AuditEntry.in_log)
     )
     await db.commit()
+    await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)
 
 
 def _block_of(block: models.TestBlock) -> Block:

@@ -68,9 +68,12 @@ class PairTally:
     draws: int = 0
     endings: Counter[Termination] = field(default_factory=Counter)
     finished: set[int] = field(default_factory=set)
+    # The `GameId`s fastchess gives the finished pairs' games in its PGN.
+    pgn_games: set[int] = field(default_factory=set)
     _games: dict[int, tuple[int, str]] = field(default_factory=dict)
-    # The finished games of each round still missing its other game: points and ending.
-    _played: dict[int, list[tuple[float, object]]] = field(default_factory=dict)
+    # The finished games of each round still missing its other game: points, ending
+    # and PGN `GameId`.
+    _played: dict[int, list[tuple[float, object, int]]] = field(default_factory=dict)
 
     def feed(self, event: dict[str, object]) -> None:
         """Take one fastchess event."""
@@ -83,9 +86,11 @@ class PairTally:
             }:
                 self._games[game] = (round_, "white" if white == DEV else "black")
             case {"event": "game_finished", "game": int(game), "result": str(result)}:
-                self._finish(game, result, event.get("termination"))
+                pgn_id = event.get("pgn_game_id")
+                pgn_game = pgn_id if isinstance(pgn_id, int) else game
+                self._finish(game, result, event.get("termination"), pgn_game)
 
-    def _finish(self, game: int, result: str, termination: object) -> None:
+    def _finish(self, game: int, result: str, termination: object, pgn_game: int) -> None:
         if game not in self._games:
             return
         round_, colour = self._games.pop(game)
@@ -93,14 +98,15 @@ class PairTally:
         if points is None:  # "*": the game has no result
             return
         pair = self._played.setdefault(round_, [])
-        pair.append((points, termination))
+        pair.append((points, termination, pgn_game))
         if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
             return
         del self._played[round_]
-        for game_points, ending in pair:
+        for game_points, ending, _ in pair:
             self._count_game(game_points, ending)
-        self.pentanomial[int(sum(game_points for game_points, _ in pair) * 2)] += 1
+        self.pentanomial[int(sum(game_points for game_points, _, _ in pair) * 2)] += 1
         self.finished.add(self.pair_start + round_ - 1)
+        self.pgn_games.update(game_id for _, _, game_id in pair)
 
     def _count_game(self, points: float, termination: object) -> None:
         if points == 1.0:
@@ -198,6 +204,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     book: Path | None = None,
     affinity: Sequence[int] | None = None,
     perturbation: Perturbation | None = None,
+    pgnout: Path | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
     `tc`: the test's time control scaled to this worker's speed. With a `perturbation`,
@@ -215,7 +222,9 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     With an `affinity` CPU list, single-threaded games pin each game slot to one of its
     CPUs, both engines sharing it. fastchess pins nothing when an engine has more
     threads, and can't when there are more slots than CPUs, so then the list is left
-    out."""
+    out.
+
+    With `pgnout`, fastchess also appends each game to that PGN file as it ends."""
     dev_options = [f"option.Threads={batch.dev_threads}"] if batch.dev_threads > 1 else []
     base_options = [f"option.Threads={batch.base_threads}"] if batch.base_threads > 1 else []
     if batch.dev_hash is not None:
@@ -254,6 +263,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             "-openings", *book_options,
             "-srand", str(batch.opening_seed),
         ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
+    pgn = [] if pgnout is None else ["-pgnout", f"file={pgnout}"]
     return [
         str(fastchess),
         "-events", "file=-",
@@ -265,6 +275,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         *openings,
         *tablebases,
         *pinned,
+        *pgn,
         "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,
         "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}", *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them

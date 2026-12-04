@@ -29,6 +29,7 @@ const preview: TestPreview = {
     scale_method: "base",
     syzygy: null,
     book: null,
+    save_pgns: false,
     priority: 0,
     throughput: 100,
     dev: { ref: null, profile: "default", threads: 1, hash: 16 },

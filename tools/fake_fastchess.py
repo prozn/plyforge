@@ -15,6 +15,11 @@ starts with the run it came from in its name:
   plays an illegal move. fastchess's own summary: W 6, L 0, D 6,
   `Ptnml(0-2): [0, 0, 1, 4, 1]`; base crashed 5 times (`disconnect`) and played one
   illegal move (`illegal_move`).
+- `six-pairs-pgn.txt`: fastchess 1.8.3, `-rounds 6 -games 2 -repeat -concurrency 2
+  -recover -pgnout file=games.pgn` at 10+0.1, between two python-chess movers that
+  play random legal moves, preferring captures. Its PGN output is
+  `six-pairs-pgn.pgn`, written in the order games finished (game 11 before 10).
+  fastchess's own summary: W 0, L 0, D 12, `Ptnml(0-2): [0, 0, 6, 0, 0]`.
 
 The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
@@ -23,14 +28,18 @@ the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), 
 that any `-variant` is one fastchess knows, and that any `-openings` names a Book
 file that is there, with `format=epd` or `format=pgn`, a `start=` of at least 1 and
 `-srand` when its order is random. It
-doesn't play the Book's openings. It replays the requested number of `-rounds`,
+doesn't play the Book's openings. With `-pgnout file=NAME` it appends each game's
+recorded PGN to NAME as the game finishes, which needs a stream recorded with its PGN
+beside it (`<stream>.pgn`); games replayed past the recording get their `GameId` and
+`Round` tags renumbered as their events are. It replays the requested number of `-rounds`,
 repeating the recording with renumbered games when more are asked for than it holds.
 
 To record a new stream, run a real fastchess release with the worker's flags
 (see `plyforge_worker.games.fastchess_command`) and two engines that play legal
 moves, such as small python-chess movers, capturing stdout:
 `fastchess -events file=- -rounds N -games 2 -repeat -engine cmd=… name=dev …
--engine cmd=… name=base … > stream.txt`. Drop the `move` events past the first
+-engine cmd=… name=base … > stream.txt`, adding `-pgnout file=stream.pgn` to record
+its PGN too. Drop the `move` events past the first
 few, and add the stream to the list above with fastchess's own summary of it.
 
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
@@ -43,6 +52,7 @@ counting from 1, such as one Perturbation of an SPSA Batch.
 """
 
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -54,6 +64,7 @@ STREAMS = Path(__file__).with_name("fastchess_streams")
 SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
 SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
 SIX_PAIRS_CRASHES = STREAMS / "six-pairs-crashes.txt"
+SIX_PAIRS_PGN = STREAMS / "six-pairs-pgn.txt"
 # Where the launcher writes the arguments it was run with, one per line.
 ARGS_FILE = "fastchess.args"
 # Where it appends them on every run, each run's ending with a blank line.
@@ -168,6 +179,45 @@ def _check_openings(openings: dict[str, str], args: list[str]) -> None:
         _fail("expected -openings start= of at least 1")
 
 
+def _recorded_pgn(stream: Path) -> dict[int, str]:
+    """The PGN recorded beside `stream`, by `GameId`."""
+    recording = stream.with_suffix(".pgn")
+    if not recording.is_file():
+        _fail(f"-pgnout needs a stream recorded with its PGN, {recording.name}")
+    games: dict[int, str] = {}
+    for game in re.split(r"(?m)^(?=\[Event )", recording.read_text()):
+        if match := re.search(r'(?m)^\[GameId "(\d+)"\]$', game):
+            games[int(match[1])] = game
+    return games
+
+
+@dataclass(frozen=True)
+class PgnOut:
+    """Where `-pgnout` writes, if anywhere, and the recorded games it writes there."""
+
+    path: Path | None = None
+    games: dict[int, str] | None = None
+
+    def write(self, recorded_id: object, game_id: int, round_: int) -> None:
+        """Write the recorded game `recorded_id` as game `game_id` of round `round_`."""
+        if self.path is None or self.games is None or not isinstance(recorded_id, int):
+            return
+        game = self.games[recorded_id]
+        game = re.sub(r'(?m)^\[GameId "\d+"\]$', f'[GameId "{game_id}"]', game)
+        game = re.sub(r'(?m)^\[Round "\d+"\]$', f'[Round "{round_}"]', game)
+        with self.path.open("a") as file:
+            file.write(game)
+
+
+def _pgnout(args: list[str], stream: Path) -> PgnOut:
+    groups = _option_groups(args, "-pgnout")
+    if not groups:
+        return PgnOut()
+    if not groups[0].get("file"):
+        _fail("expected -pgnout file=NAME")
+    return PgnOut(Path(groups[0]["file"]), _recorded_pgn(stream))
+
+
 def main(argv: list[str]) -> None:
     if argv[:1] != ["--replay"] or argv[2:3] != ["--stage"]:
         _fail("usage: fake_fastchess.py --replay STREAM --stage P S E RUN RUNS [fastchess args]")
@@ -202,12 +252,19 @@ def main(argv: list[str]) -> None:
             _fail(f"no -engine with name={name}")
         _handshake(engines[name])
 
+    pgnout = _pgnout(args, Path(argv[1]))
     rounds_text = _single_value(args, "-rounds")
     rounds = int(rounds_text) if rounds_text else 1
-    _replay(lines, events, rounds, staging)
+    _replay(lines, events, rounds, staging, pgnout)
 
 
-def _replay(lines: list[str], events: list[dict], rounds: int, staging: Staging) -> None:
+def _replay(
+    lines: list[str],
+    events: list[dict],
+    rounds: int,
+    staging: Staging,
+    pgnout: PgnOut,
+) -> None:
     """Write the recording, cut to `rounds` or repeated with renumbered games to reach it."""
     starts = [e for e in events if e["event"] == "game_started"]
     recorded_rounds = max(e["round"] for e in starts)
@@ -242,6 +299,7 @@ def _replay(lines: list[str], events: list[dict], rounds: int, staging: Staging)
                     continue
             sys.stdout.write(line if verbatim else json.dumps(event, separators=(",", ":")) + "\n")
             if event["event"] == "game_finished":
+                pgnout.write(json.loads(line).get("pgn_game_id"), event["game"], game_round)
                 finished += 1
                 staging.after_game(finished)
         sys.stdout.flush()

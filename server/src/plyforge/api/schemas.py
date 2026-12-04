@@ -238,6 +238,11 @@ class InstanceSettings(Model):
     github_callback_url: str
     # The largest a Book's plain text may be, in MB (MiB).
     max_book_mb: int
+    # PGN retention, each off when None: delete a closed test's PGNs this many days
+    # after it finished, and keep all PGNs within this many MB (MiB) by deleting the
+    # oldest closed tests' first. A running test's PGNs are never deleted.
+    pgn_retention_days: int | None
+    pgn_max_mb: int | None
 
 
 class InstanceSettingsUpdate(Model):
@@ -249,6 +254,9 @@ class InstanceSettingsUpdate(Model):
     github_client_id: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     github_client_secret: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     max_book_mb: Annotated[int, Field(ge=1, le=MAX_BOOK_MB)] | None = None
+    # Null switches that retention rule off; leaving it out keeps it as it is.
+    pgn_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
+    pgn_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
 
 
 class VerdictFilter(enum.StrEnum):
@@ -758,6 +766,15 @@ class TestBook(Model):
     plies: int | None
 
 
+class TestPgns(Model):
+    """What is kept of a test's games: those its workers uploaded so far, which download
+    as one gzip file, or that retention deleted them."""
+
+    games: int
+    bytes: int
+    deleted: bool
+
+
 class Test(Model):
     model_config = LAYER_HOLDER_CONFIG
 
@@ -787,6 +804,9 @@ class Test(Model):
     syzygy: int | None
     # The Book its games open from, as it was at creation; None for none.
     book: TestBook | None
+    # Whether its workers upload their games; `pgns` says what is kept of them.
+    save_pgns: bool
+    pgns: TestPgns
     # Workers play only the highest priority they may; tests of one priority share
     # their workers' threads by throughput.
     priority: int
@@ -1025,6 +1045,7 @@ class EffectiveSettings(Model):
     syzygy: int | None
     # The Book by hash; None for none.
     book: str | None
+    save_pgns: bool
     priority: int
     throughput: int
     dev: DevValues

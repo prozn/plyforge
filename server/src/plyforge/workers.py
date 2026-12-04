@@ -386,6 +386,7 @@ async def _lease(
         lease_seconds=LEASE.total_seconds(),
         files=batch_files(book),
         book=book,
+        save_pgns=test.save_pgns,
         perturbations=[]
         if test.spsa is None
         else tuning.protocol_perturbations(test.spsa, batch.perturbations),
@@ -500,7 +501,7 @@ def _record_end(
     audit.record_test_event(db, now, action, test, details)
 
 
-async def _workers_batch(
+async def workers_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
     """The worker's Batch and its test, both locked, and now, whether or not its lease
@@ -522,7 +523,7 @@ async def _leased_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
     """The worker's Batch and its test, both locked, while its lease is live, and now."""
-    batch, test, now = await _workers_batch(db, services, worker, batch_id)
+    batch, test, now = await workers_batch(db, services, worker, batch_id)
     if now >= batch.lease_expires_at:
         raise Problem(
             HTTPStatus.GONE,
@@ -684,7 +685,7 @@ async def record_failure(
     A build or a download may outlast the Batch's lease, so this needs no live lease:
     the worker is Blocked all the same, and never tries the same build or file for the
     test again."""
-    batch, test, now = await _workers_batch(db, services, worker, batch_id)
+    batch, test, now = await workers_batch(db, services, worker, batch_id)
     if test.state in models.CLOSED_STATES:
         # Ended while the worker built: nothing to play, nothing to Block. A paused test
         # still Blocks it, so it isn't handed the same build once the test resumes.

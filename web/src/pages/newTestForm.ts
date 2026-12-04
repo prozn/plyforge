@@ -30,14 +30,15 @@ export type Group = "Time & games" | "Statistics" | "SPSA" | "Scheduling" | "Rul
 type Choice = { value: string; label: string };
 
 /**
- * How a setting is edited: free text, a number, one of a few values, a side's Build
- * profile, a live Book or none, a number that may also be explicitly none (`null`),
- * as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
+ * How a setting is edited: free text, a number, one of a few values, on or off, a
+ * side's Build profile, a live Book or none, a number that may also be explicitly none
+ * (`null`), as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
  */
 export type Editor =
   | { kind: "text" }
   | { kind: "number" }
   | { kind: "choice"; choices: Choice[] }
+  | { kind: "switch" }
   | { kind: "profile" }
   | { kind: "book" }
   | { kind: "nullable"; none: string }
@@ -178,6 +179,13 @@ const ROWS = [
     editor: { kind: "nullable", none: "none" },
   },
   { path: "book", label: "Book", group: "Rules", types: ALL, editor: { kind: "book" } },
+  {
+    path: "save_pgns",
+    label: "Save PGNs",
+    group: "Rules",
+    types: ALL,
+    editor: { kind: "switch" },
+  },
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
@@ -205,7 +213,7 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
   return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
 }
 
-export type OverrideValue = string | number | null | SpsaParameter[];
+export type OverrideValue = string | number | boolean | null | SpsaParameter[];
 
 /**
  * The Overrides of a draft of one type, by path. A path that is present is an Override,
@@ -341,6 +349,7 @@ export function sidedSettings(given: Overrides): SidedSettings {
   if (scaleMethod !== undefined) sent.scale_method = scaleMethod;
   if (syzygy !== undefined) sent.syzygy = syzygy;
   if (typeof book === "string" || book === null) sent.book = book;
+  if (typeof given.save_pgns === "boolean") sent.save_pgns = given.save_pgns;
   if (dev !== undefined) sent.dev = dev;
   if (base !== undefined) sent.base = base;
   return sent;
@@ -395,6 +404,7 @@ export function formatValue(
     return row?.group === "Per side" && row.editor.kind === "number" ? "engine default" : "–";
   }
   if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
+  if (typeof value === "boolean") return value ? "On" : "Off";
   if (row?.editor.kind === "choice") {
     const choice = row.editor.choices.find((c) => c.value === value);
     if (choice) return choice.label;

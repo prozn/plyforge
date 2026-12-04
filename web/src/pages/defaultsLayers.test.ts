@@ -22,9 +22,9 @@ describe("layer values", () => {
   });
 
   it("give the instance's threads to both sides as one setting", () => {
-    const defaults = { tc: "10+0.1", games: null, threads: 1 };
+    const defaults = { tc: "10+0.1", games: null, save_pgns: false, threads: 1 };
     const values = fromLayer("instance", defaults);
-    expect(values).toEqual({ tc: "10+0.1", games: null, "dev.threads": 1 });
+    expect(values).toEqual({ tc: "10+0.1", games: null, save_pgns: false, "dev.threads": 1 });
     expect(toLayer("instance", values)).toEqual(defaults);
   });
 
@@ -52,6 +52,7 @@ describe("layer rows", () => {
       "scale_method",
       "syzygy",
       "book",
+      "save_pgns",
       "dev.threads",
       "dev.hash",
     ]);

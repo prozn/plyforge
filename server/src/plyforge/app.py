@@ -30,6 +30,7 @@ from plyforge.db import Database, run_migrations, wait_for_database
 from plyforge.draws import Draws, SystemDraws
 from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
+from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
 from plyforge.workers import extend_leases_after_downtime
@@ -96,6 +97,7 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
         books=BookStore(settings.data_dir / "books"),
+        pgns=PgnStore(settings.data_dir / "pgns"),
         passwords=passwords or Passwords(),
     )
 
@@ -129,10 +131,30 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
             logger.info("Extended %d Batch leases that ran out while Plyforge was down", extended)
     logger.info("Plyforge is ready at %s", settings.public_url)
     try:
-        yield
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(_prune_pgns_regularly, services)
+            try:
+                yield
+            finally:
+                tasks.cancel_scope.cancel()
     finally:
         services.events.close()
         await services.database.dispose()
+
+
+# How often the PGN retention settings are applied, besides after each upload and each
+# change to them: often enough for an age counted in days.
+PGN_PRUNE_SECONDS = 3600.0
+
+
+async def _prune_pgns_regularly(services: Services) -> None:
+    while True:
+        await anyio.sleep(PGN_PRUNE_SECONDS)
+        try:
+            async with services.database.session() as db:
+                await tests.prune_pgns(db, services)
+        except Exception:
+            logger.exception("Applying the PGN retention settings failed; retrying later")
 
 
 def build_app(web_dir: Path | None = None) -> FastAPI:

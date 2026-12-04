@@ -320,9 +320,16 @@ class Instance:
         return response.json()
 
     async def create_test(
-        self, engine: str, dev_ref: str, base_ref: str, games: int = 12, tc: str = "10+0.1"
+        self,
+        engine: str,
+        dev_ref: str,
+        base_ref: str,
+        games: int = 12,
+        tc: str = "10+0.1",
+        **settings: object,
     ) -> dict:
-        """Create a Fixed-games test, at 10+0.1 unless `tc` says otherwise."""
+        """Create a Fixed-games test, at 10+0.1 unless `tc` says otherwise, with any
+        other `settings` as `draft` takes them."""
         response = await self.client.post(
             "/api/v1/tests",
             json=draft(
@@ -332,6 +339,7 @@ class Instance:
                     "base_ref": base_ref,
                     "tc": tc,
                     "games": games,
+                    **settings,
                 }
             ),
         )
@@ -345,12 +353,15 @@ class Instance:
         await self.register_engine(stub_engine.url)
 
     async def create_stub_test(
-        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1"
+        self, stub_engine: StubEngineRepo, games: int, tc: str = "10+0.1", **settings: object
     ) -> int:
         """Register the stub engine with a `patch` branch, and create a Fixed-games
-        test of `patch` against `main`; returns the test's ID."""
+        test of `patch` against `main`, with any other `settings` as `draft` takes them;
+        returns the test's ID."""
         await self.register_stub_engine(stub_engine)
-        test = await self.create_test("stub", dev_ref="patch", base_ref="main", games=games, tc=tc)
+        test = await self.create_test(
+            "stub", dev_ref="patch", base_ref="main", games=games, tc=tc, **settings
+        )
         return test["id"]
 
     async def new_worker_token(self, label: str = "home lab") -> dict:
@@ -644,6 +655,8 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()
-            yield worker
+            # Its PGN uploads run beside the test, and are in by the end of the block.
+            async with worker.uploading():
+                yield worker
 
     return start

@@ -78,6 +78,15 @@ class InstanceClient:
             await self._post(f"/worker/batch/{batch_id}/report", body)
         )
 
+    async def upload_pgn(self, batch_id: int, body: bytes) -> None:
+        """`PUT /worker/batches/{id}/pgn` with a gzip PGN."""
+        headers = {**self._headers, "Content-Type": "application/gzip"}
+        response = await self._http.put(
+            f"/worker/batches/{batch_id}/pgn", content=body, headers=headers
+        )
+        if response.is_error:
+            raise _problem(response)
+
     @contextlib.asynccontextmanager
     async def file(self, sha256: str, offset: int = 0) -> AsyncGenerator[httpx2.Response]:
         """The streamed reply to `GET /worker/files/{sha256}`, from byte `offset` of the

@@ -1576,6 +1576,148 @@ export const usePauseTest = <TError = ValidationProblemDetail | ProblemDetail, T
 > => {
   return useMutation(getPauseTestMutationOptions(options), queryClient);
 };
+export const getDownloadTestPgnsUrl = (testId: number) => {
+  return `/api/v1/tests/${testId}/pgn.gz`;
+};
+
+/**
+ * The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+ * works while the test runs.
+ * @summary Download Test Pgns
+ */
+export const downloadTestPgns = async (
+  testId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<unknown> => {
+  return apiFetch<unknown>(getDownloadTestPgnsUrl(testId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getDownloadTestPgnsQueryKey = (testId: number) => {
+  return [`/api/v1/tests/${testId}/pgn.gz`] as const;
+};
+
+export const getDownloadTestPgnsQueryOptions = <
+  TData = Awaited<ReturnType<typeof downloadTestPgns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getDownloadTestPgnsQueryKey(testId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadTestPgns>>> = ({ signal }) =>
+    downloadTestPgns(testId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: testId !== null && testId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type DownloadTestPgnsQueryResult = NonNullable<Awaited<ReturnType<typeof downloadTestPgns>>>;
+export type DownloadTestPgnsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+ * works while the test runs.
+ * @summary Download Test Pgns
+ */
+export function useDownloadTestPgns<
+  TData = Awaited<ReturnType<typeof downloadTestPgns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadTestPgns>>,
+          TError,
+          Awaited<ReturnType<typeof downloadTestPgns>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+ * works while the test runs.
+ * @summary Download Test Pgns
+ */
+export function useDownloadTestPgns<
+  TData = Awaited<ReturnType<typeof downloadTestPgns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadTestPgns>>,
+          TError,
+          Awaited<ReturnType<typeof downloadTestPgns>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+ * works while the test runs.
+ * @summary Download Test Pgns
+ */
+export function useDownloadTestPgns<
+  TData = Awaited<ReturnType<typeof downloadTestPgns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The games its workers uploaded so far, as one gzip PGN file in Batch order. It
+ * works while the test runs.
+ * @summary Download Test Pgns
+ */
+export function useDownloadTestPgns<
+  TData = Awaited<ReturnType<typeof downloadTestPgns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  testId: number,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadTestPgns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getDownloadTestPgnsQueryOptions(testId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getResumeTestUrl = (testId: number) => {
   return `/api/v1/tests/${testId}/resume`;
 };
