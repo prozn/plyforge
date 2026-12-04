@@ -5,7 +5,7 @@ Every expected value is worked by hand from the formulas in `docs/research/spsa.
 
     c = c_end · N^gamma        a = r_end · c_end² · (A + N)^alpha        A = A-ratio · N
     c_k = c / k^gamma          R_k = a / (A + k)^alpha / c_k²
-    θ ← clip(θ + R_k · c_k · (W - L) · flip)
+    θ ← clip(θ + R_k · c_k · (W - L) · sign)
 
 The main worked example has N = 100 Iterations, alpha = gamma = 0.5 and A-ratio 0.21, so
 A = 21. A parameter with c_end = 2 and r_end = 0.25 then has c = 2 · 10 = 20 and
@@ -51,14 +51,14 @@ def test_the_settings_default_to_fishtest_and_openbench_values() -> None:
 def test_the_step_at_k_gives_the_magnitude_and_gain(k: int, c: float, r: float) -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    [step] = schedule.steps(k)
+    [at] = schedule.coefficients(k)
 
-    assert step.c == pytest.approx(c, abs=TOLERANCE)
-    assert step.r == pytest.approx(r, abs=TOLERANCE)
+    assert at.c == pytest.approx(c, abs=TOLERANCE)
+    assert at.r == pytest.approx(r, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
-    ("flip", "wins", "losses", "theta"),
+    ("sign", "wins", "losses", "theta"),
     [
         # 50 + 0.22 · (3 - 1) · +1
         pytest.param(1, 3, 1, 50.44, id="plus-wins"),
@@ -70,17 +70,17 @@ def test_the_step_at_k_gives_the_magnitude_and_gain(k: int, c: float, r: float) 
     ],
 )
 def test_the_update_moves_theta_by_the_signed_result(
-    flip: spsa.Sign, wins: int, losses: int, theta: float
+    sign: spsa.Sign, wins: int, losses: int, theta: float
 ) -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    [updated] = schedule.update((50,), k=4, signs=(flip,), wins=wins, losses=losses)
+    [updated] = schedule.update((50,), k=4, signs=(sign,), wins=wins, losses=losses)
 
     assert updated == pytest.approx(theta, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
-    ("theta", "flip", "clipped"),
+    ("theta", "sign", "clipped"),
     [
         # 99.9 + 0.44 passes the maximum of 100.
         pytest.param(99.9, 1, 100, id="maximum"),
@@ -88,10 +88,10 @@ def test_the_update_moves_theta_by_the_signed_result(
         pytest.param(0.1, -1, 0, id="minimum"),
     ],
 )
-def test_the_update_stays_within_the_bounds(theta: float, flip: spsa.Sign, clipped: float) -> None:
+def test_the_update_stays_within_the_bounds(theta: float, sign: spsa.Sign, clipped: float) -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    [updated] = schedule.update((theta,), k=4, signs=(flip,), wins=2, losses=0)
+    [updated] = schedule.update((theta,), k=4, signs=(sign,), wins=2, losses=0)
 
     assert updated == clipped
     assert type(updated) is float
@@ -106,10 +106,31 @@ def test_with_gamma_and_alpha_zero_the_schedule_stays_at_c_end_and_r_end(k: int)
     )
     schedule = spsa.Schedule.derive([parameter], constant)
 
-    [step] = schedule.steps(k)
+    [at] = schedule.coefficients(k)
 
-    assert step.c == pytest.approx(3, abs=TOLERANCE)
-    assert step.r == pytest.approx(0.5, abs=TOLERANCE)
+    assert at.c == pytest.approx(3, abs=TOLERANCE)
+    assert at.r == pytest.approx(0.5, abs=TOLERANCE)
+
+
+@pytest.mark.parametrize(
+    ("k", "r"),
+    [
+        # The worked settings with gamma = 0: c = c_end = 2 at every k, a = 11 as before,
+        # so R_k = 11 / sqrt(21 + k) / 4.
+        pytest.param(4, 0.55, id="early"),
+        pytest.param(100, 0.25, id="last"),
+    ],
+)
+def test_with_gamma_zero_the_magnitude_stays_at_c_end_while_the_gain_falls(
+    k: int, r: float
+) -> None:
+    settings = spsa.Settings(iterations=100, alpha=0.5, gamma=0, a_ratio=0.21)
+    schedule = spsa.Schedule.derive([FLOAT], settings)
+
+    [at] = schedule.coefficients(k)
+
+    assert at.c == pytest.approx(2, abs=TOLERANCE)
+    assert at.r == pytest.approx(r, abs=TOLERANCE)
 
 
 # A constant schedule whose c_end of 0.25 falls below the integer floor of 0.5.
@@ -123,10 +144,10 @@ INT = spsa.Parameter(
 def test_an_integer_parameter_floors_its_magnitude_at_one_half() -> None:
     schedule = spsa.Schedule.derive([INT], CONSTANT)
 
-    [step] = schedule.steps(1)
+    [at] = schedule.coefficients(1)
 
-    assert step.c == pytest.approx(0.5, abs=TOLERANCE)
-    assert step.r == pytest.approx(0.5, abs=TOLERANCE)
+    assert at.c == pytest.approx(0.5, abs=TOLERANCE)
+    assert at.r == pytest.approx(0.5, abs=TOLERANCE)
 
 
 def test_an_integer_parameter_updates_with_the_floored_magnitude_and_keeps_fractions() -> None:
@@ -144,14 +165,14 @@ def test_a_float_parameter_has_no_floor() -> None:
     )
     schedule = spsa.Schedule.derive([parameter], CONSTANT)
 
-    [step] = schedule.steps(1)
+    [at] = schedule.coefficients(1)
 
-    assert step.c == pytest.approx(0.25, abs=TOLERANCE)
-    assert step.r == pytest.approx(2, abs=TOLERANCE)
+    assert at.c == pytest.approx(0.25, abs=TOLERANCE)
+    assert at.r == pytest.approx(2, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
-    ("theta", "flip", "dev", "base"),
+    ("theta", "sign", "dev", "base"),
     [
         # θ ± c_k with c_k = 10 at k = 4, Dev taking the sign.
         pytest.param(50, 1, 60, 40, id="plus"),
@@ -161,18 +182,18 @@ def test_a_float_parameter_has_no_floor() -> None:
     ],
 )
 def test_a_float_perturbation_is_theta_plus_and_minus_c_unrounded(
-    theta: float, flip: spsa.Sign, dev: float, base: float
+    theta: float, sign: spsa.Sign, dev: float, base: float
 ) -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
-    perturbation = schedule.perturb((theta,), k=4, signs=(flip,), draws=(0.9,))
+    perturbation = schedule.perturb((theta,), k=4, signs=(sign,), draws=(0.9,))
 
     assert perturbation.dev == pytest.approx((dev,), abs=TOLERANCE)
     assert perturbation.base == pytest.approx((base,), abs=TOLERANCE)
 
 
 @pytest.mark.parametrize(
-    ("theta", "flip", "draw", "dev", "base"),
+    ("theta", "sign", "draw", "dev", "base"),
     [
         # floor(10.25 + 0.5 + 0.3) = 11 and floor(10.25 - 0.5 + 0.3) = 10.
         pytest.param(10.25, 1, 0.3, 11, 10, id="draw-rounds-up"),
@@ -186,11 +207,11 @@ def test_a_float_perturbation_is_theta_plus_and_minus_c_unrounded(
     ],
 )
 def test_an_integer_perturbation_rounds_dev_and_base_with_one_shared_draw(
-    theta: float, flip: spsa.Sign, draw: float, dev: int, base: int
+    theta: float, sign: spsa.Sign, draw: float, dev: int, base: int
 ) -> None:
     schedule = spsa.Schedule.derive([INT], CONSTANT)
 
-    perturbation = schedule.perturb((theta,), k=1, signs=(flip,), draws=(draw,))
+    perturbation = schedule.perturb((theta,), k=1, signs=(sign,), draws=(draw,))
 
     assert perturbation.dev == (dev,)
     assert perturbation.base == (base,)
@@ -208,30 +229,29 @@ def test_each_parameter_takes_its_own_sign_and_draw() -> None:
     assert perturbation.base == pytest.approx((40, 11), abs=TOLERANCE)
 
 
+def bounded(kind: spsa.Kind = spsa.Kind.FLOAT, **changes: float) -> spsa.Parameter:
+    fields = {"start": 5, "minimum": 0, "maximum": 10, "c_end": 1, "r_end": 0.1} | changes
+    return spsa.Parameter("P", kind, **fields)
+
+
 @pytest.mark.parametrize(
-    ("parameter", "settings"),
+    ("parameter", "settings", "message"),
     [
-        pytest.param(FLOAT, spsa.Settings(iterations=0), id="no-iterations"),
-        pytest.param(FLOAT, spsa.Settings(iterations=10, alpha=-0.1), id="negative-alpha"),
-        pytest.param(FLOAT, spsa.Settings(iterations=10, gamma=-0.1), id="negative-gamma"),
-        pytest.param(FLOAT, spsa.Settings(iterations=10, a_ratio=-0.1), id="negative-a-ratio"),
-        pytest.param(
-            spsa.Parameter("P", spsa.Kind.FLOAT, 5, 10, 0, 1, 0.1), WORKED, id="empty-bounds"
-        ),
-        pytest.param(
-            spsa.Parameter("P", spsa.Kind.FLOAT, 11, 0, 10, 1, 0.1), WORKED, id="start-outside"
-        ),
-        pytest.param(spsa.Parameter("P", spsa.Kind.FLOAT, 5, 0, 10, 0, 0.1), WORKED, id="no-c"),
-        pytest.param(spsa.Parameter("P", spsa.Kind.FLOAT, 5, 0, 10, 1, 0), WORKED, id="no-r"),
-        pytest.param(
-            spsa.Parameter("P", spsa.Kind.INT, 5, 0, 10.5, 1, 0.1), WORKED, id="fractional-int"
-        ),
+        pytest.param(FLOAT, spsa.Settings(iterations=0), "Iteration", id="no-iterations"),
+        pytest.param(FLOAT, spsa.Settings(iterations=10, alpha=-0.1), "negative", id="alpha"),
+        pytest.param(FLOAT, spsa.Settings(iterations=10, gamma=-0.1), "negative", id="gamma"),
+        pytest.param(FLOAT, spsa.Settings(iterations=10, a_ratio=-0.1), "negative", id="a-ratio"),
+        pytest.param(bounded(minimum=10, maximum=0), WORKED, "below", id="empty-bounds"),
+        pytest.param(bounded(start=11), WORKED, "within", id="start-outside"),
+        pytest.param(bounded(c_end=0), WORKED, "positive", id="no-c"),
+        pytest.param(bounded(r_end=0), WORKED, "positive", id="no-r"),
+        pytest.param(bounded(spsa.Kind.INT, maximum=10.5), WORKED, "whole", id="fractional"),
     ],
 )
 def test_creation_refuses_settings_with_no_sensible_schedule(
-    parameter: spsa.Parameter, settings: spsa.Settings
+    parameter: spsa.Parameter, settings: spsa.Settings, message: str
 ) -> None:
-    with pytest.raises(ValueError, match=r"."):
+    with pytest.raises(ValueError, match=message):
         spsa.Schedule.derive([parameter], settings)
 
 
@@ -239,4 +259,12 @@ def test_the_schedule_counts_from_one() -> None:
     schedule = spsa.Schedule.derive([FLOAT], WORKED)
 
     with pytest.raises(ValueError, match="k"):
-        schedule.steps(0)
+        schedule.coefficients(0)
+
+
+@pytest.mark.parametrize("draw", [-0.1, 1.0])
+def test_a_rounding_draw_lies_in_the_unit_interval(draw: float) -> None:
+    schedule = spsa.Schedule.derive([INT], CONSTANT)
+
+    with pytest.raises(ValueError, match="draw"):
+        schedule.perturb((10,), k=1, signs=(1,), draws=(draw,))

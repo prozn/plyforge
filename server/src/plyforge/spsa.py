@@ -55,14 +55,18 @@ class Parameter:
 
 @dataclass(frozen=True)
 class Constants:
-    """The constants derived for one parameter: c_k = c / k^gamma, a_k = a / (A + k)^alpha."""
+    """The constants derived for one parameter: c_k = c / k^gamma, a_k = a / (A + k)^alpha.
+
+    a comes from the unfloored c_end, as in OpenBench, so an integer parameter whose
+    c_end is below the floor of 0.5 ends its run with a gain below r_end.
+    """
 
     c: float
     a: float
 
 
 @dataclass(frozen=True)
-class Step:
+class Coefficients:
     """One parameter's schedule at index k: the magnitude c_k and the gain R_k = a_k / c_k²."""
 
     c: float
@@ -107,19 +111,19 @@ class Schedule:
         )
         return cls(tuple(parameters), constants, settings.alpha, settings.gamma, big_a)
 
-    def steps(self, k: int) -> tuple[Step, ...]:
+    def coefficients(self, k: int) -> tuple[Coefficients, ...]:
         """Each parameter's magnitude and gain at schedule index k, counting from 1."""
         if k < 1:
             msg = f"the schedule index k counts from 1, not {k}"
             raise ValueError(msg)
-        steps = []
+        coefficients = []
         for parameter, constants in zip(self.parameters, self.constants, strict=True):
             c = constants.c / k**self.gamma
             if parameter.kind is Kind.INT:
                 c = max(c, _INT_FLOOR)
             a = constants.a / (self.big_a + k) ** self.alpha
-            steps.append(Step(c, a / c**2))
-        return tuple(steps)
+            coefficients.append(Coefficients(c, a / c**2))
+        return tuple(coefficients)
 
     def update(
         self, theta: Sequence[float], *, k: int, signs: Sequence[Sign], wins: int, losses: int
@@ -130,9 +134,9 @@ class Schedule:
         """
         result = wins - losses
         return tuple(
-            _clip(value + step.r * step.c * result * sign, parameter)
-            for value, sign, step, parameter in zip(
-                theta, signs, self.steps(k), self.parameters, strict=True
+            _clip(value + at.r * at.c * result * sign, parameter)
+            for value, sign, at, parameter in zip(
+                theta, signs, self.coefficients(k), self.parameters, strict=True
             )
         )
 
@@ -146,12 +150,15 @@ class Schedule:
         is floor(value + draw). Then both are clipped to the bounds. A float parameter
         ignores its draw.
         """
+        if any(not 0 <= draw < 1 for draw in draws):
+            msg = "each rounding draw must lie in [0, 1)"
+            raise ValueError(msg)
         dev: list[int | float] = []
         base: list[int | float] = []
-        for value, sign, draw, step, parameter in zip(
-            theta, signs, draws, self.steps(k), self.parameters, strict=True
+        for value, sign, draw, at, parameter in zip(
+            theta, signs, draws, self.coefficients(k), self.parameters, strict=True
         ):
-            plus, minus = value + step.c * sign, value - step.c * sign
+            plus, minus = value + at.c * sign, value - at.c * sign
             if parameter.kind is Kind.INT:
                 dev.append(_clip_int(math.floor(plus + draw), parameter))
                 base.append(_clip_int(math.floor(minus + draw), parameter))
