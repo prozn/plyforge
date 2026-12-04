@@ -18,6 +18,7 @@ import {
 } from "./generated";
 import type {
   ResultsPoint,
+  SpsaSample,
   Test,
   TestDeleted,
   TestHistory,
@@ -125,16 +126,30 @@ function patch<T>(
   }
 }
 
-/** The history with `point` added, unless it already reaches that many pairs. */
-function withPoint(history: TestHistory, point: ResultsPoint): TestHistory {
+/**
+ * The history with `point` added, unless it already reaches that many pairs, and with
+ * the `samples` beyond the Iterations it already reaches.
+ */
+function withUpdate(
+  history: TestHistory,
+  point: ResultsPoint | null,
+  samples: SpsaSample[],
+): TestHistory {
   const last = history.points.at(-1);
-  if (last && last.pairs >= point.pairs) return history;
-  return { points: [...history.points, point] };
+  const newPoint = point && !(last && last.pairs >= point.pairs);
+  const reached = history.samples.at(-1)?.iteration ?? 0;
+  const newSamples = samples.filter((sample) => sample.iteration > reached);
+  if (!newPoint && newSamples.length === 0) return history;
+  return {
+    points: newPoint ? [...history.points, point] : history.points,
+    samples: [...history.samples, ...newSamples],
+  };
 }
 
 /**
- * Keeps the cached test and its history current while the stream is open, and its
- * workers table and History, which events don't carry, refetched as the test changes.
+ * Keeps the cached test and its history, points and SPSA samples, current while the
+ * stream is open, and its workers table and History, which events don't carry,
+ * refetched as the test changes.
  */
 export function followTest(
   queryClient: QueryClient,
@@ -159,17 +174,24 @@ export function followTest(
           refetch(queryClient, getGetTestQueryKey(testId));
           return;
         }
-        const { test, point } = event;
+        const { test, point, samples } = event;
         workers.request();
         entries.request();
         patch<Test>(queryClient, getGetTestQueryKey(test.id), () => test);
-        if (point) {
+        const historyKey = getGetTestHistoryQueryKey(test.id);
+        if (point || samples.length > 0) {
           patch<TestHistory>(
             queryClient,
-            getGetTestHistoryQueryKey(test.id),
-            (history) => history && withPoint(history, point),
+            historyKey,
+            (history) => history && withUpdate(history, point, samples),
           );
         }
+        // An event carries only its own report's samples. When two reports race, one
+        // event can carry the other's, so a copy holding fewer than the test counts has
+        // a gap that only a refetch fills.
+        const history = queryClient.getQueryData<TestHistory>(historyKey);
+        const counted = test.spsa_progress?.samples ?? 0;
+        if (history && history.samples.length < counted) refetch(queryClient, historyKey);
       },
     },
     connect,

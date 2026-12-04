@@ -676,6 +676,27 @@ class SpsaSettings(Model):
     parameters: list[SpsaParameterSettings]
 
 
+class SpsaParameterProgress(Model):
+    """A tuned parameter as the test has it now."""
+
+    name: str
+    # θ: the value the test has tuned the parameter to so far, before rounding.
+    value: float
+    # The magnitude c_k the next Perturbation nudges it by, at least 0.5 for an integer
+    # parameter; at the last Iteration once the test has played them all.
+    c: float
+
+
+class SpsaProgress(Model):
+    """How far an SPSA test has tuned: the Iterations played in accepted Perturbations
+    and each parameter, in the order of the test's `spsa.parameters`."""
+
+    iterations: int
+    # The samples in its history: a copy holding fewer has missed some.
+    samples: int
+    parameters: list[SpsaParameterProgress]
+
+
 class SprtEta(Model):
     """Where a running SPRT is heading, if Dev keeps scoring as it has so far."""
 
@@ -775,8 +796,9 @@ class Test(Model):
     games: int | None
     # SPRT tests only.
     sprt: SprtSettings | None
-    # SPSA tests only.
+    # SPSA tests only: the schedule fixed at creation, and how far it has got.
     spsa: SpsaSettings | None
+    spsa_progress: SpsaProgress | None
     # Set when an SPRT's LLR crosses a bound. Its results and stats then stay as they
     # were at that moment.
     verdict: Verdict | None
@@ -921,19 +943,36 @@ class ResultsPoint(Model):
     sprt_elo: Interval | None
 
 
+class SpsaSample(Model):
+    """An SPSA test's parameters after an accepted Perturbation: one sample of its
+    history, stamped with the Iterations played then, as the chart's x-axis."""
+
+    iteration: int
+    games: int
+    at: datetime
+    # θ, in the order of the test's `spsa.parameters`.
+    values: list[float]
+
+
 class TestHistory(Model):
-    """How the results grew, oldest first: a point each time finished pairs were added."""
+    """How the results grew, oldest first: a point each time finished pairs were added,
+    and for an SPSA test a sample each time a Perturbation was accepted."""
 
     points: list[ResultsPoint]
+    # SPSA tests only; empty otherwise.
+    samples: list[SpsaSample]
 
 
 class TestUpdated(Model):
     """A test changed. `point` is its latest history point, None before any pair finishes,
-    so a repeated event adds nothing to a chart that already has it."""
+    and `samples` the SPSA samples its latest accepted report added, so a repeated event
+    adds nothing to a chart that already has them."""
 
     type: Literal["test.updated"] = "test.updated"
     test: Test
     point: ResultsPoint | None
+    # SPSA tests only; empty otherwise and before the first accepted Perturbation.
+    samples: list[SpsaSample]
 
 
 class TestDeleted(Model):

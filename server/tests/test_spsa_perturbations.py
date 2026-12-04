@@ -106,9 +106,11 @@ def sign(value: object) -> spsa.Sign:
     return -1
 
 
-def signs_of(perturbation: dict) -> list[spsa.Sign]:
-    """The Perturbation's signs, in the order of PARAMETERS."""
-    return [sign(parameter(perturbation, p.name)["sign"]) for p in PARAMETERS]
+def signs_of(
+    perturbation: dict, parameters: Iterable[spsa.Parameter] = PARAMETERS
+) -> list[spsa.Sign]:
+    """The Perturbation's signs, in the order of `parameters`."""
+    return [sign(parameter(perturbation, p.name)["sign"]) for p in parameters]
 
 
 def played(perturbation: dict, won_pairs: int = 0, lost_pairs: int = 0) -> Result:

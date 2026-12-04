@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from plyforge import models, spsa
 from plyforge.stats import counts_agree
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
     from datetime import datetime
 
+    from sqlalchemy import ColumnElement
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.draws import Draws
@@ -112,6 +113,29 @@ def _schedule(state: models.SpsaState) -> spsa.Schedule:
         gamma=state.gamma,
         a_offset=state.a_offset,
     )
+
+
+@dataclass(frozen=True)
+class CurrentParameter:
+    """One parameter as an SPSA test has it now: θ and the magnitude c_k its next
+    Perturbation is issued with."""
+
+    name: str
+    value: float
+    c: float
+
+
+def current_parameters(state: models.SpsaState, last_iteration: int) -> list[CurrentParameter]:
+    """Each parameter's θ and c_k, in order. k is the Iteration the next Perturbation
+    is issued at, or `last_iteration`, the test's budget, once it has played them all."""
+    schedule = _schedule(state)
+    k = min(state.iterations + 1, last_iteration)
+    return [
+        CurrentParameter(p.name, value, coefficients.c)
+        for p, value, coefficients in zip(
+            schedule.parameters, state.theta, schedule.coefficients(k), strict=True
+        )
+    ]
 
 
 def perturbation_pairs(state: models.SpsaState, concurrency: int) -> int:
@@ -300,6 +324,7 @@ def apply(
         )
     state.theta = list(theta)
     state.iterations = iterations
+    state.samples += len(finished)
 
 
 @dataclass(frozen=True)
@@ -325,13 +350,24 @@ async def progress(db: AsyncSession, test_id: int) -> Progress:
     if state is None:
         msg = f"test {test_id} is not an SPSA test"
         raise LookupError(msg)
-    samples = await db.scalars(
-        select(models.SpsaSample)
-        .where(models.SpsaSample.test_id == test_id)
-        .order_by(models.SpsaSample.id)
-    )
     return Progress(
-        theta=tuple(state.theta),
-        iterations=state.iterations,
-        samples=tuple(Sample(s.iteration, s.games, s.at, tuple(s.theta)) for s in samples),
+        theta=tuple(state.theta), iterations=state.iterations, samples=await samples(db, test_id)
     )
+
+
+async def samples(db: AsyncSession, test_id: int) -> tuple[Sample, ...]:
+    """The test's samples of θ, oldest first; none for a test that isn't SPSA."""
+    return await _samples(db, models.SpsaSample.test_id == test_id)
+
+
+async def latest_samples(db: AsyncSession, test_id: int) -> tuple[Sample, ...]:
+    """The samples the test's latest accepted report added, oldest first: every sample
+    stamped with the latest time. None before the first."""
+    sample = models.SpsaSample
+    latest = select(func.max(sample.at)).where(sample.test_id == test_id).scalar_subquery()
+    return await _samples(db, sample.test_id == test_id, sample.at == latest)
+
+
+async def _samples(db: AsyncSession, *where: ColumnElement[bool]) -> tuple[Sample, ...]:
+    rows = await db.scalars(select(models.SpsaSample).where(*where).order_by(models.SpsaSample.id))
+    return tuple(Sample(s.iteration, s.games, s.at, tuple(s.theta)) for s in rows)

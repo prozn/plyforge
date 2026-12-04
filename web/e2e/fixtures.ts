@@ -1,13 +1,17 @@
 import { expect, type Page } from "@playwright/test";
+import type { TestCreate } from "../src/api/generated/model";
 
 export const CSRF = { "X-Plyforge-CSRF": "1" };
 
 /**
- * Creates a Fixed-games test of the stub engine through the API, registering the
- * engine first if this instance doesn't have it yet, so a spec runs on its own.
- * Returns the test's ID. The page must be signed in.
+ * Creates a test of the stub engine through the API, registering the engine first if
+ * this instance doesn't have it yet, so a spec runs on its own: a Fixed-games test
+ * unless `draft` says otherwise. Returns the test's ID. The page must be signed in.
  */
-export async function createTest(page: Page): Promise<number> {
+export async function createTest(
+  page: Page,
+  draft: Pick<TestCreate, "type" | "overrides"> = {},
+): Promise<number> {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
   if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
   const api = page.request;
@@ -24,7 +28,8 @@ export async function createTest(page: Page): Promise<number> {
     data: {
       dev: { engine: "stub", ref: "main" },
       base: { engine: "stub", ref: "main" },
-      overrides: { tc: "10+0.1", games: 100 },
+      ...(draft.type ? { type: draft.type } : {}),
+      overrides: draft.overrides ?? { tc: "10+0.1", games: 100 },
     },
   });
   expect(test.ok()).toBe(true);

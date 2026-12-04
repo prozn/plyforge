@@ -27,6 +27,7 @@ const finished: Test = {
   games: 12,
   sprt: null,
   spsa: null,
+  spsa_progress: null,
   verdict: null,
   results: { games: 12, wins: 3, losses: 0, draws: 9, pentanomial: [0, 0, 4, 1, 1] },
   endings: {
@@ -107,6 +108,44 @@ const passed: Test = {
   },
 };
 
+const spsaSettings = {
+  iterations: 1000,
+  spsa_alpha: 0.602,
+  spsa_gamma: 0.101,
+  a_ratio: 0.1,
+  a_offset: 100,
+  pairs_per_perturbation: null,
+  parameters: [
+    {
+      name: "Aggression",
+      kind: "int",
+      start: 100,
+      min: 0,
+      max: 200,
+      c_end: 10,
+      r_end: 0.002,
+      c: 20.09,
+      a: 0.0,
+    },
+  ],
+} as const satisfies Test["spsa"];
+
+const tuning: Test = {
+  ...finished,
+  type: "spsa",
+  state: "running",
+  games: 2000,
+  spsa: spsaSettings,
+  spsa_progress: {
+    iterations: 6,
+    samples: 3,
+    parameters: [{ name: "Aggression", value: 101.5, c: 16.2 }],
+  },
+  workers: 1,
+  eta_seconds: 45 * 60,
+  finished_at: null,
+};
+
 describe("statsLines", () => {
   it("shows games, pairs, the pentanomial, Elo and nElo", () => {
     expect(statsLines(finished)).toEqual([
@@ -169,6 +208,17 @@ describe("statsLines", () => {
     const logistic: Test = { ...running, sprt: { ...sprtSettings, model: "logistic" } };
 
     expect(statsLines(logistic)).toContain("LLR: 1.43 (-2.94, 2.94) [0.00, 2.00] Elo");
+  });
+
+  it("counts an SPSA test's completed Iterations against its budget", () => {
+    expect(statsLines(tuning)).toEqual([
+      "Games: 12 of 2000  Pairs: 6  W: 3  L: 0  D: 9",
+      "Iterations: 6 of 1000",
+      "Ptnml(0-2): [0, 0, 4, 1, 1]",
+      "Elo: 88.62 ± 118.57 (95%)  LOS: 94.5%",
+      "nElo: 160.45 ± 131.56 (95%)",
+      "ETA: 45m",
+    ]);
   });
 
   it("leaves out the statistics until a pair has finished", () => {

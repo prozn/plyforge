@@ -19,6 +19,7 @@ import {
 import type {
   InstanceTotals,
   ResultsPoint,
+  SpsaSample,
   Test,
   TestDeleted,
   TestHistory,
@@ -89,6 +90,7 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     games: 200,
     sprt: null,
     spsa: null,
+    spsa_progress: null,
     verdict: null,
     results: { games: 0, wins: 0, losses: 0, draws: 0, pentanomial: [0, 0, 0, 0, 0] },
     endings: {
@@ -121,8 +123,24 @@ function point(pairs: number, at: string): ResultsPoint {
   return { at, pairs, elo: { value: 1.5, error: 20 }, llr: null, sprt_elo: null };
 }
 
-function updated(test: Test, latest: ResultsPoint | null = null): TestUpdated {
-  return { type: "test.updated", test, point: latest };
+function updated(
+  test: Test,
+  latest: ResultsPoint | null = null,
+  samples: SpsaSample[] = [],
+): TestUpdated {
+  return { type: "test.updated", test, point: latest, samples };
+}
+
+/** A running SPSA test whose history holds `samples` samples. */
+function tuning(samples: number): Test {
+  return makeTest({
+    type: "spsa",
+    spsa_progress: { iterations: 4 * samples, samples, parameters: [] },
+  });
+}
+
+function sample(iteration: number, values: number[]): SpsaSample {
+  return { iteration, games: 2 * iteration, at: "2026-01-01T12:00:00Z", values };
 }
 
 function deleted(testId: number): TestDeleted {
@@ -247,7 +265,7 @@ describe("followTest", () => {
   it("refetches the test and its history whenever the stream opens", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(getGetTestQueryKey(7), makeTest());
-    queryClient.setQueryData(getGetTestHistoryQueryKey(7), { points: [] });
+    queryClient.setQueryData(getGetTestHistoryQueryKey(7), { points: [], samples: [] });
     followTest(queryClient, 7, connect);
 
     source().open();
@@ -263,7 +281,10 @@ describe("followTest", () => {
     const queryClient = new QueryClient();
     const first = point(10, "2026-01-01T12:00:00Z");
     queryClient.setQueryData(getGetTestQueryKey(7), makeTest());
-    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), { points: [first] });
+    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), {
+      points: [first],
+      samples: [],
+    });
     followTest(queryClient, 7, connect);
     const later = makeTest({ state: "finished" });
     const second = point(20, "2026-01-01T12:01:00Z");
@@ -273,18 +294,93 @@ describe("followTest", () => {
     expect(queryClient.getQueryData(getGetTestQueryKey(7))).toEqual(later);
     expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
       points: [first, second],
+      samples: [],
     });
   });
 
   it("adds a point the history already has only once", () => {
     const queryClient = new QueryClient();
     const first = point(10, "2026-01-01T12:00:00Z");
-    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), { points: [first] });
+    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), {
+      points: [first],
+      samples: [],
+    });
     followTest(queryClient, 7, connect);
 
     source().send(updated(makeTest(), first));
 
-    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({ points: [first] });
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
+      points: [first],
+      samples: [],
+    });
+  });
+
+  it("adds the SPSA samples the history lacks, each once", () => {
+    const queryClient = new QueryClient();
+    const [a, b, c] = [sample(4, [101, 1]), sample(8, [102, 0.98]), sample(12, [99, 1.01])];
+    queryClient.setQueryData<TestHistory>(getGetTestHistoryQueryKey(7), {
+      points: [],
+      samples: [a],
+    });
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(makeTest(), null, [a])); // a replayed report
+    source().send(updated(makeTest(), null, [b, c])); // one report, two Perturbations
+    source().send(updated(makeTest(), null, [c]));
+
+    expect(queryClient.getQueryData(getGetTestHistoryQueryKey(7))).toEqual({
+      points: [],
+      samples: [a, b, c],
+    });
+  });
+
+  it("recovers the SPSA samples it missed while the stream was down", async () => {
+    const queryClient = new QueryClient();
+    const [a, b, c] = [sample(4, [101, 1]), sample(8, [102, 0.98]), sample(12, [99, 1.01])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+      { points: [], samples: [a, b, c] },
+    ]);
+    followTest(queryClient, 7, connect);
+    source().send(updated(makeTest(), null, [a]));
+
+    // The events for b and c were lost while the browser reconnected.
+    source().open();
+
+    await vi.waitFor(() => expect(server.data()).toEqual({ points: [], samples: [a, b, c] }));
+    server.stop();
+  });
+
+  it("refetches the history when an event shows its SPSA samples have a gap", async () => {
+    const queryClient = new QueryClient();
+    const [a, b, c] = [sample(4, [101, 1]), sample(8, [102, 0.98]), sample(12, [99, 1.01])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+      { points: [], samples: [a, b, c] },
+    ]);
+    followTest(queryClient, 7, connect);
+
+    // Two reports raced: b's event went out carrying c, so b never arrived.
+    source().send(updated(tuning(3), null, [c]));
+
+    await vi.waitFor(() => expect(server.data()).toEqual({ points: [], samples: [a, b, c] }));
+    expect(server.fetches()).toBe(2);
+    server.stop();
+  });
+
+  it("leaves a history that holds every SPSA sample alone", async () => {
+    const queryClient = new QueryClient();
+    const [a, b] = [sample(4, [101, 1]), sample(8, [102, 0.98])];
+    const server = await answeringServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
+      { points: [], samples: [a] },
+    ]);
+    followTest(queryClient, 7, connect);
+
+    source().send(updated(tuning(2), null, [b]));
+
+    expect(server.data()).toEqual({ points: [], samples: [a, b] });
+    await vi.waitFor(() => expect(server.fetches()).toBe(1));
+    server.stop();
   });
 
   it("fetches again rather than patch a snapshot that is still on its way", async () => {
@@ -292,14 +388,14 @@ describe("followTest", () => {
     const first = point(10, "2026-01-01T12:00:00Z");
     const second = point(20, "2026-01-01T12:01:00Z");
     const server = slowServer<TestHistory>(queryClient, getGetTestHistoryQueryKey(7), [
-      { points: [first] },
-      { points: [first, second] },
+      { points: [first], samples: [] },
+      { points: [first, second], samples: [] },
     ]);
     followTest(queryClient, 7, connect);
 
     source().send(updated(makeTest(), second)); // arrives before the first fetch answers
 
-    expect(await server.settle(2)).toEqual({ points: [first, second] });
+    expect(await server.settle(2)).toEqual({ points: [first, second], samples: [] });
   });
 
   it("fetches again when the stream opens during a first load", async () => {

@@ -3612,6 +3612,30 @@
         "title": "SpsaParameter",
         "type": "object"
       },
+      "SpsaParameterProgress": {
+        "description": "A tuned parameter as the test has it now.",
+        "properties": {
+          "c": {
+            "title": "C",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "c"
+        ],
+        "title": "SpsaParameterProgress",
+        "type": "object"
+      },
       "SpsaParameterSettings": {
         "additionalProperties": false,
         "description": "A tuned parameter as the test was created with it, and the constants derived for\nit then: c_k = c / k^gamma and a_k = a / (A + k)^alpha.",
@@ -3667,6 +3691,66 @@
           "a"
         ],
         "title": "SpsaParameterSettings",
+        "type": "object"
+      },
+      "SpsaProgress": {
+        "description": "How far an SPSA test has tuned: the Iterations played in accepted Perturbations\nand each parameter, in the order of the test's `spsa.parameters`.",
+        "properties": {
+          "iterations": {
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameterProgress"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "iterations",
+          "samples",
+          "parameters"
+        ],
+        "title": "SpsaProgress",
+        "type": "object"
+      },
+      "SpsaSample": {
+        "description": "An SPSA test's parameters after an accepted Perturbation: one sample of its\nhistory, stamped with the Iterations played then, as the chart's x-axis.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "values": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iteration",
+          "games",
+          "at",
+          "values"
+        ],
+        "title": "SpsaSample",
         "type": "object"
       },
       "SpsaSettings": {
@@ -3921,6 +4005,16 @@
               }
             ]
           },
+          "spsa_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpsaProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/TestState"
           },
@@ -4000,6 +4094,7 @@
           "games",
           "sprt",
           "spsa",
+          "spsa_progress",
           "verdict",
           "results",
           "endings",
@@ -4280,7 +4375,7 @@
         "type": "object"
       },
       "TestHistory": {
-        "description": "How the results grew, oldest first: a point each time finished pairs were added.",
+        "description": "How the results grew, oldest first: a point each time finished pairs were added,\nand for an SPSA test a sample each time a Perturbation was accepted.",
         "properties": {
           "points": {
             "items": {
@@ -4288,10 +4383,18 @@
             },
             "title": "Points",
             "type": "array"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaSample"
+            },
+            "title": "Samples",
+            "type": "array"
           }
         },
         "required": [
-          "points"
+          "points",
+          "samples"
         ],
         "title": "TestHistory",
         "type": "object"
@@ -4499,7 +4602,7 @@
         "type": "object"
       },
       "TestUpdated": {
-        "description": "A test changed. `point` is its latest history point, None before any pair finishes,\nso a repeated event adds nothing to a chart that already has it.",
+        "description": "A test changed. `point` is its latest history point, None before any pair finishes,\nand `samples` the SPSA samples its latest accepted report added, so a repeated event\nadds nothing to a chart that already has them.",
         "properties": {
           "point": {
             "anyOf": [
@@ -4510,6 +4613,13 @@
                 "type": "null"
               }
             ]
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaSample"
+            },
+            "title": "Samples",
+            "type": "array"
           },
           "test": {
             "$ref": "#/components/schemas/Test"
@@ -4524,7 +4634,8 @@
         "required": [
           "type",
           "test",
-          "point"
+          "point",
+          "samples"
         ],
         "title": "TestUpdated",
         "type": "object"

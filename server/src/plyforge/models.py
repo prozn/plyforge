@@ -837,6 +837,8 @@ class SpsaState(Base):
     theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
     # The pairs of every accepted Perturbation so far.
     iterations: Mapped[int] = mapped_column(server_default=text("0"))
+    # The accepted Perturbations so far, and so the test's samples of θ.
+    samples: Mapped[int] = mapped_column(server_default=text("0"))
 
 
 class Perturbation(Base):

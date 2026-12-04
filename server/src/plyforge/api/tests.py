@@ -56,7 +56,10 @@ from plyforge.api.schemas import (
     SprtEta,
     SprtSettings,
     SprtStats,
+    SpsaParameterProgress,
     SpsaParameterSettings,
+    SpsaProgress,
+    SpsaSample,
     SpsaSettings,
     Test,
     TestBook,
@@ -167,6 +170,20 @@ def spsa_settings_of(test: models.Test) -> SpsaSettings | None:
         parameters=[
             SpsaParameterSettings(**_configured(p), c=p.c, a=p.a)
             for p in tuning.stored_parameters(state)
+        ],
+    )
+
+
+def spsa_progress_of(test: models.Test) -> SpsaProgress | None:
+    state = test.spsa
+    if state is None or test.pairs is None:
+        return None
+    return SpsaProgress(
+        iterations=state.iterations,
+        samples=state.samples,
+        parameters=[
+            SpsaParameterProgress(name=p.name, value=p.value, c=p.c)
+            for p in tuning.current_parameters(state, test.pairs)
         ],
     )
 
@@ -305,6 +322,7 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         games=None if test.pairs is None else test.pairs * 2,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         spsa=spsa_settings_of(test),
+        spsa_progress=spsa_progress_of(test),
         verdict=test.verdict,
         results=TestResults(
             games=wins + losses + draws,
@@ -347,6 +365,12 @@ def point_of(point: models.ResultsPoint) -> ResultsPoint:
     )
 
 
+def sample_of(sample: tuning.Sample) -> SpsaSample:
+    return SpsaSample(
+        iteration=sample.iteration, games=sample.games, at=sample.at, values=list(sample.theta)
+    )
+
+
 async def publish_test(db: AsyncSession, services: Services, test_id: int) -> None:
     """Tell the event streams the test changed. Call it once the change is committed.
 
@@ -373,6 +397,9 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         TestUpdated(
             test=view_of(test, author, services.clock.now(), await llr_trends(db, [test])),
             point=None if latest is None else point_of(latest),
+            samples=[]
+            if test.spsa is None
+            else [sample_of(s) for s in await tuning.latest_samples(db, test_id)],
         ),
     )
     await db.commit()
@@ -923,7 +950,10 @@ async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
         .where(models.ResultsPoint.test_id == test_id)
         .order_by(models.ResultsPoint.id)
     )
-    return TestHistory(points=[point_of(p) for p in points])
+    return TestHistory(
+        points=[point_of(p) for p in points],
+        samples=[sample_of(s) for s in await tuning.samples(db, test_id)],
+    )
 
 
 @router.get("/{test_id}/audit")

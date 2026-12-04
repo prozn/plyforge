@@ -1,9 +1,10 @@
 // The test page's charts. Both update in place as live events patch the caches.
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
-import type { ResultsPoint } from "@/api/generated/model";
+import type { ResultsPoint, SpsaSample, SpsaSettings } from "@/api/generated/model";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
 import { eloSeries } from "./eloSeries";
+import { spsaSeries } from "./spsaProgress";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
 
@@ -16,6 +17,19 @@ const BAND = "rgba(14, 165, 233, 0.15)";
 const PASS = "#22c55e";
 const FAIL = "#ef4444";
 const FONT = "12px ui-sans-serif, system-ui, sans-serif";
+// One colour per SPSA parameter, repeating after ten.
+const PALETTE = [
+  "#0ea5e9",
+  "#f97316",
+  "#22c55e",
+  "#a855f7",
+  "#ef4444",
+  "#eab308",
+  "#14b8a6",
+  "#ec4899",
+  "#6366f1",
+  "#84cc16",
+];
 
 // Tick steps for counts: 1, 2, 5, 10, 20, 50 and so on, never a fraction of a pair.
 const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
@@ -23,6 +37,21 @@ const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
 ).flat();
 
 const axis = { stroke: AXIS, grid: { stroke: GRID }, ticks: { stroke: GRID }, font: FONT };
+
+/**
+ * The options every line chart against a count shares: a cursor that reads values
+ * without zooming, and a whole-number x-axis named `label` beside a plain y-axis.
+ */
+function byCount(label: string): Pick<ChartOptions, "cursor" | "scales" | "axes"> {
+  return {
+    cursor: { drag: { x: false, y: false } },
+    scales: { x: { time: false } },
+    axes: [
+      { ...axis, label, labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
+      { ...axis, size: 50 },
+    ],
+  };
+}
 
 /** Draws `text` at canvas position (x, y) in the chart's own font and colour. */
 function label(u: uPlot, text: string, x: number, y: number) {
@@ -149,12 +178,7 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
     () => ({
       height: 260,
       legend: { show: false },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
-      axes: [
-        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
-        { ...axis, size: 50 },
-      ],
+      ...byCount("Pairs"),
       series: [
         {},
         { label: "Elo", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
@@ -231,12 +255,7 @@ export function LlrChart({
     () => ({
       height: 260,
       legend: { show: false },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
-      axes: [
-        { ...axis, label: "Pairs", labelFont: FONT, labelSize: 20, incrs: WHOLE_STEPS },
-        { ...axis, size: 50 },
-      ],
+      ...byCount("Pairs"),
       series: [
         {},
         { label: "LLR", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
@@ -255,4 +274,51 @@ export function LlrChart({
   }, [points, lower, upper]);
   const ref = useUPlot(options, data);
   return <div ref={ref} data-testid="llr-chart" data-points={points.length} />;
+}
+
+/**
+ * `names`, or the array the last render returned while the names are the same. Every
+ * event brings a new copy of the test, so this keeps the chart from being drawn anew
+ * when only its data changed.
+ */
+function useSameNames(names: string[]): string[] {
+  const kept = useRef(names);
+  const same =
+    kept.current.length === names.length &&
+    kept.current.every((name, index) => name === names[index]);
+  if (!same) kept.current = names;
+  return kept.current;
+}
+
+/**
+ * Each SPSA parameter's (value − start) / c against Iterations played, one line per
+ * parameter. Clicking a legend entry shows that parameter alone; clicking it again
+ * shows them all.
+ */
+export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: SpsaSample[] }) {
+  const names = useSameNames(spsa.parameters.map((p) => p.name));
+  const options = useMemo<ChartOptions>(
+    () => ({
+      height: 300,
+      legend: { isolate: true },
+      ...byCount("Iterations"),
+      series: [
+        { label: "Iterations" },
+        ...names.map((name, index) => ({
+          label: name,
+          stroke: PALETTE[index % PALETTE.length],
+          width: 2,
+          points: { show: lonePoint, size: 6 },
+          value: (_u: uPlot, value: number | null) => (value == null ? "–" : value.toFixed(3)),
+        })),
+      ],
+    }),
+    [names],
+  );
+  const data = useMemo<uPlot.AlignedData>(() => {
+    const { iterations, series } = spsaSeries(spsa, samples);
+    return [iterations, ...series.map((line) => line.values)];
+  }, [spsa, samples]);
+  const ref = useUPlot(options, data);
+  return <div ref={ref} data-testid="spsa-chart" />;
 }
