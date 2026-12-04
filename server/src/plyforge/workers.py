@@ -27,6 +27,9 @@ from plyforge_protocol import (
     BenchReply,
     BenchReport,
     BenchResult,
+    BookFormat,
+    BookSpec,
+    BookVariant,
     BuildSpec,
     Capabilities,
     Compiled,
@@ -200,6 +203,19 @@ def batch_files(test: models.Test) -> list[str]:
     return [] if test.book is None else [BookSnapshot.stored(test.book).sha256]
 
 
+def _book_spec(test: models.Test) -> BookSpec | None:
+    """The test's Book as its snapshot names it, for its Batches to play from."""
+    if test.book is None:
+        return None
+    book = BookSnapshot.stored(test.book)
+    return BookSpec(
+        sha256=book.sha256,
+        format=BookFormat(book.format),
+        variant=BookVariant(book.variant),
+        plies=book.plies,
+    )
+
+
 def _batch_pairs(batch: models.Batch) -> range:
     return range(batch.pair_start, batch.pair_start + batch.pair_count)
 
@@ -359,6 +375,7 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         base=_build_spec(test.base_engine, models.Side.BASE, test),
         lease_seconds=LEASE.total_seconds(),
         files=batch_files(test),
+        book=_book_spec(test),
     )
     await db.commit()
     return BatchOffer(batch=offer)

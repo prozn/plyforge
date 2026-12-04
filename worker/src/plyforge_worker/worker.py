@@ -207,19 +207,23 @@ class Worker:
         """Fetch the Batch's files, build both engines, bench them and play the Batch at
         the time control the instance scales to the bench. Returns False when the Batch
         is no longer this worker's: it is Blocked from the test, or the lease ran out."""
+        files: dict[str, Path] = {}
         if batch.files:
-            failure = await self._fetch_files(batch, stop)
-            if failure is not None:
-                await self._send_failure(batch, "file failure", failure)
+            fetched = await self._fetch_files(batch, stop)
+            if isinstance(fetched, FileFailure):
+                await self._send_failure(batch, "file failure", fetched)
                 return False
             if stop.is_set():  # a report during the download said stop
                 return True
-        return await self._build_bench_and_play(batch, tally, stop)
+            files = fetched
+        book = None if batch.book is None else files[batch.book.sha256]
+        return await self._build_bench_and_play(batch, tally, stop, book)
 
     async def _build_bench_and_play(
-        self, batch: Batch, tally: PairTally, stop: anyio.Event
+        self, batch: Batch, tally: PairTally, stop: anyio.Event, book: Path | None
     ) -> bool:
-        """`_build_and_play` once the Batch's files are in the cache."""
+        """`_build_and_play` once the Batch's files are in the cache, its Book at
+        `book`."""
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
@@ -259,7 +263,7 @@ class Worker:
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
         command = fastchess_command(
-            fastchess, batch, (dev, base), reply.tc, machine.syzygy_path, affinity=cpus
+            fastchess, batch, (dev, base), reply.tc, machine.syzygy_path, book=book, affinity=cpus
         )
         await play(command, batch, tally, stop, cpus=cpus)
         return True
@@ -301,12 +305,14 @@ class Worker:
         await self._send_failure(batch, "build failure", failure)
         return None
 
-    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> FileFailure | None:
+    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> dict[str, Path] | FileFailure:
         """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
         set: the test stopped or the lease ran out. A part-downloaded file is resumed
-        next time. Returns what went wrong if a file's hash didn't match or the instance
+        next time. Returns where each file is in the cache, empty when `stop` cut the
+        fetch short, or what went wrong if a file's hash didn't match or the instance
         doesn't hold it; a transfer that breaks off is retried until it is done.
         Raises InstanceProblem when the instance refuses the worker itself."""
+        paths: dict[str, Path] = {}
         failure: FileFailure | None = None
         refused: InstanceProblem | None = None
         async with anyio.create_task_group() as tasks:
@@ -317,7 +323,7 @@ class Worker:
 
             tasks.start_soon(give_up_on_stop)
             try:
-                await self._files.fetch(batch.files, self._instance)
+                paths = await self._files.fetch(batch.files, self._instance)
             except FileError as error:
                 logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
                 detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
@@ -327,7 +333,7 @@ class Worker:
             tasks.cancel_scope.cancel()
         if refused is not None:
             raise refused
-        return failure
+        return failure or paths
 
     async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
         """Tell the instance, which Blocks this worker from the test. The failure is sent

@@ -18,8 +18,9 @@ starts with the run it came from in its name:
 
 The fake checks what a worker must get right before it would get a result from
 the real thing: `-events file=-`, `-games 2 -repeat` (so each round is a pair), an
-`-engine` with `cmd=` and `name=` for each name in the recording, and that each
-`cmd` answers the UCI handshake. It replays
+`-engine` with `cmd=` and `name=` for each name in the recording, that each
+`cmd` answers the UCI handshake, and that any `-openings` names a Book file that is
+there, with `-srand` when its order is random. It doesn't play the Book's openings. It replays
 the requested number of `-rounds`, repeating the recording with renumbered games
 when more are asked for than it holds.
 
@@ -121,6 +122,18 @@ def _handshake(cmd: str) -> None:
         _fail(f"engine {cmd} did not answer uciok")
 
 
+def _check_openings(openings: dict[str, str], args: list[str]) -> None:
+    """The Book is a readable file in a format fastchess reads, shuffled by a seed."""
+    if not Path(openings.get("file", "")).is_file():
+        _fail(f"no opening book at {openings.get('file')!r}")
+    if openings.get("format") not in {"epd", "pgn"}:
+        _fail("expected -openings format=epd or format=pgn")
+    if openings.get("order") == "random" and _single_value(args, "-srand") is None:
+        _fail("expected -srand with order=random")
+    if not openings.get("start", "1").isdigit() or int(openings.get("start", "1")) < 1:
+        _fail("expected -openings start= of at least 1")
+
+
 def main(argv: list[str]) -> None:
     if argv[:1] != ["--replay"] or argv[2:3] != ["--stage"]:
         _fail("usage: fake_fastchess.py --replay STREAM --stage P S E [fastchess args]")
@@ -133,6 +146,8 @@ def main(argv: list[str]) -> None:
     # The recordings pair the two games of each round: same opening, colours swapped.
     if _single_value(args, "-games") != "2" or "-repeat" not in args:
         _fail("expected -games 2 -repeat")
+    for openings in _option_groups(args, "-openings"):
+        _check_openings(openings, args)
     engines = {g.get("name"): g.get("cmd", "") for g in _option_groups(args, "-engine")}
     events = [json.loads(line) for line in lines if line.startswith('{"event":')]
     started = next(e for e in events if e["event"] == "tournament_started")
