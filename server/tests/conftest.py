@@ -59,6 +59,9 @@ CSRF = {"X-Plyforge-CSRF": "1"}
 PATCH_BENCH = 7654321
 # The password `Instance.join` gives everyone who joins.
 PASSWORD = "correct horse battery"  # noqa: S105  # test accounts only
+# How long a real worker's pending PGN uploads may take once its test is done: many
+# times what an upload to the in-process instance takes.
+UPLOADS_SECONDS = 10
 SETUP_LINK = re.compile(r"(?P<link>\S+/setup\?token=\S+)")
 
 
@@ -655,8 +658,15 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 fastchess=fake_fastchess(tmp_path, stream, staging),
             )
             await worker.hello()
-            # Its PGN uploads run beside the test, and are in by the end of the block.
-            async with worker.uploading():
-                yield worker
+            # Its PGN uploads run beside the test, and are in by the end of the block:
+            # one the instance keeps refusing would retry for ever.
+            with anyio.CancelScope() as uploads:
+                async with worker.uploading():
+                    try:
+                        yield worker
+                    finally:
+                        uploads.deadline = anyio.current_time() + UPLOADS_SECONDS
+            if uploads.cancelled_caught:
+                raise TimeoutError("the worker's PGN uploads never got in")
 
     return start

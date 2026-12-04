@@ -43,7 +43,7 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    what was sent. Retry it in the background, while the next Batch plays, for as long
    as the instance is busy or out of reach; a lost upload only leaves a gap in the
    test's PGNs, since results never depend on them. A body that isn't gzip, or holds
-   more games than the reported pairs, gets `pgn-invalid`, and one over 256 MB
+   other than two games per reported pair, gets `pgn-invalid`, and one over 256 MB
    `pgn-too-large`; a Batch with no pairs reported gets `pairs-not-reported`; a test
    that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
    `pgns-deleted`.

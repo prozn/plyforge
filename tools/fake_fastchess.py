@@ -198,12 +198,13 @@ class PgnOut:
     path: Path | None = None
     games: dict[int, str] | None = None
 
-    def write(self, recorded_id: object, number: int, round_: int) -> None:
-        """Write the recorded game `recorded_id` as game `number` of round `round_`."""
+    def write(self, recorded_id: object, offset: int, round_: int) -> None:
+        """Write the recorded game `recorded_id` as `GameId` `recorded_id + offset`, in
+        round `round_`."""
         if self.path is None or self.games is None or not isinstance(recorded_id, int):
             return
         game = self.games[recorded_id]
-        game = GAME_ID_TAG.sub(f'[GameId "{number}"]', game)
+        game = GAME_ID_TAG.sub(f'[GameId "{recorded_id + offset}"]', game)
         game = re.sub(r'(?m)^\[Round "\d+"\]$', f'[Round "{round_}"]', game)
         with self.path.open("a") as file:
             file.write(game)
@@ -258,6 +259,15 @@ def main(argv: list[str]) -> None:
     _replay(lines, events, rounds, staging, pgnout)
 
 
+def _renumber(event: dict, offset: int, round_: int) -> None:
+    """Move a recorded game event `offset` games on, into round `round_`."""
+    event["game"] += offset
+    if "round" in event:
+        event["round"] = round_
+    if isinstance(event.get("pgn_game_id"), int):
+        event["pgn_game_id"] += offset
+
+
 def _replay(
     lines: list[str],
     events: list[dict],
@@ -274,12 +284,15 @@ def _replay(
     finished = 0
     for cycle in range(cycles):
         first, last = cycle == 0, cycle == cycles - 1
+        # What renumbers this cycle's games, and their PGN `GameId`s with them.
+        offset = cycle * recorded_rounds * games_per_round
         for line in lines:
             if not line.startswith('{"event":'):
                 if first:
                     sys.stdout.write(line)
                 continue
             event = json.loads(line)
+            recorded_id = event.get("pgn_game_id")
             verbatim = False
             match event["event"]:
                 case "tournament_started" if first:
@@ -292,14 +305,12 @@ def _replay(
                         continue
                     verbatim = first
                     if not first:
-                        event["game"] += cycle * recorded_rounds * games_per_round
-                        if "round" in event:
-                            event["round"] = game_round
+                        _renumber(event, offset, game_round)
                 case _:
                     continue
             sys.stdout.write(line if verbatim else json.dumps(event, separators=(",", ":")) + "\n")
             if event["event"] == "game_finished":
-                pgnout.write(json.loads(line).get("pgn_game_id"), event["game"], game_round)
+                pgnout.write(recorded_id, offset, game_round)
                 finished += 1
                 staging.after_game(finished)
         sys.stdout.flush()

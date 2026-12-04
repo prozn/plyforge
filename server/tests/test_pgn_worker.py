@@ -84,24 +84,32 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
 
 
 class PausingTransport(httpx2.AsyncBaseTransport):
-    """Pauses the test just before the first report with finished pairs reaches it, as
-    its author might while the Batch plays, and keeps every PGN upload."""
+    """Pauses the test just before the first report finishing pairs 0 and 1 reaches it,
+    as its author might while the Batch plays. Keeps every report's reply status and
+    every PGN upload."""
 
     def __init__(self, instance: Instance, test_id: int) -> None:
         self._instance = instance
         self._test_id = test_id
         self.paused = False
+        self.reports: list[str] = []
         self.uploads: list[bytes] = []
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
-        if path.endswith("/report") and not self.paused and json.loads(request.content)["finished"]:
+        reporting = path.endswith("/report")
+        if reporting and not self.paused and json.loads(request.content)["finished"] == "0-1":
             self.paused = True
             paused = await self._instance.client.post(f"/api/v1/tests/{self._test_id}/pause")
             assert paused.is_success, paused.text
         if path.endswith("/pgn"):
             self.uploads.append(request.content)
-        return await self._instance.transport.handle_async_request(request)
+        response = await self._instance.transport.handle_async_request(request)
+        if reporting:
+            await response.aread()
+            reply = response.json()
+            self.reports.append(reply.get("type") or reply["action"])
+        return response
 
 
 async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before(
@@ -112,7 +120,8 @@ async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before
     test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
     token = (await instance.new_worker_token())["token"]
     transport = PausingTransport(instance, test_id)
-    # Rounds 1 and 2 have finished after game 4; the pause leaves time to report them.
+    # Rounds 1 and 2 have finished after game 4. The pause is many report intervals
+    # long, so a report of pairs 0 and 1 goes out during it.
     staging = Staging(pause_after=4, pause_seconds=1.0)
 
     async with start_worker(
@@ -123,7 +132,25 @@ async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     [upload] = transport.uploads
-    games = game_ids(gzip.decompress(upload).decode())
     assert test["state"] == "paused"
-    assert len(games) == test["results"]["games"] > 0
-    assert test["pgns"]["games"] == len(games)
+    assert transport.reports[-1] == "lease-expired"
+    assert test["results"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4]
+    assert test["pgns"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+
+
+async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The fake fastchess repeats the recording with renumbered games, `GameId`s too."""
+    test_id = await instance.create_stub_test(stub_engine, games=24, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    hook = ReportHook(instance.transport, lambda _n, _request: None, call="pgn")
+
+    async with start_worker(token, threads=2, transport=hook, stream=SIX_PAIRS_PGN) as worker:
+        assert await worker.work_once() is None
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    [upload] = hook.bodies
+    assert test["results"]["games"] == 24  # noqa: PLR2004  # the whole test, one Batch
+    assert sorted(game_ids(gzip.decompress(upload).decode())) == list(range(1, 25))

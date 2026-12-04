@@ -4,6 +4,7 @@ The protocol is driven call by call with a `RawWorker`; the real worker's upload
 `test_pgn_worker.py`.
 """
 
+import base64
 import gzip
 import os
 import shutil
@@ -74,13 +75,13 @@ async def test_a_worker_uploads_a_batchs_pgn_and_sending_it_again_replaces_it(
         batch = await worker.request_batch()
         assert batch is not None
         await worker.report(batch["id"], **drawn_pairs("0", 1))
-        first = await upload(worker, batch["id"], pgn_of(1))
+        first = await upload(worker, batch["id"], pgn_of(1, 2))
         await worker.report(batch["id"], **drawn_pairs("0-1", 2))
         again = await upload(worker, batch["id"], body := pgn_of(1, 2, 3, 4))
 
     assert (first.status_code, again.status_code) == (HTTPStatus.NO_CONTENT,) * 2, again.text
-    stored = instance.data_dir / "pgns" / str(test_id) / f"{batch['id']}.pgn.gz"
-    assert stored.read_bytes() == body
+    download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
+    assert download.content == body
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["pgns"] == {"games": 4, "bytes": len(body), "deleted": False}
 
@@ -89,8 +90,8 @@ async def test_an_upload_is_refused_unless_it_holds_the_reported_pairs_of_the_wo
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     """One refusal per kind of problem: a test that saves no PGNs, a Batch with no pairs
-    reported yet, a body that isn't gzip, more games than the reported pairs hold, and
-    another worker's Batch."""
+    reported yet, a body that isn't gzip, other than the reported pairs' games (here half
+    a pair), and another worker's Batch."""
     plain = await instance.create_stub_test(stub_engine, games=4)
     await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True)
     token = (await instance.new_worker_token())["token"]
@@ -109,10 +110,10 @@ async def test_an_upload_is_refused_unless_it_holds_the_reported_pairs_of_the_wo
         unreported = await upload(worker, saving, pgn_of(1, 2))
         await worker.report(saving, **drawn_pairs("0", 1))
         not_gzip = await upload(worker, saving, b'[Event "x"]\n')
-        too_many = await upload(worker, saving, pgn_of(1, 2, 3))
+        half_a_pair = await upload(worker, saving, pgn_of(1))
         not_theirs = await upload(other, saving, pgn_of(1, 2))
 
-    refused = (not_saved, unreported, not_gzip, too_many, not_theirs)
+    refused = (not_saved, unreported, not_gzip, half_a_pair, not_theirs)
     problems = [(r.status_code, r.json()["type"]) for r in refused]
     assert problems == [
         (HTTPStatus.CONFLICT, "pgns-not-saved"),
@@ -189,6 +190,14 @@ async def played_test(
     return test_id, batch["id"]
 
 
+def bulky_pgn(size: int) -> bytes:
+    """A pair's recorded games, gzip-compressed to a little over `size` bytes by a
+    comment of random text, which barely compresses."""
+    pair = "".join(g for g in games(RECORDED_PGN.read_text()) if game_id(g) in {1, 2})
+    comment = base64.b64encode(os.urandom(size)).decode()
+    return gzip.compress(f"{pair}{{{comment}}}\n".encode())
+
+
 async def pgns_of(instance: Instance, test_id: int) -> dict:
     return (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["pgns"]
 
@@ -227,8 +236,8 @@ async def test_the_size_cap_deletes_the_oldest_finished_tests_pgns_first_never_a
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     token = (await instance.new_worker_token())["token"]
-    # Random bytes don't compress: each file is a little over 0.38 MB.
-    third = gzip.compress(os.urandom(400_000))
+    # Each file is a little over 0.38 MB.
+    third = bulky_pgn(400_000)
 
     async with raw_worker(instance, token, threads=1) as worker:
         # Created first, finished last.
@@ -240,7 +249,7 @@ async def test_the_size_cap_deletes_the_oldest_finished_tests_pgns_first_never_a
         await instance.client.patch("/api/v1/instance/settings", json={"pgn_max_mb": 1})
         after_cap = [(await pgns_of(instance, t))["deleted"] for t in (older, newer, running)]
         # The running test's PGN grows past the cap on its own.
-        grown = await upload(worker, running_batch, gzip.compress(os.urandom(1_200_000)))
+        grown = await upload(worker, running_batch, bulky_pgn(1_200_000))
 
     assert grown.status_code == HTTPStatus.NO_CONTENT, grown.text
     assert after_cap == [True, False, False]

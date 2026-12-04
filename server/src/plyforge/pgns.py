@@ -28,9 +28,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import audit, models
+from plyforge.pace import finished_pairs
 from plyforge.problems import Problem
 from plyforge.workers import workers_batch
-from plyforge_protocol import ProblemType, parse_pair_ranges
+from plyforge_protocol import ProblemType
 from plyforge_protocol.pgn import GAME_START
 
 if TYPE_CHECKING:
@@ -38,10 +39,10 @@ if TYPE_CHECKING:
         AsyncGenerator,
         AsyncIterable,
         AsyncIterator,
-        Awaitable,
         Callable,
         Generator,
     )
+    from contextlib import AbstractAsyncContextManager
 
     from anyio import AsyncFile
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -166,14 +167,17 @@ class PgnStore:
         upload: Upload,
         test_id: int,
         batch_id: int,
-        committed: Callable[[], Awaitable[bool]],
+        settling: Callable[[], AbstractAsyncContextManager[bool]],
     ) -> AsyncGenerator[None]:
         """Put a staged upload in place of the Batch's file for the commit the block
         makes, so the file always matches its committed row. Any file it replaces is
-        kept aside until the block ends: if the block fails, and `committed` says the
-        commit didn't go through after all, it goes back. Hold the test's lock."""
+        kept aside until the block ends. If the block fails, `settling()` locks the
+        Batch again and says whether the file in place is the row's after all; if not,
+        the kept file goes back before the lock is let go. Hold the Batch's lock."""
         target = self.path(test_id, batch_id)
-        kept = target.with_name(f"{target.name}.kept")
+        # Its own, since a failed commit lets go of the lock: another upload of the
+        # Batch may keep a file aside meanwhile.
+        kept = target.with_name(f"{target.name}.{upload.path.name}.kept")
         target.parent.mkdir(parents=True, exist_ok=True)
         replaced = target.is_file()
         if replaced:
@@ -189,12 +193,12 @@ class PgnStore:
         except BaseException:
             # Even when the request is cancelled: the file must match the row.
             with anyio.CancelScope(shield=True):
-                kept_row = await committed()
-            if not kept_row:
-                if replaced:
-                    os.replace(kept, target)
-                else:
-                    target.unlink(missing_ok=True)
+                async with settling() as stays:
+                    if not stays:
+                        if replaced:
+                            os.replace(kept, target)
+                        else:
+                            target.unlink(missing_ok=True)
             raise
         finally:
             kept.unlink(missing_ok=True)
@@ -255,11 +259,14 @@ async def record_upload(
         async with store.staged(body) as upload:
             batch, test, now = await workers_batch(db, services, worker, batch_id)
             _check_takes_pgns(test)
-            if upload.games > 2 * _reported_pairs(batch):
-                raise PgnInvalid("it holds more games than the Batch's reported pairs")
+            if upload.games != (games := 2 * _reported_pairs(batch)):
+                raise PgnInvalid(
+                    f"it holds {upload.games} games, not the {games} of the reported pairs"
+                )
             row = await db.get(models.PgnFile, batch.id) or models.PgnFile(
                 batch_id=batch.id, test_id=test.id
             )
+            before = row.sha256
             row.games, row.bytes, row.sha256, row.uploaded_at = (
                 upload.games,
                 upload.bytes,
@@ -272,7 +279,7 @@ async def record_upload(
                 upload,
                 test.id,
                 batch.id,
-                committed=lambda: _committed(services, batch_id, upload.sha256),
+                settling=lambda: _settling(services, batch_id, before),
             ):
                 await db.commit()
     except PgnInvalid as error:
@@ -290,16 +297,22 @@ async def record_upload(
     return test.id
 
 
-async def _committed(services: Services, batch_id: int, sha256: str) -> bool:
-    """Whether the Batch's row holds the upload after a commit that raised, as when
-    Postgres committed but the reply was lost. True when that can't be told: the worker
-    sends the upload again, which puts both right."""
-    try:
-        async with services.database.session() as session:
+@contextlib.asynccontextmanager
+async def _settling(services: Services, batch_id: int, before: str | None) -> AsyncGenerator[bool]:
+    """After a commit that raised, lock the Batch and say whether its row no longer
+    holds the file `before` (None for no row): Postgres committed but the reply was
+    lost, or another upload replaced it since. Either way the file in place is the
+    row's. True when that can't be told: the worker sends the upload again, which puts
+    both right. The lock holds until the block ends."""
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            session = await stack.enter_async_context(services.database.session())
+            await session.get(models.Batch, batch_id, with_for_update=True)
             row = await session.get(models.PgnFile, batch_id)
-            return row is not None and row.sha256 == sha256
-    except SQLAlchemyError, OSError:
-        return True
+            changed = (None if row is None else row.sha256) != before
+        except SQLAlchemyError, OSError:
+            changed = True
+        yield changed
 
 
 def _no_batch() -> Problem:
@@ -310,8 +323,7 @@ def _no_batch() -> Problem:
 
 def _reported_pairs(batch: models.Batch) -> int:
     """How many pairs the Batch's reports finished; refuse a PGN while there are none."""
-    pairs = sum(len(pairs) for pairs in parse_pair_ranges(batch.finished))
-    if not pairs:
+    if not (pairs := finished_pairs(batch)):
         raise Problem(
             HTTPStatus.CONFLICT,
             ProblemType.PAIRS_NOT_REPORTED,
@@ -332,11 +344,13 @@ async def prune(db: AsyncSession, services: Services) -> list[int]:
     """Delete the PGNs the retention settings no longer keep, and return the tests they
     were deleted from. Only closed tests lose theirs: those finished longer ago than the
     age, then the oldest finished until the rest fit in the size."""
-    settings = await db.get_one(models.InstanceSettings, 1)
-    if settings.pgn_retention_days is None and settings.pgn_max_mb is None:
-        return []
-    # One prune at a time, so each sees what the last one left.
+    # One prune at a time, so each sees what the last one left, and the settings as
+    # they are once its turn comes.
     await db.execute(select(func.pg_advisory_xact_lock(_PRUNE_LOCK)))
+    settings = await db.get_one(models.InstanceSettings, 1, populate_existing=True)
+    if settings.pgn_retention_days is None and settings.pgn_max_mb is None:
+        await db.commit()
+        return []
     now = services.clock.now()
     total = select(func.coalesce(func.sum(models.PgnFile.bytes), 0)).scalar_subquery()
     sizes = (

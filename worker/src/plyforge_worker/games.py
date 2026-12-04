@@ -5,7 +5,7 @@ import logging
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
@@ -51,6 +51,14 @@ class GamesError(Exception):
         self.log = log
 
 
+class _FinishedGame(NamedTuple):
+    """One finished game of a pair still missing its other game."""
+
+    points: float  # Dev's
+    termination: object  # as fastchess gave it
+    pgn_id: int  # its `GameId` in fastchess's PGN
+
+
 @dataclass
 class PairTally:
     """Builds pentanomial pairs from fastchess `-events`, from Dev's point of view.
@@ -71,9 +79,8 @@ class PairTally:
     # The `GameId`s fastchess gives each finished pair's games in its PGN.
     pgn_games: dict[int, tuple[int, ...]] = field(default_factory=dict)
     _games: dict[int, tuple[int, str]] = field(default_factory=dict)
-    # The finished games of each round still missing its other game: points, ending
-    # and PGN `GameId`.
-    _played: dict[int, list[tuple[float, object, int]]] = field(default_factory=dict)
+    # The finished games of each round still missing its other game.
+    _played: dict[int, list[_FinishedGame]] = field(default_factory=dict)
 
     def feed(self, event: dict[str, object]) -> None:
         """Take one fastchess event."""
@@ -98,16 +105,16 @@ class PairTally:
         if points is None:  # "*": the game has no result
             return
         pair = self._played.setdefault(round_, [])
-        pair.append((points, termination, pgn_game))
+        pair.append(_FinishedGame(points, termination, pgn_game))
         if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
             return
         del self._played[round_]
-        for game_points, ending, _ in pair:
-            self._count_game(game_points, ending)
-        self.pentanomial[int(sum(game_points for game_points, _, _ in pair) * 2)] += 1
+        for played in pair:
+            self._count_game(played.points, played.termination)
+        self.pentanomial[int(sum(played.points for played in pair) * 2)] += 1
         number = self.pair_start + round_ - 1
         self.finished.add(number)
-        self.pgn_games[number] = tuple(game_id for _, _, game_id in pair)
+        self.pgn_games[number] = tuple(played.pgn_id for played in pair)
 
     def games_of(self, pairs: set[int]) -> set[int]:
         """The PGN `GameId`s of those of `pairs` this tally finished."""
