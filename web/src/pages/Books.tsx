@@ -1,7 +1,13 @@
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { deleteBook, getListBooksQueryKey, uploadBook, useListBooks } from "@/api/generated";
+import {
+  deleteBook,
+  getBook,
+  getListBooksQueryKey,
+  uploadBook,
+  useListBooks,
+} from "@/api/generated";
 import type { Book, BookDefault, BookPage, BookVariant, TestState } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -102,27 +108,23 @@ export function Books() {
 
 function BookRow({ book }: { book: Book }) {
   const { me } = appRoute.useRouteContext();
-  const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
+  // The Book as it was read afresh on the last Delete: the list may be out of date.
+  const [checked, setChecked] = useState<Book | null>(null);
   const remove = useMutation({
-    mutationFn: () => deleteBook(book.sha256),
-    // Refused or not, the list shows what uses each Book now.
+    mutationFn: async () => {
+      const fresh = await getBook(book.sha256);
+      setChecked(fresh);
+      if (blockedReason(fresh) !== null) return;
+      if (window.confirm(`Delete ${book.name}? Its file goes; old tests still show it.`)) {
+        await deleteBook(book.sha256);
+      }
+    },
+    // Deleted, refused or not, the list shows what uses each Book now.
     onSettled: () => queryClient.invalidateQueries({ queryKey: getListBooksQueryKey() }),
-    onSuccess: () => setOpen(false),
   });
-  const blocked = blockedReason(book);
+  const blocked = checked === null ? null : blockedReason(checked);
   const state = STATE_LABELS[book.state];
-
-  function onDelete() {
-    if (blocked !== null) {
-      setOpen(!open);
-      return;
-    }
-    if (window.confirm(`Delete ${book.name}? Its file goes; old tests still show it.`)) {
-      setOpen(true);
-      remove.mutate();
-    }
-  }
 
   return (
     <>
@@ -168,16 +170,21 @@ function BookRow({ book }: { book: Book }) {
         </TableCell>
         <TableCell className="text-right">
           {mayDeleteBook(book, me) && (
-            <Button variant="outline" size="sm" disabled={remove.isPending} onClick={onDelete}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
               Delete
             </Button>
           )}
         </TableCell>
       </TableRow>
-      {open && (blocked !== null || remove.error !== null) && (
+      {(blocked !== null || remove.error !== null) && (
         <TableRow>
           <TableCell colSpan={8} className="bg-muted/40 whitespace-normal">
-            <InUse book={book} reason={blocked} error={remove.error} />
+            <InUse book={checked ?? book} reason={blocked} error={remove.error} />
           </TableCell>
         </TableRow>
       )}

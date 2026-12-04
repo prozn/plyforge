@@ -250,20 +250,30 @@ describe("entryDetail", () => {
     expect(entryDetail(epd)).toBe("EPD, 12,000 positions, Standard, from https://x.test/b");
   });
 
-  it("gives what restored a deleted or missing Book, if the upload named its file", () => {
-    const restored = entry({ action: "book.restored", details: { source: "book.epd.gz" } });
-    const unnamed = entry({ action: "book.restored", details: {} });
+  it("gives a restored Book's change of state and, if the upload named it, its file", () => {
+    const restored = entry({
+      action: "book.restored",
+      details: { state: { from: "missing", to: "live" }, source: "book.epd.gz" },
+    });
+    const unnamed = entry({
+      action: "book.restored",
+      details: { state: { from: "deleted", to: "live" } },
+    });
 
     expect(ACTION_LABELS[restored.action]).toBe("Book restored");
-    expect(entryDetail(restored)).toBe("From book.epd.gz");
-    expect(entryDetail(unnamed)).toBe("");
+    expect(entryDetail(restored)).toBe("File missing → Live, from book.epd.gz");
+    expect(entryDetail(unnamed)).toBe("Deleted → Live");
   });
 
-  it("needs no detail for a deleted Book", () => {
-    const deleted = entry({ action: "book.deleted", subject_type: "book", details: {} });
+  it("gives a deleted Book's change of state", () => {
+    const deleted = entry({
+      action: "book.deleted",
+      subject_type: "book",
+      details: { state: { from: "live", to: "deleted" } },
+    });
 
     expect(ACTION_LABELS[deleted.action]).toBe("Book deleted");
-    expect(entryDetail(deleted)).toBe("");
+    expect(entryDetail(deleted)).toBe("Live → Deleted");
   });
 
   it("is empty for an entry that needs no detail", () => {

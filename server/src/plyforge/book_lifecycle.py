@@ -21,6 +21,7 @@ from plyforge.permissions import may_delete_book
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection
 
+    from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
@@ -184,7 +185,8 @@ class BookForbidden(Exception):
 
 async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: str) -> models.Book:
     """Delete the Book with this hash and commit: its file goes, and its row records who
-    deleted it and when. A Book already deleted stays as it was.
+    deleted it and when. A Book already deleted stays as it was, though a file it left
+    behind is removed.
 
     Raises BookNotFound, BookForbidden for someone who may not delete it, or BookInUse
     while a live test or a default uses it."""
@@ -200,22 +202,34 @@ async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: s
         if not may_delete_book(auditor.actor, book):
             raise BookForbidden(sha256)
         if book.deleted_at is not None:
+            # Its file may have outlived an earlier deletion; this is a second chance.
+            _remove_file(store, sha256)
             return book
         # Under the row's lock, which a test or default taking the Book holds until it
         # commits, so what this finds still holds when the deletion commits.
         if (usage := (await usages(db, [sha256]))[sha256]).blocks:
             raise BookInUse(book, usage)
+        before = store.state(book)
         book.deleted_at = auditor.clock.now()
         book.deleted_by = auditor.actor
-        auditor.record(models.AuditAction.BOOK_DELETED, of_book(book))
+        auditor.record(
+            models.AuditAction.BOOK_DELETED,
+            of_book(book),
+            details=_state_change(before, models.BookState.DELETED),
+        )
         await db.commit()
-        # Only once the deletion is kept: a commit that fails leaves the Book whole. A
-        # file left behind is unused, since a deleted Book is never played.
-        try:
-            store.remove(sha256)
-        except OSError:
-            logger.exception("Could not remove the file of deleted Book %s", sha256)
+        # Only once the deletion is kept: a commit that fails leaves the Book whole.
+        _remove_file(store, sha256)
         return book
+
+
+def _remove_file(store: BookStore, sha256: str) -> None:
+    """Remove a deleted Book's file. Should that fail, the Book stays deleted: workers
+    are never sent a deleted Book's file, and deleting it again tries once more."""
+    try:
+        store.remove(sha256)
+    except OSError:
+        logger.exception("Could not remove the file of deleted Book %s", sha256)
 
 
 async def restore(  # noqa: PLR0913  # the Book, its plain text and what records it
@@ -232,8 +246,17 @@ async def restore(  # noqa: PLR0913  # the Book, its plain text and what records
     copy of its plain text, and commit: the same row, as it was, so history stays whole.
     `committed` says whether the Book is live after a commit that raised, as for
     `BookStore.publishing`. Hold `store.adding`."""
+    before = store.state(book)
     book.deleted_at = None
     book.deleted_by = None
-    auditor.record(models.AuditAction.BOOK_RESTORED, of_book(book), details={"source": source})
+    auditor.record(
+        models.AuditAction.BOOK_RESTORED,
+        of_book(book),
+        details={**_state_change(before, models.BookState.LIVE), "source": source},
+    )
     async with store.publishing(intake, committed=committed):
         await db.commit()
+
+
+def _state_change(before: models.BookState, after: models.BookState) -> dict[str, JsonValue]:
+    return {"state": {"from": before.value, "to": after.value}}

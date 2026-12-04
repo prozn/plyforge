@@ -456,7 +456,10 @@ async def test_re_adding_a_book_whose_file_went_missing_restores_the_file(
         "ada",
         first["sha256"],
     )
-    assert entry["details"] == {"source": "book.epd.gz"}
+    assert entry["details"] == {
+        "state": {"from": "missing", "to": "live"},
+        "source": "book.epd.gz",
+    }
 
 
 async def counted_body(sent: list[int], chunks: int = 8) -> AsyncIterator[bytes]:

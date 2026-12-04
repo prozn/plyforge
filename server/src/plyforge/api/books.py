@@ -75,18 +75,18 @@ async def _by_sha256(db: AsyncSession, sha256: str) -> models.Book | None:
 
 
 async def books_by_sha256(
-    db: AsyncSession, hashes: Collection[str], *, taking: bool = False
+    db: AsyncSession, hashes: Collection[str], *, for_share: bool = False
 ) -> dict[str, models.Book]:
     """The Books with these hashes, by hash; a hash no Book has is left out.
 
-    `taking` is for a change that will name them, such as a new test or a default: it
+    `for_share` is for a change that will name them, such as a new test or a default: it
     reads them afresh and holds them until that change commits, so a Book is never
     deleted between being checked here and being named.
     """
     if not hashes:
         return {}
     query = select(models.Book).where(models.Book.sha256.in_(sorted(hashes)))
-    if taking:
+    if for_share:
         query = (
             query.order_by(models.Book.sha256)
             .with_for_update(read=True)
@@ -97,11 +97,11 @@ async def books_by_sha256(
 
 
 async def book_refs(
-    db: AsyncSession, store: BookStore, hashes: Collection[str], *, taking: bool = False
+    db: AsyncSession, store: BookStore, hashes: Collection[str], *, for_share: bool = False
 ) -> dict[str, BookRef]:
-    """The Books with these hashes as the defaults resolver needs them; `taking` as for
+    """The Books with these hashes as the defaults resolver needs them; `for_share` as for
     `books_by_sha256`."""
-    found = await books_by_sha256(db, hashes, taking=taking)
+    found = await books_by_sha256(db, hashes, for_share=for_share)
     return {sha: BookRef(book.name, store.state(book)) for sha, book in found.items()}
 
 
@@ -111,7 +111,7 @@ async def layer_book_issues(
     """What is wrong with the Book a layer about to be saved names, located at `at` and
     `book`: a layer may name only a live Book, or none. The Book is held until the
     layer commits."""
-    books = await book_refs(db, store, books_named(layer), taking=True)
+    books = await book_refs(db, store, books_named(layer), for_share=True)
     return book_issues(layer.get("book"), books, (*at, "book"))
 
 

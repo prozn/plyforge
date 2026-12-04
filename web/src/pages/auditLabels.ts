@@ -238,6 +238,20 @@ function bookAdded(details: Record<string, unknown>): string {
   return `${text(details.format).toUpperCase()}, ${positions}, ${variant}, from ${text(details.source)}`;
 }
 
+const BOOK_STATE_LABELS: Record<string, string> = {
+  live: "Live",
+  missing: "File missing",
+  deleted: "Deleted",
+};
+
+/** A Book's change of state: `File missing → Live`. */
+function bookState(change: unknown): string {
+  if (typeof change !== "object" || change === null) return "";
+  if (!("from" in change) || !("to" in change)) return "";
+  const label = (state: unknown) => BOOK_STATE_LABELS[text(state)] ?? text(state);
+  return `${label(change.from)} → ${label(change.to)}`;
+}
+
 function pins(value: unknown): string {
   return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
 }
@@ -299,8 +313,12 @@ export function entryDetail(entry: AuditEntry): string {
       return presetChanges(details);
     case "book.created":
       return bookAdded(details);
-    case "book.restored":
-      return details.source == null ? "" : `From ${text(details.source)}`;
+    case "book.deleted":
+      return bookState(details.state);
+    case "book.restored": {
+      const from = details.source == null ? "" : `from ${text(details.source)}`;
+      return [bookState(details.state), from].filter(Boolean).join(", ");
+    }
     default:
       return "";
   }

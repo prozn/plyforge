@@ -35,7 +35,10 @@ class Database:
 
     @classmethod
     def connect(cls, url: str) -> Database:
-        return cls(create_async_engine(url, pool_pre_ping=True))
+        """Every transaction reads committed rows, whatever the server's default: checks
+        made under a row lock, such as what uses a Book about to be deleted, rely on each
+        statement seeing what other transactions committed while it waited."""
+        return cls(create_async_engine(url, pool_pre_ping=True, isolation_level="READ COMMITTED"))
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession]:

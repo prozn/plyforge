@@ -63,6 +63,7 @@ async def test_the_member_who_added_a_book_deletes_it_and_its_row_stays(
     subject = (entry["subject_type"], entry["subject_id"], entry["subject_label"])
     assert (entry["action"], entry["actor"]) == ("book.deleted", "bea")
     assert subject == ("book", EPD_SHA, "Three moves")
+    assert entry["details"] == {"state": {"from": "live", "to": "deleted"}}
 
 
 async def test_another_member_may_not_delete_a_book(instance: Instance) -> None:
@@ -257,6 +258,9 @@ async def test_a_book_no_longer_a_default_may_be_deleted(instance: Instance) -> 
     assert response.json()["defaults"] == []
 
 
+DELETED_TO_LIVE = {"from": "deleted", "to": "live"}
+
+
 async def test_adding_a_deleted_books_plain_text_again_restores_the_same_book(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -287,8 +291,8 @@ async def test_adding_a_deleted_books_plain_text_again_restores_the_same_book(
         if entry["subject_type"] == "book"
     ]
     assert entries == [
-        ("book.restored", "bea", {"source": "again.epd.gz"}),
-        ("book.deleted", "ada", {}),
+        ("book.restored", "bea", {"state": DELETED_TO_LIVE, "source": "again.epd.gz"}),
+        ("book.deleted", "ada", {"state": {"from": "live", "to": "deleted"}}),
         ("book.created", "ada", ANY),
     ]
     # The finished test still shows the Book it opened from.
@@ -373,9 +377,28 @@ async def _race(
     return responses["paused"], responses["meanwhile"]
 
 
+async def _default_isolation(url: str, level: str) -> None:
+    """Make `level` the database's default isolation, for the connections opened after."""
+    engine = create_async_engine(url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            name = await connection.scalar(text("SELECT current_database()"))
+            await connection.execute(
+                text(f"ALTER DATABASE \"{name}\" SET default_transaction_isolation = '{level}'")
+            )
+    finally:
+        await engine.dispose()
+
+
+# The instance keeps to read committed, whatever the database's default.
+@pytest.mark.parametrize("database_default", ["read committed", "repeatable read"])
 async def test_a_book_chosen_by_a_test_being_created_is_not_deleted_under_it(
-    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+    start_instance: StartInstance,
+    own_database: str,
+    stub_engine: StubEngineRepo,
+    database_default: str,
 ) -> None:
+    await _default_isolation(own_database, database_default)
     async with start_instance(database=Database.connect(own_database)) as instance:
         await instance.register_stub_engine(stub_engine)
         await upload(instance.client, EPD, name="Three moves")
@@ -442,3 +465,23 @@ async def test_a_test_created_while_its_book_is_deleted_is_refused(
         assert deleted.status_code == HTTPStatus.OK, deleted.text
         assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, created.text
         assert [e["type"] for e in created.json()["errors"]] == ["book_deleted"]
+
+
+async def test_a_deleted_books_file_left_behind_is_never_served_and_goes_on_a_second_delete(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    await upload(instance.client, EPD, name="Three moves")
+    assert (await _delete(instance.client)).status_code == HTTPStatus.OK
+    # The file stayed on disk, as when removing it failed after the deletion was kept.
+    instance.books_dir.joinpath(EPD_SHA).write_bytes(EPD)
+    token = (await instance.new_worker_token())["token"]
+
+    async with raw_worker(instance, token, threads=4) as worker:
+        served = await worker.client.get(f"/worker/files/{EPD_SHA}")
+    again = await _delete(instance.client)
+
+    assert served.status_code == HTTPStatus.NOT_FOUND, served.text
+    assert served.json()["type"] == "file-not-found"
+    assert again.status_code == HTTPStatus.OK, again.text
+    assert not instance.books_dir.joinpath(EPD_SHA).exists()

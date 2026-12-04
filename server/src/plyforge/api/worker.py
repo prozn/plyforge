@@ -13,6 +13,7 @@ from typing import Annotated
 import anyio
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
@@ -114,10 +115,12 @@ async def report(
     return reply
 
 
-def _stored_file(services: Services, sha256: str) -> FilePath:
-    """Where the instance keeps the file named `sha256`: only Books so far."""
+async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:
+    """Where the instance keeps the file named `sha256`: only Books so far, and never a
+    deleted one's, should its file have stayed behind."""
     path = services.books.path(sha256)
-    if not path.is_file():
+    book = await db.scalar(select(models.Book).where(models.Book.sha256 == sha256))
+    if book is None or book.deleted_at is not None or not path.is_file():
         raise Problem(
             HTTPStatus.NOT_FOUND, ProblemType.FILE_NOT_FOUND, "The instance holds no such file."
         )
@@ -167,12 +170,15 @@ def _check_range(header: str, size: int) -> None:
 
 @router.get("/files/{sha256}", dependencies=[Depends(check_worker)])
 async def download_file(
-    sha256: Annotated[str, Path(pattern=SHA256_PATTERN)], request: Request, services: ServicesDep
+    sha256: Annotated[str, Path(pattern=SHA256_PATTERN)],
+    request: Request,
+    db: Db,
+    services: ServicesDep,
 ) -> Response:
     """A file a Batch needs, by SHA-256. A `Range` request gets those bytes of the file
     itself, never gzip-encoded, so offsets always count the file's own bytes; a whole
     file is gzip-encoded for a worker that accepts it."""
-    path = _stored_file(services, sha256)
+    path = await _stored_file(db, services, sha256)
     size = path.stat().st_size
     headers = {
         "Accept-Ranges": "bytes",
