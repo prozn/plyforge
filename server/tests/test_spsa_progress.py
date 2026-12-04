@@ -72,12 +72,15 @@ async def test_a_new_spsa_test_shows_no_iterations_with_each_parameter_at_its_st
     )
 
 
-async def test_a_fixed_games_test_has_no_spsa_progress(
+async def test_a_fixed_games_test_has_no_spsa_progress_and_no_samples(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, _ = await setup_test(instance, stub_engine, games=200)
 
+    history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
+
     assert (await get_test(instance, test_id))["spsa_progress"] is None
+    assert history == {"points": [], "samples": []}
 
 
 async def test_an_accepted_perturbation_moves_the_iterations_values_and_magnitudes_on(
@@ -191,16 +194,6 @@ async def test_the_history_holds_a_sample_of_theta_for_each_accepted_perturbatio
             "values": pytest.approx(list(after_second)),
         },
     ]
-
-
-async def test_a_fixed_games_tests_history_has_no_samples(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    test_id, _ = await setup_test(instance, stub_engine, games=200)
-
-    history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
-
-    assert history == {"points": [], "samples": []}
 
 
 async def test_each_event_carries_the_samples_of_the_latest_accepted_report(

@@ -24,7 +24,6 @@ from test_openings import EPD_SHA, flag_values
 from test_spsa_perturbations import PARAMETERS, create_spsa_test, progress
 
 from conftest import edit_instance_defaults
-from plyforge_worker import worker as worker_loop
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
@@ -221,19 +220,19 @@ async def test_each_perturbation_is_reported_with_its_signs_as_soon_as_it_is_who
 async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
     spsa_test: SpsaTest,
     start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     instance = spsa_test.instance
     await spsa_test.start(iterations=3, pairs_per_perturbation=1)
     # Long enough to cancel the test between two reports. A cancelled test keeps the
     # lease, so the worker's last report reaches the instance too.
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 1.0)
+    report_interval = 1.0
     spy, hook = spy_on(instance)
     # The second Perturbation's one pair stalls after its first game.
     staging = Staging(pause_after=1, pause_seconds=60.0, run=2)
 
     async with start_worker(spsa_test.token, threads=1, transport=spy, staging=staging) as worker:
+        worker.report_interval = report_interval
         with anyio.fail_after(30):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(worker.work_once)

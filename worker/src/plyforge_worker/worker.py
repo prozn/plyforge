@@ -141,6 +141,8 @@ class Worker:
         self._probed_at = 0.0
         # How often to probe the machine again between Batches.
         self.reprobe_seconds = REPROBE_SECONDS
+        # Seconds between progress reports while a Batch plays.
+        self.report_interval = REPORT_INTERVAL
         self._fastchess = fastchess
         self._files = FileCache(file_cache_dir(home), file_cache_bytes)
         self._retry_after = _RETRY_SECONDS
@@ -210,7 +212,7 @@ class Worker:
         async def report_regularly() -> None:
             nonlocal dropped, refused, wake
             while True:
-                with anyio.move_on_after(REPORT_INTERVAL):
+                with anyio.move_on_after(self.report_interval):
                     await wake.wait()
                 if played.is_set():
                     return

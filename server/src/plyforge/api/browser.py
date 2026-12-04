@@ -34,7 +34,7 @@ from plyforge.github import OAuthApp
 from plyforge.github_flow import held_identity, release_identity
 from plyforge.models import GITHUB_ID_UNIQUE, Role, UserStatus
 from plyforge.problems import RESPONSES, Problem
-from plyforge.security import hash_password, keyed_hash, verify_password
+from plyforge.security import keyed_hash
 
 router = APIRouter(prefix="/auth", tags=["browser"], responses=RESPONSES)
 
@@ -60,7 +60,7 @@ async def complete_setup(
         )
     user = models.User(
         username=body.username,
-        password_hash=hash_password(body.password),
+        password_hash=await services.passwords.hash(body.password),
         role=Role.ADMIN,
         status=UserStatus.ACTIVE,
         created_at=services.clock.now(),
@@ -77,7 +77,8 @@ async def complete_setup(
 @router.post("/sign-in")
 async def sign_in(body: SignInRequest, response: Response, db: Db, services: ServicesDep) -> User:
     user = await db.scalar(select(models.User).where(named(body.username)))
-    if not verify_password(user.password_hash if user else None, body.password) or user is None:
+    password_hash = user.password_hash if user else None
+    if not await services.passwords.verify(password_hash, body.password) or user is None:
         raise Problem(HTTPStatus.UNAUTHORIZED, "invalid-credentials", "Wrong username or password.")
     if user.status == UserStatus.DEACTIVATED:
         raise Problem(
@@ -166,7 +167,9 @@ async def register(
     now = services.clock.now()
     user = models.User(
         username=body.username,
-        password_hash=None if body.password is None else hash_password(body.password),
+        password_hash=None
+        if body.password is None
+        else await services.passwords.hash(body.password),
         github_id=None if github is None else github.id,
         github_login=None if github is None else github.login,
         role=Role.MEMBER if invite is None else invite.role,
@@ -234,7 +237,7 @@ async def reset_password(
             "reset-link-invalid",
             "This password-reset link is no longer valid. Ask an admin for a new one.",
         )
-    user.password_hash = hash_password(body.password)
+    user.password_hash = await services.passwords.hash(body.password)
     await db.delete(reset)
     audit.record(
         db,

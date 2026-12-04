@@ -13,6 +13,7 @@ from plyforge.api import (
     browser,
     engines,
     github,
+    health,
     invites,
     tests,
     users,
@@ -29,11 +30,13 @@ from plyforge.db import Database, run_migrations, wait_for_database
 from plyforge.draws import Draws, SystemDraws
 from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
+from plyforge.security import Passwords
 from plyforge.services import Services
 from plyforge.workers import extend_leases_after_downtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from pathlib import Path
 
     from fastapi.routing import APIRoute
     from httpx2 import AsyncBaseTransport
@@ -54,13 +57,38 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
     database: Database | None = None,
     clock: Clock | None = None,
     draws: Draws | None = None,
+    passwords: Passwords | None = None,
     migrate: bool = True,
     github_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """Build the app. Nothing touches the database until the app starts. GitHub is
-    reached over `github_transport`, the network by default, and SPSA tests draw their
-    signs from `draws`, the operating system's randomness by default."""
-    services = Services(
+    """Build the app and bind an Instance's Services to it: `build_app` then
+    `bind_instance`."""
+    app = build_app(settings.web_dir)
+    services = instance_services(
+        settings,
+        database=database,
+        clock=clock,
+        draws=draws,
+        passwords=passwords,
+        github_transport=github_transport,
+    )
+    bind_instance(app, services, migrate=migrate)
+    return app
+
+
+def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only, with defaults
+    settings: Settings,
+    *,
+    database: Database | None = None,
+    clock: Clock | None = None,
+    draws: Draws | None = None,
+    passwords: Passwords | None = None,
+    github_transport: AsyncBaseTransport | None = None,
+) -> Services:
+    """An Instance's Services. Nothing touches the database until the app starts.
+    GitHub is reached over `github_transport`, the network by default, and SPSA tests
+    draw their signs from `draws`, the operating system's randomness by default."""
+    return Services(
         settings=settings,
         database=database or Database.connect(settings.database_url),
         clock=clock or SystemClock(),
@@ -68,28 +96,49 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
         books=BookStore(settings.data_dir / "books"),
+        passwords=passwords or Passwords(),
     )
 
-    @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
-        if migrate:
-            with anyio.fail_after(settings.database_wait_seconds):
-                await wait_for_database(services.database)
-            logger.info("Running database migrations")
-            await anyio.to_thread.run_sync(run_migrations, settings.database_url)
-        services.session_secret = await bootstrap(services.database, settings)
-        async with services.database.session() as session:
-            if extended := await extend_leases_after_downtime(session, services):
-                logger.info(
-                    "Extended %d Batch leases that ran out while Plyforge was down", extended
-                )
-        logger.info("Plyforge is ready at %s", settings.public_url)
-        try:
-            yield
-        finally:
-            services.events.close()
-            await services.database.dispose()
 
+def bind_instance(app: FastAPI, services: Services, *, migrate: bool = True) -> None:
+    """Serve the Instance of `services` from `app`, from its next start. An app built
+    once can serve one Instance after another, but only one at a time."""
+    app.state.services = services
+    app.state.migrate = migrate
+
+
+def _bound(app: FastAPI) -> tuple[Services, bool]:
+    services, migrate = app.state.services, app.state.migrate
+    if not isinstance(services, Services) or not isinstance(migrate, bool):
+        raise TypeError("start the app only after bind_instance")
+    return services, migrate
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    services, migrate = _bound(app)
+    settings = services.settings
+    if migrate:
+        with anyio.fail_after(settings.database_wait_seconds):
+            await wait_for_database(services.database)
+        logger.info("Running database migrations")
+        await anyio.to_thread.run_sync(run_migrations, settings.database_url)
+    services.session_secret = await bootstrap(services.database, settings)
+    async with services.database.session() as session:
+        if extended := await extend_leases_after_downtime(session, services):
+            logger.info("Extended %d Batch leases that ran out while Plyforge was down", extended)
+    logger.info("Plyforge is ready at %s", settings.public_url)
+    try:
+        yield
+    finally:
+        services.events.close()
+        await services.database.dispose()
+
+
+def build_app(web_dir: Path | None = None) -> FastAPI:
+    """The routes and middleware, serving the SPA from `web_dir` when given. Building
+    them is the costly part of an app, and the same for every Instance; it serves one
+    once `bind_instance` gives it Services."""
     app = FastAPI(
         title="Plyforge",
         version=_version(),
@@ -97,17 +146,12 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
         docs_url="/api/docs",
         redoc_url=None,
         generate_unique_id_function=_operation_id,
-        lifespan=lifespan,
+        lifespan=_lifespan,
     )
-    app.state.services = services
     app.add_middleware(CsrfMiddleware)
     problems.install(app)
 
-    @app.get("/healthz", include_in_schema=False)
-    async def healthz() -> dict[str, str]:
-        await services.database.ping()
-        return {"status": "ok"}
-
+    app.include_router(health.router)
     app.include_router(browser.router)
     app.include_router(github.router)
     app.include_router(v1.router)
@@ -121,8 +165,8 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
     app.include_router(api_tokens.router)
     app.include_router(workers.router)
     app.include_router(worker.router)
-    if settings.web_dir is not None:
-        spa.install(app, settings.web_dir)
+    if web_dir is not None:
+        spa.install(app, web_dir)
     return app
 
 

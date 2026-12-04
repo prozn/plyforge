@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from conftest import draft
+from conftest import PATCH_BENCH, draft
 
 if TYPE_CHECKING:
     import httpx2
@@ -29,8 +29,7 @@ TEST = {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1"
 
 @dataclass
 class Team:
-    """The admin ada, who registered the stub engine; the members bob and carol; and the
-    approver vic."""
+    """The admin ada; the members bob and carol; and the approver vic."""
 
     admin: httpx2.AsyncClient
     bob: httpx2.AsyncClient
@@ -39,14 +38,23 @@ class Team:
 
 
 @pytest.fixture
-async def team(instance: Instance, stub_engine: StubEngineRepo) -> Team:
-    await instance.register_stub_engine(stub_engine)
+async def people(instance: Instance) -> Team:
+    """The team, with no Engine registered."""
+    await instance.create_first_admin()
     return Team(
         admin=instance.client,
         bob=await instance.join("bob"),
         carol=await instance.join("carol"),
         vic=await instance.join("vic", role="approver"),
     )
+
+
+@pytest.fixture
+async def team(people: Team, instance: Instance, stub_engine: StubEngineRepo) -> Team:
+    """The team, once ada registered the stub engine with a `patch` branch."""
+    stub_engine.commit(bench=PATCH_BENCH, message="Faster search", branch="patch")
+    await instance.register_engine(stub_engine.url)
+    return people
 
 
 async def _create_test(browser: httpx2.AsyncClient, **settings: object) -> int:
@@ -169,9 +177,9 @@ async def test_retry_is_open_to_the_engines_owners(team: Team, stub_engine: Stub
 
 
 @pytest.mark.parametrize(("who", "status"), [("bob", 403), ("vic", 403), ("admin", 404)])
-async def test_only_admins_pin_workers(team: Team, who: str, status: int) -> None:
+async def test_only_admins_pin_workers(people: Team, who: str, status: int) -> None:
     # No such worker, so an admin, past the permission check, finds none.
-    response = await getattr(team, who).put(
+    response = await getattr(people, who).put(
         f"/api/v1/workers/{uuid.uuid4()}/pins", json={"engines": ["stub"]}
     )
 
@@ -191,11 +199,11 @@ ADMIN_ONLY = [
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ADMIN_ONLY)
-@pytest.mark.parametrize("who", ["bob", "vic"])
 async def test_only_admins_manage_people_and_settings(
-    team: Team, who: str, method: str, path: str, body: dict | None
+    people: Team, method: str, path: str, body: dict | None
 ) -> None:
-    response = await getattr(team, who).request(method, path, json=body)
+    """Refused to vic, so to every member too: roles stack."""
+    response = await people.vic.request(method, path, json=body)
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "admin-only"
@@ -230,10 +238,10 @@ async def test_an_account_awaiting_approval_may_only_wait(instance: Instance, te
     assert (await pending.get("/api/v1/me")).status_code == HTTPStatus.OK
 
 
-async def test_members_list_only_their_own_worker_tokens(team: Team) -> None:
-    await team.bob.post("/api/v1/worker-tokens", json={"label": "bob's box"})
-    await team.carol.post("/api/v1/worker-tokens", json={"label": "carol's box"})
+async def test_members_list_only_their_own_worker_tokens(people: Team) -> None:
+    await people.bob.post("/api/v1/worker-tokens", json={"label": "bob's box"})
+    await people.carol.post("/api/v1/worker-tokens", json={"label": "carol's box"})
 
-    for browser, label in ((team.bob, "bob's box"), (team.carol, "carol's box")):
+    for browser, label in ((people.bob, "bob's box"), (people.carol, "carol's box")):
         listed = (await browser.get("/api/v1/worker-tokens")).json()["items"]
         assert [token["label"] for token in listed] == [label]

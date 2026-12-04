@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from plyforge.draws import Draws
     from plyforge.github import GitHub
     from plyforge.mirrors import Mirrors
+    from plyforge.security import Passwords
     from plyforge.settings import Settings
 
 
@@ -26,6 +27,7 @@ class Services:
     mirrors: Mirrors
     github: GitHub
     books: BookStore
+    passwords: Passwords
     # Live updates for the event streams.
     events: Broker[TestEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.

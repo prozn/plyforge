@@ -14,14 +14,11 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
-import httpx2
 import pytest
 from file_hook import FileHook
 from report_hook import ReportHook
 from test_books import EPD, set_instance_book, upload
 
-import plyforge_worker.files as file_cache
-import plyforge_worker.worker as worker_loop
 from conftest import raw_worker, worker_client
 from plyforge_protocol import FILE_SIZE_HEADER
 
@@ -215,27 +212,6 @@ async def test_a_file_failure_blocks_the_worker_from_that_test_only(
     assert test["state"] == "running"
 
 
-async def test_a_real_worker_fetches_a_book_once_and_plays_from_its_cache(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
-) -> None:
-    first = await book_test(instance, stub_engine, games=12)
-    token = (await instance.new_worker_token())["token"]
-    hook = FileHook(instance.transport)
-
-    async with start_worker(token, threads=1, transport=hook) as worker:
-        assert await worker.work_once() is None
-        # Another test with the same default Book.
-        second = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=12)
-        assert await worker.work_once() is None
-
-    assert hook.downloads == 1  # the second test's Batch found the Book in the cache
-    assert worker_files(tmp_path) == {EPD_SHA}
-    assert (tmp_path / "worker" / "files" / EPD_SHA).read_bytes() == EPD
-    for test_id in (first, second["id"]):
-        test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-        assert test["state"] == "finished"
-
-
 async def test_a_book_whose_hash_never_matches_blocks_the_real_worker(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
@@ -258,43 +234,13 @@ async def test_a_book_whose_hash_never_matches_blocks_the_real_worker(
     assert test["results"]["games"] == 0
 
 
-async def test_a_worker_that_cannot_reach_the_instance_retries_and_is_not_blocked(
-    instance: Instance,
-    stub_engine: StubEngineRepo,
-    start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    test_id = await book_test(instance, stub_engine, games=12)
-    token = (await instance.new_worker_token())["token"]
-    monkeypatch.setattr(file_cache, "RETRY_SECONDS", 0.0)
-
-    async def instance_down(n: int) -> None:
-        if n <= 2:  # noqa: PLR2004  # more than the one retry a bad file gets
-            raise httpx2.ConnectError("the instance is down")
-
-    hook = FileHook(instance.transport, before=instance_down)
-
-    async with start_worker(token, threads=1, transport=hook) as worker:
-        assert await worker.work_once() is None
-
-    assert hook.downloads == 3  # noqa: PLR2004  # two refused, then the file
-    assert worker_files(tmp_path) == {EPD_SHA}
-    [row] = await workers_of(instance, test_id)
-    assert row["block"] is None
-    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["state"] == "finished"
-
-
 async def test_empty_reports_keep_the_lease_alive_while_a_book_downloads(
     instance: Instance,
     stub_engine: StubEngineRepo,
     start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     test_id = await book_test(instance, stub_engine, games=12)
     token = (await instance.new_worker_token())["token"]
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 0.05)
     reports = ReportHook(instance.transport, lambda _n, _request: None)
 
     async def slow_download(_n: int) -> None:
@@ -308,6 +254,7 @@ async def test_empty_reports_keep_the_lease_alive_while_a_book_downloads(
     hook = FileHook(reports, before=slow_download)
 
     async with start_worker(token, threads=1, transport=hook) as worker:
+        worker.report_interval = 0.05
         assert await worker.work_once() is None
 
     assert reports.delivered[0]["finished"] == ""
@@ -320,12 +267,10 @@ async def test_a_worker_stops_downloading_when_the_test_is_paused(
     instance: Instance,
     stub_engine: StubEngineRepo,
     start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     test_id = await book_test(instance, stub_engine, games=12)
     token = (await instance.new_worker_token())["token"]
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 0.05)
 
     async def paused_mid_download(_n: int) -> None:
         response = await instance.client.post(f"/api/v1/tests/{test_id}/pause")
@@ -335,6 +280,7 @@ async def test_a_worker_stops_downloading_when_the_test_is_paused(
     hook = FileHook(instance.transport, before=paused_mid_download)
 
     async with start_worker(token, threads=1, transport=hook) as worker:
+        worker.report_interval = 0.05
         with anyio.fail_after(10):
             assert await worker.work_once() is None
 

@@ -116,32 +116,26 @@ async def test_the_parameters_come_from_an_engine_never_the_instance(
     assert body["settings"]["games"] is None
 
 
+# Each parameter is checked by `spsa.Schedule.derive`, whose refusals `test_spsa` covers:
+# "start" stands for them all here.
 @pytest.mark.parametrize(
     ("parameters", "loc", "message"),
     [
-        pytest.param([{**FUTILITY, "name": "threads"}], [0, "name"], "worker", id="threads"),
         pytest.param([{**FUTILITY, "name": "HASH"}], [0, "name"], "worker", id="hash"),
         pytest.param([FUTILITY, {**DEPTH, "name": "futility"}], [], "twice", id="twice"),
         pytest.param([{**FUTILITY, "name": "Move Overhead"}], [0, "name"], "pattern", id="space"),
         pytest.param([{**FUTILITY, "start": 101}], [0], "within the bounds", id="start"),
-        pytest.param([{**FUTILITY, "min": 100, "max": 0}], [0], "below", id="bounds"),
-        pytest.param([{**FUTILITY, "c_end": 0}], [0], "positive", id="c-end"),
-        pytest.param([{**DEPTH, "max": 12.5}], [0], "whole", id="fractional"),
         pytest.param([], [], "at least 1", id="none"),
         pytest.param([{**FUTILITY, "name": "Tune,Factor"}], [0, "name"], "pattern", id="comma"),
-        # c_end² overflows a float, and a tiny c_end's square vanishes to zero.
-        pytest.param([{**FUTILITY, "c_end": 1e200}], [0], "compute", id="huge-c-end"),
-        pytest.param([{**FUTILITY, "c_end": 1e-200}], [0], "compute", id="tiny-c-end"),
     ],
 )
 async def test_creation_refuses_parameters_with_no_sensible_schedule(
     instance: Instance,
-    stub_engine: StubEngineRepo,
     parameters: list[dict[str, object]],
     loc: list[str | int],
     message: str,
 ) -> None:
-    await instance.register_stub_engine(stub_engine)
+    await instance.create_first_admin()  # refused before any Engine is looked up
 
     created = await instance.client.post("/api/v1/tests", json=spsa_draft(parameters=parameters))
 
@@ -151,20 +145,19 @@ async def test_creation_refuses_parameters_with_no_sensible_schedule(
     assert message in error["msg"]
 
 
+# `test_spsa` covers each schedule setting `spsa.Schedule.derive` refuses; alpha stands
+# for them here.
 @pytest.mark.parametrize(
     ("setting", "value", "message"),
     [
-        pytest.param("iterations", 0, "Iteration", id="no-iterations"),
         pytest.param("spsa_alpha", -0.1, "negative", id="alpha"),
-        pytest.param("spsa_gamma", -0.1, "negative", id="gamma"),
-        pytest.param("a_ratio", -0.1, "negative", id="a-ratio"),
         pytest.param("pairs_per_perturbation", 0, "greater than or equal to 1", id="pairs"),
     ],
 )
 async def test_creation_refuses_schedule_settings_with_no_sensible_schedule(
-    instance: Instance, stub_engine: StubEngineRepo, setting: str, value: float, message: str
+    instance: Instance, setting: str, value: float, message: str
 ) -> None:
-    await instance.register_stub_engine(stub_engine)
+    await instance.create_first_admin()  # refused before any Engine is looked up
 
     created = await instance.client.post(
         "/api/v1/tests", json=spsa_draft(parameters=[FUTILITY], **{setting: value})
@@ -174,21 +167,6 @@ async def test_creation_refuses_schedule_settings_with_no_sensible_schedule(
     [error] = created.json()["errors"]
     assert error["loc"] == ["body", "overrides", setting]
     assert message in error["msg"]
-
-
-async def test_gamma_zero_keeps_the_magnitude_at_c_end(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    await instance.register_stub_engine(stub_engine)
-
-    created = await instance.client.post(
-        "/api/v1/tests",
-        json=spsa_draft(parameters=[FUTILITY], **{**WORKED, "spsa_gamma": 0}),
-    )
-
-    assert created.status_code == HTTPStatus.CREATED, created.text
-    [parameter] = created.json()["spsa"]["parameters"]
-    assert parameter["c"] == pytest.approx(FUTILITY["c_end"])
 
 
 async def test_settings_of_other_types_dont_apply_to_spsa_tests(
@@ -267,15 +245,15 @@ async def test_a_clone_flags_spsa_settings_the_defaults_now_resolve_otherwise(
     assert body["changed"] == ["spsa_gamma", "parameters"]
 
 
-@pytest.mark.parametrize("path", ["/api/v1/tests/preview", "/api/v1/tests"])
 async def test_preview_and_creation_refuse_a_schedule_too_large_to_compute(
-    instance: Instance, stub_engine: StubEngineRepo, path: str
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Preview and creation resolve a draft the same way: creation stands for both."""
     await instance.register_stub_engine(stub_engine)
     # 100^200 is beyond a float, though gamma = 200 alone gives a schedule over one Iteration.
     body = spsa_draft(parameters=[FUTILITY], iterations=ITERATIONS, spsa_gamma=200)
 
-    refused = await instance.client.post(path, json=body)
+    refused = await instance.client.post("/api/v1/tests", json=body)
 
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
     [error] = refused.json()["errors"]

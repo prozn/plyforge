@@ -15,7 +15,6 @@ from report_hook import ReportHook
 from stub_engine import DEFAULT_BENCH
 
 from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
-from plyforge_worker import worker as worker_loop
 
 if TYPE_CHECKING:
     import httpx2
@@ -289,12 +288,12 @@ async def test_no_other_setting_changes_after_creation(
     assert (await _test(instance, test_id))["tc"] == "10+0.1"
 
 
-@pytest.mark.parametrize("action", ["finish", "cancel"])
 async def test_an_ended_test_takes_no_edits(
-    instance: Instance, stub_engine: StubEngineRepo, action: str
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Cancelled stands for both ends: a finished test is closed alike."""
     test_id, _ = await setup_test(instance, stub_engine, games=200)
-    await _act(instance, test_id, action)
+    await _act(instance, test_id, "cancel")
 
     edited = await _edit(instance, test_id, priority=3)
 
@@ -361,23 +360,25 @@ class _FinishedPairsHook(ReportHook):
         return response
 
 
-@pytest.mark.parametrize("action", ["pause", "finish", "cancel", "delete"])
+# Pause answers the next report with `stop`; a deleted test drops it. Finish and
+# cancel stop the worker as pause does.
+@pytest.mark.parametrize("action", ["pause", "delete"])
 async def test_a_real_worker_stops_fastchess_mid_batch(
     instance: Instance,
     stub_engine: StubEngineRepo,
     start_worker: StartWorker,
-    monkeypatch: pytest.MonkeyPatch,
     action: str,
 ) -> None:
     test_id, token = await setup_test(instance, stub_engine, games=8)
     # Long enough to act between two reports: the test harness serves one request at a
     # time on its shared database connection.
-    monkeypatch.setattr(worker_loop, "REPORT_INTERVAL", 1.0)
+    report_interval = 1.0
     hook = _FinishedPairsHook(instance.transport)
     # Game 3 finishes pair 0, then fastchess plays on far longer than the test waits.
     staging = Staging(pause_after=3, pause_seconds=60.0)
 
     async with start_worker(token, threads=1, transport=hook, staging=staging) as worker:
+        worker.report_interval = report_interval
         with anyio.fail_after(30):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(worker.work_once)
@@ -391,6 +392,6 @@ async def test_a_real_worker_stops_fastchess_mid_batch(
     if action == "delete":
         return
     test = await _test(instance, test_id)
-    assert test["state"] == {"pause": "paused", "finish": "finished", "cancel": "cancelled"}[action]
+    assert test["state"] == "paused"
     # Pair 0, which the worker reported before it was told to stop: Dev won both games.
     assert test["results"]["pentanomial"] == [0, 0, 0, 0, 1]
