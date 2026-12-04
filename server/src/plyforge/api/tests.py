@@ -42,7 +42,6 @@ from plyforge.api.engines import (
 )
 from plyforge.api.schemas import (
     AuditPage,
-    Block,
     BuildLog,
     ClonedSide,
     DraftSide,
@@ -85,6 +84,7 @@ from plyforge.api.schemas import (
     TestWorkerStatus,
     VerdictFilter,
 )
+from plyforge.api.worker_views import block_of, publish_worker
 from plyforge.audit import Auditor, history_of, of_test, test_creation_details
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
@@ -110,7 +110,7 @@ from plyforge.permissions import may_control, may_retry, may_set_priority
 from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
-from plyforge.workers import reset_time_loss_counts
+from plyforge.workers import block_not_found, retry_blocks
 from plyforge_protocol import MAX_BENCH, Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
@@ -1241,21 +1241,6 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
     await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)
 
 
-def block_of(block: models.TestBlock) -> Block:
-    return Block(
-        reason=block.reason,
-        side=block.side,
-        expected=block.expected,
-        reported=block.reported,
-        nps_factor=block.nps_factor,
-        detail=block.detail,
-        time_forfeits=block.time_forfeits,
-        games=block.games,
-        file=block.file,
-        since=block.created_at,
-    )
-
-
 def _compilers_label(batch: models.Batch) -> str | None:
     """The compilers a Batch's engines were built with: one, such as `gcc 15.2.0`, when
     both sides agree or only one is known; otherwise each side's."""
@@ -1350,21 +1335,12 @@ async def retry_worker(
         )
     block = await db.get(models.TestBlock, (test_id, worker_id))
     if block is None:
-        raise Problem(
-            HTTPStatus.NOT_FOUND,
-            "block-not-found",
-            f"No worker {worker_id} is Blocked from test {test_id}.",
-        )
-    await db.delete(block)
+        raise block_not_found(worker_id, test_id)
     worker = await db.get_one(models.Worker, worker_id)
-    auditor.test_change(
-        AuditAction.TEST_WORKER_UNBLOCKED,
-        test,
-        details={"worker_id": str(worker_id), "worker": worker.name, "by": "retry"},
-    )
-    await reset_time_loss_counts(db, worker_id, test_id)
+    await retry_blocks(db, auditor, worker, [(block, test)])
     await db.commit()
     await publish_test(db, services, test_id)
+    publish_worker(services, worker_id)
     test = await _find_test(db, test_id)
     return await test_workers_of(db, test, services.clock.now())
 

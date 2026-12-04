@@ -10,6 +10,7 @@ import {
   useGetWorker,
 } from "@/api/generated";
 import type {
+  SlotSpeeds,
   WorkerBatch,
   WorkerBlock,
   WorkerCoreClass,
@@ -20,7 +21,7 @@ import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
 import { OS_LABELS, ProblemBadges, sinceLabel, testName, WorkerStateBadge } from "./Workers";
-import { blockLabel, coreUseLabel, cpuListLabel, npsLabel, slotSpeeds } from "./workerLabels";
+import { blockLabel, coreUseLabel, cpuListLabel, npsLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/workers/$workerId");
 
@@ -331,32 +332,30 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
           </div>
         </div>
       )}
-      <SlotSpeeds slots={worker.slot_nps} />
+      <SlotSpeedBars speeds={worker.slot_speeds} />
     </div>
   );
 }
 
 /** A bar per game slot, its height the slot's bench speed, slow slots marked. */
-function SlotSpeeds({ slots }: { slots: number[] | null }) {
-  if (!slots || slots.length === 0) {
-    return <p className="text-muted-foreground text-xs">No bench yet.</p>;
-  }
-  const { mean, spread, slow } = slotSpeeds(slots);
-  const max = Math.max(...slots);
+function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
+  if (!speeds) return <p className="text-muted-foreground text-xs">No bench yet.</p>;
+  const max = Math.max(...speeds.nps);
   return (
     <div>
       <div className="text-muted-foreground mb-1 text-xs">
-        Bench NPS per slot (mean {npsLabel(mean)}, spread {(spread * 100).toFixed(0)}%)
+        Bench NPS per slot (mean {npsLabel(speeds.mean)}, spread {(speeds.spread * 100).toFixed(0)}
+        %)
       </div>
       <div className="flex h-14 items-end gap-0.5" data-testid="slot-nps">
-        {slots.map((nps, i) => (
+        {speeds.nps.map((nps, i) => (
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: slot i is the i-th bar
             key={i}
-            title={`slot ${i}: ${count(Math.round(nps))} nps`}
+            title={`slot ${i}: ${count(Math.round(nps))} nps${speeds.slow[i] ? ", slow" : ""}`}
             className={cn(
               "min-w-[3px] flex-1 rounded-t",
-              slow[i] ? "bg-amber-500" : "bg-sky-500/70",
+              speeds.slow[i] ? "bg-amber-500" : "bg-sky-500/70",
             )}
             style={{ height: `${(nps / max) * 100}%` }}
           />

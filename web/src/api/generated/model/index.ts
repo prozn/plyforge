@@ -1313,6 +1313,17 @@ export interface SignInRequest {
 }
 
 /**
+ * A worker's latest bench, the mean of Dev's and Base's nodes per second on each
+ * slot.
+ */
+export interface SlotSpeeds {
+  mean: number;
+  nps: number[];
+  slow: boolean[];
+  spread: number;
+}
+
+/**
  * Where a running SPRT is heading, if Dev keeps scoring as it has so far.
  */
 export interface SprtEta {
@@ -1842,7 +1853,7 @@ export interface WorkerDetail {
   owner: string;
   problems: WorkerProblem[];
   ram_mb: number | null;
-  slot_nps: number[] | null;
+  slot_speeds: SlotSpeeds | null;
   state: WorkerState;
   syzygy: number | null;
   threads: number;

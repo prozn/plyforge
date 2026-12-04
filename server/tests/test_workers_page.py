@@ -197,7 +197,14 @@ async def test_blocks_slow_benches_and_uneven_slots_show_as_badges(
         )
         [row] = await workers(instance)
         totals = (await instance.client.get("/api/v1/workers/totals")).json()
+        page = await worker_page(instance, row["id"])
 
+    assert page["slot_speeds"] == {
+        "nps": [250_000, 200_000],
+        "mean": 225_000,
+        "spread": 0.2,
+        "slow": [False, True],
+    }
     assert row["block_count"] == 2  # noqa: PLR2004  # both tests
     assert row["problems"] == ["blocked", "uneven_speed", "too_slow"]
     assert row["bench_nps"] == 225_000  # noqa: PLR2004  # the slots' mean
@@ -245,7 +252,7 @@ async def test_the_worker_page_shows_its_capabilities_and_core_layout(instance: 
     }
     assert "avx2" in page["cpu_flags"]
     assert page["topology_known"] is True
-    assert page["slot_nps"] is None
+    assert page["slot_speeds"] is None
     assert page["created_at"] == page["last_seen_at"]
     assert page["blocks"] == []
     assert page["batches"] == []

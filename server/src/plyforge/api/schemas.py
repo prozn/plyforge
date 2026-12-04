@@ -1506,6 +1506,20 @@ class Contribution(Model):
     games_per_day: list[int]
 
 
+class SlotSpeeds(Model):
+    """A worker's latest bench, the mean of Dev's and Base's nodes per second on each
+    slot."""
+
+    # In slot order.
+    nps: list[float]
+    mean: float
+    # The slowest slot's shortfall from the fastest, as a fraction.
+    spread: float
+    # Each slot, in order: whether it benched over 15% below the fastest, which makes
+    # the worker's speed uneven.
+    slow: list[bool]
+
+
 class WorkerDetail(WorkerRow):
     """The worker page."""
 
@@ -1524,8 +1538,9 @@ class WorkerDetail(WorkerRow):
     # where the OS gives only counts.
     class_cpus: list[list[int] | None]
     topology_known: bool
-    # Its latest bench's nodes per second on each slot, in slot order.
-    slot_nps: list[float] | None
+    # Its latest bench's speed on each slot; None before it benches on its current
+    # slots.
+    slot_speeds: SlotSpeeds | None
     blocks: list[WorkerBlock]
     # Whether the signed-in member may retry every Block at once.
     may_retry_all: bool

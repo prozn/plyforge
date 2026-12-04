@@ -27,7 +27,7 @@ from plyforge.api.deps import (
     check_worker,
 )
 from plyforge.api.tests import prune_pgns, publish_test
-from plyforge.api.workers import publish_worker
+from plyforge.api.worker_views import publish_worker
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services

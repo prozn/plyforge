@@ -82,26 +82,9 @@ export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
   mixed_core_classes: "Plays on more than one Core class, so its games run at different speeds",
   topology_unknown:
     "Can't tell its Core classes or SMT siblings, or can't pin games to CPUs (macOS)",
-  uneven_speed: "Its slowest slot benched more than 15% below its fastest",
+  uneven_speed: "Some of its slots bench much slower than its fastest; its page marks them",
   too_slow: "Over the instance's slow-worker limit for the tests it last benched",
 };
-
-/** A slot is slow when it benched this share or more below the fastest. */
-export const UNEVEN_SPEED = 0.15;
-
-/**
- * A worker's bench speeds per slot: their mean, the slowest slot's shortfall from the
- * fastest as a fraction, and which slots are over {@link UNEVEN_SPEED} below it.
- */
-export function slotSpeeds(nps: number[]): { mean: number; spread: number; slow: boolean[] } {
-  const max = Math.max(...nps);
-  const min = Math.min(...nps);
-  return {
-    mean: nps.reduce((sum, n) => sum + n, 0) / nps.length,
-    spread: max > 0 ? (max - min) / max : 0,
-    slow: nps.map((n) => n < max * (1 - UNEVEN_SPEED)),
-  };
-}
 
 /** Nodes per second, shortened: `1.72M`, `302k` or `950`. */
 export function npsLabel(nps: number): string {

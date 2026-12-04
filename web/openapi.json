@@ -3551,6 +3551,41 @@
         "title": "SignInRequest",
         "type": "object"
       },
+      "SlotSpeeds": {
+        "description": "A worker's latest bench, the mean of Dev's and Base's nodes per second on each\nslot.",
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "nps": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Nps",
+            "type": "array"
+          },
+          "slow": {
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Slow",
+            "type": "array"
+          },
+          "spread": {
+            "title": "Spread",
+            "type": "number"
+          }
+        },
+        "required": [
+          "nps",
+          "mean",
+          "spread",
+          "slow"
+        ],
+        "title": "SlotSpeeds",
+        "type": "object"
+      },
       "Source": {
         "description": "The layer a setting's value came from.",
         "enum": [
@@ -5421,19 +5456,15 @@
             ],
             "title": "Ram Mb"
           },
-          "slot_nps": {
+          "slot_speeds": {
             "anyOf": [
               {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
+                "$ref": "#/components/schemas/SlotSpeeds"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Slot Nps"
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/WorkerState"
@@ -5506,7 +5537,7 @@
           "cpu_list",
           "class_cpus",
           "topology_known",
-          "slot_nps",
+          "slot_speeds",
           "blocks",
           "may_retry_all",
           "contribution",

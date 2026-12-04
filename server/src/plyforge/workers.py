@@ -2,6 +2,7 @@
 
 import math
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from importlib.metadata import version
@@ -50,10 +51,12 @@ from plyforge_protocol import (
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Sequence
 
     from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.audit import Auditor
     from plyforge.services import Services
 
 SERVER_VERSION = version("plyforge")
@@ -65,6 +68,9 @@ MAX_TIME_FORFEIT_SHARE = 0.05
 MIN_TIME_FORFEIT_GAMES = 50
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
+# A slot that benched more than this share below the worker's fastest is slow, and a
+# worker with a slow slot has uneven speed.
+UNEVEN_SPEED = 0.15
 
 _random = secrets.SystemRandom()
 # Pair numbers are Postgres integers: a test with no maximum ends here.
@@ -165,6 +171,63 @@ async def reset_time_loss_counts(
     if test_id is not None:
         conditions.append(models.Batch.test_id == test_id)
     await db.execute(update(models.Batch).where(*conditions).values(time_loss_count_reset=True))
+
+
+def block_not_found(worker_id: uuid.UUID, test_id: int) -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND,
+        "block-not-found",
+        f"No worker {worker_id} is Blocked from test {test_id}.",
+    )
+
+
+async def retry_blocks(
+    db: AsyncSession,
+    auditor: Auditor,
+    worker: models.Worker,
+    blocked: Sequence[tuple[models.TestBlock, models.Test]],
+) -> None:
+    """Clear the worker's Blocks on their tests, so it may be given their Batches again:
+    each is recorded in its test's History, and the worker's time-loss count there
+    starts afresh. The caller commits, then tells the event streams."""
+    for block, test in blocked:
+        await db.delete(block)
+        auditor.test_change(
+            models.AuditAction.TEST_WORKER_UNBLOCKED,
+            test,
+            details={"worker_id": str(worker.id), "worker": worker.name, "by": "retry"},
+        )
+        await reset_time_loss_counts(db, worker.id, test.id)
+
+
+@dataclass(frozen=True)
+class SlotBench:
+    """A worker's latest bench speed on each slot: their mean, the slowest slot's
+    shortfall from the fastest as a fraction, and which slots are slow."""
+
+    nps: list[float]
+    mean: float
+    spread: float
+    slow: list[bool]
+
+    @classmethod
+    def of(cls, nps: list[float]) -> SlotBench:
+        fastest = max(nps)
+        return cls(
+            nps=nps,
+            mean=sum(nps) / len(nps),
+            spread=(fastest - min(nps)) / fastest,
+            slow=[n < fastest * (1 - UNEVEN_SPEED) for n in nps],
+        )
+
+    @property
+    def uneven(self) -> bool:
+        return any(self.slow)
+
+
+def slot_bench(worker: models.Worker) -> SlotBench | None:
+    """The worker's latest bench speeds; None before it benches on its current slots."""
+    return SlotBench.of(worker.slot_nps) if worker.slot_nps else None
 
 
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:

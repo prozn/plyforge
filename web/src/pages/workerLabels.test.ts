@@ -5,7 +5,6 @@ import {
   cpuListLabel,
   npsLabel,
   problemLabel,
-  slotSpeeds,
   workerStatusLabel,
 } from "./workerLabels";
 
@@ -204,20 +203,6 @@ describe("problemLabel", () => {
     expect(problemLabel("topology_unknown", 0)).toBe("Topology unknown");
     expect(problemLabel("uneven_speed", 0)).toBe("Uneven speed");
     expect(problemLabel("too_slow", 0)).toBe("Too slow");
-  });
-});
-
-describe("slotSpeeds", () => {
-  it("gives the mean and the slowest slot's shortfall from the fastest", () => {
-    expect(slotSpeeds([1_000_000, 800_000, 900_000])).toEqual({
-      mean: 900_000,
-      spread: 0.2,
-      slow: [false, true, false],
-    });
-  });
-
-  it("marks only slots over 15% below the fastest as slow", () => {
-    expect(slotSpeeds([100, 85, 84]).slow).toEqual([false, false, true]);
   });
 });
 
