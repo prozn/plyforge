@@ -406,10 +406,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Whether two settings' values are the same, comparing lists item by item and objects
+ * key by key, whatever order the keys come in: the database may reorder an object's.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+    );
+  }
+  return a === b;
+}
+
+/** A parameter's kind, if `value` names one. */
+function parameterKindOf(value: unknown): ParameterKind | undefined {
+  return Object.values(ParameterKind).find((kind) => kind === value);
+}
+
 function asParameter(value: unknown): SpsaParameter | undefined {
   if (!isRecord(value)) return undefined;
   const { name, kind, start, min, max, c_end, r_end } = value;
-  const parameterKind = Object.values(ParameterKind).find((k) => k === kind);
+  const parameterKind = parameterKindOf(kind);
   if (typeof name !== "string" || parameterKind === undefined) return undefined;
   if (
     typeof start !== "number" ||
@@ -448,7 +471,7 @@ export function parseParameters(text: string): { parameters: SpsaParameter[] } |
     if (name === undefined || kind === undefined || rest.length !== NUMBER_FIELDS.length) {
       return { error: `${at}: give ${PARAMETER_FIELDS}.` };
     }
-    const parameterKind = Object.values(ParameterKind).find((k) => k === kind);
+    const parameterKind = parameterKindOf(kind);
     if (parameterKind === undefined)
       return { error: `${at}: the kind is int or float, not ${kind}.` };
     const numbers: number[] = [];

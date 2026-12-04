@@ -15,6 +15,7 @@ import {
   parseEdit,
   parseParameters,
   type SettingRow,
+  sameValue,
   sourceTag,
   stackTitle,
   stackWith,
@@ -116,8 +117,7 @@ export function SettingLine({
   const tag = sourceTag(layers, overridden);
   const names = bookNames(books);
   const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value, names);
-  const sameAsDefault =
-    overridden && below !== undefined && JSON.stringify(below.value) === JSON.stringify(value);
+  const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
   return (
     <div
       className={cn(

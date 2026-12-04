@@ -13,7 +13,7 @@ from typing import NamedTuple
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue
 from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -182,9 +182,6 @@ def _configured(parameter: tuning.StoredParameter) -> SpsaParameter:
         c_end=parameter.c_end,
         r_end=parameter.r_end,
     )
-
-
-_PARAMETER_LIST = TypeAdapter(list[SpsaParameter])
 
 
 def stats_of(test: models.Test) -> TestStats | None:
@@ -706,10 +703,13 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
         "priority": test.priority,
         "throughput": test.throughput,
     }
-    if test.spsa is not None and (spsa_settings := spsa_settings_of(test)) is not None:
-        values.update(spsa_settings.model_dump(mode="json", exclude={"a_offset", "parameters"}))
-        values["parameters"] = _PARAMETER_LIST.dump_python(
-            [_configured(p) for p in tuning.stored_parameters(test.spsa)], mode="json"
+    if (spsa_settings := spsa_settings_of(test)) is not None:
+        # The settings as created: each parameter as its author gave it, without the
+        # constants derived for it.
+        values.update(
+            spsa_settings.model_dump(
+                mode="json", exclude={"a_offset": True, "parameters": {"__all__": {"c", "a"}}}
+            )
         )
     settings = {path: value for path, value in values.items() if path in test.setting_sources}
     # Every test created before Books played from the start position.

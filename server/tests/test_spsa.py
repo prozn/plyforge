@@ -276,6 +276,11 @@ def bounded(
         pytest.param(
             bounded(spsa.ParameterKind.INT, maximum=10.5), WORKED, "whole", id="fractional"
         ),
+        # 100^200 and 121^200 are beyond a float; so are 1e200² and 1e-200² as a divisor.
+        pytest.param(FLOAT, spsa.Settings(iterations=100, gamma=200), "gamma", id="huge-gamma"),
+        pytest.param(FLOAT, spsa.Settings(iterations=100, alpha=200), "alpha", id="huge-alpha"),
+        pytest.param(bounded(c_end=1e200), WORKED, "compute", id="huge-c-end"),
+        pytest.param(bounded(c_end=1e-200), WORKED, "compute", id="tiny-c-end"),
     ],
 )
 def test_creation_refuses_settings_with_no_sensible_schedule(

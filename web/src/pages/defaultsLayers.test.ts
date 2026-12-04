@@ -137,6 +137,15 @@ describe("a clone", () => {
     // A setting the original's type didn't have has nothing to differ from.
     expect(changedSince(clone.original, "elo1", 3)).toBeUndefined();
   });
+
+  it("compares objects by value, whatever order their keys come in", () => {
+    // The database may hand back a parameter's keys in another order than the layer's.
+    const original = { parameters: [{ name: "Futility", kind: "float", start: 50 }] };
+    const reordered = [{ start: 50, kind: "float", name: "Futility" }];
+    expect(changedSince(original, "parameters", reordered)).toBeUndefined();
+    const moved = [{ start: 60, kind: "float", name: "Futility" }];
+    expect(changedSince(original, "parameters", moved)).toEqual({ was: original.parameters });
+  });
 });
 
 function engine(slug: string, presets: string[] = []): Engine {

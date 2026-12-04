@@ -18,6 +18,7 @@ from plyforge.db import Database
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    import httpx2
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
@@ -48,16 +49,17 @@ def parameter_settings(parameters: Iterable[spsa.Parameter]) -> list[dict[str, o
 
 
 async def create_spsa_test(
-    instance: Instance, iterations: int, pairs_per_perturbation: int | None = None
+    client: httpx2.AsyncClient, iterations: int, pairs_per_perturbation: int | None = None
 ) -> int:
     """Create an SPSA test of PARAMETERS on the stub engine, `patch` against `main`,
-    over `iterations`, with the instance's other SPSA defaults; returns its ID."""
+    over `iterations`, with the instance's other SPSA defaults, as `client`'s account;
+    returns its ID."""
     body = spsa_draft(
         parameters=parameter_settings(PARAMETERS),
         iterations=iterations,
         pairs_per_perturbation=pairs_per_perturbation,
     )
-    created = await instance.client.post("/api/v1/tests", json=body)
+    created = await client.post("/api/v1/tests", json=body)
     assert created.status_code == HTTPStatus.CREATED, created.text
     return created.json()["id"]
 
@@ -71,7 +73,7 @@ async def start_spsa_test(
     """An SPSA test of PARAMETERS over `iterations` and a worker token; returns the
     test's ID and the token. Its Batches are 10+0.1, the instance's SPSA default."""
     await instance.register_stub_engine(stub_engine)
-    test_id = await create_spsa_test(instance, iterations, pairs_per_perturbation)
+    test_id = await create_spsa_test(instance.client, iterations, pairs_per_perturbation)
     token = (await instance.new_worker_token())["token"]
     return test_id, token
 

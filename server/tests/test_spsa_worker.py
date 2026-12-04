@@ -82,14 +82,16 @@ class SpsaTest:
     token: str = field(default="", repr=False)
 
     async def start(self, iterations: int, pairs_per_perturbation: int | None) -> None:
-        """Create the test, of `iterations`, and a worker token."""
+        """Create the test, of `iterations`, as a member, and a worker token."""
         await self.instance.register_stub_engine(self.stub_engine)
         client = self.instance.client
         uploaded = await upload(client, EPD, name="Three moves")
         assert uploaded.is_success, uploaded.text
         saved = await edit_instance_defaults(client, "spsa", book=EPD_SHA)
         assert saved.is_success, saved.text
-        self.id = await create_spsa_test(self.instance, iterations, pairs_per_perturbation)
+        # A member creates it, as through the New test form.
+        member = await self.instance.join("bob")
+        self.id = await create_spsa_test(member, iterations, pairs_per_perturbation)
         self.token = (await self.instance.new_worker_token())["token"]
 
     async def progress(self) -> tuning.Progress:

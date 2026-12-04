@@ -3587,7 +3587,7 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
-            "pattern": "^[^\\s=]+$",
+            "pattern": "^[^\\s=,]+$",
             "title": "Name",
             "type": "string"
           },
@@ -3642,7 +3642,7 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
-            "pattern": "^[^\\s=]+$",
+            "pattern": "^[^\\s=,]+$",
             "title": "Name",
             "type": "string"
           },

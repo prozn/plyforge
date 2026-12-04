@@ -527,7 +527,7 @@ export interface SpsaParameter {
   /**
    * @minLength 1
    * @maxLength 100
-   * @pattern ^[^\s=]+$
+   * @pattern ^[^\s=,]+$
    */
   name: string;
   r_end: number;
@@ -1339,7 +1339,7 @@ export interface SpsaParameterSettings {
   /**
    * @minLength 1
    * @maxLength 100
-   * @pattern ^[^\s=]+$
+   * @pattern ^[^\s=,]+$
    */
   name: string;
   r_end: number;

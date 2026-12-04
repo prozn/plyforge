@@ -128,6 +128,10 @@ async def test_the_parameters_come_from_an_engine_never_the_instance(
         pytest.param([{**FUTILITY, "c_end": 0}], [0], "positive", id="c-end"),
         pytest.param([{**DEPTH, "max": 12.5}], [0], "whole", id="fractional"),
         pytest.param([], [], "at least 1", id="none"),
+        pytest.param([{**FUTILITY, "name": "Tune,Factor"}], [0, "name"], "pattern", id="comma"),
+        # c_end² overflows a float, and a tiny c_end's square vanishes to zero.
+        pytest.param([{**FUTILITY, "c_end": 1e200}], [0], "compute", id="huge-c-end"),
+        pytest.param([{**FUTILITY, "c_end": 1e-200}], [0], "compute", id="tiny-c-end"),
     ],
 )
 async def test_creation_refuses_parameters_with_no_sensible_schedule(
@@ -261,3 +265,19 @@ async def test_a_clone_flags_spsa_settings_the_defaults_now_resolve_otherwise(
     assert body["original"]["a_ratio"] == SHIPPED_A_RATIO
     assert body["original"]["pairs_per_perturbation"] is None
     assert body["changed"] == ["spsa_gamma", "parameters"]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/tests/preview", "/api/v1/tests"])
+async def test_preview_and_creation_refuse_a_schedule_too_large_to_compute(
+    instance: Instance, stub_engine: StubEngineRepo, path: str
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    # 100^200 is beyond a float, though gamma = 200 alone gives a schedule over one Iteration.
+    body = spsa_draft(parameters=[FUTILITY], iterations=ITERATIONS, spsa_gamma=200)
+
+    refused = await instance.client.post(path, json=body)
+
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
+    [error] = refused.json()["errors"]
+    assert error["loc"] == ["settings", "spsa_gamma"]
+    assert "too large" in error["msg"]

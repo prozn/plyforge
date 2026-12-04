@@ -22,6 +22,7 @@ import {
   SIDE_SETTING_ROWS,
   SIDE_SETTINGS,
   type Sides,
+  sameValue,
   sidedSettings,
   withEngine,
   withOverride,
@@ -270,7 +271,7 @@ export function changedSince(
 ): { was: JsonValue | null } | undefined {
   if (current === undefined || !Object.hasOwn(original, path)) return undefined;
   const was = original[path] ?? null;
-  return JSON.stringify(was) === JSON.stringify(current) ? undefined : { was };
+  return sameValue(was, current) ? undefined : { was };
 }
 
 /** The settings of a test of `type` its author overrode, even to the default's value. */

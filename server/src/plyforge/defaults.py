@@ -14,7 +14,7 @@ load the layers, pin the Revisions and handle Bench.
 
 import enum
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Annotated, TypedDict, get_type_hints
 
@@ -67,12 +67,9 @@ MIN_BOUND_GAP = 0.01
 
 
 # SPSA. `spsa.Schedule.derive` holds the rules of a schedule, so each value is checked
-# by deriving the schedule it would give with the other settings at their defaults.
-#
-# Checking each value alone holds while no rule of `derive` ties two settings together.
-# A rule that does, such as one on Iterations and the A-ratio together, needs a check
-# of the resolved settings in `resolved_issues` too; otherwise `tuning.start_spsa`
-# raises at creation and the draft gets a 500 rather than a 422.
+# by deriving the schedule it would give with the other settings at their defaults, and
+# `resolved_issues` derives the schedule of the settings together, since some only fail
+# together: gamma = 200 is fine over one Iteration but beyond a float over a hundred.
 
 
 def _schedule_check[T: (int, float)](settings: Callable[[T], spsa.Settings]) -> AfterValidator:
@@ -106,10 +103,11 @@ def _not_reserved_option(name: str) -> str:
 
 
 # A tuned parameter's UCI option name, which the worker passes to fastchess as
-# `option.<name>=<value>`: no spaces or `=`, and not an option the worker sets.
+# `option.<name>=<value>`: no spaces or `=`, no commas, which separate a parameter's
+# fields as the form edits them, and not an option the worker sets.
 ParameterName = Annotated[
     str,
-    Field(min_length=1, max_length=100, pattern=r"^[^\s=]+$"),
+    Field(min_length=1, max_length=100, pattern=r"^[^\s=,]+$"),
     AfterValidator(_not_reserved_option),
 ]
 
@@ -605,7 +603,61 @@ def resolved_issues(
                     "value_error",
                 )
             )
+    if test_type == TestType.SPSA:
+        issues += _schedule_issues(values, at, skip)
     return issues
+
+
+_PARAMETER_LIST = TypeAdapter(SpsaParameters)
+_COUNT = TypeAdapter(int)
+_NUMBER = TypeAdapter(float)
+
+
+def _schedule_issues(
+    values: Mapping[str, JsonValue], at: tuple[str | int, ...], skip: Collection[str]
+) -> list[ValidationIssue]:
+    """Whether the SPSA settings give a schedule together, each problem at the setting
+    that causes it: an exponent too large for the Iterations, then a parameter whose
+    gains a float can't hold. A check needing a setting in `skip`, or one not given, as
+    the parameters aren't in the instance's defaults, is left out."""
+
+    def given(*names: str) -> bool:
+        return all(name in values and name not in skip for name in names)
+
+    if not given("iterations", "spsa_alpha", "spsa_gamma", "a_ratio"):
+        return []
+    settings = spsa.Settings(
+        iterations=_COUNT.validate_python(values["iterations"]),
+        alpha=_NUMBER.validate_python(values["spsa_alpha"]),
+        gamma=_NUMBER.validate_python(values["spsa_gamma"]),
+        a_ratio=_NUMBER.validate_python(values["a_ratio"]),
+    )
+    exponents = (
+        ("spsa_gamma", replace(settings, alpha=0, a_ratio=0)),
+        ("spsa_alpha", replace(settings, gamma=0)),
+    )
+    issues = [
+        _issue((*at, name), message, "value_error")
+        for name, alone in exponents
+        if (message := _underivable([], alone)) is not None
+    ]
+    if issues or not given("parameters"):
+        return issues
+    parameters = _PARAMETER_LIST.validate_python(values["parameters"])
+    return [
+        _issue((*at, "parameters", index), message, "value_error")
+        for index, parameter in enumerate(parameters)
+        if (message := _underivable([spsa_parameter(parameter)], settings)) is not None
+    ]
+
+
+def _underivable(parameters: list[spsa.Parameter], settings: spsa.Settings) -> str | None:
+    """Why `spsa.Schedule.derive` finds no schedule, or None if it finds one."""
+    try:
+        spsa.Schedule.derive(parameters, settings)
+    except ValueError as error:
+        return str(error)
+    return None
 
 
 def _not_applicable(

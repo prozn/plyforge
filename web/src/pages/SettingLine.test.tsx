@@ -2,7 +2,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Book, TestPreview } from "@/api/generated/model";
+import type { Book, SpsaParameter, TestPreview } from "@/api/generated/model";
 import { SETTING_ROWS } from "./newTestForm";
 import { SettingLine } from "./SettingLine";
 
@@ -195,5 +195,86 @@ describe("a setting line", () => {
 
     render({ row: row("book"), books, overrides: { book: deleted } });
     expect(container.textContent).toContain("Old openings (Deleted)");
+  });
+});
+
+describe("the parameters editor", () => {
+  const futility: SpsaParameter = {
+    name: "Futility",
+    kind: "float",
+    start: 50,
+    min: 0,
+    max: 100,
+    c_end: 2,
+    r_end: 0.25,
+  };
+  const field = () => container.querySelector("textarea");
+  // React tracks a field's value, so typing sets it through the native setter.
+  const type = (text: string) =>
+    act(() => {
+      const textarea = field();
+      if (textarea === null) throw new Error("no parameters field");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        textarea,
+        text,
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const press = (key: string, init: KeyboardEventInit = {}) =>
+    act(() => {
+      field()?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+    });
+  const edit = (onDone: Props["onDone"], overrides: Props["overrides"] = {}) =>
+    render({ row: row("parameters"), editing: true, overrides, onDone });
+
+  it("opens on the parameters one per line and finishes on Ctrl+Enter", () => {
+    const onDone = vi.fn();
+    edit(onDone, { parameters: [futility] });
+    expect(field()?.value).toBe("Futility, float, 50, 0, 100, 2, 0.25");
+    type("Futility, float, 50, 0, 100, 2, 0.25\nDepth, int, 6, 1, 12, 1, 0.5");
+    press("Enter");
+    expect(onDone).not.toHaveBeenCalled();
+    press("Enter", { ctrlKey: true });
+    expect(onDone).toHaveBeenCalledWith([
+      futility,
+      { name: "Depth", kind: "int", start: 6, min: 1, max: 12, c_end: 1, r_end: 0.5 },
+    ]);
+  });
+
+  it("finishes on leaving the field, leaving the setting as it was if nothing was typed", () => {
+    const untouched = vi.fn();
+    edit(untouched, { parameters: [futility] });
+    act(() => field()?.focus());
+    act(() => field()?.blur());
+    expect(untouched).toHaveBeenCalledWith(undefined);
+
+    // A fresh edit, as after the line closed.
+    render({ row: row("parameters") });
+    const typed = vi.fn();
+    edit(typed);
+    act(() => field()?.focus());
+    type("Futility, float, 50, 0, 100, 2, 0.25");
+    act(() => field()?.blur());
+    expect(typed).toHaveBeenCalledWith([futility]);
+  });
+
+  it("leaves the setting as it was on Escape", () => {
+    const onDone = vi.fn();
+    edit(onDone);
+    type("Futility, float, 50, 0, 100, 2, 0.25");
+    press("Escape");
+    expect(onDone).toHaveBeenCalledWith(undefined);
+  });
+
+  it("stays open on a line it can't read, saying which", () => {
+    const onDone = vi.fn();
+    edit(onDone);
+    type("Futility, float, 50, 0, 100, 2");
+    press("Enter", { ctrlKey: true });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Line 1: give name, int or float, start, min, max, c_end and r_end.",
+    );
+    expect(field()).not.toBeNull();
   });
 });
