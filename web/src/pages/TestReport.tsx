@@ -43,6 +43,7 @@ const appRoute = getRouteApi("/_app");
 export const TYPE_LABELS: Record<Test["type"], string> = {
   fixed_games: "Fixed-games",
   sprt: "SPRT",
+  spsa: "SPSA",
 };
 
 const STATE_STYLES: Record<Test["state"], string> = {

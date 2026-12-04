@@ -16,12 +16,14 @@ from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
+from plyforge.defaults import CREATABLE_TYPES
 from plyforge.models import (
     ApiToken,
     Engine,
     EngineSlug,
     Role,
     Test,
+    TestType,
     TokenScope,
     User,
     UserStatus,
@@ -369,3 +371,15 @@ async def check_worker(request: Request, services: ServicesDep) -> None:
         token = await get_worker_token(request, db, services)
         await get_worker(token, get_worker_id(request), db)
         await db.commit()  # the token's last use
+
+
+def get_defaults_type(test_type: TestType) -> TestType:
+    """A test type that has defaults: SPSA tests get theirs once they can be created."""
+    if test_type not in CREATABLE_TYPES:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "test-type-unavailable", "SPSA tests have no defaults yet."
+        )
+    return test_type
+
+
+DefaultsType = Annotated[TestType, Depends(get_defaults_type)]

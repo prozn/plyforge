@@ -8,7 +8,11 @@ import type {
   User,
 } from "@/api/generated/model";
 
-const TYPE_LABELS: Record<TestType, string> = { fixed_games: "Fixed-games", sprt: "SPRT" };
+const TYPE_LABELS: Record<TestType, string> = {
+  fixed_games: "Fixed-games",
+  sprt: "SPRT",
+  spsa: "SPSA",
+};
 
 export const BOOK_STATE_LABELS: Record<BookState, string> = {
   live: "Live",

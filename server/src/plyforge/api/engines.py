@@ -21,6 +21,7 @@ from plyforge.api.deps import (
     CurrentCaller,
     CurrentUser,
     Db,
+    DefaultsType,
     PathEngine,
     ServicesDep,
     SessionAuditor,
@@ -844,7 +845,7 @@ def _check_priority_kept(
 
 @router.get("/{slug}/defaults/{test_type}")
 async def get_engine_defaults(
-    engine: PathEngine, test_type: models.TestType, _: CurrentUser
+    engine: PathEngine, test_type: DefaultsType, _: CurrentUser
 ) -> SidedSettings:
     """The Engine's test defaults for a test type. Its test-wide values apply to tests
     with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
@@ -857,7 +858,7 @@ async def get_engine_defaults(
 async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependencies
     *,
     engine: PathEngine,
-    test_type: models.TestType,
+    test_type: DefaultsType,
     body: SidedSettings,
     db: Db,
     services: ServicesDep,

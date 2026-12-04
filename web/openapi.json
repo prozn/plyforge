@@ -4086,9 +4086,11 @@
         "type": "object"
       },
       "TestType": {
+        "description": "A test's type. SPSA tests can't be created yet.",
         "enum": [
           "fixed_games",
-          "sprt"
+          "sprt",
+          "spsa"
         ],
         "title": "TestType",
         "type": "string"
@@ -5664,19 +5666,19 @@
         "parameters": [
           {
             "in": "path",
-            "name": "test_type",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/TestType"
-            }
-          },
-          {
-            "in": "path",
             "name": "slug",
             "required": true,
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
             }
           }
         ],
@@ -5723,19 +5725,19 @@
         "parameters": [
           {
             "in": "path",
-            "name": "test_type",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/TestType"
-            }
-          },
-          {
-            "in": "path",
             "name": "slug",
             "required": true,
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
             }
           }
         ],

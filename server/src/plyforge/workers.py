@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 
-from plyforge import audit, fairness, models, pace, stats
+from plyforge import audit, fairness, models, pace, stats, tuning
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.credentials import credential_for
@@ -331,8 +331,10 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
         if test is None:
             continue
         slots = concurrency(capabilities, requirements)
-        per_slot = pairs_per_slot(test.tc, settings.batch_minutes)
-        pairs = first_free_pairs(test, now, slots * per_slot)
+        limit = slots * pairs_per_slot(test.tc, settings.batch_minutes)
+        if test.spsa is not None:
+            limit = tuning.batch_pairs(test.spsa, slots, limit)
+        pairs = first_free_pairs(test, now, limit)
         if pairs is not None:
             batch = models.Batch(
                 test_id=test.id,
@@ -354,6 +356,9 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
 
 
 async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> BatchOffer:
+    """Store the Batch, with fresh Perturbations for an SPSA test, and offer it."""
+    if test.spsa is not None:
+        batch.perturbations = tuning.issue(test.spsa, _batch_pairs(batch), batch.concurrency)
     db.add(batch)
     if test.state == models.TestState.PENDING:
         test.state = models.TestState.RUNNING
@@ -377,6 +382,9 @@ async def _lease(db: AsyncSession, test: models.Test, batch: models.Batch) -> Ba
         lease_seconds=LEASE.total_seconds(),
         files=batch_files(book),
         book=book,
+        perturbations=[]
+        if test.spsa is None
+        else tuning.protocol_perturbations(test.spsa, batch.perturbations),
     )
     await db.commit()
     return BatchOffer(batch=offer)
@@ -397,13 +405,7 @@ def _finished_pairs(batch: models.Batch, report: Report) -> set[int]:
         raise _invalid("The game counts are not two games for each finished pair.")
     if sum(report.endings.values()) > 2 * len(finished):
         raise _invalid("The report has more game endings than games.")
-    ll, ld, middle, wd, ww = report.pentanomial
-    if (
-        report.wins < 2 * ww + wd
-        or report.losses < 2 * ll + ld
-        or report.draws < ld + wd
-        or 2 * report.wins + report.draws != ld + 2 * middle + 3 * wd + 4 * ww
-    ):
+    if not stats.counts_agree(report.pentanomial, report.wins, report.losses, report.draws):
         raise _invalid("The game counts don't match the pentanomial.")
     return finished
 
@@ -740,9 +742,17 @@ async def record_report(
     MAX_TIME_FORFEIT_SHARE of at least MIN_TIME_FORFEIT_GAMES games on the test is told
     to stop too: its results count, but it is Blocked from the test and the Batch's
     unfinished pairs go back to it at once.
+
+    In an SPSA test, each Perturbation the report finishes for the first time is applied
+    once, in the same transaction that stores the report, and only whole Perturbations
+    count: the report's finished pairs and totals must be exactly theirs.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
+    try:
+        perturbations = tuning.finished_perturbations(batch, report, finished)
+    except tuning.ResultsError as error:
+        raise _invalid(str(error)) from error
     if finished and batch.nps_factor is None:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -759,6 +769,7 @@ async def record_report(
         batch.wins, batch.losses, batch.draws = report.wins, report.losses, report.draws
         batch.endings = _endings(report)
         batch.reported_at = now
+        tuning.apply(db, test, perturbations, now)
     elif not finished < known:  # neither older nor newer: the reports disagree
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE

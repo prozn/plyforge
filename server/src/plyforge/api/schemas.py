@@ -13,11 +13,13 @@ from pydantic import (
     JsonValue,
     PositiveInt,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
+    CREATABLE_TYPES,
     Hash,
     PresetSettings,
     Priority,
@@ -1028,6 +1030,13 @@ class _DraftFields(Model):
         description="Source test ID for a clone. Its priority and throughput start from "
         "instance defaults unless the draft gives fresh Overrides.",
     )
+
+    @field_validator("type")
+    @classmethod
+    def _creatable(cls, value: TestType) -> TestType:
+        if value not in CREATABLE_TYPES:
+            raise ValueError("SPSA tests can't be created yet")
+        return value
 
 
 class TestDraft(_DraftFields):

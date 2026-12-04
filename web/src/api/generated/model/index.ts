@@ -234,11 +234,15 @@ export const DefaultKind = {
   preset: "preset",
 } as const;
 
+/**
+ * A test's type. SPSA tests can't be created yet.
+ */
 export type TestType = (typeof TestType)[keyof typeof TestType];
 
 export const TestType = {
   fixed_games: "fixed_games",
   sprt: "sprt",
+  spsa: "spsa",
 } as const;
 
 /**

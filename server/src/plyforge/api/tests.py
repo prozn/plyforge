@@ -177,7 +177,7 @@ def _remaining_pairs(test: models.Test, test_stats: TestStats | None) -> float |
     a queued or paused test has no workers' pace to go by (ADR 0004)."""
     if test.state != models.TestState.RUNNING:
         return None
-    if test.type == models.TestType.FIXED_GAMES:
+    if test.type != models.TestType.SPRT:  # a fixed number of pairs, or of Iterations
         return None if test.pairs is None else test.pairs - sum(test.reported_pentanomial)
     if test_stats is None or test_stats.sprt is None or test_stats.sprt.eta is None:
         return None

@@ -15,6 +15,7 @@ from plyforge.api.deps import (
     AdminUser,
     CurrentUser,
     Db,
+    DefaultsType,
     InstanceEvents,
     ServicesDep,
     SignedInUser,
@@ -114,7 +115,7 @@ async def update_instance_settings(
 
 @router.get("/instance/defaults/{test_type}", tags=["instance"])
 async def get_instance_defaults(
-    test_type: models.TestType, _: CurrentUser, db: Db
+    test_type: DefaultsType, _: CurrentUser, db: Db
 ) -> InstanceDefaults:
     """The instance's test defaults for a test type, at the bottom of the defaults stack."""
     row = await db.get_one(models.InstanceDefaults, test_type)
@@ -123,7 +124,7 @@ async def get_instance_defaults(
 
 @router.put("/instance/defaults/{test_type}", tags=["instance"])
 async def set_instance_defaults(
-    test_type: models.TestType,
+    test_type: DefaultsType,
     body: InstanceDefaults,
     db: Db,
     services: ServicesDep,

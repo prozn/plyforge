@@ -36,6 +36,12 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    SPRT verdict froze them first. A deleted test's Batches answer
    `batch-not-found`.
 
+A Batch of an SPSA test carries `perturbations` that tile its pairs in order. Play
+each one's pairs with its option values, and report it, with the signs it was issued
+with and its results, once all its pairs are played: a report counts the pairs of
+whole Perturbations only. Once the lease runs out, the pairs of every Perturbation
+not yet reported go back to the test, to be played again with fresh signs.
+
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`
 and `PROTOCOL_VERSION_HEADER` headers. Errors are RFC 9457 problem details whose
 `type` is one of `ProblemType`. Every wait is a relative duration in seconds, never a
@@ -70,7 +76,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 10
+PROTOCOL_VERSION = 11
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -389,12 +395,50 @@ class Batch(Message):
     # `GET /worker/files/{sha256}` before building.
     files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
     book: BookSpec | None = None
+    # An SPSA test's Perturbations, which tile the Batch's pairs in order; empty for
+    # other tests.
+    perturbations: list[Perturbation] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _book_is_one_of_the_files(self) -> Batch:
         if self.book is not None and self.book.sha256 not in self.files:
             raise ValueError("book must be one of the Batch's files")
         return self
+
+    @model_validator(mode="after")
+    def _perturbations_tile_the_pairs(self) -> Batch:
+        if not self.perturbations:
+            return self
+        start = self.pair_start
+        for perturbation in self.perturbations:
+            if perturbation.pair_start != start:
+                raise ValueError("perturbations must tile the Batch's pairs in order")
+            start += perturbation.pair_count
+        if start != self.pair_start + self.pair_count:
+            raise ValueError("perturbations must tile the Batch's pairs in order")
+        return self
+
+
+# Which way a Perturbation nudges a parameter for Dev.
+Sign = Literal[1, -1]
+# An engine option's name, as its UCI `setoption name` takes it.
+OptionName = Annotated[str, Field(min_length=1, max_length=100)]
+# An SPSA parameter's value: whole for an integer parameter.
+OptionValue = int | float
+
+
+class Perturbation(Message):
+    """A contiguous run of an SPSA Batch's pairs played with one set of signs: Dev with
+    `dev_options` and Base with `base_options`, each a value for every tuned
+    parameter. A pair keeps its opening, as in any Batch."""
+
+    id: int
+    pair_start: Count
+    pair_count: Annotated[int, Field(ge=1)]
+    # One sign for each parameter, in the order of the options.
+    signs: Annotated[list[Sign], Field(min_length=1)]
+    dev_options: dict[OptionName, OptionValue]
+    base_options: dict[OptionName, OptionValue]
 
 
 class BatchOffer(Message):
@@ -532,22 +576,41 @@ class Termination(enum.StrEnum):
     INTERRUPTED = "interrupted"
 
 
+Pentanomial = Annotated[list[Count], Field(min_length=5, max_length=5)]
+
+
+class PerturbationResult(Message):
+    """A Perturbation whose pairs were all played, from Dev's point of view, with the
+    signs it was issued with."""
+
+    id: int
+    signs: Annotated[list[Sign], Field(min_length=1)]
+    pentanomial: Pentanomial
+    wins: Count
+    losses: Count
+    draws: Count
+
+
 class Report(Message):
     """Cumulative totals for a Batch's finished pairs, from Dev's point of view.
 
     Only pairs with both games played count, in every field. The instance replaces the
-    Batch's previous report, so sending it twice counts once.
+    Batch's previous report, so sending it twice counts once. In an SPSA Batch, the
+    finished pairs are exactly those of the Perturbations listed, each played whole,
+    and the totals are theirs.
     """
 
     # The finished pairs' numbers, all inside the Batch.
     finished: PairRanges = ""
     # Finished pairs by Dev's points in the pair: [0, 0.5, 1, 1.5, 2], so LL, LD,
     # WL+DD, WD and WW.
-    pentanomial: Annotated[list[Count], Field(min_length=5, max_length=5)]
+    pentanomial: Pentanomial
     wins: Count
     losses: Count
     draws: Count
     endings: dict[Termination, Count] = Field(default_factory=dict)
+    # Every Perturbation of the Batch played whole so far, in an SPSA Batch.
+    perturbations: list[PerturbationResult] = Field(default_factory=list)
 
 
 class ReportReply(Message):
@@ -594,13 +657,19 @@ __all__ = [
     "Hello",
     "MakeArg",
     "OperatingSystem",
+    "OptionName",
+    "OptionValue",
     "PairRanges",
+    "Pentanomial",
+    "Perturbation",
+    "PerturbationResult",
     "PlayBatch",
     "ProblemType",
     "Report",
     "ReportReply",
     "Sha256",
     "Side",
+    "Sign",
     "StopBatch",
     "SyzygyPieces",
     "Termination",

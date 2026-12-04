@@ -141,7 +141,9 @@ class Scope(enum.StrEnum):
     SIDE = "side"
 
 
-BOTH_TYPES = frozenset(TestType)
+# The types members create tests of, each with its own defaults. SPSA tests join them
+# once they can be created.
+CREATABLE_TYPES = frozenset({TestType.FIXED_GAMES, TestType.SPRT})
 SPRT_ONLY = frozenset({TestType.SPRT})
 
 
@@ -159,21 +161,21 @@ class Setting:
 
 # Every setting the stack resolves, in the order a test's settings list them.
 SETTINGS = (
-    Setting("tc", Scope.TEST, BOTH_TYPES, "Time control"),
-    Setting("games", Scope.TEST, BOTH_TYPES, "Games"),
+    Setting("tc", Scope.TEST, CREATABLE_TYPES, "Time control"),
+    Setting("games", Scope.TEST, CREATABLE_TYPES, "Games"),
     Setting("elo0", Scope.TEST, SPRT_ONLY, "Elo0"),
     Setting("elo1", Scope.TEST, SPRT_ONLY, "Elo1"),
     Setting("elo_model", Scope.TEST, SPRT_ONLY, "Elo model"),
     Setting("alpha", Scope.TEST, SPRT_ONLY, "Alpha"),
     Setting("beta", Scope.TEST, SPRT_ONLY, "Beta"),
-    Setting("scale_method", Scope.TEST, BOTH_TYPES, "Scale method"),
-    Setting("syzygy", Scope.TEST, BOTH_TYPES, "Syzygy tables"),
-    Setting("book", Scope.TEST, BOTH_TYPES, "Book"),
-    Setting("priority", Scope.TEST, BOTH_TYPES, "Priority"),
-    Setting("throughput", Scope.TEST, BOTH_TYPES, "Throughput"),
-    Setting("profile", Scope.SIDE, BOTH_TYPES, "Build profile", in_instance=False),
-    Setting("threads", Scope.SIDE, BOTH_TYPES, "Threads"),
-    Setting("hash", Scope.SIDE, BOTH_TYPES, "Hash"),
+    Setting("scale_method", Scope.TEST, CREATABLE_TYPES, "Scale method"),
+    Setting("syzygy", Scope.TEST, CREATABLE_TYPES, "Syzygy tables"),
+    Setting("book", Scope.TEST, CREATABLE_TYPES, "Book"),
+    Setting("priority", Scope.TEST, CREATABLE_TYPES, "Priority"),
+    Setting("throughput", Scope.TEST, CREATABLE_TYPES, "Throughput"),
+    Setting("profile", Scope.SIDE, CREATABLE_TYPES, "Build profile", in_instance=False),
+    Setting("threads", Scope.SIDE, CREATABLE_TYPES, "Threads"),
+    Setting("hash", Scope.SIDE, CREATABLE_TYPES, "Hash"),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 
@@ -549,7 +551,7 @@ def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
     )
 
 
-TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT"}
+TYPE_LABELS = {TestType.FIXED_GAMES: "Fixed-games", TestType.SPRT: "SPRT", TestType.SPSA: "SPSA"}
 
 
 def _profile_paths(layer: RawLayer, name: str) -> list[str]:
