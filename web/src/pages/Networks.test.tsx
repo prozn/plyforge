@@ -76,9 +76,14 @@ interface Answer {
 /**
  * The instance as the Engine page sees it: `me` signed in and `listed` the Engine's
  * Networks, deleted ones too. Uploads, sent with XMLHttpRequest for their progress, get
- * `answer`. Returns what the page sent.
+ * `answer`. A change of default gets `refusal` if given. Returns what the page sent.
  */
-function serve(me: User, listed: Network[], answer?: (params: URLSearchParams) => Answer): Sent[] {
+function serve(
+  me: User,
+  listed: Network[],
+  answer?: (params: URLSearchParams) => Answer,
+  refusal?: Answer,
+): Sent[] {
   const sent: Sent[] = [];
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), "http://plyforge.test");
@@ -95,6 +100,7 @@ function serve(me: User, listed: Network[], answer?: (params: URLSearchParams) =
       return Response.json({ items, total: items.length, limit: 50, offset: 0 });
     }
     if (url.pathname === "/api/v1/engines/stub/default-network") {
+      if (refusal) return Response.json(refusal.body, { status: refusal.status });
       const chosen = listed.find((n) => n.sha256 === body?.sha256);
       return Response.json({ network: chosen ? { ...chosen, is_default: true } : null });
     }
@@ -243,6 +249,19 @@ describe("the Engine page's Networks", () => {
     const put = sent.find((r) => r.method === "PUT");
     expect(put?.path).toBe("/api/v1/engines/stub/default-network");
     expect(put?.body).toEqual({ sha256: next.sha256 });
+  });
+
+  it("says why a Network can't become the default", async () => {
+    const detail = "Next is deleted or its file is missing, so it can't be the default.";
+    serve(OWNER, [network("Next")], undefined, {
+      status: 409,
+      body: { type: "network-not-live", title: "Conflict", status: 409, detail },
+    });
+    await openPage();
+
+    await click(buttonIn(rowOf("Next"), "Make default"));
+
+    expect(panel()?.textContent).toContain(detail);
   });
 
   it("offers other members neither Upload nor Make default", async () => {
