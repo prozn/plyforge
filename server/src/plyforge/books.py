@@ -281,13 +281,13 @@ def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
 
 
 def take_in(raw: Path, staging: Path, cap: int) -> Intake:
-    """Check, count and hash the Book in `raw`, and stage its plain text in `staging`.
+    """Check, count and hash the Book in `raw`, and stage its plain text in `staging`,
+    a directory that exists.
 
     Raises BookError for a file that is not a Book with at least one position, and
     BookTooLarge once the plain text passes `cap` bytes. Nothing is left staged then.
     Blocking: call it outside the event loop.
     """
-    staging.mkdir(parents=True, exist_ok=True)
     # Kept on success, as the staged Book.
     with tempfile.NamedTemporaryFile(dir=staging, prefix="book-", delete=False) as out:
         path = Path(out.name)
