@@ -187,7 +187,7 @@ def _check_editor(user: models.User, engine: models.Engine) -> None:
         )
 
 
-def _check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
+def check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
     """Refuse unless `user` may edit the Engine and it isn't archived: every change but
     unarchiving it."""
     _check_editor(user, engine)
@@ -429,7 +429,7 @@ async def update_engine(
     """Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
     Owners and approvers may. A repo on another host drops the read credential, which is
     never sent to another host: set one for the new host afterwards."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     before = _settings(engine)
     if body.repo_url is not None and body.repo_url != engine.repo_url:
         _check_repo_url(services, body.repo_url)
@@ -501,7 +501,7 @@ async def set_credential(
     """Set or replace a private repo's read credential, which workers receive with their
     Batches. It must be verified read-only, or confirmed. The instance fetches the repo
     with it first. It can never be read back, and no API token may set it."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _check_credential(
         services, engine.repo_url, body.credential, confirmed=body.confirm_unverified
     )
@@ -523,7 +523,7 @@ async def set_credential(
 @router.delete("/{slug}/credential")
 async def remove_credential(engine: PathEngine, db: Db, auditor: SessionAuditor) -> Engine:
     """Forget the read credential, as for a repo that became public."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     if engine.credential is not None:
         _forget_credential(engine)
         auditor.record(models.AuditAction.ENGINE_CREDENTIAL_REMOVED, of_engine(engine))
@@ -580,7 +580,7 @@ async def remove_fork(
 @router.post("/{slug}/owners")
 async def add_owner(engine: PathEngine, body: OwnerAdd, db: Db, auditor: CurrentAuditor) -> Engine:
     """Make a member a co-owner. The Engine's Owners and approvers may."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     user = await db.scalar(
         select(models.User).where(func.lower(models.User.username) == body.username.lower())
     )
@@ -725,7 +725,7 @@ async def create_build_profile(
     engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
 ) -> Engine:
     """Add a Build profile, such as a tuning build. The Engine's Owners and approvers may."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     if any(p.name == body.name for p in engine.build_profiles):
         raise _profile_exists(engine, body.name)
     profile = models.BuildProfile(name=body.name, is_default=False)
@@ -751,7 +751,7 @@ async def update_build_profile(
 ) -> Engine:
     """Change a Build profile. Tests already created keep building as they did when
     they were created; the change applies to tests created from now on."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     profile = profile_named(engine, name)
     before = _profile_settings(profile)
@@ -799,7 +799,7 @@ async def delete_build_profile(
     engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor
 ) -> Engine:
     """Delete a Build profile no test uses. The default profile stays."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     profile = profile_named(engine, name)
     if profile.is_default:
@@ -879,7 +879,7 @@ async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependenc
 ) -> SidedSettings:
     """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
     a default priority is an approver's. Tests already created keep their settings."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
     issues = engine_issues(test_type, body, engine.profile_names)
@@ -948,7 +948,7 @@ async def create_preset(
 ) -> Engine:
     """Add a Preset, from its settings or from a test draft's Overrides ("Save as
     Preset"). The Engine's Owners and approvers may; a priority is an approver's."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     _check_preset_name_free(engine, body.name)
     if body.overrides is not None:
@@ -984,7 +984,7 @@ async def update_preset(  # noqa: PLR0913  # the request and its dependencies
     auditor: CurrentAuditor,
 ) -> Engine:
     """Rename a Preset or replace its settings. Tests already created keep theirs."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     preset = _preset_named(engine, name)
     details: dict[str, JsonValue] = {}
@@ -1016,7 +1016,7 @@ async def update_preset(  # noqa: PLR0913  # the request and its dependencies
 @router.delete("/{slug}/presets/{name}")
 async def delete_preset(engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor) -> Engine:
     """Delete a Preset. Tests created with it keep their settings and its name."""
-    _check_editor_of_live_engine(auditor.actor, engine)
+    check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     engine.presets.remove(_preset_named(engine, name))
     auditor.record(models.AuditAction.PRESET_DELETED, of_engine(engine), details={"preset": name})

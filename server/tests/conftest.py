@@ -218,6 +218,11 @@ class Instance:
         """Where the instance keeps each Book's plain text, named by its SHA-256."""
         return self.data_dir / "books"
 
+    @property
+    def networks_dir(self) -> Path:
+        """Where the instance keeps each Network's file, named by its SHA-256."""
+        return self.data_dir / "networks"
+
     def events(
         self,
         path: str,

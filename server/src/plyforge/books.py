@@ -4,7 +4,7 @@ Uploads come through `take_in`: it decompresses the file (plain,
 gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
 inside line by line, counts its playable positions and hashes it, without ever holding
 it in memory. A byte order mark is left out, since fastchess would read it as part of
-the first position. A `FileStore` keeps each Book's plain text under `/data/books`, named
+the first position. A `BookStore` keeps each Book's plain text under `/data/books`, named
 by the full SHA-256 of that text, so equal Books share one file however they arrived.
 """
 
@@ -21,14 +21,12 @@ from typing import IO, TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from plyforge.file_store import MB, CappedWriter, FileTooLarge
+from plyforge.file_store import MB, CappedWriter, FileStore, FileTooLarge
 from plyforge.models import Book, BookFormat, BookState, BookVariant
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from contextlib import AbstractAsyncContextManager
-
-    from plyforge.file_store import FileStore
 
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
@@ -378,13 +376,18 @@ class _Lines:
 # --- Storage -----------------------------------------------------------------------
 
 
-def stage_book(store: FileStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:
+class BookStore(FileStore):
+    """The Books' plain text, under `/data/books`. A type of its own, so a Network's store
+    is never passed for it: both name files by SHA-256, so a mix-up would not fail loudly."""
+
+
+def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:
     """Check the Book in `raw` and stage its plain text in `store` for the block, as
     `take_in` does. The staged copy is gone afterwards, whether it was published or not."""
     return store.staged(lambda staging: take_in(raw, staging, cap))
 
 
-def book_state(store: FileStore, book: Book) -> BookState:
+def book_state(store: BookStore, book: Book) -> BookState:
     """Whether tests may choose the Book, or why not."""
     if book.deleted_at is not None:
         return BookState.DELETED

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from plyforge.file_store import MB, FileStore, FileTooLarge, receive
+from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileStore, FileTooLarge, receive
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -38,19 +38,38 @@ async def test_a_declared_size_over_the_cap_is_refused_before_a_byte_is_read() -
     assert target.getvalue() == b""
 
 
-async def test_an_upload_within_the_cap_arrives_whole() -> None:
-    """The arrival cap allows a megabyte for an archive's headers around a file of
-    exactly the cap, whatever size the request declared, or none."""
+async def test_an_upload_within_the_cap_and_its_headroom_arrives_whole() -> None:
+    """Headroom allows a megabyte for an archive's headers around a file of exactly the
+    cap, whatever size the request declared, or none."""
     target = io.BytesIO()
-    await receive(target, body(b"x" * MB, b"x" * MB), MB, content_length=None)
+    await receive(
+        target, body(b"x" * MB, b"x" * MB), MB, content_length=None, headroom=ARCHIVE_HEADROOM
+    )
     assert target.getvalue() == b"x" * (2 * MB)
+
+
+async def test_without_headroom_the_cap_is_exact() -> None:
+    """A file kept as it was uploaded, such as a Network, may be exactly the cap."""
+    exactly = io.BytesIO()
+    await receive(exactly, body(b"x" * MB), MB, content_length=str(MB))
+    assert len(exactly.getvalue()) == MB
+    with pytest.raises(FileTooLarge):
+        await receive(io.BytesIO(), body(b"x" * MB, b"x"), MB, content_length=None)
+    with pytest.raises(FileTooLarge):
+        await receive(io.BytesIO(), body(b"x"), MB, content_length=str(MB + 1))
 
 
 async def test_an_upload_is_counted_as_it_streams_and_refused_once_past_the_cap() -> None:
     """A declared size within the cap does not let a longer body through."""
     target = io.BytesIO()
     with pytest.raises(FileTooLarge):
-        await receive(target, body(b"x" * MB, b"x" * MB, b"x"), MB, content_length="5")
+        await receive(
+            target,
+            body(b"x" * MB, b"x" * MB, b"x"),
+            MB,
+            content_length="5",
+            headroom=ARCHIVE_HEADROOM,
+        )
     assert len(target.getvalue()) == 2 * MB
 
 

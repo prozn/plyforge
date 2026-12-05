@@ -103,6 +103,8 @@ class InstanceSettings(Base):
     github_client_secret: Mapped[str | None] = mapped_column(String(255))
     # The largest a Book's plain text may be, in MB (MiB).
     max_book_mb: Mapped[int] = mapped_column(default=512, server_default=text("512"))
+    # The largest a Network may be, in MB (MiB), as it was uploaded.
+    max_network_mb: Mapped[int] = mapped_column(default=512, server_default=text("512"))
     # PGN retention, both off when None: delete a closed test's PGNs this many days
     # after it finished, and keep all PGNs within this many MB (MiB) by deleting the
     # oldest closed tests' first.
@@ -384,6 +386,51 @@ class Book(Base):
     # all of them, and always None for EPD.
     plies: Mapped[int | None]
     # Where it was imported from, or the name of the file uploaded.
+    filename: Mapped[str | None] = mapped_column(String(255))
+    added_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    added_at: Mapped[datetime]
+    # Who deleted it and when; None while it isn't deleted.
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    deleted_at: Mapped[datetime | None]
+
+    added_by: Mapped[User] = relationship(foreign_keys=[added_by_id], lazy="selectin")
+    deleted_by: Mapped[User | None] = relationship(foreign_keys=[deleted_by_id], lazy="selectin")
+
+
+class NetworkState(enum.StrEnum):
+    """Whether tests may choose a Network: live while its file is here; missing when its
+    file went from the disk but nobody deleted it, which uploading it again mends;
+    deleted when someone deleted it, which keeps the row."""
+
+    LIVE = "live"
+    MISSING = "missing"
+    DELETED = "deleted"
+
+
+# The name of the unique index on a Network's name within its Engine, in any case.
+NETWORK_NAME_UNIQUE = "uq_networks_engine_id_name_lower"
+# The name of the unique constraint on a Network's hash within its Engine.
+NETWORK_SHA256_UNIQUE = "uq_networks_engine_id_sha256"
+
+
+class Network(Base):
+    """An Engine's weights file, identified by the SHA-256 of the file as uploaded, which
+    the instance keeps under `/data/networks`. Rows are per Engine and files per hash, so
+    one file may back Networks of several Engines."""
+
+    __tablename__ = "networks"
+    __table_args__ = (
+        Index(NETWORK_NAME_UNIQUE, "engine_id", text("lower(name)"), unique=True),
+        UniqueConstraint("engine_id", "sha256", name=NETWORK_SHA256_UNIQUE),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
+    sha256: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(64))
+    # Bytes, as uploaded.
+    size: Mapped[int] = mapped_column(BigInteger)
+    # The name of the file uploaded.
     filename: Mapped[str | None] = mapped_column(String(255))
     added_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     added_at: Mapped[datetime]
@@ -1046,6 +1093,10 @@ class AuditAction(enum.StrEnum):
     # Its file came back with the same plain text, so tests may choose it again: after
     # it went missing, or after someone deleted it.
     BOOK_RESTORED = "book.restored"
+    NETWORK_CREATED = "network.created"
+    # Its file came back by an upload of the same file, after it went missing or after
+    # someone deleted it.
+    NETWORK_RESTORED = "network.restored"
 
 
 class AuditSubject(enum.StrEnum):
@@ -1060,6 +1111,7 @@ class AuditSubject(enum.StrEnum):
     API_TOKEN = "api_token"  # noqa: S105  # a kind of subject, not a secret
     WORKER = "worker"
     BOOK = "book"
+    NETWORK = "network"
 
 
 def _text_enum(cls: type[enum.StrEnum]) -> Enum:

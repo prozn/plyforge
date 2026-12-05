@@ -26,8 +26,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
-    from plyforge.books import Intake
-    from plyforge.file_store import FileStore
+    from plyforge.books import BookStore, Intake
 
 
 logger = logging.getLogger(__name__)
@@ -184,7 +183,7 @@ class BookForbidden(Exception):
     """Only the member who added a Book, or an approver, may delete it."""
 
 
-async def delete(db: AsyncSession, store: FileStore, auditor: Auditor, sha256: str) -> models.Book:
+async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: str) -> models.Book:
     """Delete the Book with this hash and commit: its file goes, and its row records who
     deleted it and when. A Book already deleted stays as it was, though a file it left
     behind is removed.
@@ -224,7 +223,7 @@ async def delete(db: AsyncSession, store: FileStore, auditor: Auditor, sha256: s
         return book
 
 
-def _remove_file(store: FileStore, sha256: str) -> None:
+def _remove_file(store: BookStore, sha256: str) -> None:
     """Remove a deleted Book's file. Should that fail, the Book stays deleted: workers
     are never sent a deleted Book's file, and deleting it again tries once more."""
     try:
@@ -235,7 +234,7 @@ def _remove_file(store: FileStore, sha256: str) -> None:
 
 async def restore(  # noqa: PLR0913  # the Book, its plain text and what records it
     db: AsyncSession,
-    store: FileStore,
+    store: BookStore,
     auditor: Auditor,
     book: models.Book,
     intake: Intake,
