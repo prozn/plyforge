@@ -654,6 +654,8 @@ BUILD_SETTINGS = (
     "cpu_flags",
     "oses",
 )
+# The settings whose null, given, is a setting rather than "leave it as it is".
+NULLABLE_SETTINGS = frozenset({"reference_nps", "network_make_variable"})
 
 
 def _apply_settings(
@@ -765,12 +767,11 @@ async def update_build_profile(
         profile.name = body.name
     # Those left out stay; a null Reference NPS, given, falls back to the Engine's, and a
     # null network make variable, given, means none.
-    nullable = {"reference_nps", "network_make_variable"}
     given = [
         field
         for field in (*BUILD_SETTINGS, "reference_nps")
         if field in body.model_fields_set
-        if field in nullable or getattr(body, field) is not None
+        and (field in NULLABLE_SETTINGS or getattr(body, field) is not None)
     ]
     _apply_settings(profile, body, given)
     moved = {}

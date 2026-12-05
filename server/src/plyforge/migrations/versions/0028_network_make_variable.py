@@ -35,4 +35,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("build_profiles", "network_make_variable")
+    # Migrations are forward-only.
+    raise NotImplementedError

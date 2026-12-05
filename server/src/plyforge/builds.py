@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from plyforge_protocol import AcceptedCompiler, CpuFlag, OperatingSystem
+from plyforge_protocol import (
+    DEFAULT_NETWORK_MAKE_VARIABLE,
+    AcceptedCompiler,
+    CpuFlag,
+    OperatingSystem,
+)
 
 if TYPE_CHECKING:
     from plyforge import models
@@ -23,7 +28,7 @@ class BuildSnapshot(BaseModel):
     # The `make` variable a worker sets to the Network's path; None for an engine that
     # bundles or downloads its own. Tests created before Build profiles had one read as
     # `EVALFILE`.
-    network_make_variable: str | None = "EVALFILE"
+    network_make_variable: str | None = DEFAULT_NETWORK_MAKE_VARIABLE
     # Accepted in order of preference; a worker builds with the first it has.
     compilers: tuple[AcceptedCompiler, ...]
     cpu_flags: frozenset[CpuFlag]

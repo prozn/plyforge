@@ -174,6 +174,8 @@ MakeVariable = Annotated[
     Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"),
     AfterValidator(_not_reserved),
 ]
+# The make variable a Build profile sets to the Network's path unless it says otherwise.
+DEFAULT_NETWORK_MAKE_VARIABLE = "EVALFILE"
 
 # The username git sends with a read credential. GitHub, GitLab and Gitea take a token
 # as the password whatever the username.
@@ -703,6 +705,7 @@ class ReportReply(Message):
 __all__ = [
     "COMPANIONS",
     "CPU_FLAG_MACROS",
+    "DEFAULT_NETWORK_MAKE_VARIABLE",
     "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",

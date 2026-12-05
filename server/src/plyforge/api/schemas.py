@@ -50,6 +50,7 @@ from plyforge.models import (
 )
 from plyforge.stats import EloModel
 from plyforge_protocol import (
+    DEFAULT_NETWORK_MAKE_VARIABLE,
     MAX_BENCH,
     MAX_MAKE_ARGS,
     AcceptedCompiler,
@@ -357,7 +358,7 @@ class BuildSettings(Model):
 
     build_dir: BuildDir = "."
     make_args: MakeArgs = []
-    network_make_variable: MakeVariable | None = "EVALFILE"
+    network_make_variable: MakeVariable | None = DEFAULT_NETWORK_MAKE_VARIABLE
     check_bench: bool = True
     compilers: Compilers = Field(default_factory=_gcc_then_clang)
     cpu_flags: list[CpuFlag] = []

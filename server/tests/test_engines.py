@@ -293,9 +293,9 @@ async def test_a_network_make_variable_is_a_name_the_worker_does_not_set_itself(
         edited = await instance.client.patch(
             "/api/v1/engines/stub/profiles/default", json={"network_make_variable": name}
         )
-        assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
-        assert edited.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
-        assert edited.headers["content-type"] == "application/problem+json"
+        for response in (created, edited):
+            assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
+            assert response.headers["content-type"] == "application/problem+json"
 
 
 async def test_a_renamed_engine_redirects_from_its_old_slug(
