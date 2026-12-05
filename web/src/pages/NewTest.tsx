@@ -46,6 +46,7 @@ import {
   type Overrides,
   overridesOf,
   recall,
+  referenceNpsNote,
   remember,
   type SettingPath,
   type SettingRow,
@@ -396,10 +397,14 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
               from #{clone.testId}'s, marked beside each.
             </p>
           )}
-          {npsChanged && (
+          {npsChanged && shown && (
             <p className="text-rose-600">
-              Reference NPS is now {shown?.settings.reference_nps.toLocaleString()}, which scales
-              the time control; #{clone.testId} had {Number(npsChanged.was).toLocaleString()}.
+              {referenceNpsNote(
+                shown.settings.tc,
+                shown.settings.reference_nps,
+                Number(npsChanged.was),
+                clone.testId,
+              )}
             </p>
           )}
           {baseRefChanged && (

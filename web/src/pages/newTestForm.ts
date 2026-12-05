@@ -52,6 +52,8 @@ interface SettingDef {
   editor: Editor;
   // False for a setting the instance's defaults never give.
   inInstance?: boolean;
+  // More on the setting, shown on hovering its label.
+  help?: string;
 }
 
 const ALL: readonly TestType[] = ["fixed_games", "sprt", "spsa"];
@@ -99,6 +101,14 @@ const ROWS = [
     group: "Time & games",
     types: ALL,
     editor: { kind: "text" },
+    help: [
+      "What both sides play every move at, at Reference NPS:",
+      "a clock, [moves/]seconds[+increment], such as 10+0.1 or 40/60;",
+      "MT=<ms>, a fixed time a move, such as MT=100;",
+      "N=<nodes>, a fixed number of nodes a move, such as N=25000;",
+      "D=<depth>, a fixed depth a move, up to 255, such as D=12.",
+      "Clocks and movetimes scale to each worker's speed; nodes and depth never do.",
+    ].join("\n"),
   },
   {
     path: "games",
@@ -188,6 +198,19 @@ const ROWS = [
   },
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
+
+/**
+ * What a clone's changed Reference NPS means for its time control: it scales a clock or
+ * movetime, but never nodes or depth.
+ */
+export function referenceNpsNote(tc: string, now: number, was: number, test: number): string {
+  const change = `Reference NPS is now ${now.toLocaleString()}`;
+  const before = `#${test} had ${was.toLocaleString()}`;
+  if (/^[ND]=/.test(tc)) {
+    return `${change}; ${before}. It doesn't scale a nodes or depth time control.`;
+  }
+  return `${change}, which scales the time control; ${before}.`;
+}
 
 /** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
 export type SettingPath = (typeof ROWS)[number]["path"];

@@ -15,6 +15,7 @@ import {
   overridesOf,
   parseEdit,
   parseParameters,
+  referenceNpsNote,
   rowsOf,
   SETTING_ROWS,
   sourceTag,
@@ -252,7 +253,11 @@ describe("field errors", () => {
         msg: "Elo1 must be at least 0.01 greater than Elo0.",
         type: "value_error",
       },
-      { loc: ["body", "overrides", "tc"], msg: "String should match pattern", type: "x" },
+      {
+        loc: ["body", "overrides", "tc"],
+        msg: "the depth must be at most 255",
+        type: "value_error",
+      },
       { loc: ["body", "dev", "ref"], msg: "Field required", type: "missing" },
       {
         loc: ["body", "preset"],
@@ -268,7 +273,7 @@ describe("field errors", () => {
       fields: {
         "dev.threads": ["Override: Input should be greater than or equal to 1."],
         elo1: ["Elo1 must be at least 0.01 greater than Elo0."],
-        tc: ["String should match pattern."],
+        tc: ["the depth must be at most 255."],
         "dev.ref": ["Field required."],
         preset: ["Stockfish, on Dev, has no Preset called LTC."],
       },
@@ -399,5 +404,23 @@ describe("SPSA settings", () => {
   it("show parameters by name, and automatic Perturbations as automatic", () => {
     expect(formatValue("parameters", [futility, depth])).toBe("Futility, Depth");
     expect(formatValue("pairs_per_perturbation", null)).toBe("automatic");
+  });
+});
+
+describe("a clone's changed Reference NPS", () => {
+  it("scales a clock or movetime", () => {
+    for (const tc of ["10+0.1", "MT=100"]) {
+      expect(referenceNpsNote(tc, 2000000, 1000000, 7)).toBe(
+        "Reference NPS is now 2,000,000, which scales the time control; #7 had 1,000,000.",
+      );
+    }
+  });
+
+  it("never scales nodes or depth", () => {
+    for (const tc of ["N=25000", "D=12"]) {
+      expect(referenceNpsNote(tc, 2000000, 1000000, 7)).toBe(
+        "Reference NPS is now 2,000,000; #7 had 1,000,000. It doesn't scale a nodes or depth time control.",
+      );
+    }
   });
 });

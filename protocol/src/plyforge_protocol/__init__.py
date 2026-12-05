@@ -88,7 +88,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -437,7 +437,8 @@ class Batch(Message):
     base_hash: Annotated[int, Field(ge=1)] | None = None
     # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
     syzygy: SyzygyPieces | None = None
-    # A fastchess time control, such as `10+0.1`.
+    # The test's time control at Reference NPS: a fastchess clock such as `10+0.1`, or
+    # `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
     tc: str
     dev: BuildSpec
     base: BuildSpec
@@ -613,7 +614,9 @@ Failure = BuildFailure | FileFailure
 
 
 class PlayBatch(Message):
-    """Play the Batch at `tc`: the test's time control scaled by `nps_factor`."""
+    """Play the Batch at `tc`: the test's time control scaled by `nps_factor`. A clock's
+    base time and increment and a movetime (`MT=<ms>`, to the whole millisecond) are
+    scaled; nodes (`N=<nodes>`) and depth (`D=<depth>`) never are."""
 
     action: Literal["play"] = "play"
     tc: str

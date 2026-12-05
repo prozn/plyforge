@@ -695,7 +695,7 @@ export interface PresetSettings {
   syzygy?: number | null;
   /**
    * @maxLength 64
-   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
    */
   tc?: string;
   /**
@@ -912,7 +912,7 @@ export interface InstanceDefaults {
   syzygy?: number | null;
   /**
    * @maxLength 64
-   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
    */
   tc?: string;
   /**
@@ -1158,7 +1158,7 @@ export interface SidedSettings {
   syzygy?: number | null;
   /**
    * @maxLength 64
-   * @pattern ^(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
    */
   tc?: string;
   /**

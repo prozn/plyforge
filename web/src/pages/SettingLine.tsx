@@ -51,6 +51,21 @@ export function Messages({ errors, warning }: { errors: string[] | undefined; wa
   );
 }
 
+/** A setting's name, underlined with its `help` on hover where it has some. */
+export function SettingLabel({ label, help }: { label: string; help?: string | undefined }) {
+  return (
+    <span
+      title={help}
+      className={cn(
+        "text-muted-foreground truncate",
+        help && "cursor-help underline decoration-dotted underline-offset-2",
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 /**
  * The tag beside a setting naming the layer its value comes from, coloured by the
  * layer's kind, with more on hover.
@@ -132,7 +147,7 @@ export function SettingLine({
       data-testid={`setting-${row.path}`}
     >
       <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
-        <span className="text-muted-foreground truncate">{label}</span>
+        <SettingLabel label={label} help={row.help} />
         {editing ? (
           <SettingEditor
             editor={editor}

@@ -160,6 +160,21 @@ async def test_a_worker_too_slow_for_the_limit_is_refused_that_test(
     assert test["state"] == "running"
 
 
+async def test_a_nodes_test_plays_unscaled_on_a_worker_too_slow_for_a_clock(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Stands for depth tests too: neither plays on time."""
+    _, token = await stub_test(instance, stub_engine, reference_nps=4_000_000, tc="N=25000")
+
+    async with raw_worker(instance, token, threads=THREADS) as slow:
+        batch = await slow.request_batch(bench=False)
+        assert batch is not None
+        reply = await report_bench(slow, batch["id"], base=bench_of(MAIN_BENCH, 1_000_000))
+
+    # A factor of 4 is over the default limit of 3, but nodes search the same at any speed.
+    assert (reply["action"], reply["nps_factor"], reply["tc"]) == ("play", QUADRUPLED, "N=25000")
+
+
 async def test_a_bench_mismatch_blocks_the_worker_but_not_the_test(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

@@ -100,6 +100,42 @@ describe("a setting line", () => {
     expect(tag()?.getAttribute("title")).toBe("Instance: 10+0.1\nStockfish: 20+0.2");
   });
 
+  it("explains the forms a time control takes on hover", () => {
+    render({ row: row("tc") });
+    const label = [...container.querySelectorAll("span")].find(
+      (s) => s.textContent === "Time control",
+    );
+    const help = label?.getAttribute("title") ?? "";
+    for (const form of ["10+0.1", "40/60", "MT=", "N=", "D="]) expect(help).toContain(form);
+  });
+
+  it("sends a time control as typed, and shows the server's refusal beside it", () => {
+    const onDone = vi.fn();
+    render({ row: row("tc"), editing: true, onDone });
+    const input = container.querySelector("input");
+    if (input === null) throw new Error("no time control field");
+    act(() => {
+      // React tracks a field's value, so typing sets it through the native setter.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "D=256",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onDone).toHaveBeenCalledWith("D=256");
+
+    render({
+      row: row("tc"),
+      overrides: { tc: "D=256" },
+      errors: ["Override: the depth must be at most 255."],
+    });
+    expect(container.textContent).toContain("D=256");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Override: the depth must be at most 255.",
+    );
+  });
+
   it("shows an Override equal to the default as an Override", () => {
     render({ row: row("tc"), overrides: { tc: "20+0.2" } });
     expect(tag()?.textContent).toBe("Override");

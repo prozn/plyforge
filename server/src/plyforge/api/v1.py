@@ -185,7 +185,9 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
     # Across every test at once, so a worker counts once wherever its newest Batch is.
     batches = pace.playing((b for test in by_id.values() for b in test.batches), now)
     playing = [(batch, by_id[batch.test_id]) for batch in batches]
-    pairs_per_second = sum(pace.pair_rate(batch, test) for batch, test in playing)
+    pairs_per_second = sum(
+        pace.worker_pace(test, batch.worker_id, batch.concurrency).rate for batch, test in playing
+    )
     return InstanceTotals(
         workers_connected=connected or 0,
         workers_playing=len({batch.worker_id for batch, _ in playing}),

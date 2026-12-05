@@ -113,3 +113,23 @@ def test_more_slots_than_listed_cpus_plays_without_use_affinity() -> None:
     )
 
     assert "-use-affinity" not in command
+
+
+@pytest.mark.parametrize(
+    ("tc", "limit"),
+    [
+        ("20+0.2", ["tc=20+0.2"]),  # a clock, with no time margin
+        ("40/120", ["tc=40/120"]),
+        ("MT=154", ["st=0.154", "timemargin=250"]),
+        ("MT=2000", ["st=2", "timemargin=250"]),
+        ("MT=9223372036854775807", ["st=9223372036854775.807", "timemargin=250"]),  # exact
+        ("N=25000", ["tc=inf", "nodes=25000"]),
+        ("D=12", ["tc=inf", "depth=12"]),
+    ],
+)
+def test_both_engines_search_to_the_batchs_time_control(tc: str, limit: list[str]) -> None:
+    command = fastchess_command(Path("fc"), batch(), (Path("dev"), Path("base")), tc)
+
+    dev = command[command.index("cmd=dev") + 2 : command.index("cmd=base") - 1]
+    base = command[command.index("cmd=base") + 2 :]
+    assert (dev, base) == (limit, limit)

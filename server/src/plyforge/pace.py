@@ -1,5 +1,6 @@
 """How fast the workers holding live Batches play, and so when a test will finish (ADR 0004)."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from plyforge.time_control import planned_pair_seconds
@@ -37,20 +38,39 @@ def _elapsed(batch: models.Batch) -> float:
     return (batch.reported_at - batch.created_at).total_seconds()
 
 
-def pair_rate(batch: models.Batch, test: models.Test) -> float:
-    """The pairs a second the Batch plays: its worker's measured pace over every Batch
-    of the test, starting from one round of pairs on every slot at the nominal pace of
-    `planned_pair_seconds`. So a worker's next Batch keeps the pace its last one showed."""
-    played = [b for b in test.batches if b.worker_id == batch.worker_id]
+@dataclass(frozen=True)
+class Pace:
+    """A worker's pace on a test as a gamma-Poisson estimate: `pairs` played in
+    `seconds`, counting one round of pairs on every slot at the nominal pace."""
+
+    pairs: float
+    seconds: float
+
+    @property
+    def rate(self) -> float:
+        """Pairs a second."""
+        return self.pairs / self.seconds
+
+
+def worker_pace(test: models.Test, worker_id: uuid.UUID, concurrency: int) -> Pace:
+    """The worker's pace on the test on `concurrency` slots: its measured pace over every
+    Batch it has had of the test, starting from one round of pairs on every slot at the
+    nominal pace of `planned_pair_seconds`. So its next Batch keeps the pace its last one
+    showed."""
+    played = [b for b in test.batches if b.worker_id == worker_id]
     finished = sum(finished_pairs(b) for b in played)
     elapsed = sum(_elapsed(b) for b in played)
-    nominal = planned_pair_seconds(test.tc)
-    return (finished + batch.concurrency) / (elapsed + nominal)
+    nominal = planned_pair_seconds(test.tc, test.reference_nps)
+    return Pace(pairs=finished + concurrency, seconds=elapsed + nominal)
 
 
 def pool_rate(test: models.Test, now: datetime) -> float:
-    """The pairs a second the workers playing the test add up to."""
-    return sum(pair_rate(batch, test) for batch in playing(test.batches, now))
+    """The pairs a second the workers playing the test add up to: each live Batch's
+    worker at its pace on the Batch's slots."""
+    return sum(
+        worker_pace(test, batch.worker_id, batch.concurrency).rate
+        for batch in playing(test.batches, now)
+    )
 
 
 def eta_seconds(test: models.Test, remaining_pairs: float, now: datetime) -> float | None:

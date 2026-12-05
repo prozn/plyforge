@@ -47,6 +47,41 @@ async def test_a_slow_time_control_still_gives_every_slot_a_pair(
     assert batch["pair_count"] == THREADS
 
 
+async def test_a_pace_that_fills_the_batch_exactly_gives_every_whole_pair(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=2000, tc="MT=50")
+
+    async with raw_worker(instance, token, threads=13) as worker:
+        batch = await worker.request_batch()
+
+    # 50 ms a move over 60 moves a side is 12 s a pair: exactly 75 pairs a slot fill the
+    # default 15 minutes, with none lost to rounding.
+    assert batch is not None
+    assert batch["pair_count"] == 75 * 13
+
+
+async def test_a_workers_next_batch_is_sized_from_its_measured_pace(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Stands for every time control: each is sized from the same measured pace."""
+    _, token = await setup_test(instance, stub_engine, games=2000, tc="D=10")
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        first = await worker.request_batch()
+        assert first is not None
+        instance.clock.advance(timedelta(minutes=2))
+        await worker.report(first["id"], **drawn_pairs("0-11", 12))
+        second = await worker.request_batch()
+
+    # A fixed depth's nominal 240 s a pair gives 3 pairs a slot in 15 minutes.
+    assert first["pair_count"] == 3 * THREADS
+    # 12 pairs in 120 s, with one round of 4 nominal pairs as the prior, is 16 pairs in
+    # 360 s: 40 pairs in 15 minutes, 10 a slot.
+    assert second is not None
+    assert second["pair_count"] == 10 * THREADS
+
+
 async def test_a_fixed_games_test_is_never_handed_more_pairs_than_it_needs(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

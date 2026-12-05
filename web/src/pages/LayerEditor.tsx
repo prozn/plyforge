@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
 import { bookNames, formatValue, type Overrides, type SettingPath } from "./newTestForm";
-import { Messages, SettingEditor, SourceTag } from "./SettingLine";
+import { Messages, SettingEditor, SettingLabel, SourceTag } from "./SettingLine";
 
 /** A save's problems beside the settings they name, and the rest apart. */
 function layerErrors(
@@ -84,7 +84,7 @@ export function LayerEditor({
               data-testid={`layer-setting-${row.path}`}
             >
               <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
-                <span className="text-muted-foreground truncate">{row.label}</span>
+                <SettingLabel label={row.label} help={row.help} />
                 {editing === row.path ? (
                   <SettingEditor
                     editor={row.editor}

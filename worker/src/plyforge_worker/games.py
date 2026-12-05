@@ -17,6 +17,7 @@ from plyforge_protocol import (
     Termination,
     format_pair_ranges,
 )
+from plyforge_protocol.time_control import Clock, Depth, Movetime, Nodes, parse_time_control
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -206,6 +207,27 @@ def _option_value(value: OptionValue) -> str:
     return format(Decimal(repr(value)), "f")
 
 
+# fastchess's margin for a movetime, in milliseconds, before a move over it loses on time.
+MOVETIME_MARGIN_MS = 250
+
+
+def _time_control_options(tc: str) -> list[str]:
+    """An engine's fastchess options for a Batch's time control: a movetime with
+    `MOVETIME_MARGIN_MS` of margin, nodes and depth searched to with no clock, and a clock
+    as fastchess reads it."""
+    match parse_time_control(tc):
+        case Clock():
+            return [f"tc={tc}"]
+        case Movetime(ms=ms):
+            # Whole milliseconds as exact decimal seconds, however many digits they have.
+            seconds = f"{ms // 1000}.{ms % 1000:03d}".rstrip("0").rstrip(".")
+            return [f"st={seconds}", f"timemargin={MOVETIME_MARGIN_MS}"]
+        case Nodes(nodes=nodes):
+            return ["tc=inf", f"nodes={nodes}"]
+        case Depth(depth=depth):
+            return ["tc=inf", f"depth={depth}"]
+
+
 def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker's setup
     fastchess: Path,
     batch: Batch,
@@ -219,7 +241,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     pgnout: Path | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
-    `tc`: the test's time control scaled to this worker's speed. With a `perturbation`,
+    `tc`: the test's time control scaled to this worker's speed, a clock, `MT=<ms>`,
+    `N=<nodes>` or `D=<depth>`. With a `perturbation`,
     one of an SPSA Batch's, they play only its pairs, each engine given its side's value
     of every tuned parameter.
 
@@ -276,6 +299,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             "-srand", str(batch.opening_seed),
         ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     pgn = [] if pgnout is None else ["-pgnout", f"file={pgnout}"]
+    time_control = _time_control_options(tc)
     return [
         str(fastchess),
         "-events", "file=-",
@@ -288,8 +312,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         *tablebases,
         *pinned,
         *pgn,
-        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,
-        "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}", *base_options,
+        "-engine", f"cmd={dev}", f"name={DEV}", *time_control, *dev_options,
+        "-engine", f"cmd={base}", f"name={BASE}", *time_control, *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
