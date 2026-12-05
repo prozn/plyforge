@@ -122,6 +122,7 @@ def test_more_slots_than_listed_cpus_plays_without_use_affinity() -> None:
         ("40/120", ["tc=40/120"]),
         ("MT=154", ["st=0.154", "timemargin=250"]),
         ("MT=2000", ["st=2", "timemargin=250"]),
+        ("MT=9223372036854775807", ["st=9223372036854775.807", "timemargin=250"]),  # exact
         ("N=25000", ["tc=inf", "nodes=25000"]),
         ("D=12", ["tc=inf", "depth=12"]),
     ],

@@ -6,12 +6,29 @@ import pytest
 from plyforge.time_control import (
     checked_time_control,
     pair_seconds,
+    planned_pair_seconds,
     plays_on_time,
     scaled_time_control,
 )
 
+# The most milliseconds or nodes fastchess reads, as a signed 64-bit number.
+INT64_MAX = 9223372036854775807
 
-@pytest.mark.parametrize("tc", ["10+0.1", "40/60", "8", "MT=100", "N=25000", "D=1", "D=255"])
+
+@pytest.mark.parametrize(
+    "tc",
+    [
+        "10+0.1",
+        "40/60",
+        "8",
+        "MT=100",
+        "N=25000",
+        "D=1",
+        "D=255",
+        f"N={INT64_MAX}",
+        f"MT={INT64_MAX}",
+    ],
+)
 def test_each_form_is_accepted(tc: str) -> None:
     assert checked_time_control(tc) == tc
 
@@ -23,6 +40,8 @@ def test_each_form_is_accepted(tc: str) -> None:
         ("0+0", "some time"),
         ("0/10", "at least 1"),
         ("D=256", "at most 255"),
+        (f"N={INT64_MAX + 1}", f"at most {INT64_MAX}"),
+        (f"MT={INT64_MAX + 1}", f"at most {INT64_MAX}"),
     ],
 )
 def test_a_time_control_that_gives_nothing_to_search_is_refused(tc: str, message: str) -> None:
@@ -62,6 +81,8 @@ def test_anything_but_the_four_forms_is_refused(tc: str) -> None:
         ("MT=100", 2.0, "MT=200"),
         ("MT=100", 1.234, "MT=123"),
         ("MT=1", 0.1, "MT=1"),  # never less than a millisecond
+        ("MT=9007199254740993", 1.0, "MT=9007199254740993"),  # past a float's whole numbers
+        (f"MT={INT64_MAX}", 3.0, f"MT={INT64_MAX}"),  # never more than fastchess reads
         ("N=25000", 2.0, "N=25000"),
         ("D=12", 2.0, "D=12"),
     ],
@@ -92,3 +113,14 @@ def test_a_pair_takes_each_forms_nominal_pace(tc: str, seconds: float) -> None:
 )
 def test_only_clocks_and_movetime_play_on_time(tc: str, *, timed: bool) -> None:
     assert plays_on_time(tc) is timed
+
+
+@pytest.mark.parametrize(
+    ("tc", "seconds"),
+    [
+        ("MT=1", 0.24),  # the nominal pace, however short
+        ("0+0", 1.0),  # a stored time control from before they were checked
+    ],
+)
+def test_batches_are_planned_at_the_nominal_pace(tc: str, seconds: float) -> None:
+    assert planned_pair_seconds(tc, reference_nps=1_000_000) == pytest.approx(seconds)

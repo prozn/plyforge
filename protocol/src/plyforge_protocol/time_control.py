@@ -8,7 +8,6 @@ It takes one of four forms:
 - `D=<depth>`, a fixed depth a move.
 """
 
-import enum
 import re
 from dataclasses import dataclass
 
@@ -18,14 +17,8 @@ from dataclasses import dataclass
 TIME_CONTROL = re.compile(
     r"^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$"
 )
-
-
-class FixedLimit(enum.StrEnum):
-    """What a time control other than a clock fixes for every move."""
-
-    MOVETIME = "MT"
-    NODES = "N"
-    DEPTH = "D"
+# The most milliseconds or nodes fastchess reads: it parses both as signed 64-bit.
+MAX_FIXED_VALUE = 2**63 - 1
 
 
 @dataclass(frozen=True)
@@ -39,16 +32,27 @@ class Clock:
 
 
 @dataclass(frozen=True)
-class Fixed:
-    """A movetime in milliseconds, or the nodes or depth of every move."""
-
-    limit: FixedLimit
-    value: int
+class Movetime:
+    ms: int
 
 
-def parse_time_control(tc: str) -> Clock | Fixed:
-    """`tc` as a clock or a fixed limit. A clock's moves before it resets are at least
-    one, and a fixed limit's value is a whole number of at least one."""
+@dataclass(frozen=True)
+class Nodes:
+    nodes: int
+
+
+@dataclass(frozen=True)
+class Depth:
+    depth: int
+
+
+type TimeControl = Clock | Movetime | Nodes | Depth
+
+
+def parse_time_control(tc: str) -> TimeControl:
+    """`tc` as one of its four forms. A clock's moves before it resets are at least one;
+    a movetime, nodes or depth is a whole number from one, and a movetime or nodes at
+    most `MAX_FIXED_VALUE`."""
     match = TIME_CONTROL.match(tc)
     if match is None:
         raise ValueError(
@@ -57,7 +61,10 @@ def parse_time_control(tc: str) -> Clock | Fixed:
         )
     moves_text, base_text, inc_text, prefix, value_text = match.groups()
     if prefix is not None:
-        return Fixed(FixedLimit(prefix), int(value_text))
+        value = int(value_text)
+        if prefix != "D" and value > MAX_FIXED_VALUE:
+            raise ValueError(f"{prefix}= must be at most {MAX_FIXED_VALUE}")
+        return {"MT": Movetime, "N": Nodes, "D": Depth}[prefix](value)
     if moves_text is not None and int(moves_text) == 0:
         raise ValueError("the moves before the clock resets must be at least 1")
     moves = None if moves_text is None else int(moves_text)

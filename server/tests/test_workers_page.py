@@ -378,16 +378,15 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
 async def test_the_page_lists_the_newest_8_batches_finished_ones_marked(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await setup_test(instance, stub_engine, games=20_000)
+    # A long time control keeps each Batch to a pair or two, though the worker reports
+    # at once and so looks fast.
+    _, token = await setup_test(instance, stub_engine, games=2000, tc="600+6")
 
     async with raw_worker(instance, token, 1, hello_body=hello(1)) as worker:
         ids = []
         for _ in range(9):
             batch = await worker.request_batch()
             assert batch is not None
-            # Play takes time, within the lease: Batches are sized from the measured pace,
-            # which an instant report would make unbounded.
-            instance.clock.advance(timedelta(minutes=4))
             last = batch["pair_start"] + batch["pair_count"] - 1
             count = batch["pair_count"]
             await worker.report(batch["id"], **drawn_pairs(f"{batch['pair_start']}-{last}", count))

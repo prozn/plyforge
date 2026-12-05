@@ -232,10 +232,11 @@ def slot_bench(worker: models.Worker) -> SlotBench | None:
 
 def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_minutes: int) -> int:
     """The whole pairs one of the worker's `slots` game slots plays of the test in about
-    `batch_minutes`, at its measured pace (`pace.worker_rate`); at least one. Before the
+    `batch_minutes`, at its pace there (`pace.worker_pace`); at least one. Before the
     worker reports any pairs of the test, that is the nominal pace."""
-    rate = pace.worker_rate(test, worker_id, slots)
-    return max(1, math.floor(batch_minutes * 60 * rate / slots))
+    played = pace.worker_pace(test, worker_id, slots)
+    # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
+    return max(1, math.floor(batch_minutes * 60 * played.pairs / (played.seconds * slots)))
 
 
 async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> int:

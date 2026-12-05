@@ -17,7 +17,7 @@ from plyforge_protocol import (
     Termination,
     format_pair_ranges,
 )
-from plyforge_protocol.time_control import Clock, Fixed, FixedLimit, parse_time_control
+from plyforge_protocol.time_control import Clock, Depth, Movetime, Nodes, parse_time_control
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -218,12 +218,13 @@ def _time_control_options(tc: str) -> list[str]:
     match parse_time_control(tc):
         case Clock():
             return [f"tc={tc}"]
-        case Fixed(limit=FixedLimit.MOVETIME, value=ms):
-            seconds = f"{ms / 1000:.3f}".rstrip("0").rstrip(".")
+        case Movetime(ms=ms):
+            # Whole milliseconds as exact decimal seconds, however many digits they have.
+            seconds = f"{ms // 1000}.{ms % 1000:03d}".rstrip("0").rstrip(".")
             return [f"st={seconds}", f"timemargin={MOVETIME_MARGIN_MS}"]
-        case Fixed(limit=FixedLimit.NODES, value=nodes):
+        case Nodes(nodes=nodes):
             return ["tc=inf", f"nodes={nodes}"]
-        case Fixed(value=depth):
+        case Depth(depth=depth):
             return ["tc=inf", f"depth={depth}"]
 
 
@@ -298,7 +299,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             "-srand", str(batch.opening_seed),
         ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     pgn = [] if pgnout is None else ["-pgnout", f"file={pgnout}"]
-    limit = _time_control_options(tc)
+    time_control = _time_control_options(tc)
     return [
         str(fastchess),
         "-events", "file=-",
@@ -311,8 +312,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         *tablebases,
         *pinned,
         *pgn,
-        "-engine", f"cmd={dev}", f"name={DEV}", *limit, *dev_options,
-        "-engine", f"cmd={base}", f"name={BASE}", *limit, *base_options,
+        "-engine", f"cmd={dev}", f"name={DEV}", *time_control, *dev_options,
+        "-engine", f"cmd={base}", f"name={BASE}", *time_control, *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 

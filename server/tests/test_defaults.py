@@ -414,7 +414,10 @@ async def test_every_place_settings_are_saved_checks_the_time_control(
 ) -> None:
     """The unit tests in test_time_control cover which time controls are accepted and
     refused; this checks each save path uses those rules."""
-    await instance.register_stub_engine(stub_engine)
+    if path == "instance defaults":
+        await instance.create_first_admin()
+    else:
+        await instance.register_stub_engine(stub_engine)
 
     saved = await _save_tc(instance, path, "N=25000")
     refused = await _save_tc(instance, path, "D=256")

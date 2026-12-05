@@ -199,6 +199,19 @@ const ROWS = [
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
+/**
+ * What a clone's changed Reference NPS means for its time control: it scales a clock or
+ * movetime, but never nodes or depth.
+ */
+export function referenceNpsNote(tc: string, now: number, was: number, test: number): string {
+  const change = `Reference NPS is now ${now.toLocaleString()}`;
+  const before = `#${test} had ${was.toLocaleString()}`;
+  if (/^[ND]=/.test(tc)) {
+    return `${change}; ${before}. It doesn't scale a nodes or depth time control.`;
+  }
+  return `${change}, which scales the time control; ${before}.`;
+}
+
 /** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
 export type SettingPath = (typeof ROWS)[number]["path"];
 
