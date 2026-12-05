@@ -31,7 +31,8 @@ function isProblem(body: unknown): body is ProblemDetail {
   );
 }
 
-async function problemOf(response: Response): Promise<ApiProblem> {
+/** The problem an error response carries, or one made from its status. */
+export async function problemOf(response: Response): Promise<ApiProblem> {
   const body: unknown = await response.json().catch(() => null);
   if (isProblem(body)) return new ApiProblem(body);
   return new ApiProblem({

@@ -10,15 +10,29 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from plyforge import models, network_lifecycle
-from plyforge.api.deps import ENGINES_PREFIX, CurrentAuditor, Db, PathEngine, ServicesDep
+from plyforge.api.deps import (
+    ENGINES_PREFIX,
+    CurrentAuditor,
+    CurrentUser,
+    Db,
+    PathEngine,
+    ServicesDep,
+)
 from plyforge.api.engines import check_editor_of_live_engine
-from plyforge.api.schemas import Network, NetworkUpload
+from plyforge.api.schemas import (
+    DefaultNetwork,
+    DefaultNetworkChoice,
+    Network,
+    NetworkFiltersQuery,
+    NetworkPage,
+    NetworkUpload,
+)
 from plyforge.api.uploads import received
-from plyforge.audit import of_network
+from plyforge.audit import of_engine, of_network
 from plyforge.db import violates
 from plyforge.file_store import MB
 from plyforge.networks import network_state, stage_network
@@ -41,6 +55,7 @@ def _view(network: models.Network, store: NetworkStore) -> Network:
         sha256=network.sha256,
         state=network_state(store, network),
         name=network.name,
+        is_default=network.is_default,
         size=network.size,
         filename=network.filename,
         added_by=network.added_by.username,
@@ -56,6 +71,95 @@ async def _of_engine(db: AsyncSession, engine_id: int, sha256: str) -> models.Ne
             models.Network.engine_id == engine_id, models.Network.sha256 == sha256
         )
     )
+
+
+@router.get("/{slug}/networks")
+async def list_networks(
+    engine: PathEngine,
+    _: CurrentUser,
+    db: Db,
+    services: ServicesDep,
+    filters: NetworkFiltersQuery,
+) -> NetworkPage:
+    """The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+    tests may not choose; `deleted=true` lists only those."""
+    conditions = [models.Network.engine_id == engine.id]
+    if filters.deleted is not None:
+        deleted = models.Network.deleted_at.is_not(None)
+        conditions.append(deleted if filters.deleted else ~deleted)
+    total = await db.scalar(select(func.count()).select_from(models.Network).where(*conditions))
+    networks = await db.scalars(
+        select(models.Network)
+        .where(*conditions)
+        .order_by(func.lower(models.Network.name))
+        .limit(filters.limit)
+        .offset(filters.offset)
+    )
+    return NetworkPage(
+        items=[_view(network, services.networks) for network in networks],
+        total=total or 0,
+        limit=filters.limit,
+        offset=filters.offset,
+    )
+
+
+@router.put("/{slug}/default-network")
+async def set_default_network(
+    engine: PathEngine,
+    body: DefaultNetworkChoice,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+) -> DefaultNetwork:
+    """Make one of the Engine's live Networks its default, by hash, or leave it with none
+    (null). Each side of a new test uses the default unless something else picks a
+    Network; tests already created keep theirs. The Engine's Owners and approvers may."""
+    check_editor_of_live_engine(auditor.actor, engine)
+    store = services.networks
+    # Changes of the default take turns, so each moves it from the one the last left.
+    await db.execute(
+        select(models.Engine.id).where(models.Engine.id == engine.id).with_for_update()
+    )
+    previous = await db.scalar(
+        select(models.Network).where(
+            models.Network.engine_id == engine.id, models.Network.is_default
+        )
+    )
+    chosen = None
+    if body.sha256 is not None:
+        chosen = await _of_engine(db, engine.id, body.sha256)
+        if chosen is None:
+            raise Problem(
+                HTTPStatus.NOT_FOUND,
+                "network-not-found",
+                f"{engine.name} has no Network with that hash.",
+            )
+        if network_state(store, chosen) is not models.NetworkState.LIVE:
+            raise Problem(
+                HTTPStatus.CONFLICT,
+                "network-not-live",
+                f"{chosen.name} is deleted or its file is missing, so it can't be the default."
+                " Upload it again first.",
+            )
+    if chosen is not previous:
+        if previous is not None:
+            previous.is_default = False
+            # The old default must lose its flag before the new one gains it.
+            await db.flush()
+        if chosen is not None:
+            chosen.is_default = True
+        auditor.record(
+            models.AuditAction.ENGINE_DEFAULT_NETWORK_SET,
+            of_engine(engine),
+            details={
+                "default_network": {
+                    "from": None if previous is None else previous.sha256,
+                    "to": None if chosen is None else chosen.sha256,
+                }
+            },
+        )
+        await db.commit()
+    return DefaultNetwork(network=None if chosen is None else _view(chosen, store))
 
 
 @router.post(

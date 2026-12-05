@@ -35,6 +35,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "engine.owner_added": "Owner added",
   "engine.owner_removed": "Owner removed",
   "engine.defaults_changed": "Engine test defaults changed",
+  "engine.default_network_set": "Default Network set",
   "preset.created": "Preset added",
   "preset.edited": "Preset edited",
   "preset.deleted": "Preset deleted",
@@ -117,6 +118,7 @@ const SETTING_LABELS: Record<string, string> = {
   oses: "operating systems",
   is_default: "default",
   default_profile: "default profile",
+  default_network: "default Network",
   credential: "credential",
   fork: "fork",
   tc: "time control",
@@ -170,6 +172,8 @@ function settingValue(key: string, value: unknown): string {
   if (key === "engines") return pins(value);
   // A Book by its short hash: the log keeps no name, which may change with re-uploads.
   if (key === "book" && typeof value === "string") return shortBookHash(value);
+  // A Network by its short hash too: its name may change.
+  if (key === "default_network" && typeof value === "string") return shortBookHash(value);
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);
@@ -303,6 +307,7 @@ export function entryDetail(entry: AuditEntry): string {
     case "engine.created":
       return text(details.repo_url);
     case "engine.edited":
+    case "engine.default_network_set":
     case "engine.fork_set":
     case "engine.fork_removed":
       return changes(details);

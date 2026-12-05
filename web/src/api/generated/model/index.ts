@@ -102,6 +102,7 @@ export const AuditAction = {
   engineowner_added: "engine.owner_added",
   engineowner_removed: "engine.owner_removed",
   enginedefaults_changed: "engine.defaults_changed",
+  enginedefault_network_set: "engine.default_network_set",
   presetcreated: "preset.created",
   presetedited: "preset.edited",
   presetdeleted: "preset.deleted",
@@ -483,6 +484,49 @@ export interface CredentialSet {
    * @pattern ^\S+$
    */
   credential: string;
+}
+
+/**
+ * Whether tests may choose a Network: live while its file is here; missing when its
+ * file went from the disk but nobody deleted it, which uploading it again mends;
+ * deleted when someone deleted it, which keeps the row.
+ */
+export type NetworkState = (typeof NetworkState)[keyof typeof NetworkState];
+
+export const NetworkState = {
+  live: "live",
+  missing: "missing",
+  deleted: "deleted",
+} as const;
+
+/**
+ * An Engine's weights file, identified by the SHA-256 of the file as uploaded.
+ */
+export interface Network {
+  added_at: string;
+  added_by: string;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  filename: string | null;
+  is_default: boolean;
+  name: string;
+  sha256: string;
+  size: number;
+  state: NetworkState;
+}
+
+/**
+ * An Engine's default Network, or null if it has none.
+ */
+export interface DefaultNetwork {
+  network: Network | null;
+}
+
+/**
+ * The Network to make an Engine's default, by hash, or null for none.
+ */
+export interface DefaultNetworkChoice {
+  sha256: string | null;
 }
 
 /**
@@ -1021,32 +1065,11 @@ export interface InvitePreview {
   role: Role;
 }
 
-/**
- * Whether tests may choose a Network: live while its file is here; missing when its
- * file went from the disk but nobody deleted it, which uploading it again mends;
- * deleted when someone deleted it, which keeps the row.
- */
-export type NetworkState = (typeof NetworkState)[keyof typeof NetworkState];
-
-export const NetworkState = {
-  live: "live",
-  missing: "missing",
-  deleted: "deleted",
-} as const;
-
-/**
- * An Engine's weights file, identified by the SHA-256 of the file as uploaded.
- */
-export interface Network {
-  added_at: string;
-  added_by: string;
-  deleted_at: string | null;
-  deleted_by: string | null;
-  filename: string | null;
-  name: string;
-  sha256: string;
-  size: number;
-  state: NetworkState;
+export interface NetworkPage {
+  items: Network[];
+  limit: number;
+  offset: number;
+  total: number;
 }
 
 /**
@@ -2058,6 +2081,17 @@ export type ListEnginesParams = {
   /** @minimum 0 */
   offset?: number;
   archived?: boolean | null;
+};
+
+export type ListNetworksParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  deleted?: boolean | null;
 };
 
 export type UploadNetworkParams = {
