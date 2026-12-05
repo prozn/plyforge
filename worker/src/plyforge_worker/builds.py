@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,6 +55,12 @@ def binary_cache_dir(home: Path) -> Path:
     return home / "builds"
 
 
+def _binary_name(exe: str) -> str:
+    """The file `make EXE=<exe>` produces. On Windows engines write `<exe>.exe`, as
+    OpenBench expects, and MinGW's gcc adds the suffix to `-o <exe>` by itself."""
+    return f"{exe}.exe" if sys.platform == "win32" else exe
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -90,7 +97,7 @@ async def build_engine(
     variables = [*spec.make_args, *(f"{name}={value}" for name, value in make_vars.items())]
     key = "\0".join([spec.build_dir, compiler, *variables])
     target = binary_cache_dir(home) / f"{exe}-{_digest(key)}"
-    binary = target / spec.build_dir / exe
+    binary = target / spec.build_dir / _binary_name(exe)
     if binary.is_file():
         return binary
     mirror = await _mirror(spec, home / "repos")
@@ -101,8 +108,10 @@ async def build_engine(
         await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
         logger.info("Building %s at %s with %s", spec.engine, spec.sha[:12], compiler)
         output = await _run(["make", "-j", f"EXE={exe}", *variables], cwd=scratch / spec.build_dir)
-        if not (scratch / spec.build_dir / exe).is_file():
-            raise BuildError(f"make did not produce {exe} in {spec.build_dir}", log_tail(output))
+        if not (scratch / spec.build_dir / binary.name).is_file():
+            raise BuildError(
+                f"make did not produce {binary.name} in {spec.build_dir}", log_tail(output)
+            )
         await anyio.Path(scratch).replace(target)
     finally:
         await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
