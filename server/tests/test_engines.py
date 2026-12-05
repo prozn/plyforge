@@ -239,6 +239,9 @@ async def test_make_args_are_variables_the_worker_does_not_set_itself(
 async def test_a_build_profile_names_its_network_make_variable_or_none(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """One scenario for each way a request sets the variable: a custom name or an
+    explicit null on create, a null and a name on edit, and an edit that leaves it out
+    and so keeps it."""
     await instance.register_stub_engine(stub_engine)
 
     custom = await instance.client.post(

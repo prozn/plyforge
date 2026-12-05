@@ -20,8 +20,8 @@ describe("the network make variable", () => {
     expect(profileBody(NEW_PROFILE).network_make_variable).toBe("EVALFILE");
   });
 
-  it("keeps a custom name, trimmed", () => {
-    const draft = { ...draftOf(PROFILE), network_make_variable: " NNUE_FILE " };
+  it("keeps a custom name", () => {
+    const draft = { ...draftOf(PROFILE), network_make_variable: "NNUE_FILE" };
     expect(profileBody(draft).network_make_variable).toBe("NNUE_FILE");
   });
 

@@ -65,7 +65,7 @@ export function profileBody(draft: ProfileDraft) {
   return {
     build_dir: draft.build_dir,
     make_args: parseMakeArgs(draft.make_args),
-    network_make_variable: draft.network === "none" ? null : draft.network_make_variable.trim(),
+    network_make_variable: draft.network === "none" ? null : draft.network_make_variable,
     compilers: draft.compilers.map((c) => ({
       compiler: c.compiler,
       min_version: c.min_version?.trim() || null,
