@@ -438,7 +438,7 @@ class Batch(Message):
     # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
     syzygy: SyzygyPieces | None = None
     # The test's time control at Reference NPS: a fastchess clock such as `10+0.1`, or
-    # `MT=<ms>`, `N=<nodes>` or `D=<depth>`.
+    # `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
     tc: str
     dev: BuildSpec
     base: BuildSpec

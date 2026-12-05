@@ -32,14 +32,15 @@ from plyforge import spsa
 from plyforge.models import BookState, ScaleMethod, Side, TestType
 from plyforge.problems import ValidationIssue
 from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
-from plyforge.time_control import TIME_CONTROL, checked_time_control
+from plyforge.time_control import checked_time_control
 from plyforge_protocol import (
     RESERVED_OPTION_NAMES,
     SyzygyPieces,  # Pydantic reads the TypedDicts' annotations at runtime
 )
+from plyforge_protocol.time_control import TIME_CONTROL
 
 # A time control: a fastchess clock `[moves/]seconds[+increment]`, such as `10+0.1`, or
-# `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge.time_control`).
+# `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
 TimeControl = Annotated[
     str,
     Field(max_length=64, pattern=TIME_CONTROL.pattern),

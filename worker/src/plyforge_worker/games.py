@@ -17,6 +17,7 @@ from plyforge_protocol import (
     Termination,
     format_pair_ranges,
 )
+from plyforge_protocol.time_control import Clock, Fixed, FixedLimit, parse_time_control
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -211,20 +212,19 @@ MOVETIME_MARGIN_MS = 250
 
 
 def _time_control_options(tc: str) -> list[str]:
-    """An engine's fastchess options for a Batch's time control: `MT=<ms>` is a movetime
-    with `MOVETIME_MARGIN_MS` of margin, `N=<nodes>` and `D=<depth>` search to that limit
-    with no clock, and anything else is a clock fastchess reads as it is."""
-    prefix, _, value = tc.partition("=")
-    match prefix:
-        case "MT":
-            seconds = f"{int(value) / 1000:.3f}".rstrip("0").rstrip(".")
-            return [f"st={seconds}", f"timemargin={MOVETIME_MARGIN_MS}"]
-        case "N":
-            return ["tc=inf", f"nodes={value}"]
-        case "D":
-            return ["tc=inf", f"depth={value}"]
-        case _:
+    """An engine's fastchess options for a Batch's time control: a movetime with
+    `MOVETIME_MARGIN_MS` of margin, nodes and depth searched to with no clock, and a clock
+    as fastchess reads it."""
+    match parse_time_control(tc):
+        case Clock():
             return [f"tc={tc}"]
+        case Fixed(limit=FixedLimit.MOVETIME, value=ms):
+            seconds = f"{ms / 1000:.3f}".rstrip("0").rstrip(".")
+            return [f"st={seconds}", f"timemargin={MOVETIME_MARGIN_MS}"]
+        case Fixed(limit=FixedLimit.NODES, value=nodes):
+            return ["tc=inf", f"nodes={nodes}"]
+        case Fixed(value=depth):
+            return ["tc=inf", f"depth={depth}"]
 
 
 def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker's setup
