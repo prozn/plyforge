@@ -254,8 +254,8 @@ function networkAdded(details: Record<string, unknown>): string {
   return `${text(details.engine)}, ${size}, from ${text(details.source)}`;
 }
 
-/** A Book's or Network's change of state, which share their states: `File missing → Live`. */
-function bookState(change: unknown): string {
+/** A Book's or Network's change of state, whose states are the same: `File missing → Live`. */
+function fileState(change: unknown): string {
   if (typeof change !== "object" || change === null) return "";
   if (!("from" in change) || !("to" in change)) return "";
   const label = (state: unknown) => (isBookState(state) ? BOOK_STATE_LABELS[state] : text(state));
@@ -324,16 +324,16 @@ export function entryDetail(entry: AuditEntry): string {
     case "book.created":
       return bookAdded(details);
     case "book.deleted":
-      return bookState(details.state);
+      return fileState(details.state);
     case "book.restored": {
       const from = details.source == null ? "" : `from ${text(details.source)}`;
-      return [bookState(details.state), from].filter(Boolean).join(", ");
+      return [fileState(details.state), from].filter(Boolean).join(", ");
     }
     case "network.created":
       return networkAdded(details);
     case "network.restored": {
       const from = details.source == null ? "" : `from ${text(details.source)}`;
-      const state = `${text(details.engine)}: ${bookState(details.state)}`;
+      const state = `${text(details.engine)}: ${fileState(details.state)}`;
       return [state, from].filter(Boolean).join(", ");
     }
     default:

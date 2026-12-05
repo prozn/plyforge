@@ -14,6 +14,7 @@ from sqlalchemy.pool import NullPool
 
 from conftest import CSRF
 from plyforge.db import Database
+from plyforge.file_store import MB
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -77,7 +78,6 @@ async def test_an_owner_uploads_a_network_which_is_stored_as_it_came(
     assert instance.networks_dir.joinpath(sha256).read_bytes() == WEIGHTS
 
 
-MB = 1024 * 1024
 # The cap on a Network a new instance starts with.
 DEFAULT_CAP_MB = 512
 
@@ -98,15 +98,11 @@ async def counted_body(sent: list[int], chunks: int = 8) -> AsyncIterator[bytes]
         yield b"\0" * MB
 
 
-async def test_approvers_may_upload_to_any_engine(
+async def test_approvers_may_upload_to_an_engine_they_do_not_own(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """Admins are approvers too: the first admin registers the Engine in other tests."""
     await instance.create_first_admin()
-    owner = await instance.join("bea")
-    await owner.post(
-        "/api/v1/engines", json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": "src"}
-    )
+    await instance.register_engine(stub_engine.url)
     approver = await instance.join("cyd", role="approver")
 
     response = await upload(approver, WEIGHTS)
