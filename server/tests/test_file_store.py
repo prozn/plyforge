@@ -10,6 +10,8 @@ import io
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import anyio
+import anyio.lowlevel
 import pytest
 
 from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileStore, FileTooLarge, receive
@@ -138,6 +140,25 @@ async def test_a_file_stays_when_its_commit_raised_but_went_through_after_all(
             async with store.publishing(staged, committed=lambda: committed_is(True)):
                 raise Failed
     assert store.path(staged.sha256).read_bytes() == b"content"
+
+
+async def test_a_file_published_for_a_commit_that_was_cancelled_is_removed(
+    tmp_path: Path,
+) -> None:
+    """Checking whether the commit went through waits on the database, which the
+    cancellation must not cut short."""
+    store = FileStore(tmp_path / "files")
+
+    async def not_committed() -> bool:
+        await anyio.lowlevel.checkpoint()
+        return False
+
+    async with store.staged(stage(b"content")) as staged, store.adding:
+        with anyio.CancelScope() as scope:
+            async with store.publishing(staged, committed=not_committed):
+                scope.cancel()
+                await anyio.lowlevel.checkpoint()
+    assert not store.has(staged.sha256)
 
 
 async def test_a_removed_file_is_gone_and_removing_it_again_is_harmless(tmp_path: Path) -> None:

@@ -139,6 +139,8 @@ class FileStore:
         try:
             yield
         except BaseException:
-            if not await committed():
-                self.remove(staged.sha256)
+            # Shielded, so a request cancelled mid-commit still tidies up after itself.
+            with anyio.CancelScope(shield=True):
+                if not await committed():
+                    self.remove(staged.sha256)
             raise

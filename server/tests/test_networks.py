@@ -91,7 +91,11 @@ def stored(instance: Instance) -> list[str]:
     )
 
 
-async def counted_body(sent: list[int], chunks: int = 8) -> AsyncIterator[bytes]:
+# How many MB `counted_body` sends unless told otherwise.
+BODY_MB = 8
+
+
+async def counted_body(sent: list[int], chunks: int = BODY_MB) -> AsyncIterator[bytes]:
     """A body of `chunks` MB that notes each chunk the instance reads."""
     for _ in range(chunks):
         sent.append(MB)
@@ -155,6 +159,45 @@ async def test_an_upload_is_refused_before_its_body_is_read_unless_the_caller_ma
     assert stored(instance) == []
 
 
+async def test_an_engine_archived_while_a_network_arrives_refuses_it(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The upload is checked again once its body has come, and is refused then."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        await instance.register_engine(stub_engine.url)
+        arrived = anyio.Event()
+        archived = anyio.Event()
+
+        async def slow_body() -> AsyncIterator[bytes]:
+            yield WEIGHTS[:20]
+            arrived.set()
+            await archived.wait()
+            yield WEIGHTS[20:]
+
+        uploaded: list[httpx2.Response] = []
+
+        async def add() -> None:
+            uploaded.append(
+                await instance.client.post(
+                    networks_path(), params={"name": "Main net"}, content=slow_body()
+                )
+            )
+
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(add)
+                await arrived.wait()
+                try:
+                    await instance.client.post("/api/v1/engines/stub/archive")
+                finally:
+                    archived.set()
+
+        assert uploaded[0].status_code == HTTPStatus.CONFLICT, uploaded[0].text
+        assert uploaded[0].json()["type"] == "engine-archived"
+        assert stored(instance) == []
+
+
 async def test_networks_are_capped_at_512_mb_by_default_which_admins_may_change(
     instance: Instance,
 ) -> None:
@@ -204,7 +247,8 @@ async def test_a_network_is_refused_once_it_streams_past_the_cap_and_may_be_exac
 
     assert response.status_code == HTTPStatus.CONTENT_TOO_LARGE, response.text
     assert response.json()["type"] == "network-too-large"
-    assert len(sent) < 8  # noqa: PLR2004  # it stopped reading before the end
+    # It stopped reading before the end.
+    assert len(sent) < BODY_MB
     assert stored(instance) == []
     exactly = await upload(instance.client, b"\0" * MB)
     assert exactly.status_code == HTTPStatus.CREATED, exactly.text
@@ -344,17 +388,24 @@ async def test_the_same_network_uploaded_at_once_makes_one_network(
         assert stored(instance) == [hashlib.sha256(WEIGHTS).hexdigest()]
 
 
-@pytest.mark.parametrize("shared", [False, True], ids=["new file", "another engine's file"])
+@pytest.mark.parametrize("other_engine", [None, "live", "missing"])
 async def test_a_network_whose_commit_postgres_refuses_publishes_no_file(
-    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo, *, shared: bool
+    start_instance: StartInstance,
+    own_database: str,
+    stub_engine: StubEngineRepo,
+    other_engine: str | None,
 ) -> None:
-    """A file another Engine's Network already had stays where it was."""
+    """`other_engine` is how another Engine's Network of the same file is, if it has one.
+    A file it already had stays where it was; one it lost stays lost, rather than coming
+    back without a record of who brought it back."""
     async with start_instance(database=Database.connect(own_database)) as instance:
         await instance.create_first_admin()
         await instance.register_engine(stub_engine.url)
-        await instance.register_engine(stub_engine.url, name="Other")
-        if shared:
+        if other_engine is not None:
+            await instance.register_engine(stub_engine.url, name="Other")
             await upload(instance.client, WEIGHTS, engine="other")
+        if other_engine == "missing":
+            instance.networks_dir.joinpath(hashlib.sha256(WEIGHTS).hexdigest()).unlink()
         before = stored(instance)
         await refuse_commits_of_networks(own_database, refuse=True)
         # A browser that sees the 500 the instance answers, as a real one would.

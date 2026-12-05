@@ -9,7 +9,6 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Query, Request, Response
-from psycopg.errors import UniqueViolation
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -19,6 +18,7 @@ from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUplo
 from plyforge.api.uploads import received
 from plyforge.audit import of_book
 from plyforge.books import BookError, BookStore, BookTooLarge, Intake, book_state, stage_book
+from plyforge.db import violates
 from plyforge.defaults import BookRef, book_issues, books_named
 from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileTooLarge
 from plyforge.problems import RESPONSES, Problem
@@ -298,7 +298,7 @@ async def _insert(db: Db, book: models.Book) -> None:
     try:
         await db.flush()
     except IntegrityError as error:
-        if _violates(error, models.BOOK_NAME_UNIQUE):
+        if violates(error, models.BOOK_NAME_UNIQUE):
             raise _name_taken(book.name) from error
         raise
 
@@ -309,10 +309,6 @@ async def _already_here(
     """The Book whose plain text was already here, answered with 200."""
     response.status_code = HTTPStatus.OK
     return await _book(db, store, book)
-
-
-def _violates(error: IntegrityError, constraint: str) -> bool:
-    return isinstance(error.orig, UniqueViolation) and error.orig.diag.constraint_name == constraint
 
 
 def _name_taken(name: str) -> Problem:

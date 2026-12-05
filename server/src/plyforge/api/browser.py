@@ -10,7 +10,6 @@ import hmac
 from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
-from psycopg.errors import UniqueViolation
 from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +29,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.auth import end_all_sessions, end_session, start_session
 from plyforge.bootstrap import active_admin_exists
+from plyforge.db import violates
 from plyforge.github import OAuthApp
 from plyforge.github_flow import held_identity, release_identity
 from plyforge.models import GITHUB_ID_UNIQUE, Role, UserStatus
@@ -182,11 +182,7 @@ async def register(
     except IntegrityError as error:
         # Someone took the name, or linked the GitHub account, between the check and the
         # insert.
-        if (
-            github is not None
-            and isinstance(error.orig, UniqueViolation)
-            and error.orig.diag.constraint_name == GITHUB_ID_UNIQUE
-        ):
+        if github is not None and violates(error, GITHUB_ID_UNIQUE):
             raise _github_linked_elsewhere(github.login) from error
         raise taken from error
     if invite is not None:

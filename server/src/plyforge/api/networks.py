@@ -10,7 +10,6 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Query, Request, Response
-from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -20,6 +19,7 @@ from plyforge.api.engines import check_editor_of_live_engine
 from plyforge.api.schemas import Network, NetworkUpload
 from plyforge.api.uploads import received
 from plyforge.audit import of_network
+from plyforge.db import violates
 from plyforge.file_store import MB
 from plyforge.networks import network_state, stage_network
 from plyforge.problems import RESPONSES, Problem
@@ -115,9 +115,20 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
     # file published for a commit that fails can be removed without removing one that a
     # Network added at the same time relies on. Plyforge runs as one process.
     async with stage_network(store, raw) as staged, store.adding:
+        # Checked again now the body is here: the Engine may have been archived, or the
+        # caller lost the right to change it, while it arrived.
+        await db.refresh(engine)
+        await db.refresh(auditor.actor)
+        check_editor_of_live_engine(auditor.actor, engine)
+        # A file already here backs another Engine's Network, so it stays whatever
+        # becomes of this commit. One that wasn't stays only if the commit went through:
+        # else it would bring back another Engine's missing Network unrecorded.
+        was_here = store.has(staged.sha256)
 
-        async def committed() -> bool:
-            return await network_lifecycle.needed(services.database, staged.sha256)
+        async def keep_file() -> bool:
+            return was_here or await network_lifecycle.committed(
+                services.database, engine.id, staged.sha256
+            )
 
         if (existing := await _of_engine(db, engine.id, staged.sha256)) is not None:
             if network_state(store, existing) is not models.NetworkState.LIVE:
@@ -128,7 +139,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
                     existing,
                     staged=staged,
                     source=new.filename,
-                    committed=committed,
+                    keep_file=keep_file,
                 )
             response.status_code = HTTPStatus.OK
             return _view(existing, store)
@@ -152,7 +163,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
                 "source": network.filename,
             },
         )
-        async with store.publishing(staged, committed=committed):
+        async with store.publishing(staged, committed=keep_file):
             await db.commit()
         return _view(network, store)
 
@@ -162,10 +173,7 @@ async def _insert(db: AsyncSession, network: models.Network) -> None:
     try:
         await db.flush()
     except IntegrityError as error:
-        if (
-            isinstance(error.orig, UniqueViolation)
-            and error.orig.diag.constraint_name == models.NETWORK_NAME_UNIQUE
-        ):
+        if violates(error, models.NETWORK_NAME_UNIQUE):
             raise Problem(
                 HTTPStatus.CONFLICT,
                 "network-name-taken",
