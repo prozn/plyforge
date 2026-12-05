@@ -17,8 +17,9 @@ from plyforge import book_lifecycle, models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUpload, PagingQuery
 from plyforge.audit import of_book
-from plyforge.books import MB, BookError, BookTooLarge, Intake, arrival_writer
+from plyforge.books import BookError, BookTooLarge, Intake, book_state, stage_book
 from plyforge.defaults import BookRef, book_issues, books_named
+from plyforge.file_store import MB, FileTooLarge, receive
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -29,28 +30,28 @@ if TYPE_CHECKING:
 
     from plyforge.audit import Auditor
     from plyforge.book_lifecycle import Usage
-    from plyforge.books import BookStore
     from plyforge.defaults import RawLayer
+    from plyforge.file_store import FileStore
     from plyforge.problems import ValidationIssue
     from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"], responses=RESPONSES)
 
 
-async def _views(db: AsyncSession, store: BookStore, books: Sequence[models.Book]) -> list[Book]:
+async def _views(db: AsyncSession, store: FileStore, books: Sequence[models.Book]) -> list[Book]:
     found = await book_lifecycle.usages(db, [book.sha256 for book in books])
     return [_view(book, store, found[book.sha256]) for book in books]
 
 
-async def _book(db: AsyncSession, store: BookStore, book: models.Book) -> Book:
+async def _book(db: AsyncSession, store: FileStore, book: models.Book) -> Book:
     [view] = await _views(db, store, [book])
     return view
 
 
-def _view(book: models.Book, store: BookStore, usage: Usage) -> Book:
+def _view(book: models.Book, store: FileStore, usage: Usage) -> Book:
     return Book(
         sha256=book.sha256,
-        state=store.state(book),
+        state=book_state(store, book),
         name=book.name,
         variant=book.variant,
         format=book.format,
@@ -97,16 +98,16 @@ async def books_by_sha256(
 
 
 async def book_refs(
-    db: AsyncSession, store: BookStore, hashes: Collection[str], *, for_share: bool = False
+    db: AsyncSession, store: FileStore, hashes: Collection[str], *, for_share: bool = False
 ) -> dict[str, BookRef]:
     """The Books with these hashes as the defaults resolver needs them; `for_share` as for
     `books_by_sha256`."""
     found = await books_by_sha256(db, hashes, for_share=for_share)
-    return {sha: BookRef(book.name, store.state(book)) for sha, book in found.items()}
+    return {sha: BookRef(book.name, book_state(store, book)) for sha, book in found.items()}
 
 
 async def layer_book_issues(
-    db: AsyncSession, store: BookStore, layer: RawLayer, at: tuple[str | int, ...]
+    db: AsyncSession, store: FileStore, layer: RawLayer, at: tuple[str | int, ...]
 ) -> list[ValidationIssue]:
     """What is wrong with the Book a layer about to be saved names, located at `at` and
     `book`: a layer may name only a live Book, or none. The Book is held until the
@@ -204,14 +205,9 @@ async def upload_book(  # noqa: PLR0913  # the request and its dependencies
     await db.commit()
     with services.books.scratch() as (raw, out):
         try:
-            capped = arrival_writer(out, cap)
-            if (declared := request.headers.get("content-length", "")).isdigit():
-                capped.expect(int(declared))
-            async for chunk in request.stream():
-                capped.write(chunk)
-        except BookTooLarge as error:
+            await receive(out, request.stream(), cap, request.headers.get("content-length"))
+        except FileTooLarge as error:
             raise _too_large(error) from error
-        out.flush()
         return await _add(
             raw, upload, response=response, db=db, services=services, auditor=auditor, cap=cap
         )
@@ -231,9 +227,9 @@ async def _add(  # noqa: PLR0913  # the request's dependencies
         # One Book is added at a time, so the check below holds until the commit, and a
         # file published for a commit that fails can be removed without removing one
         # that a Book added at the same time relies on. Plyforge runs as one process.
-        async with services.books.staged(raw, cap) as intake, services.books.adding:
+        async with stage_book(services.books, raw, cap) as intake, services.books.adding:
             if (existing := await _by_sha256(db, intake.sha256)) is not None:
-                if services.books.state(existing) is not models.BookState.LIVE:
+                if book_state(services.books, existing) is not models.BookState.LIVE:
                     # Deleted, or its file went missing: the same plain text restores it.
                     await book_lifecycle.restore(
                         db,
@@ -313,7 +309,7 @@ async def _insert(db: Db, book: models.Book) -> None:
 
 
 async def _already_here(
-    db: AsyncSession, book: models.Book, response: Response, store: BookStore
+    db: AsyncSession, book: models.Book, response: Response, store: FileStore
 ) -> Book:
     """The Book whose plain text was already here, answered with 200."""
     response.status_code = HTTPStatus.OK
@@ -330,5 +326,5 @@ def _name_taken(name: str) -> Problem:
     )
 
 
-def _too_large(error: BookTooLarge) -> Problem:
+def _too_large(error: FileTooLarge) -> Problem:
     return Problem(HTTPStatus.CONTENT_TOO_LARGE, "book-too-large", str(error))

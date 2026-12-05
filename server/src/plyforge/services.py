@@ -5,10 +5,10 @@ from plyforge.events import Broker
 
 if TYPE_CHECKING:
     from plyforge.api.schemas import InstanceEvent
-    from plyforge.books import BookStore
     from plyforge.clock import Clock
     from plyforge.db import Database
     from plyforge.draws import Draws
+    from plyforge.file_store import FileStore
     from plyforge.github import GitHub
     from plyforge.mirrors import Mirrors
     from plyforge.pgns import PgnStore
@@ -27,7 +27,7 @@ class Services:
     draws: Draws
     mirrors: Mirrors
     github: GitHub
-    books: BookStore
+    books: FileStore
     pgns: PgnStore
     passwords: Passwords
     # Live updates for the event streams.

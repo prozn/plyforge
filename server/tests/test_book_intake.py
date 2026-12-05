@@ -35,7 +35,9 @@ def take(tmp_path: Path, content: bytes, cap: int = DEFAULT_CAP) -> Intake:
 
 
 def staging(tmp_path: Path) -> Path:
-    return tmp_path / "staging"
+    path = tmp_path / "staging"
+    path.mkdir(exist_ok=True)
+    return path
 
 
 @pytest.mark.parametrize("compression", list(COMPRESSORS))

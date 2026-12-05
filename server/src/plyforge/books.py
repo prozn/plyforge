@@ -4,14 +4,13 @@ Uploads come through `take_in`: it decompresses the file (plain,
 gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
 inside line by line, counts its playable positions and hashes it, without ever holding
 it in memory. A byte order mark is left out, since fastchess would read it as part of
-the first position. `BookStore` keeps each Book's plain text under `/data/books`, named by
-the full SHA-256 of that text, so equal Books share one file however they arrived.
+the first position. A `FileStore` keeps each Book's plain text under `/data/books`, named
+by the full SHA-256 of that text, so equal Books share one file however they arrived.
 """
 
 import contextlib
 import gzip
 import hashlib
-import os
 import re
 import tempfile
 import zipfile
@@ -20,13 +19,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
-import anyio
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from plyforge.file_store import MB, CappedWriter, FileTooLarge
 from plyforge.models import Book, BookFormat, BookState, BookVariant
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from collections.abc import Generator
+    from contextlib import AbstractAsyncContextManager
+
+    from plyforge.file_store import FileStore
 
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
@@ -34,17 +36,13 @@ _ZIP = b"PK\x03\x04"
 _ZSTD = b"\x28\xb5\x2f\xfd"
 _BOM = b"\xef\xbb\xbf"
 _LINE_END = re.compile(rb"\r\n|\r|\n")
-MB = 1024 * 1024
-# What a compressed file may hold beyond its Book: its headers, or the little a format
-# adds to text it can't shrink.
-ARCHIVE_HEADROOM = MB
 
 
 class BookError(Exception):
     """The file is not a Book Plyforge can play from."""
 
 
-class BookTooLarge(BookError):
+class BookTooLarge(BookError, FileTooLarge):
     """The Book's plain text is larger than the instance allows."""
 
 
@@ -283,13 +281,13 @@ def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
 
 
 def take_in(raw: Path, staging: Path, cap: int) -> Intake:
-    """Check, count and hash the Book in `raw`, and stage its plain text in `staging`.
+    """Check, count and hash the Book in `raw`, and stage its plain text in `staging`,
+    a directory that exists.
 
     Raises BookError for a file that is not a Book with at least one position, and
     BookTooLarge once the plain text passes `cap` bytes. Nothing is left staged then.
     Blocking: call it outside the event loop.
     """
-    staging.mkdir(parents=True, exist_ok=True)
     # Kept on success, as the staged Book.
     with tempfile.NamedTemporaryFile(dir=staging, prefix="book-", delete=False) as out:
         path = Path(out.name)
@@ -319,7 +317,10 @@ def _copy_and_check(plain: _Readable, out: IO[bytes], cap: int, path: Path) -> I
     lines = _Lines()
     chunk = _without_bom(plain)
     while chunk:
-        capped.write(chunk)
+        try:
+            capped.write(chunk)
+        except FileTooLarge as error:
+            raise BookTooLarge(str(error)) from error
         digest.update(chunk)
         lines.feed(chunk)
         chunk = plain.read(_CHUNK)
@@ -374,94 +375,17 @@ class _Lines:
         self._reader.line(self._number, text)
 
 
-class CappedWriter:
-    """Writes to `target`, raising BookTooLarge with `message` once more than `cap`
-    bytes came."""
-
-    def __init__(self, target: IO[bytes], cap: int, message: str) -> None:
-        self.size = 0
-        self._target = target
-        self._cap = cap
-        self._message = message
-
-    def expect(self, size: int) -> None:
-        """Refuse at once what is declared to be `size` bytes, if that passes the cap."""
-        if size > self._cap:
-            raise BookTooLarge(self._message)
-
-    def write(self, chunk: bytes) -> None:
-        self.size += len(chunk)
-        self.expect(self.size)
-        self._target.write(chunk)
-
-
 # --- Storage -----------------------------------------------------------------------
 
 
-class BookStore:
-    """Each Book's plain text under `root`, named by its SHA-256."""
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.staging = root / ".staging"
-        # Held while a Book is checked for, recorded, published and committed.
-        self.adding = anyio.Lock()
-
-    def path(self, sha256: str) -> Path:
-        return self.root / sha256
-
-    def publish(self, intake: Intake) -> None:
-        """Move a staged Book into place. Equal Books have equal bytes, so replacing one
-        published at the same time is harmless."""
-        os.replace(intake.path, self.path(intake.sha256))
-
-    def remove(self, sha256: str) -> None:
-        self.path(sha256).unlink(missing_ok=True)
-
-    @contextlib.asynccontextmanager
-    async def staged(self, raw: Path, cap: int) -> AsyncGenerator[Intake]:
-        """Check the Book in `raw` and stage its plain text for the block, as `take_in`
-        does. The staged copy is gone afterwards, whether it was published or not."""
-        intake = await anyio.to_thread.run_sync(take_in, raw, self.staging, cap)
-        try:
-            yield intake
-        finally:
-            intake.path.unlink(missing_ok=True)
-
-    def has(self, sha256: str) -> bool:
-        return self.path(sha256).is_file()
-
-    def state(self, book: Book) -> BookState:
-        """Whether tests may choose the Book, or why not."""
-        if book.deleted_at is not None:
-            return BookState.DELETED
-        return BookState.LIVE if self.has(book.sha256) else BookState.MISSING
-
-    @contextlib.asynccontextmanager
-    async def publishing(
-        self, intake: Intake, committed: Callable[[], Awaitable[bool]]
-    ) -> AsyncGenerator[None]:
-        """Publish a staged Book for the commit the block makes, so a committed Book
-        always has its file. If the block fails, the file is removed again unless
-        `committed` says the commit went through after all. Hold `adding`."""
-        self.publish(intake)
-        try:
-            yield
-        except BaseException:
-            if not await committed():
-                self.remove(intake.sha256)
-            raise
-
-    @contextlib.contextmanager
-    def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
-        """A scratch file in the staging directory for an upload as it arrived, removed
-        afterwards."""
-        self.staging.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=self.staging, prefix="raw-") as file:
-            yield Path(file.name), file
+def stage_book(store: FileStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:
+    """Check the Book in `raw` and stage its plain text in `store` for the block, as
+    `take_in` does. The staged copy is gone afterwards, whether it was published or not."""
+    return store.staged(lambda staging: take_in(raw, staging, cap))
 
 
-def arrival_writer(target: IO[bytes], cap: int) -> CappedWriter:
-    """A writer for a file as it arrives, compressed or not. It allows a little over
-    `cap` for an archive's own headers around a Book of exactly `cap` bytes."""
-    return CappedWriter(target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB.")
+def book_state(store: FileStore, book: Book) -> BookState:
+    """Whether tests may choose the Book, or why not."""
+    if book.deleted_at is not None:
+        return BookState.DELETED
+    return BookState.LIVE if store.has(book.sha256) else BookState.MISSING

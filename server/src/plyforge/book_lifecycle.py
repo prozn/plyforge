@@ -1,7 +1,7 @@
 """A Book's life after it is added: deletion, which removes its file and keeps its row,
 and restoration, which brings the same row back when its plain text is added again.
 
-Deleting holds `BookStore.adding`, as adding does, so a file is never published and
+Deleting holds the store's `adding` lock, as adding does, so a file is never published and
 removed at once.
 """
 
@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from plyforge import models
 from plyforge.audit import of_book
+from plyforge.books import book_state
 from plyforge.defaults import TYPE_LABELS
 from plyforge.permissions import may_delete_book
 
@@ -25,7 +26,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
-    from plyforge.books import BookStore, Intake
+    from plyforge.books import Intake
+    from plyforge.file_store import FileStore
 
 
 logger = logging.getLogger(__name__)
@@ -182,7 +184,7 @@ class BookForbidden(Exception):
     """Only the member who added a Book, or an approver, may delete it."""
 
 
-async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: str) -> models.Book:
+async def delete(db: AsyncSession, store: FileStore, auditor: Auditor, sha256: str) -> models.Book:
     """Delete the Book with this hash and commit: its file goes, and its row records who
     deleted it and when. A Book already deleted stays as it was, though a file it left
     behind is removed.
@@ -208,7 +210,7 @@ async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: s
         # commits, so what this finds still holds when the deletion commits.
         if (usage := (await usages(db, [sha256]))[sha256]).blocks:
             raise BookInUse(book, usage)
-        before = store.state(book)
+        before = book_state(store, book)
         book.deleted_at = auditor.clock.now()
         book.deleted_by = auditor.actor
         auditor.record(
@@ -222,7 +224,7 @@ async def delete(db: AsyncSession, store: BookStore, auditor: Auditor, sha256: s
         return book
 
 
-def _remove_file(store: BookStore, sha256: str) -> None:
+def _remove_file(store: FileStore, sha256: str) -> None:
     """Remove a deleted Book's file. Should that fail, the Book stays deleted: workers
     are never sent a deleted Book's file, and deleting it again tries once more."""
     try:
@@ -233,7 +235,7 @@ def _remove_file(store: BookStore, sha256: str) -> None:
 
 async def restore(  # noqa: PLR0913  # the Book, its plain text and what records it
     db: AsyncSession,
-    store: BookStore,
+    store: FileStore,
     auditor: Auditor,
     book: models.Book,
     intake: Intake,
@@ -244,8 +246,8 @@ async def restore(  # noqa: PLR0913  # the Book, its plain text and what records
     """Bring back a Book that someone deleted, or whose file went missing, from a staged
     copy of its plain text, and commit: the same row, as it was, so history stays whole.
     `committed` says whether the Book is live after a commit that raised, as for
-    `BookStore.publishing`. Hold `store.adding`."""
-    before = store.state(book)
+    `FileStore.publishing`. Hold `store.adding`."""
+    before = book_state(store, book)
     book.deleted_at = None
     book.deleted_by = None
     auditor.record(
