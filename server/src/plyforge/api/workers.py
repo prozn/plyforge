@@ -1,4 +1,5 @@
-"""Workers: which of them could play a test, and the Engines they are pinned to."""
+"""Workers: the Workers table and worker page, which of them could play a test, and the
+Engines they are pinned to."""
 
 import uuid
 from http import HTTPStatus
@@ -7,20 +8,42 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from plyforge import models
-from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep, find_engine
+from plyforge.api.deps import (
+    AdminAuditor,
+    CurrentAuditor,
+    CurrentUser,
+    Db,
+    ServicesDep,
+    find_engine,
+)
 from plyforge.api.engines import profile_named
 from plyforge.api.schemas import (
     Eligibility,
     EligibilityQuery,
     UnmetRequirement,
+    WorkerDetail,
     WorkerEligibility,
+    WorkerFiltersQuery,
+    WorkerPage,
     WorkerPins,
+    WorkerTotals,
 )
-from plyforge.audit import of_worker
+from plyforge.api.tests import publish_test
+from plyforge.api.worker_views import (
+    blocked_tests,
+    detail,
+    publish_worker,
+    section_page,
+    totals,
+    worker_not_found,
+)
+from plyforge.audit import Auditor, of_worker
 from plyforge.builds import BuildSnapshot
 from plyforge.eligibility import Requirements, SideRequirements, pins_of, unmet
+from plyforge.permissions import may_retry_block, may_retry_worker
 from plyforge.problems import RESPONSES, Problem
-from plyforge.workers import LEASE
+from plyforge.services import Services
+from plyforge.workers import block_not_found, inactive_since, retry_blocks
 from plyforge_protocol import Capabilities
 
 router = APIRouter(prefix="/api/v1/workers", tags=["workers"], responses=RESPONSES)
@@ -56,7 +79,7 @@ async def get_eligibility(
         select(models.Worker, models.User.username)
         .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
         .join(models.User, models.User.id == models.WorkerToken.user_id)
-        .where(models.Worker.last_seen_at > services.clock.now() - LEASE)
+        .where(models.Worker.last_seen_at > await inactive_since(db, services.clock.now()))
     )
     workers: list[WorkerEligibility] = []
     for worker, owner in rows:
@@ -82,10 +105,26 @@ async def get_eligibility(
     )
 
 
+# Before `/{worker_id}`, which would take its path.
+@router.get("/totals")
+async def get_worker_totals(_: CurrentUser, db: Db, services: ServicesDep) -> WorkerTotals:
+    """The fleet at a glance: connected and playing workers, the threads they play on,
+    and how many of the connected are Blocked or out of date."""
+    return await totals(db, services.clock.now())
+
+
+@router.get("")
+async def list_workers(
+    user: CurrentUser, db: Db, services: ServicesDep, filters: WorkerFiltersQuery
+) -> WorkerPage:
+    """One page of a section of the Workers table. Workers are never deleted."""
+    return await section_page(db, user, filters, services.clock.now())
+
+
 async def _find_worker(db: Db, worker_id: uuid.UUID) -> models.Worker:
     worker = await db.get(models.Worker, worker_id)
     if worker is None:
-        raise Problem(HTTPStatus.NOT_FOUND, "worker-not-found", f"There is no worker {worker_id}.")
+        raise worker_not_found(worker_id)
     return worker
 
 
@@ -117,3 +156,70 @@ async def set_worker_pins(
         )
     await db.commit()
     return after
+
+
+@router.get("/{worker_id}")
+async def get_worker(
+    worker_id: uuid.UUID, user: CurrentUser, db: Db, services: ServicesDep
+) -> WorkerDetail:
+    """The worker page."""
+    return await detail(db, user, worker_id, services.clock.now())
+
+
+async def _retry(
+    db: Db,
+    services: Services,
+    auditor: Auditor,
+    worker: models.Worker,
+    blocked: list[tuple[models.TestBlock, models.Test]],
+) -> WorkerDetail:
+    """Clear the Blocks, tell the streams and return the worker page."""
+    await retry_blocks(db, auditor, worker, blocked)
+    await db.commit()
+    for _, test in blocked:
+        await publish_test(db, services, test.id)
+    publish_worker(services, worker.id)
+    return await detail(db, auditor.actor, worker.id, services.clock.now())
+
+
+async def _owner_id(db: Db, worker: models.Worker) -> int:
+    token = await db.get_one(models.WorkerToken, worker.token_id)
+    return token.user_id
+
+
+@router.post("/{worker_id}/retry")
+async def retry_worker_blocks(
+    worker_id: uuid.UUID, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> WorkerDetail:
+    """Clear every Block of the worker, so it may be given those tests' Batches again.
+    Open to the worker's owner and approvers. Returns the worker page."""
+    worker = await _find_worker(db, worker_id)
+    if not may_retry_worker(auditor.actor, await _owner_id(db, worker)):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "retry-forbidden",
+            "Only the worker's owner or an approver may retry all its Blocks.",
+        )
+    return await _retry(db, services, auditor, worker, await blocked_tests(db, worker_id))
+
+
+@router.post("/{worker_id}/blocks/{test_id}/retry")
+async def retry_worker_block(
+    worker_id: uuid.UUID, test_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> WorkerDetail:
+    """Clear the worker's Block on one test. Open to the worker's owner, and to whoever
+    may retry the test: its author, an Owner of its Engines and approvers. Returns the
+    worker page."""
+    worker = await _find_worker(db, worker_id)
+    blocked = [(b, t) for b, t in await blocked_tests(db, worker_id) if t.id == test_id]
+    if not blocked:
+        raise block_not_found(worker_id, test_id)
+    [(_, test)] = blocked
+    if not may_retry_block(auditor.actor, await _owner_id(db, worker), test):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "retry-forbidden",
+            "Only the worker's owner, the test's author, an Owner of its Engine or an "
+            "approver may retry it.",
+        )
+    return await _retry(db, services, auditor, worker, blocked)

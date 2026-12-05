@@ -90,6 +90,9 @@ class InstanceSettings(Base):
     # A worker whose NPS factor (Reference NPS over its bench speed) is above this is
     # too slow to play a test at its time control, and is refused that test.
     max_nps_factor: Mapped[float] = mapped_column(Float, default=3.0, server_default=text("3.0"))
+    # A worker not seen for this long is offline: it isn't counted as connected and
+    # moves to the Offline section of the Workers table.
+    inactive_minutes: Mapped[int] = mapped_column(default=5, server_default=text("5"))
     # Whether people may register without an Invite. Their accounts wait, pending, for
     # an admin's approval.
     open_registration: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
@@ -622,6 +625,11 @@ class Test(Base):
     spsa: Mapped[SpsaState | None] = relationship(lazy="selectin")
 
     @property
+    def game_threads(self) -> int:
+        """The CPU threads one of its games takes: the more of its two sides'."""
+        return max(self.dev_threads, self.base_threads)
+
+    @property
     def sprt(self) -> stats.Sprt | None:
         """An SPRT test's hypotheses and error rates; None for other types."""
         if (
@@ -762,6 +770,10 @@ class Worker(Base):
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
+    # Its latest bench's nodes per second on each game slot, in slot order: the mean of
+    # Dev's and Base's. None until it benches, and again when a restart changes its
+    # slots.
+    slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
 
     # The Engines an admin pinned it to, whose tests alone it plays; empty for any.
     pinned_engines: Mapped[list[Engine]] = relationship(
@@ -780,6 +792,15 @@ class WorkerEnginePin(Base):
     engine_id: Mapped[int] = mapped_column(
         ForeignKey("engines.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class BatchEnd(enum.StrEnum):
+    """Why the instance ended a Batch before its lease ran out."""
+
+    # Its worker was Blocked from its test.
+    BLOCKED = "blocked"
+    # Its test was paused or closed.
+    STOPPED = "stopped"
 
 
 class Batch(Base):
@@ -814,6 +835,9 @@ class Batch(Base):
     base_compiler: Mapped[str | None] = mapped_column(String(64))
     # Its worker built both engines: it benched them, even if a bench failed.
     built: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Why the instance ended it early; None while it plays, and when every pair finished
+    # or its lease ran out.
+    ended: Mapped[BatchEnd | None] = mapped_column(_enum(BatchEnd, "batch_end"))
     # Left out of its worker's time-loss count, games and time forfeits alike: the
     # worker restarted or was retried on the test since.
     time_loss_count_reset: Mapped[bool] = mapped_column(server_default=text("false"))

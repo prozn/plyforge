@@ -11,6 +11,7 @@ const route = getRouteApi("/_app");
 const NAV = [
   { to: "/", label: "Tests" },
   { to: "/engines", label: "Engines" },
+  { to: "/workers", label: "Workers" },
   { to: "/worker-tokens", label: "Worker tokens" },
 ] as const;
 

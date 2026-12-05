@@ -4,6 +4,7 @@ import {
   type EventSourceLike,
   followInstance,
   followTest,
+  followWorkers,
   isTestUpdated,
   REFRESH_MS,
   subscribe,
@@ -13,8 +14,11 @@ import {
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
+  getGetWorkerQueryKey,
+  getGetWorkerTotalsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
+  getListWorkersQueryKey,
 } from "./generated";
 import type {
   InstanceTotals,
@@ -632,5 +636,54 @@ describe("followInstance", () => {
     source().send(updated(makeTest({ id: 3, state: "running" })));
 
     expect(queryClient.getQueryState(getListTestsQueryKey())?.isInvalidated).toBe(false);
+  });
+});
+
+describe("followWorkers", () => {
+  const WORKER = "0b7c9a52-5d0e-4c8e-9a43-0f1d2b3c4d5e";
+
+  it("refetches the table, the totals and the worker page whenever the stream opens", async () => {
+    const queryClient = new QueryClient();
+    const keys = [
+      getListWorkersQueryKey({ section: "active" }),
+      getGetWorkerTotalsQueryKey(),
+      getGetWorkerQueryKey(WORKER),
+    ];
+    const servers = await Promise.all(
+      keys.map((key) => answeringServer(queryClient, key, ["before", "after"])),
+    );
+    followWorkers(queryClient, WORKER, connect);
+
+    source().open();
+
+    for (const server of servers) {
+      await vi.waitFor(() => expect(server.data()).toBe("after"));
+      server.stop();
+    }
+  });
+
+  it("refetches as workers and tests change, at most once every few seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const queryClient = new QueryClient();
+      const server = await answeringServer(queryClient, getGetWorkerQueryKey(WORKER), [0, 1, 2]);
+      followWorkers(queryClient, WORKER, connect);
+
+      source().send({ type: "worker.updated", worker_id: WORKER });
+      await vi.waitFor(() => expect(server.data()).toBe(1));
+
+      // Within the window: no refetch now, one when it ends.
+      source().send(updated(makeTest()));
+      source().send({ type: "worker.updated", worker_id: WORKER });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.fetches()).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(REFRESH_MS);
+      await vi.waitFor(() => expect(server.data()).toBe(2));
+      expect(server.fetches()).toBe(3);
+      server.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

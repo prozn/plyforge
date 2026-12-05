@@ -1,0 +1,481 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { useLiveWorkers } from "@/api/events";
+import { ApiProblem } from "@/api/fetcher";
+import {
+  getGetWorkerQueryKey,
+  retryWorkerBlock,
+  retryWorkerBlocks,
+  useGetWorker,
+} from "@/api/generated";
+import type {
+  SlotSpeeds,
+  WorkerBatch,
+  WorkerBlock,
+  WorkerCoreClass,
+  WorkerDetail,
+} from "@/api/generated/model";
+import { Button } from "@/components/ui/button";
+import { count } from "@/lib/format";
+import { problemMessages } from "@/lib/problems";
+import { cn } from "@/lib/utils";
+import { OS_LABELS, ProblemBadges, sinceLabel, testName, WorkerStateBadge } from "./Workers";
+import { blockLabel, coreUseLabel, cpuListLabel, npsLabel } from "./workerLabels";
+
+const route = getRouteApi("/_app/workers/$workerId");
+
+/** One worker, Report style: its Blocks, Capabilities, core layout, contribution and
+ * recent Batches, live. */
+export function WorkerPage() {
+  const { workerId } = route.useParams();
+  useLiveWorkers(workerId);
+  const query = useGetWorker(workerId, { query: { refetchInterval: 60_000 } });
+  if (query.error instanceof ApiProblem && query.error.status === 404) {
+    return (
+      <section className="py-16 text-center">
+        <h1 className="text-lg font-semibold">No such worker</h1>
+        <Link to="/workers" className="mt-2 inline-block text-sm underline underline-offset-2">
+          All workers
+        </Link>
+      </section>
+    );
+  }
+  const worker = query.data;
+  if (!worker) return null;
+  const coreUse = coreUseLabel(worker.core_classes);
+  return (
+    <div className="max-w-5xl space-y-4">
+      <Link to="/workers" className="text-muted-foreground hover:text-foreground text-sm">
+        ← Workers
+      </Link>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold">{worker.name}</h1>
+          <span className="text-muted-foreground font-mono text-sm">{worker.id}</span>
+          <WorkerStateBadge state={worker.state} />
+          <ProblemBadges worker={worker} />
+        </div>
+        <RetryAll worker={worker} />
+      </div>
+      <p className="text-muted-foreground text-sm">
+        {worker.owner} · token “{worker.token_label}”{worker.token_revoked && " (revoked)"} ·{" "}
+        {worker.cpu ?? "Unknown CPU"}
+        {coreUse && ` · ${coreUse}`} ·{" "}
+        {worker.current_test ? (
+          <>
+            playing{" "}
+            <Link
+              to="/tests/$testId"
+              params={{ testId: worker.current_test.id }}
+              className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            >
+              {testName(worker.current_test)}
+            </Link>
+          </>
+        ) : (
+          worker.state
+        )}{" "}
+        · last seen {sinceLabel(worker.last_seen_at)}
+      </p>
+      <Panel title={`Blocks (${worker.blocks.length})`}>
+        <Blocks worker={worker} />
+      </Panel>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Panel title="Capabilities">
+          <Capabilities worker={worker} />
+        </Panel>
+        <Panel title="Core layout">
+          <CoreLayout worker={worker} />
+        </Panel>
+      </div>
+      <Panel title="Contribution">
+        <Contribution worker={worker} />
+      </Panel>
+      <Panel title="Recent batches" note="The newest 8">
+        <Batches batches={worker.batches} />
+      </Panel>
+    </div>
+  );
+}
+
+function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <section className="min-w-0 rounded-lg border">
+      <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
+        <h2 className="text-sm font-medium">{title}</h2>
+        {note && <span className="text-muted-foreground text-xs">{note}</span>}
+      </div>
+      <div className="p-3">{children}</div>
+    </section>
+  );
+}
+
+/** Puts the worker page a retry returned in the cache. */
+function useRetry(workerId: string, retry: () => Promise<WorkerDetail>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: retry,
+    onSuccess: (page) => queryClient.setQueryData(getGetWorkerQueryKey(workerId), page),
+  });
+}
+
+function RetryAll({ worker }: { worker: WorkerDetail }) {
+  const retry = useRetry(worker.id, () => retryWorkerBlocks(worker.id));
+  if (!worker.may_retry_all || worker.blocks.length === 0) return null;
+  return (
+    <div className="flex items-center gap-2">
+      {retry.error && (
+        <span className="text-sm text-red-600">{problemMessages(retry.error).join(" ")}</span>
+      )}
+      <Button variant="outline" size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>
+        Retry all blocks
+      </Button>
+    </div>
+  );
+}
+
+function Blocks({ worker }: { worker: WorkerDetail }) {
+  if (worker.blocks.length === 0) {
+    return <p className="text-muted-foreground text-sm">Not blocked from any test.</p>;
+  }
+  return (
+    <table className="w-full text-sm" data-testid="worker-blocks">
+      <tbody>
+        {worker.blocks.map((block) => (
+          <BlockRow key={block.test.id} workerId={worker.id} block={block} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock }) {
+  const retry = useRetry(workerId, () => retryWorkerBlock(workerId, block.test.id));
+  return (
+    <tr className="border-t align-top first:border-0">
+      <td className="py-1.5 pr-3 whitespace-nowrap">
+        <Link
+          to="/tests/$testId"
+          params={{ testId: block.test.id }}
+          className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+        >
+          {testName(block.test)}
+        </Link>
+      </td>
+      <td className="py-1.5 pr-3 break-words text-red-600">{blockLabel(block.block)}</td>
+      <td className="text-muted-foreground py-1.5 pr-3 whitespace-nowrap">
+        {sinceLabel(block.block.since)}
+      </td>
+      <td className="py-1.5 text-right whitespace-nowrap">
+        <div className="flex items-center justify-end gap-2">
+          {block.build_log && (
+            <Link
+              className="underline underline-offset-2"
+              to="/tests/$testId/workers/$workerId/build-log"
+              params={{ testId: block.test.id, workerId }}
+            >
+              Build log
+            </Link>
+          )}
+          {block.may_retry && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+          )}
+        </div>
+        {retry.error && (
+          <div className="text-xs text-red-600">{problemMessages(retry.error).join(" ")}</div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function KeyValues({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="text-sm">
+      {rows.map(([term, value]) => (
+        <div key={term} className="flex gap-3 border-b py-1 last:border-0">
+          <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const NONE = <span className="text-muted-foreground">none</span>;
+
+function Capabilities({ worker }: { worker: WorkerDetail }) {
+  const tools = Object.entries(worker.tools);
+  return (
+    <KeyValues
+      rows={[
+        ["OS", `${OS_LABELS[worker.os]} · ${worker.arch}`],
+        ["CPU", worker.cpu ?? "Unknown"],
+        ["Logical CPUs", worker.cpus === null ? "Unknown" : String(worker.cpus)],
+        ["Memory", worker.ram_mb === null ? "Unknown" : `${(worker.ram_mb / 1024).toFixed(1)} GB`],
+        ["Syzygy", worker.syzygy === null ? NONE : `${worker.syzygy}-man`],
+        [
+          "Tools",
+          tools.length === 0 ? (
+            NONE
+          ) : (
+            <span key="tools" className="font-mono text-xs">
+              {tools.map(([name, version]) => `${name} ${version}`).join(" · ")}
+            </span>
+          ),
+        ],
+        [
+          "CPU flags",
+          worker.cpu_flags.length === 0 ? (
+            NONE
+          ) : (
+            <span key="flags" className="font-mono text-xs">
+              {worker.cpu_flags.join(" ")}
+            </span>
+          ),
+        ],
+        [
+          "Version",
+          <span
+            key="version"
+            className={cn(worker.out_of_date && "text-amber-600 dark:text-amber-400")}
+          >
+            {worker.version}
+            {worker.out_of_date && " (differs from the instance's)"}
+          </span>,
+        ],
+        ["First seen", new Date(worker.created_at).toLocaleString()],
+      ]}
+    />
+  );
+}
+
+/** Cells shown per class at most; a bigger class says how many more it has. */
+const MAX_CELLS = 64;
+const CLASS_TONES = [
+  ["bg-sky-500", "bg-sky-500/20"],
+  ["bg-violet-500", "bg-violet-500/20"],
+  ["bg-teal-500", "bg-teal-500/20"],
+] as const;
+
+/** A square per physical core, lit for the cores the worker plays on, one colour a class. */
+function CoreMap({ classes, known }: { classes: WorkerCoreClass[]; known: boolean }) {
+  return (
+    <div className="flex max-w-60 flex-wrap gap-0.5" role="img" aria-label="Core map">
+      {classes.flatMap((c, i) => {
+        const [on, off] = known ? (CLASS_TONES[i] ?? CLASS_TONES[0]) : ["bg-amber-500", "bg-muted"];
+        const cells = Array.from({ length: Math.min(c.cores, MAX_CELLS) }, (_, n) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: cells are positions, never reordered
+            key={`${c.name}-${n}`}
+            className={cn("size-3 rounded-[2px]", n < c.in_use ? on : off)}
+            title={`${c.name}: core ${n + 1}${n < c.in_use ? ", in use" : ""}`}
+          />
+        ));
+        if (c.cores > MAX_CELLS) {
+          cells.push(
+            <span key={`${c.name}-more`} className="text-muted-foreground ml-1 text-[10px]">
+              +{c.cores - MAX_CELLS}
+            </span>,
+          );
+        }
+        return cells;
+      })}
+    </div>
+  );
+}
+
+function CoreLayout({ worker }: { worker: WorkerDetail }) {
+  const coreUse = coreUseLabel(worker.core_classes);
+  return (
+    <div className="space-y-4 text-sm">
+      {coreUse === null ? (
+        <p className="text-muted-foreground">
+          This worker's version doesn't report its core layout.
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-start gap-4">
+          <CoreMap classes={worker.core_classes} known={worker.topology_known} />
+          <div className="space-y-1">
+            <div>{coreUse}</div>
+            <div className="text-muted-foreground text-xs">
+              CPUs in use:{" "}
+              <span className="font-mono">
+                {worker.cpu_list ? cpuListLabel(worker.cpu_list) : "not pinned"}
+              </span>
+            </div>
+            <ul className="text-muted-foreground text-xs">
+              {worker.core_classes.map((c) => (
+                <li key={c.name}>
+                  {c.name}: {c.in_use} of {c.cores} cores in use
+                  {c.cpus > c.cores && `, ${c.cpus} CPUs`}
+                  {c.cpu_list && <span className="font-mono"> ({cpuListLabel(c.cpu_list)})</span>}
+                </li>
+              ))}
+            </ul>
+            {!worker.topology_known && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                The worker couldn't tell its Core classes or SMT siblings.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      <SlotSpeedBars speeds={worker.slot_speeds} />
+    </div>
+  );
+}
+
+/** A bar per game slot, its height the slot's bench speed, slow slots marked. */
+function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
+  if (!speeds) return <p className="text-muted-foreground text-xs">No bench yet.</p>;
+  const max = Math.max(...speeds.slots.map((slot) => slot.nps));
+  return (
+    <div>
+      <div className="text-muted-foreground mb-1 text-xs">
+        Bench NPS per slot (mean {npsLabel(speeds.mean)}, spread {(speeds.spread * 100).toFixed(0)}
+        %)
+      </div>
+      <div className="flex h-14 items-end gap-0.5" data-testid="slot-nps">
+        {speeds.slots.map((slot, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: slot i is the i-th bar
+            key={i}
+            title={`slot ${i}: ${count(Math.round(slot.nps))} nps${slot.slow ? ", slow" : ""}`}
+            className={cn(
+              "min-w-[3px] flex-1 rounded-t",
+              slot.slow ? "bg-amber-500" : "bg-sky-500/70",
+            )}
+            style={{ height: `${(slot.nps / max) * 100}%` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const SPARK_WIDTH = 168;
+const SPARK_HEIGHT = 30;
+
+/** Games per day as bars, oldest first. */
+function Sparkline({ values }: { values: number[] }) {
+  const max = Math.max(...values, 1);
+  const width = SPARK_WIDTH / values.length;
+  return (
+    <svg
+      width={SPARK_WIDTH}
+      height={SPARK_HEIGHT}
+      role="img"
+      aria-label="Games per day, last 14 days"
+    >
+      {values.map((value, i) => {
+        const height = (value / max) * SPARK_HEIGHT;
+        return (
+          <rect
+            // biome-ignore lint/suspicious/noArrayIndexKey: day i is the i-th bar
+            key={i}
+            x={i * width}
+            y={SPARK_HEIGHT - height}
+            width={width - 1}
+            height={height}
+            className="fill-sky-500/70"
+          >
+            <title>{count(value)} games</title>
+          </rect>
+        );
+      })}
+    </svg>
+  );
+}
+
+function Contribution({ worker }: { worker: WorkerDetail }) {
+  const c = worker.contribution;
+  const stat = (label: string, value: string, big = false) => (
+    <div>
+      <div className="text-muted-foreground text-xs">{label}</div>
+      <div className={big ? "text-xl font-semibold" : "text-lg"}>{value}</div>
+    </div>
+  );
+  return (
+    <div className="flex flex-wrap items-end gap-6 text-sm tabular-nums">
+      {stat("Games, all time", count(c.games), true)}
+      {stat("Last 7 days", count(c.games_7d))}
+      {stat("Last 30 days", count(c.games_30d))}
+      {stat("CPU-hours", count(Math.round(c.cpu_hours)))}
+      <div>
+        <div className="text-muted-foreground text-xs">Games per day, 14 days</div>
+        <Sparkline values={c.games_per_day} />
+      </div>
+    </div>
+  );
+}
+
+function Batches({ batches }: { batches: WorkerBatch[] }) {
+  if (batches.length === 0) {
+    return <p className="text-muted-foreground text-sm">No batches yet.</p>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[36rem] text-sm tabular-nums" data-testid="worker-batches">
+        <thead className="text-muted-foreground text-left text-xs">
+          <tr>
+            <th className="py-1 font-normal">Batch</th>
+            <th className="font-normal">Test</th>
+            <th className="text-right font-normal">Pairs</th>
+            <th className="pl-4 font-normal">Result</th>
+            <th className="text-right font-normal">Started</th>
+          </tr>
+        </thead>
+        <tbody>
+          {batches.map((batch) => (
+            <tr key={batch.id} className="border-t">
+              <td className="text-muted-foreground py-1 font-mono text-xs">{batch.id}</td>
+              <td>
+                <Link
+                  to="/tests/$testId"
+                  params={{ testId: batch.test.id }}
+                  className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+                >
+                  {testName(batch.test)}
+                </Link>
+              </td>
+              <td className="text-right">
+                {batch.finished_pairs} / {batch.pairs}
+              </td>
+              <td
+                className={cn(
+                  "pl-4",
+                  (batch.status === "expired" || batch.status === "blocked") &&
+                    "text-amber-600 dark:text-amber-400",
+                  batch.status === "playing" && "text-green-600 dark:text-green-400",
+                )}
+              >
+                {batchResult(batch)}
+              </td>
+              <td className="text-muted-foreground text-right whitespace-nowrap">
+                {sinceLabel(batch.created_at)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function batchResult(batch: WorkerBatch): string {
+  const wld = `+${batch.wins} −${batch.losses} =${batch.draws}`;
+  if (batch.status === "expired") return `lease expired, pairs returned (${wld})`;
+  if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
+  if (batch.status === "stopped") return `test paused or finished, pairs returned (${wld})`;
+  if (batch.status === "playing") return `playing (${wld})`;
+  return wld;
+}

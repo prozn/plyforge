@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TestWorker } from "@/api/generated/model";
-import { workerStatusLabel } from "./workerLabels";
+import {
+  coreUseLabel,
+  cpuListLabel,
+  npsLabel,
+  problemLabel,
+  workerStatusLabel,
+} from "./workerLabels";
 
 function worker(overrides: Partial<TestWorker>): TestWorker {
   return {
@@ -151,5 +157,68 @@ describe("workerStatusLabel for failed builds and time losses", () => {
     expect(workerStatusLabel(worker({ status: "blocked", block }))).toBe(
       "Blocked: file 3a7bd3e2360a failed: SHA-256 mismatch: got 0f1e2d",
     );
+  });
+});
+
+describe("coreUseLabel", () => {
+  const cls = (name: string, cores: number, in_use: number) => ({
+    name,
+    cores,
+    cpus: cores,
+    in_use,
+    cpu_list: null,
+  });
+
+  it("counts one class's cores plainly", () => {
+    expect(coreUseLabel([cls("all cores", 16, 16)])).toBe("16 of 16 cores");
+  });
+
+  it("names hybrid classes by their short names", () => {
+    expect(coreUseLabel([cls("P-cores", 8, 8), cls("E-cores", 16, 0)])).toBe("8 of 8P+16E cores");
+    expect(coreUseLabel([cls("Performance", 10, 10), cls("Efficiency", 4, 2)])).toBe(
+      "12 of 10P+4E cores",
+    );
+    expect(
+      coreUseLabel([cls("P-cores", 6, 6), cls("E-cores", 8, 0), cls("LP E-cores", 2, 0)]),
+    ).toBe("6 of 6P+8E+2LPE cores");
+  });
+
+  it("names classes it doesn't know by speed, fastest first", () => {
+    expect(coreUseLabel([cls("efficiency class 1", 8, 8), cls("efficiency class 0", 16, 0)])).toBe(
+      "8 of 8P+16E cores",
+    );
+  });
+
+  it("says nothing without classes", () => {
+    expect(coreUseLabel([])).toBeNull();
+  });
+});
+
+describe("problemLabel", () => {
+  it("counts the tests a worker is Blocked from", () => {
+    expect(problemLabel("blocked", 3)).toBe("Blocked ×3");
+  });
+
+  it("names every other problem", () => {
+    expect(problemLabel("mixed_core_classes", 0)).toBe("Mixed core types");
+    expect(problemLabel("topology_unknown", 0)).toBe("Topology unknown");
+    expect(problemLabel("uneven_speed", 0)).toBe("Uneven speed");
+    expect(problemLabel("too_slow", 0)).toBe("Too slow");
+  });
+});
+
+describe("npsLabel", () => {
+  it("shortens nodes per second", () => {
+    expect(npsLabel(1_718_000)).toBe("1.72M");
+    expect(npsLabel(302_000)).toBe("302k");
+    expect(npsLabel(950)).toBe("950");
+  });
+});
+
+describe("cpuListLabel", () => {
+  it("joins runs of CPUs into ranges, in slot order", () => {
+    expect(cpuListLabel([0, 2, 4, 5, 6, 12])).toBe("0,2,4-6,12");
+    expect(cpuListLabel([3, 2, 1])).toBe("3,2,1");
+    expect(cpuListLabel([7])).toBe("7");
   });
 });

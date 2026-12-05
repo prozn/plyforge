@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from plyforge_protocol import CoreClassUse, CoreLayout
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
 
@@ -99,6 +101,8 @@ class Topology:
     # False when the probe knows the CPUs but not which are SMT siblings, so each CPU
     # counts as its own core.
     smt_known: bool = True
+    # False when the probe fell back to one class of cores it knows nothing about.
+    classes_known: bool = True
 
     @property
     def named_cpus(self) -> bool:
@@ -329,6 +333,7 @@ def macos_topology(sysctl: Sysctl) -> Topology:
     return Topology(
         (CoreClass("all cores", counts=(physical, logical)),),
         "sysctl hw.physicalcpu, one Core class",
+        classes_known=False,
     )
 
 
@@ -362,7 +367,11 @@ def probe_topology() -> Topology:
     if topology is not None and all(c.physical for c in topology.classes):
         return topology
     count = os.process_cpu_count() or 1
-    return Topology((CoreClass("all cores", counts=(count, count)),), "os.process_cpu_count")
+    return Topology(
+        (CoreClass("all cores", counts=(count, count)),),
+        "os.process_cpu_count",
+        classes_known=False,
+    )
 
 
 # The OSes where the worker can pin processes to CPUs.
@@ -487,3 +496,29 @@ def choose_cpus(
         siblings = core_class.logical - core_class.physical if used else 0
         unpinned_idle.append(_idle_text(core_class, core_class.physical - used, siblings))
     return CpuPlan(threads, None, _nonempty(unpinned_idle))
+
+
+def core_layout(topology: Topology, plan: CpuPlan) -> CoreLayout:
+    """The Core classes as the instance shows them, with the cores the plan plays on:
+    those holding one of its CPUs, or where it can't pin, the fastest classes' cores
+    first, one per thread."""
+    left = plan.threads
+    classes: list[CoreClassUse] = []
+    for core_class in topology.classes:
+        if plan.cpus is not None and core_class.cores:
+            used = set(plan.cpus)
+            in_use = sum(1 for core in core_class.cores if used.intersection(core))
+        else:
+            in_use = min(left, core_class.physical)
+            left -= in_use
+        listed = sorted(cpu for core in core_class.cores for cpu in core)
+        classes.append(
+            CoreClassUse(
+                name=core_class.name,
+                cores=core_class.physical,
+                cpus=core_class.logical,
+                in_use=in_use,
+                cpu_list=listed or None,
+            )
+        )
+    return CoreLayout(classes=classes, known=topology.classes_known and topology.smt_known)

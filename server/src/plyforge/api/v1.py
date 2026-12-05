@@ -20,11 +20,11 @@ from plyforge.api.deps import (
     SignedInUser,
 )
 from plyforge.api.schemas import (
+    InstanceEvent,
     InstanceSettings,
     InstanceSettingsUpdate,
     InstanceTotals,
     SignInMethods,
-    TestEvent,
     User,
 )
 from plyforge.api.tests import prune_pgns
@@ -33,7 +33,7 @@ from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, instance_issu
 from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
-from plyforge.workers import LEASE
+from plyforge.workers import inactive_since
 
 GAMES_PER_PAIR = 2
 
@@ -167,7 +167,7 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
     connected = await db.scalar(
         select(func.count())
         .select_from(models.Worker)
-        .where(models.Worker.last_seen_at > now - LEASE)
+        .where(models.Worker.last_seen_at > await inactive_since(db, now))
     )
     running = await db.scalar(
         select(func.count())
@@ -189,15 +189,16 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
     return InstanceTotals(
         workers_connected=connected or 0,
         workers_playing=len({batch.worker_id for batch, _ in playing}),
-        threads_busy=sum(batch.concurrency for batch, _ in playing),
+        threads_busy=sum(batch.concurrency * test.game_threads for batch, test in playing),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
         tests_running=running or 0,
     )
 
 
 @router.get("/events", tags=["events"], response_class=EventSourceResponse)
-async def stream_events(events: InstanceEvents) -> AsyncIterable[TestEvent]:
-    """Every test's changes as Server-Sent Events. Refetch what you show once the stream
-    opens: events carry no IDs and are not replayed."""
+async def stream_events(events: InstanceEvents) -> AsyncIterable[InstanceEvent]:
+    """Every test's changes, and workers' changes no test event shows, as Server-Sent
+    Events. Refetch what you show once the stream opens: events carry no IDs and are not
+    replayed."""
     async for event in events:
         yield event

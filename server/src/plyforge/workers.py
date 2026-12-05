@@ -2,6 +2,7 @@
 
 import math
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from importlib.metadata import version
@@ -50,10 +51,12 @@ from plyforge_protocol import (
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Sequence
 
     from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.audit import Auditor
     from plyforge.services import Services
 
 SERVER_VERSION = version("plyforge")
@@ -65,12 +68,22 @@ MAX_TIME_FORFEIT_SHARE = 0.05
 MIN_TIME_FORFEIT_GAMES = 50
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
+# A slot that benched more than this share below the worker's fastest is slow, and a
+# worker with a slow slot has uneven speed.
+UNEVEN_SPEED = 0.15
 
 _random = secrets.SystemRandom()
 # Pair numbers are Postgres integers: a test with no maximum ends here.
 _LAST_PAIR = 2**31 - 1
 # The advisory lock offers take turns under; any constant no other lock uses.
 _OFFER_LOCK = 0x504C59  # "PLY"
+
+
+async def inactive_since(db: AsyncSession, now: datetime) -> datetime:
+    """The time before which a worker last seen is offline, by the instance's inactive
+    threshold."""
+    settings = await db.get_one(models.InstanceSettings, 1)
+    return now - timedelta(minutes=settings.inactive_minutes)
 
 
 def new_worker_token() -> str:
@@ -114,6 +127,8 @@ async def say_hello(
     if worker is None:
         worker = models.Worker(id=worker_id, created_at=now)
         db.add(worker)
+    if not new and _slots(worker) != _slots_of(hello.capabilities):
+        worker.slot_nps = None  # benched on other slots
     worker.name = hello.name
     worker.token_id = token.id
     worker.version = hello.version
@@ -137,6 +152,15 @@ async def say_hello(
     return welcome, test_ids
 
 
+def _slots_of(capabilities: Capabilities) -> tuple[int, list[int] | None]:
+    """A worker's game slots: how many, and the CPUs they are pinned to."""
+    return capabilities.threads, capabilities.cpu_list
+
+
+def _slots(worker: models.Worker) -> tuple[int, list[int] | None]:
+    return _slots_of(Capabilities.model_validate(worker.capabilities))
+
+
 async def reset_time_loss_counts(
     db: AsyncSession, worker_id: uuid.UUID, test_id: int | None = None
 ) -> None:
@@ -147,6 +171,63 @@ async def reset_time_loss_counts(
     if test_id is not None:
         conditions.append(models.Batch.test_id == test_id)
     await db.execute(update(models.Batch).where(*conditions).values(time_loss_count_reset=True))
+
+
+def block_not_found(worker_id: uuid.UUID, test_id: int) -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND,
+        "block-not-found",
+        f"No worker {worker_id} is Blocked from test {test_id}.",
+    )
+
+
+async def retry_blocks(
+    db: AsyncSession,
+    auditor: Auditor,
+    worker: models.Worker,
+    blocked: Sequence[tuple[models.TestBlock, models.Test]],
+) -> None:
+    """Clear the worker's Blocks on their tests, so it may be given their Batches again:
+    each is recorded in its test's History, and the worker's time-loss count there
+    starts afresh. The caller commits, then tells the event streams."""
+    for block, test in blocked:
+        await db.delete(block)
+        auditor.test_change(
+            models.AuditAction.TEST_WORKER_UNBLOCKED,
+            test,
+            details={"worker_id": str(worker.id), "worker": worker.name, "by": "retry"},
+        )
+        await reset_time_loss_counts(db, worker.id, test.id)
+
+
+@dataclass(frozen=True)
+class SlotBench:
+    """A worker's latest bench speed on each slot: their mean, the slowest slot's
+    shortfall from the fastest as a fraction, and which slots are slow."""
+
+    nps: list[float]
+    mean: float
+    spread: float
+    slow: list[bool]
+
+    @classmethod
+    def of(cls, nps: list[float]) -> SlotBench:
+        fastest = max(nps)
+        return cls(
+            nps=nps,
+            mean=sum(nps) / len(nps),
+            spread=(fastest - min(nps)) / fastest,
+            slow=[n < fastest * (1 - UNEVEN_SPEED) for n in nps],
+        )
+
+    @property
+    def uneven(self) -> bool:
+        return any(self.slow)
+
+
+def slot_bench(worker: models.Worker) -> SlotBench | None:
+    """The worker's latest bench speeds; None before it benches on its current slots."""
+    return SlotBench.of(worker.slot_nps) if worker.slot_nps else None
 
 
 def pairs_per_slot(tc: str, batch_minutes: int) -> int:
@@ -599,12 +680,21 @@ async def _block(
         test,
         {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
     )
-    await _end_lease(db, batch, now)
+    await _end_lease(db, batch, now, models.BatchEnd.BLOCKED)
 
 
-async def _end_lease(db: AsyncSession, batch: models.Batch, now: datetime) -> None:
-    """End the Batch's lease now, if it hasn't ended already, so its unfinished pairs go
-    back to the test, and commit."""
+def _mark_ended(batch: models.Batch, now: datetime, why: models.BatchEnd) -> None:
+    """Note why the instance ended the Batch, unless it ended already."""
+    if batch.ended is None and now < batch.lease_expires_at:
+        batch.ended = why
+
+
+async def _end_lease(
+    db: AsyncSession, batch: models.Batch, now: datetime, why: models.BatchEnd
+) -> None:
+    """End the Batch's lease now, if it hasn't ended already, noting why, so its
+    unfinished pairs go back to the test, and commit."""
+    _mark_ended(batch, now, why)
     batch.lease_expires_at = min(batch.lease_expires_at, now)
     await db.commit()
 
@@ -628,7 +718,7 @@ async def record_bench(
     if test.state not in models.OPEN_STATES:
         # Paused or ended while the worker built or benched: nothing to play, nothing to
         # Block.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     _record_compilers(batch, report)
     if isinstance(report, BenchFailure):
@@ -645,6 +735,9 @@ async def record_bench(
             ProblemType.BENCH_INVALID,
             f"Bench each engine on all {batch.concurrency} game slots at once.",
         )
+    worker.slot_nps = [
+        (dev + base) / 2 for dev, base in zip(report.dev.nps, report.base.nps, strict=True)
+    ]
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
@@ -689,7 +782,7 @@ async def record_failure(
     if test.state in models.CLOSED_STATES:
         # Ended while the worker built: nothing to play, nothing to Block. A paused test
         # still Blocks it, so it isn't handed the same build once the test resumes.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     if isinstance(failure, FileFailure):
         if failure.file not in batch_files(_book_spec(test)):
@@ -792,7 +885,10 @@ async def record_report(
         stop = True
     elif test.state == models.TestState.PAUSED:
         # The unfinished pairs go back at once, for when the test resumes.
-        await _end_lease(db, batch, now)
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
     else:
+        if stop:
+            # Closed: the worker stops, though its lease runs on for its last report.
+            _mark_ended(batch, now, models.BatchEnd.STOPPED)
         await db.commit()
     return ReportReply(action="stop" if stop else "continue", lease_seconds=LEASE.total_seconds())

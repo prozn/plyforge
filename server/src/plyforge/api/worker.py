@@ -27,6 +27,7 @@ from plyforge.api.deps import (
     check_worker,
 )
 from plyforge.api.tests import prune_pgns, publish_test
+from plyforge.api.worker_views import publish_worker
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
@@ -70,6 +71,7 @@ async def hello(
     welcome, unblocked = await say_hello(db, services, token, worker_id, body)
     for test_id in unblocked:
         await publish_test(db, services, test_id)
+    publish_worker(services, worker_id)
     return welcome
 
 

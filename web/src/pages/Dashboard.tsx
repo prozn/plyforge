@@ -109,20 +109,27 @@ function NoTests() {
 
 function Totals() {
   const totals = useGetInstanceTotals({ query: { refetchInterval: 60_000 } }).data;
-  const tiles: [string, string][] = totals
+  const tiles: [string, string, boolean?][] = totals
     ? [
-        ["Workers playing", `${totals.workers_playing} / ${totals.workers_connected}`],
+        ["Workers playing", `${totals.workers_playing} / ${totals.workers_connected}`, true],
         ["Threads busy", String(totals.threads_busy)],
         ["Games / min", totals.games_per_minute.toFixed(1)],
         ["Tests running", String(totals.tests_running)],
       ]
     : [];
   return (
-    // "Workers playing" links to the Workers page once it exists (#63).
     <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
-      {tiles.map(([label, value]) => (
+      {tiles.map(([label, value, workers]) => (
         <div key={label} className="rounded-lg border px-3 py-2">
-          <dt className="text-muted-foreground text-xs">{label}</dt>
+          <dt className="text-muted-foreground text-xs">
+            {workers ? (
+              <Link to="/workers" className="underline-offset-4 hover:underline">
+                {label}
+              </Link>
+            ) : (
+              label
+            )}
+          </dt>
           <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
         </div>
       ))}

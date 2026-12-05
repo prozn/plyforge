@@ -457,6 +457,17 @@ export interface ClonedSide {
   ref: string | null;
 }
 
+/**
+ * The games a worker finished, by the time of each Batch's latest report.
+ */
+export interface Contribution {
+  cpu_hours: number;
+  games: number;
+  games_30d: number;
+  games_7d: number;
+  games_per_day: number[];
+}
+
 export interface CredentialSet {
   confirm_unverified?: boolean;
   /**
@@ -607,7 +618,8 @@ export interface WorkerEligibility {
 }
 
 /**
- * How many active workers, heard from within a lease period, could play a test.
+ * How many active workers, seen within the instance's inactive threshold, could play
+ * a test.
  * Workers that qualify come first, then by name.
  */
 export interface Eligibility {
@@ -1301,6 +1313,23 @@ export interface SignInRequest {
 }
 
 /**
+ * One game slot's latest bench: the mean of Dev's and Base's nodes per second.
+ */
+export interface SlotSpeed {
+  nps: number;
+  slow: boolean;
+}
+
+/**
+ * A worker's latest bench on each slot.
+ */
+export interface SlotSpeeds {
+  mean: number;
+  slots: SlotSpeed[];
+  spread: number;
+}
+
+/**
  * Where a running SPRT is heading, if Dev keeps scoring as it has so far.
  */
 export interface SprtEta {
@@ -1729,6 +1758,151 @@ export const VerdictFilter = {
   none: "none",
 } as const;
 
+export type WorkerBatchStatus = (typeof WorkerBatchStatus)[keyof typeof WorkerBatchStatus];
+
+export const WorkerBatchStatus = {
+  playing: "playing",
+  finished: "finished",
+  expired: "expired",
+  blocked: "blocked",
+  stopped: "stopped",
+} as const;
+
+/**
+ * A test as the worker pages name it.
+ */
+export interface WorkerTest {
+  dev_ref: string;
+  engine: string;
+  id: number;
+  title: string;
+  type: TestType;
+}
+
+export interface WorkerBatch {
+  created_at: string;
+  draws: number;
+  finished_pairs: number;
+  id: number;
+  losses: number;
+  pairs: number;
+  reported_at: string | null;
+  status: WorkerBatchStatus;
+  test: WorkerTest;
+  wins: number;
+}
+
+/**
+ * A test the worker is Blocked from.
+ */
+export interface WorkerBlock {
+  block: Block;
+  build_log: boolean;
+  may_retry: boolean;
+  test: WorkerTest;
+}
+
+/**
+ * Physical cores of one speed, and how many the worker plays on.
+ */
+export interface WorkerCoreClass {
+  cores: number;
+  cpu_list: number[] | null;
+  cpus: number;
+  in_use: number;
+  name: string;
+}
+
+export type WorkerDetailTools = { [key: string]: string };
+
+export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
+
+export const WorkerProblem = {
+  blocked: "blocked",
+  mixed_core_classes: "mixed_core_classes",
+  topology_unknown: "topology_unknown",
+  uneven_speed: "uneven_speed",
+  too_slow: "too_slow",
+} as const;
+
+export type WorkerState = (typeof WorkerState)[keyof typeof WorkerState];
+
+export const WorkerState = {
+  playing: "playing",
+  idle: "idle",
+  offline: "offline",
+} as const;
+
+/**
+ * The worker page.
+ */
+export interface WorkerDetail {
+  arch: string;
+  batches: WorkerBatch[];
+  bench_nps: number | null;
+  block_count: number;
+  blocks: WorkerBlock[];
+  contribution: Contribution;
+  core_classes: WorkerCoreClass[];
+  cpu: string | null;
+  cpu_flags: string[];
+  cpu_list: number[] | null;
+  cpus: number | null;
+  created_at: string;
+  current_test: WorkerTest | null;
+  games_7d: number;
+  id: string;
+  last_seen_at: string;
+  may_retry_all: boolean;
+  name: string;
+  os: OperatingSystem;
+  out_of_date: boolean;
+  owner: string;
+  problems: WorkerProblem[];
+  ram_mb: number | null;
+  slot_speeds: SlotSpeeds | null;
+  state: WorkerState;
+  syzygy: number | null;
+  threads: number;
+  token_label: string;
+  token_revoked: boolean;
+  tools: WorkerDetailTools;
+  topology_known: boolean;
+  version: string;
+}
+
+/**
+ * A row of the Workers table.
+ */
+export interface WorkerRow {
+  arch: string;
+  bench_nps: number | null;
+  block_count: number;
+  core_classes: WorkerCoreClass[];
+  cpu: string | null;
+  current_test: WorkerTest | null;
+  games_7d: number;
+  id: string;
+  last_seen_at: string;
+  name: string;
+  os: OperatingSystem;
+  out_of_date: boolean;
+  owner: string;
+  problems: WorkerProblem[];
+  state: WorkerState;
+  threads: number;
+  token_label: string;
+  token_revoked: boolean;
+  version: string;
+}
+
+export interface WorkerPage {
+  items: WorkerRow[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 /**
  * The Engines an admin pinned a worker to, by slug: it plays only their tests. Empty,
  * it plays any test.
@@ -1737,6 +1911,16 @@ export interface WorkerPins {
   /** @maxItems 100 */
   engines: string[];
 }
+
+/**
+ * The Workers table's sections: Playing and Idle workers, or Offline ones.
+ */
+export type WorkerSection = (typeof WorkerSection)[keyof typeof WorkerSection];
+
+export const WorkerSection = {
+  active: "active",
+  offline: "offline",
+} as const;
 
 export interface WorkerToken {
   created_at: string;
@@ -1758,6 +1942,27 @@ export interface WorkerTokenPage {
   limit: number;
   offset: number;
   total: number;
+}
+
+/**
+ * The whole fleet at a glance.
+ */
+export interface WorkerTotals {
+  blocked: number;
+  connected: number;
+  out_of_date: number;
+  playing: number;
+  server_version: string;
+  threads_busy: number;
+}
+
+/**
+ * A worker connected, or its Blocks changed, in ways no test event shows. Refetch
+ * what you show of it.
+ */
+export interface WorkerUpdated {
+  type: "worker.updated";
+  worker_id: string;
 }
 
 export type ListApiTokensParams = {
@@ -1880,6 +2085,18 @@ export type ListWorkerTokensParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+};
+
+export type ListWorkersParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  section?: WorkerSection;
+  mine?: boolean;
 };
 
 export type GetEligibilityParams = {

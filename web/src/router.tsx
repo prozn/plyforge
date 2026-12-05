@@ -26,6 +26,8 @@ import { Settings } from "@/pages/Settings";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { TestReport } from "@/pages/TestReport";
+import { WorkerPage } from "@/pages/WorkerPage";
+import { Workers } from "@/pages/Workers";
 import { WorkerTokens } from "@/pages/WorkerTokens";
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -122,6 +124,18 @@ const buildLogRoute = createRoute({
     stringify: ({ testId, workerId }) => ({ testId: String(testId), workerId }),
   },
   component: BuildLog,
+});
+
+const workersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workers",
+  component: Workers,
+});
+
+const workerRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workers/$workerId",
+  component: WorkerPage,
 });
 
 const peopleRoute = createRoute({
@@ -231,6 +245,8 @@ const routeTree = rootRoute.addChildren([
     newTestRoute,
     testRoute,
     buildLogRoute,
+    workersRoute,
+    workerRoute,
     workerTokensRoute,
     accountRoute,
     peopleRoute,

@@ -1113,6 +1113,43 @@
         "title": "Compiler",
         "type": "string"
       },
+      "Contribution": {
+        "description": "The games a worker finished, by the time of each Batch's latest report.",
+        "properties": {
+          "cpu_hours": {
+            "title": "Cpu Hours",
+            "type": "number"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "games_30d": {
+            "title": "Games 30D",
+            "type": "integer"
+          },
+          "games_7d": {
+            "title": "Games 7D",
+            "type": "integer"
+          },
+          "games_per_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Games Per Day",
+            "type": "array"
+          }
+        },
+        "required": [
+          "games",
+          "games_7d",
+          "games_30d",
+          "cpu_hours",
+          "games_per_day"
+        ],
+        "title": "Contribution",
+        "type": "object"
+      },
       "CpuFlag": {
         "description": "The fixed list of CPU features a worker reports and a Build profile may require.",
         "enum": [
@@ -1502,7 +1539,7 @@
         "type": "object"
       },
       "Eligibility": {
-        "description": "How many active workers, heard from within a lease period, could play a test.\nWorkers that qualify come first, then by name.",
+        "description": "How many active workers, seen within the instance's inactive threshold, could play\na test.\nWorkers that qualify come first, then by name.",
         "properties": {
           "active": {
             "title": "Active",
@@ -3514,6 +3551,52 @@
         "title": "SignInRequest",
         "type": "object"
       },
+      "SlotSpeed": {
+        "description": "One game slot's latest bench: the mean of Dev's and Base's nodes per second.",
+        "properties": {
+          "nps": {
+            "title": "Nps",
+            "type": "number"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nps",
+          "slow"
+        ],
+        "title": "SlotSpeed",
+        "type": "object"
+      },
+      "SlotSpeeds": {
+        "description": "A worker's latest bench on each slot.",
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SlotSpeed"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "spread": {
+            "title": "Spread",
+            "type": "number"
+          }
+        },
+        "required": [
+          "slots",
+          "mean",
+          "spread"
+        ],
+        "title": "SlotSpeeds",
+        "type": "object"
+      },
       "Source": {
         "description": "The layer a setting's value came from.",
         "enum": [
@@ -5081,6 +5164,397 @@
         "title": "VerdictFilter",
         "type": "string"
       },
+      "WorkerBatch": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draws": {
+            "title": "Draws",
+            "type": "integer"
+          },
+          "finished_pairs": {
+            "title": "Finished Pairs",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkerBatchStatus"
+          },
+          "test": {
+            "$ref": "#/components/schemas/WorkerTest"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "test",
+          "pairs",
+          "finished_pairs",
+          "wins",
+          "losses",
+          "draws",
+          "status",
+          "created_at",
+          "reported_at"
+        ],
+        "title": "WorkerBatch",
+        "type": "object"
+      },
+      "WorkerBatchStatus": {
+        "enum": [
+          "playing",
+          "finished",
+          "expired",
+          "blocked",
+          "stopped"
+        ],
+        "title": "WorkerBatchStatus",
+        "type": "string"
+      },
+      "WorkerBlock": {
+        "description": "A test the worker is Blocked from.",
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/Block"
+          },
+          "build_log": {
+            "title": "Build Log",
+            "type": "boolean"
+          },
+          "may_retry": {
+            "title": "May Retry",
+            "type": "boolean"
+          },
+          "test": {
+            "$ref": "#/components/schemas/WorkerTest"
+          }
+        },
+        "required": [
+          "test",
+          "block",
+          "build_log",
+          "may_retry"
+        ],
+        "title": "WorkerBlock",
+        "type": "object"
+      },
+      "WorkerCoreClass": {
+        "description": "Physical cores of one speed, and how many the worker plays on.",
+        "properties": {
+          "cores": {
+            "title": "Cores",
+            "type": "integer"
+          },
+          "cpu_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu List"
+          },
+          "cpus": {
+            "title": "Cpus",
+            "type": "integer"
+          },
+          "in_use": {
+            "title": "In Use",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "cores",
+          "cpus",
+          "in_use",
+          "cpu_list"
+        ],
+        "title": "WorkerCoreClass",
+        "type": "object"
+      },
+      "WorkerDetail": {
+        "description": "The worker page.",
+        "properties": {
+          "arch": {
+            "title": "Arch",
+            "type": "string"
+          },
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerBatch"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "bench_nps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Nps"
+          },
+          "block_count": {
+            "title": "Block Count",
+            "type": "integer"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "contribution": {
+            "$ref": "#/components/schemas/Contribution"
+          },
+          "core_classes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerCoreClass"
+            },
+            "title": "Core Classes",
+            "type": "array"
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu"
+          },
+          "cpu_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cpu Flags",
+            "type": "array"
+          },
+          "cpu_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu List"
+          },
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpus"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "games_7d": {
+            "title": "Games 7D",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "may_retry_all": {
+            "title": "May Retry All",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "os": {
+            "$ref": "#/components/schemas/OperatingSystem"
+          },
+          "out_of_date": {
+            "title": "Out Of Date",
+            "type": "boolean"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "ram_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Mb"
+          },
+          "slot_speeds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSpeeds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkerState"
+          },
+          "syzygy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Syzygy"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          },
+          "token_label": {
+            "title": "Token Label",
+            "type": "string"
+          },
+          "token_revoked": {
+            "title": "Token Revoked",
+            "type": "boolean"
+          },
+          "tools": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "object"
+          },
+          "topology_known": {
+            "title": "Topology Known",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "token_label",
+          "token_revoked",
+          "state",
+          "current_test",
+          "cpu",
+          "os",
+          "arch",
+          "threads",
+          "core_classes",
+          "bench_nps",
+          "version",
+          "out_of_date",
+          "games_7d",
+          "last_seen_at",
+          "block_count",
+          "problems",
+          "created_at",
+          "cpus",
+          "ram_mb",
+          "syzygy",
+          "tools",
+          "cpu_flags",
+          "cpu_list",
+          "topology_known",
+          "slot_speeds",
+          "blocks",
+          "may_retry_all",
+          "contribution",
+          "batches"
+        ],
+        "title": "WorkerDetail",
+        "type": "object"
+      },
       "WorkerEligibility": {
         "properties": {
           "id": {
@@ -5122,6 +5596,37 @@
         "title": "WorkerEligibility",
         "type": "object"
       },
+      "WorkerPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "WorkerPage",
+        "type": "object"
+      },
       "WorkerPins": {
         "description": "The Engines an admin pinned a worker to, by slug: it plays only their tests. Empty,\nit plays any test.",
         "properties": {
@@ -5138,6 +5643,198 @@
           "engines"
         ],
         "title": "WorkerPins",
+        "type": "object"
+      },
+      "WorkerProblem": {
+        "enum": [
+          "blocked",
+          "mixed_core_classes",
+          "topology_unknown",
+          "uneven_speed",
+          "too_slow"
+        ],
+        "title": "WorkerProblem",
+        "type": "string"
+      },
+      "WorkerRow": {
+        "description": "A row of the Workers table.",
+        "properties": {
+          "arch": {
+            "title": "Arch",
+            "type": "string"
+          },
+          "bench_nps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Nps"
+          },
+          "block_count": {
+            "title": "Block Count",
+            "type": "integer"
+          },
+          "core_classes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerCoreClass"
+            },
+            "title": "Core Classes",
+            "type": "array"
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu"
+          },
+          "current_test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "games_7d": {
+            "title": "Games 7D",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "os": {
+            "$ref": "#/components/schemas/OperatingSystem"
+          },
+          "out_of_date": {
+            "title": "Out Of Date",
+            "type": "boolean"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkerState"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          },
+          "token_label": {
+            "title": "Token Label",
+            "type": "string"
+          },
+          "token_revoked": {
+            "title": "Token Revoked",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "token_label",
+          "token_revoked",
+          "state",
+          "current_test",
+          "cpu",
+          "os",
+          "arch",
+          "threads",
+          "core_classes",
+          "bench_nps",
+          "version",
+          "out_of_date",
+          "games_7d",
+          "last_seen_at",
+          "block_count",
+          "problems"
+        ],
+        "title": "WorkerRow",
+        "type": "object"
+      },
+      "WorkerSection": {
+        "description": "The Workers table's sections: Playing and Idle workers, or Offline ones.",
+        "enum": [
+          "active",
+          "offline"
+        ],
+        "title": "WorkerSection",
+        "type": "string"
+      },
+      "WorkerState": {
+        "enum": [
+          "playing",
+          "idle",
+          "offline"
+        ],
+        "title": "WorkerState",
+        "type": "string"
+      },
+      "WorkerTest": {
+        "description": "A test as the worker pages name it.",
+        "properties": {
+          "dev_ref": {
+            "title": "Dev Ref",
+            "type": "string"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TestType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "engine",
+          "dev_ref"
+        ],
+        "title": "WorkerTest",
         "type": "object"
       },
       "WorkerToken": {
@@ -5221,6 +5918,67 @@
           "offset"
         ],
         "title": "WorkerTokenPage",
+        "type": "object"
+      },
+      "WorkerTotals": {
+        "description": "The whole fleet at a glance.",
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "integer"
+          },
+          "out_of_date": {
+            "title": "Out Of Date",
+            "type": "integer"
+          },
+          "playing": {
+            "title": "Playing",
+            "type": "integer"
+          },
+          "server_version": {
+            "title": "Server Version",
+            "type": "string"
+          },
+          "threads_busy": {
+            "title": "Threads Busy",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connected",
+          "playing",
+          "threads_busy",
+          "blocked",
+          "out_of_date",
+          "server_version"
+        ],
+        "title": "WorkerTotals",
+        "type": "object"
+      },
+      "WorkerUpdated": {
+        "description": "A worker connected, or its Blocks changed, in ways no test event shows. Refetch\nwhat you show of it.",
+        "properties": {
+          "type": {
+            "const": "worker.updated",
+            "default": "worker.updated",
+            "title": "Type",
+            "type": "string"
+          },
+          "worker_id": {
+            "format": "uuid",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "worker_id"
+        ],
+        "title": "WorkerUpdated",
         "type": "object"
       }
     }
@@ -7128,7 +7886,7 @@
     },
     "/api/v1/events": {
       "get": {
-        "description": "Every test's changes as Server-Sent Events. Refetch what you show once the stream\nopens: events carry no IDs and are not replayed.",
+        "description": "Every test's changes, and workers' changes no test event shows, as Server-Sent\nEvents. Refetch what you show once the stream opens: events carry no IDs and are not\nreplayed.",
         "operationId": "stream_events",
         "responses": {
           "200": {
@@ -7142,7 +7900,8 @@
                         "discriminator": {
                           "mapping": {
                             "test.deleted": "#/components/schemas/TestDeleted",
-                            "test.updated": "#/components/schemas/TestUpdated"
+                            "test.updated": "#/components/schemas/TestUpdated",
+                            "worker.updated": "#/components/schemas/WorkerUpdated"
                           },
                           "propertyName": "type"
                         },
@@ -7152,6 +7911,9 @@
                           },
                           {
                             "$ref": "#/components/schemas/TestDeleted"
+                          },
+                          {
+                            "$ref": "#/components/schemas/WorkerUpdated"
                           }
                         ],
                         "title": "Streamitem Stream Events"
@@ -9152,6 +9914,92 @@
         ]
       }
     },
+    "/api/v1/workers": {
+      "get": {
+        "description": "One page of a section of the Workers table. Workers are never deleted.",
+        "operationId": "list_workers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WorkerSection",
+              "default": "active"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Mine",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Workers",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
     "/api/v1/workers/eligibility": {
       "get": {
         "description": "Which active workers could play a test of the Engines with these settings, and the\nrequirements each of the others fails.",
@@ -9331,6 +10179,165 @@
         ]
       }
     },
+    "/api/v1/workers/totals": {
+      "get": {
+        "description": "The fleet at a glance: connected and playing workers, the threads they play on,\nand how many of the connected are Blocked or out of date.",
+        "operationId": "get_worker_totals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerTotals"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Worker Totals",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}": {
+      "get": {
+        "description": "The worker page.",
+        "operationId": "get_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Worker",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}/blocks/{test_id}/retry": {
+      "post": {
+        "description": "Clear the worker's Block on one test. Open to the worker's owner, and to whoever\nmay retry the test: its author, an Owner of its Engines and approvers. Returns the\nworker page.",
+        "operationId": "retry_worker_block",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Retry Worker Block",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
     "/api/v1/workers/{worker_id}/pins": {
       "get": {
         "description": "The Engines the worker is pinned to.",
@@ -9442,6 +10449,60 @@
           }
         },
         "summary": "Set Worker Pins",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}/retry": {
+      "post": {
+        "description": "Clear every Block of the worker, so it may be given those tests' Batches again.\nOpen to the worker's owner and approvers. Returns the worker page.",
+        "operationId": "retry_worker_blocks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Retry Worker Blocks",
         "tags": [
           "workers"
         ]
