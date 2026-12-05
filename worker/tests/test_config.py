@@ -3,6 +3,7 @@
 import json
 import secrets
 import stat
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,7 +15,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 URL = "https://plyforge.example"
-# The config holds the worker token, so only its owner may read it.
 OWNER_ONLY = 0o600
 
 
@@ -31,6 +31,16 @@ def test_the_first_run_creates_a_worker_id_and_saves_the_config(tmp_path: Path) 
     assert saved["url"] == URL
     assert saved["token"] == token
     assert saved["worker_id"] == str(config.worker_id)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows has no owner-only mode bits: the user profile's ACL protects the home",
+)
+def test_only_the_owner_may_read_the_saved_config(tmp_path: Path) -> None:
+    """It holds the worker token."""
+    load_or_create(tmp_path, url=URL, token=new_token())
+
     assert stat.S_IMODE((tmp_path / "config.json").stat().st_mode) == OWNER_ONLY
 
 
