@@ -1,5 +1,5 @@
 """A Network's life after it is added: restoration, which brings the same row back when
-its file is uploaded again.
+its file is uploaded again, and becoming its Engine's default, or ceasing to be.
 
 Files are per hash and rows per Engine, so a Network's file may also back other Engines'
 Networks.
@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import models
-from plyforge.audit import of_network
+from plyforge.audit import of_engine, of_network
 from plyforge.networks import network_state
 
 if TYPE_CHECKING:
@@ -71,3 +71,68 @@ async def restore(  # noqa: PLR0913  # the Network, its file and what records it
     )
     async with store.publishing(staged, committed=keep_file):
         await db.commit()
+
+
+class NetworkNotFound(Exception):
+    """The Engine has no Network with this hash."""
+
+
+class NetworkNotLive(Exception):
+    """The Network is deleted or its file is missing, so tests may not choose it."""
+
+    def __init__(self, network: models.Network) -> None:
+        super().__init__(network.name)
+        self.network = network
+
+
+async def set_default(
+    db: AsyncSession,
+    store: NetworkStore,
+    auditor: Auditor,
+    engine: models.Engine,
+    sha256: str | None,
+) -> models.Network | None:
+    """Make the Engine's live Network with this hash its default, in place of the last, or
+    leave it with none (None), and commit; returns the default. Choosing the default it
+    has changes nothing.
+
+    Raises NetworkNotFound, or NetworkNotLive for a deleted or missing Network."""
+    # Changes of the default take turns, so each moves it from the one the last left.
+    await db.execute(
+        select(models.Engine.id).where(models.Engine.id == engine.id).with_for_update()
+    )
+    previous = await db.scalar(
+        select(models.Network).where(
+            models.Network.engine_id == engine.id, models.Network.is_default
+        )
+    )
+    chosen = None
+    if sha256 is not None:
+        chosen = await db.scalar(
+            select(models.Network).where(
+                models.Network.engine_id == engine.id, models.Network.sha256 == sha256
+            )
+        )
+        if chosen is None:
+            raise NetworkNotFound(sha256)
+        if network_state(store, chosen) is not models.NetworkState.LIVE:
+            raise NetworkNotLive(chosen)
+    if chosen is previous:
+        return chosen
+    if previous is not None:
+        previous.is_default = False
+        # The old default must lose its flag before the new one gains it.
+        await db.flush()
+    if chosen is not None:
+        chosen.is_default = True
+    auditor.record(
+        models.AuditAction.ENGINE_DEFAULT_NETWORK_SET,
+        of_engine(engine),
+        details={"default_network": {"from": _hash_of(previous), "to": _hash_of(chosen)}},
+    )
+    await db.commit()
+    return chosen
+
+
+def _hash_of(network: models.Network | None) -> str | None:
+    return None if network is None else network.sha256

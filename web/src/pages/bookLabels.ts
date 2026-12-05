@@ -1,22 +1,5 @@
-import type {
-  Book,
-  BookDefault,
-  BookState,
-  BookVariant,
-  UploadBookParams,
-  User,
-} from "@/api/generated/model";
+import type { Book, BookDefault, BookVariant, UploadBookParams, User } from "@/api/generated/model";
 import { TEST_TYPE_LABELS } from "./testLabels";
-
-export const BOOK_STATE_LABELS: Record<BookState, string> = {
-  live: "Live",
-  missing: "File missing",
-  deleted: "Deleted",
-};
-
-export function isBookState(value: unknown): value is BookState {
-  return typeof value === "string" && Object.hasOwn(BOOK_STATE_LABELS, value);
-}
 
 export const VARIANT_LABELS: Record<BookVariant, string> = { standard: "Standard", frc: "FRC" };
 
@@ -59,20 +42,6 @@ export function blockedReason(book: Pick<Book, "in_use_by" | "defaults">): strin
   if (steps.length === 0) return null;
   const joined = steps.join(" and ");
   return `${joined.charAt(0).toUpperCase()}${joined.slice(1)} before deleting it.`;
-}
-
-const UNITS = ["B", "KB", "MB", "GB", "TB"];
-
-/** Bytes in binary units with at most one decimal, as the size cap counts them. */
-export function sizeLabel(bytes: number): string {
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < UNITS.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const shown = unit === 0 ? String(value) : String(Math.round(value * 10) / 10);
-  return `${shown} ${UNITS[unit]}`;
 }
 
 /** What the upload form gives. */

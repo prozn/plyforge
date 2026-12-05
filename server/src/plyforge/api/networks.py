@@ -32,7 +32,7 @@ from plyforge.api.schemas import (
     NetworkUpload,
 )
 from plyforge.api.uploads import received
-from plyforge.audit import of_engine, of_network
+from plyforge.audit import of_network
 from plyforge.db import violates
 from plyforge.file_store import MB
 from plyforge.networks import network_state, stage_network
@@ -116,49 +116,21 @@ async def set_default_network(
     Network; tests already created keep theirs. The Engine's Owners and approvers may."""
     check_editor_of_live_engine(auditor.actor, engine)
     store = services.networks
-    # Changes of the default take turns, so each moves it from the one the last left.
-    await db.execute(
-        select(models.Engine.id).where(models.Engine.id == engine.id).with_for_update()
-    )
-    previous = await db.scalar(
-        select(models.Network).where(
-            models.Network.engine_id == engine.id, models.Network.is_default
-        )
-    )
-    chosen = None
-    if body.sha256 is not None:
-        chosen = await _of_engine(db, engine.id, body.sha256)
-        if chosen is None:
-            raise Problem(
-                HTTPStatus.NOT_FOUND,
-                "network-not-found",
-                f"{engine.name} has no Network with that hash.",
-            )
-        if network_state(store, chosen) is not models.NetworkState.LIVE:
-            raise Problem(
-                HTTPStatus.CONFLICT,
-                "network-not-live",
-                f"{chosen.name} is deleted or its file is missing, so it can't be the default."
-                " Upload it again first.",
-            )
-    if chosen is not previous:
-        if previous is not None:
-            previous.is_default = False
-            # The old default must lose its flag before the new one gains it.
-            await db.flush()
-        if chosen is not None:
-            chosen.is_default = True
-        auditor.record(
-            models.AuditAction.ENGINE_DEFAULT_NETWORK_SET,
-            of_engine(engine),
-            details={
-                "default_network": {
-                    "from": None if previous is None else previous.sha256,
-                    "to": None if chosen is None else chosen.sha256,
-                }
-            },
-        )
-        await db.commit()
+    try:
+        chosen = await network_lifecycle.set_default(db, store, auditor, engine, body.sha256)
+    except network_lifecycle.NetworkNotFound as error:
+        raise Problem(
+            HTTPStatus.NOT_FOUND,
+            "network-not-found",
+            f"{engine.name} has no Network with that hash.",
+        ) from error
+    except network_lifecycle.NetworkNotLive as error:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "network-not-live",
+            f"{error.network.name} is deleted or its file is missing, so it can't be the"
+            " default. Upload it again first.",
+        ) from error
     return DefaultNetwork(network=None if chosen is None else _view(chosen, store))
 
 

@@ -6,7 +6,6 @@ import {
   isInstanceDefault,
   mayDeleteBook,
   savedMessage,
-  sizeLabel,
   uploadParams,
 } from "./bookLabels";
 
@@ -82,15 +81,6 @@ describe("blockedReason", () => {
     expect(blockedReason(book({ in_use_by: [test], defaults: [ENGINE] }))).toBe(
       "Stop the test that uses it and choose another Book in the defaults that name it before deleting it.",
     );
-  });
-});
-
-describe("sizeLabel", () => {
-  it("gives bytes in binary units, as the size cap counts them", () => {
-    expect(sizeLabel(193)).toBe("193 B");
-    expect(sizeLabel(1536)).toBe("1.5 KB");
-    expect(sizeLabel(12 * 1024 * 1024)).toBe("12 MB");
-    expect(sizeLabel(3.25 * 1024 ** 3)).toBe("3.3 GB");
   });
 });
 

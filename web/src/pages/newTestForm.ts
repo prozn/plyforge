@@ -15,6 +15,7 @@ import {
   type TestType,
 } from "@/api/generated/model";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
+import { shortHash } from "./fileLabels";
 
 /**
  * The New test form's settings: each one the defaults stack resolves, by its path in
@@ -378,11 +379,6 @@ export function sidedSettings(given: Overrides): SidedSettings {
   return sent;
 }
 
-/** A Book by the start of its hash, where its name isn't known or kept. */
-export function shortBookHash(sha256: string): string {
-  return sha256.slice(0, 12);
-}
-
 /** What the form shows of a Book a setting names. */
 export type BookName = Pick<Book, "sha256" | "name" | "state">;
 
@@ -407,7 +403,7 @@ const BOOK_STATE_MARKS: Record<BookState, string> = {
  */
 function bookNameOf(sha256: string, books: BookNames): string {
   const book = books.get(sha256);
-  if (book === undefined) return shortBookHash(sha256);
+  if (book === undefined) return shortHash(sha256);
   return book.name + BOOK_STATE_MARKS[book.state];
 }
 

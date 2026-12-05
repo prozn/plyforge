@@ -179,9 +179,19 @@ const rowOf = (name: string) =>
 const buttonIn = (element: Element | undefined, label: string) =>
   [...(element?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label);
 
-async function click(element: HTMLElement | undefined) {
-  expect(element).toBeDefined();
-  await act(async () => element?.click());
+const defaultPicker = () =>
+  panel()?.querySelector<HTMLSelectElement>('select[name="default-network"]') ?? undefined;
+const optionsOf = (select: HTMLSelectElement | undefined) =>
+  [...(select?.options ?? [])].map((option) => option.textContent);
+
+/** Choose `value` in `select`, as a person picking it from the list. */
+async function choose(select: HTMLSelectElement | undefined, value: string) {
+  expect(select).toBeDefined();
+  if (!select) return;
+  await act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
   await settle();
 }
 
@@ -232,54 +242,73 @@ describe("the Engine page's Networks", () => {
     const deleted = panel()?.querySelector("[data-deleted-networks]");
     expect(deleted?.textContent).toContain("Old");
     expect(deleted?.textContent).toContain("Deleted by cyd");
-    expect(buttonIn(deleted ?? undefined, "Make default")).toBeUndefined();
     expect(rowOf("Old")).toBeUndefined();
+    expect(optionsOf(defaultPicker())).toEqual(["None", "Main"]);
   });
 
-  it("offers an Owner Make default on live Networks that aren't the default", async () => {
+  it("lets an Owner choose the default from the live Networks, or none", async () => {
     const main = network("Main", { is_default: true });
     const next = network("Next");
     const sent = serve(OWNER, [main, next, network("Lost", { state: "missing" })]);
     await openPage();
 
-    expect(buttonIn(rowOf("Main"), "Make default")).toBeUndefined();
-    expect(buttonIn(rowOf("Lost"), "Make default")).toBeUndefined();
-    await click(buttonIn(rowOf("Next"), "Make default"));
+    expect(optionsOf(defaultPicker())).toEqual(["None", "Main", "Next"]);
+    expect(defaultPicker()?.value).toBe(main.sha256);
+    await choose(defaultPicker(), next.sha256);
+    await choose(defaultPicker(), "");
 
-    const put = sent.find((r) => r.method === "PUT");
-    expect(put?.path).toBe("/api/v1/engines/stub/default-network");
-    expect(put?.body).toEqual({ sha256: next.sha256 });
+    const puts = sent.filter((r) => r.method === "PUT");
+    expect(puts.map((r) => r.path)).toEqual([
+      "/api/v1/engines/stub/default-network",
+      "/api/v1/engines/stub/default-network",
+    ]);
+    expect(puts.map((r) => r.body)).toEqual([{ sha256: next.sha256 }, { sha256: null }]);
+  });
+
+  it("shows a default whose file went missing as chosen, but not choosable again", async () => {
+    const lost = network("Lost", { state: "missing", is_default: true });
+    serve(OWNER, [lost, network("Next")]);
+
+    await openPage();
+
+    const picker = defaultPicker();
+    expect(picker?.value).toBe(lost.sha256);
+    expect(optionsOf(picker)).toEqual(["None", "Lost (File missing)", "Next"]);
+    expect(
+      picker?.querySelector<HTMLOptionElement>(`option[value="${lost.sha256}"]`)?.disabled,
+    ).toBe(true);
   });
 
   it("says why a Network can't become the default", async () => {
     const detail = "Next is deleted or its file is missing, so it can't be the default.";
-    serve(OWNER, [network("Next")], undefined, {
+    const next = network("Next");
+    serve(OWNER, [next], undefined, {
       status: 409,
       body: { type: "network-not-live", title: "Conflict", status: 409, detail },
     });
     await openPage();
 
-    await click(buttonIn(rowOf("Next"), "Make default"));
+    await choose(defaultPicker(), next.sha256);
 
     expect(panel()?.textContent).toContain(detail);
   });
 
-  it("offers other members neither Upload nor Make default", async () => {
+  it("offers other members neither Upload nor a choice of default", async () => {
     serve({ username: "cy", role: "member", status: "active" }, [network("Next")]);
 
     await openPage();
 
     expect(rowOf("Next")).toBeDefined();
-    expect(buttonIn(rowOf("Next"), "Make default")).toBeUndefined();
+    expect(defaultPicker()).toBeUndefined();
     expect(buttonIn(panel(), "Upload Network")).toBeUndefined();
   });
 
-  it("offers approvers Upload and Make default on an Engine they don't own", async () => {
+  it("offers approvers Upload and a choice of default on an Engine they don't own", async () => {
     serve({ username: "dee", role: "approver", status: "active" }, [network("Next")]);
 
     await openPage();
 
-    expect(buttonIn(rowOf("Next"), "Make default")).toBeDefined();
+    expect(defaultPicker()).toBeDefined();
     expect(buttonIn(panel(), "Upload Network")).toBeDefined();
   });
 

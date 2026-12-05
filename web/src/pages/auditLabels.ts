@@ -6,8 +6,8 @@ import type {
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
-import { BOOK_STATE_LABELS, isBookState, isVariant, sizeLabel, VARIANT_LABELS } from "./bookLabels";
-import { shortBookHash } from "./newTestForm";
+import { isVariant, VARIANT_LABELS } from "./bookLabels";
+import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
@@ -171,9 +171,9 @@ function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
   // A Book by its short hash: the log keeps no name, which may change with re-uploads.
-  if (key === "book" && typeof value === "string") return shortBookHash(value);
+  if (key === "book" && typeof value === "string") return shortHash(value);
   // A Network by its short hash too: its name may change.
-  if (key === "default_network" && typeof value === "string") return shortBookHash(value);
+  if (key === "default_network" && typeof value === "string") return shortHash(value);
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);
@@ -262,7 +262,7 @@ function networkAdded(details: Record<string, unknown>): string {
 function fileState(change: unknown): string {
   if (typeof change !== "object" || change === null) return "";
   if (!("from" in change) || !("to" in change)) return "";
-  const label = (state: unknown) => (isBookState(state) ? BOOK_STATE_LABELS[state] : text(state));
+  const label = (state: unknown) => (isFileState(state) ? FILE_STATE_LABELS[state] : text(state));
   return `${label(change.from)} → ${label(change.to)}`;
 }
 

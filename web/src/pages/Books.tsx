@@ -24,18 +24,16 @@ import {
 import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import {
-  BOOK_STATE_LABELS,
   blockedReason,
   defaultLabel,
   isInstanceDefault,
   mayDeleteBook,
   savedMessage,
-  sizeLabel,
   uploadParams,
   VARIANT_LABELS,
 } from "./bookLabels";
 import { Field } from "./Field";
-import { shortBookHash } from "./newTestForm";
+import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
 import { TEST_STATE_LABELS } from "./testLabels";
 
@@ -127,7 +125,7 @@ function BookRow({ book }: { book: Book }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{book.name}</span>
             {isInstanceDefault(book) && <Badge>Default</Badge>}
-            {book.state !== "live" && <Badge>{BOOK_STATE_LABELS[book.state]}</Badge>}
+            {book.state !== "live" && <Badge>{FILE_STATE_LABELS[book.state]}</Badge>}
           </div>
           <div className="text-muted-foreground text-xs">
             {book.format.toUpperCase()}, {VARIANT_LABELS[book.variant]}
@@ -135,7 +133,7 @@ function BookRow({ book }: { book: Book }) {
           </div>
         </TableCell>
         <TableCell className="font-mono text-xs" title={book.sha256}>
-          {shortBookHash(book.sha256)}
+          {shortHash(book.sha256)}
         </TableCell>
         <TableCell className="text-right tabular-nums">{count(book.positions)}</TableCell>
         <TableCell className="text-right tabular-nums">{sizeLabel(book.size)}</TableCell>
