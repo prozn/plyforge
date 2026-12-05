@@ -1,0 +1,125 @@
+"""Content-addressed file storage: each file under its store's root, named by the full
+SHA-256 of its content, so equal files share one however they arrived.
+
+An upload arrives in a scratch file, capped as it streams. What the caller makes of it
+(decompressed, checked, hashed) is staged next to the published files, then published
+for the commit that records it and removed again if that commit fails. Each kind of
+file has its own `FileStore`, with its own root under `/data` and its own `adding` lock.
+"""
+
+import contextlib
+import os
+import tempfile
+from pathlib import Path
+from typing import IO, TYPE_CHECKING, Protocol
+
+import anyio
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+
+MB = 1024 * 1024
+# What a compressed file may hold beyond its content: its headers, or the little a
+# format adds to text it can't shrink.
+ARCHIVE_HEADROOM = MB
+
+
+class FileTooLarge(Exception):
+    """The file is larger than the instance allows."""
+
+
+class CappedWriter:
+    """Writes to `target`, raising FileTooLarge with `message` once more than `cap`
+    bytes came."""
+
+    def __init__(self, target: IO[bytes], cap: int, message: str) -> None:
+        self.size = 0
+        self._target = target
+        self._cap = cap
+        self._message = message
+
+    def expect(self, size: int) -> None:
+        """Refuse at once what is declared to be `size` bytes, if that passes the cap."""
+        if size > self._cap:
+            raise FileTooLarge(self._message)
+
+    def write(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        self.expect(self.size)
+        self._target.write(chunk)
+
+
+def arrival_writer(target: IO[bytes], cap: int) -> CappedWriter:
+    """A writer for a file as it arrives, compressed or not. It allows a little over
+    `cap` for an archive's own headers around content of exactly `cap` bytes."""
+    return CappedWriter(target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB.")
+
+
+class Staged(Protocol):
+    """A file staged in a store's staging directory, under the hash it will be
+    published as."""
+
+    @property
+    def path(self) -> Path: ...
+
+    @property
+    def sha256(self) -> str: ...
+
+
+class FileStore:
+    """Files under `root`, each named by the SHA-256 of its content."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.staging = root / ".staging"
+        # Held while a file is checked for, recorded, published and committed.
+        self.adding = anyio.Lock()
+
+    def path(self, sha256: str) -> Path:
+        return self.root / sha256
+
+    def has(self, sha256: str) -> bool:
+        return self.path(sha256).is_file()
+
+    def remove(self, sha256: str) -> None:
+        self.path(sha256).unlink(missing_ok=True)
+
+    @contextlib.contextmanager
+    def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
+        """A scratch file in the staging directory for an upload as it arrived, removed
+        afterwards."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.staging, prefix="raw-") as file:
+            yield Path(file.name), file
+
+    @contextlib.asynccontextmanager
+    async def staged[S: Staged](self, stage: Callable[[Path], S]) -> AsyncGenerator[S]:
+        """Stage a file for the block: `stage` writes it into the staging directory it is
+        given, outside the event loop, and says where and under which hash. The staged
+        copy is gone afterwards, whether it was published or not."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        staged = await anyio.to_thread.run_sync(stage, self.staging)
+        try:
+            yield staged
+        finally:
+            staged.path.unlink(missing_ok=True)
+
+    def publish(self, staged: Staged) -> None:
+        """Move a staged file into place. Equal files have equal bytes, so replacing one
+        published at the same time is harmless."""
+        os.replace(staged.path, self.path(staged.sha256))
+
+    @contextlib.asynccontextmanager
+    async def publishing(
+        self, staged: Staged, committed: Callable[[], Awaitable[bool]]
+    ) -> AsyncGenerator[None]:
+        """Publish a staged file for the commit the block makes, so a committed record
+        always has its file. If the block fails, the file is removed again unless
+        `committed` says the commit went through after all. Hold `adding`."""
+        self.publish(staged)
+        try:
+            yield
+        except BaseException:
+            if not await committed():
+                self.remove(staged.sha256)
+            raise

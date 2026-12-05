@@ -22,12 +22,12 @@ from plyforge.api import (
     worker_tokens,
     workers,
 )
-from plyforge.books import BookStore
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
 from plyforge.db import Database, run_migrations, wait_for_database
 from plyforge.draws import Draws, SystemDraws
+from plyforge.file_store import FileStore
 from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
 from plyforge.pgns import PgnStore
@@ -96,7 +96,7 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         draws=draws or SystemDraws(),
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
-        books=BookStore(settings.data_dir / "books"),
+        books=FileStore(settings.data_dir / "books"),
         pgns=PgnStore(settings.data_dir / "pgns"),
         passwords=passwords or Passwords(),
     )
