@@ -516,7 +516,13 @@ function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
                   )}
                 </TableCell>
                 <TableCell className="font-mono text-xs">
-                  cd {profile.build_dir} && make {profile.make_args.join(" ")}
+                  cd {profile.build_dir} && make{" "}
+                  {[
+                    ...(profile.network_make_variable === null
+                      ? []
+                      : [`${profile.network_make_variable}=<network>`]),
+                    ...profile.make_args,
+                  ].join(" ")}
                 </TableCell>
                 <TableCell className="text-xs">{compilersLabel(profile.compilers)}</TableCell>
                 <TableCell className="text-muted-foreground text-xs">

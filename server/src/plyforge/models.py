@@ -312,6 +312,10 @@ class BuildProfile(Base):
     build_dir: Mapped[str] = mapped_column(String(255))
     # Extra `NAME=value` arguments to `make`, such as `TUNE=1`.
     make_args: Mapped[list[str]] = mapped_column(ARRAY(String(256)), server_default="{}")
+    # The `make` variable a worker sets to the Network's path; None for an engine that
+    # bundles or downloads its own network. No server default, so that None is stored
+    # as given: the API defaults it to `EVALFILE`.
+    network_make_variable: Mapped[str | None] = mapped_column(String(64))
     # The speed time controls are scaled to; None uses the Engine's.
     reference_nps: Mapped[int | None]
     # Whether a test needs each side's bench up front, typed or read from the commit's

@@ -645,7 +645,15 @@ def _profile_exists(engine: models.Engine, name: str) -> Problem:
 
 # The settings of `BuildSettings`, which a Build profile stores as the API takes them,
 # apart from the forms `_apply_settings` gives them.
-BUILD_SETTINGS = ("build_dir", "make_args", "check_bench", "compilers", "cpu_flags", "oses")
+BUILD_SETTINGS = (
+    "build_dir",
+    "make_args",
+    "network_make_variable",
+    "check_bench",
+    "compilers",
+    "cpu_flags",
+    "oses",
+)
 
 
 def _apply_settings(
@@ -755,10 +763,15 @@ async def update_build_profile(
             renamed_in[label] = layer_changes(row.settings, renamed)
             row.settings = renamed
         profile.name = body.name
-    # Those left out stay; a null Reference NPS, given, falls back to the Engine's.
-    given = [field for field in BUILD_SETTINGS if getattr(body, field) is not None]
-    if "reference_nps" in body.model_fields_set:
-        given.append("reference_nps")
+    # Those left out stay; a null Reference NPS, given, falls back to the Engine's, and a
+    # null network make variable, given, means none.
+    nullable = {"reference_nps", "network_make_variable"}
+    given = [
+        field
+        for field in (*BUILD_SETTINGS, "reference_nps")
+        if field in body.model_fields_set
+        if field in nullable or getattr(body, field) is not None
+    ]
     _apply_settings(profile, body, given)
     moved = {}
     if body.is_default and not profile.is_default:

@@ -106,6 +106,7 @@ const SETTING_LABELS: Record<string, string> = {
   reference_nps: "Reference NPS",
   build_dir: "build directory",
   make_args: "make arguments",
+  network_make_variable: "network make variable",
   check_bench: "bench check",
   compilers: "compilers",
   cpu_flags: "CPU flags",

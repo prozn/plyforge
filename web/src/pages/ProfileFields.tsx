@@ -13,10 +13,14 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { parseMakeArgs } from "./engineSettings";
 import { Field } from "./Field";
 
-/** A Build profile as the form holds it; blank Reference NPS falls back to the Engine's. */
+/** A Build profile as the form holds it; blank Reference NPS falls back to the Engine's.
+ * `network` says whether a worker sets a make variable to the Network's path; the name
+ * typed stays while "none" is chosen, in case the choice is undone. */
 export type ProfileDraft = {
   build_dir: string;
   make_args: string;
+  network: "variable" | "none";
+  network_make_variable: string;
   compilers: AcceptedCompiler[];
   cpu_flags: CpuFlag[];
   oses: OperatingSystem[];
@@ -24,9 +28,14 @@ export type ProfileDraft = {
   check_bench: boolean;
 };
 
+/** The make variable most engines read their network's path from. */
+const DEFAULT_NETWORK_MAKE_VARIABLE = "EVALFILE";
+
 export const NEW_PROFILE: ProfileDraft = {
   build_dir: ".",
   make_args: "",
+  network: "variable",
+  network_make_variable: DEFAULT_NETWORK_MAKE_VARIABLE,
   compilers: [
     { compiler: "gcc", min_version: null },
     { compiler: "clang", min_version: null },
@@ -41,6 +50,8 @@ export function draftOf(profile: BuildProfile): ProfileDraft {
   return {
     build_dir: profile.build_dir,
     make_args: profile.make_args.join(" "),
+    network: profile.network_make_variable === null ? "none" : "variable",
+    network_make_variable: profile.network_make_variable ?? DEFAULT_NETWORK_MAKE_VARIABLE,
     compilers: profile.compilers,
     cpu_flags: profile.cpu_flags,
     oses: profile.oses,
@@ -54,6 +65,7 @@ export function profileBody(draft: ProfileDraft) {
   return {
     build_dir: draft.build_dir,
     make_args: parseMakeArgs(draft.make_args),
+    network_make_variable: draft.network === "none" ? null : draft.network_make_variable.trim(),
     compilers: draft.compilers.map((c) => ({
       compiler: c.compiler,
       min_version: c.min_version?.trim() || null,
@@ -93,6 +105,7 @@ export function ProfileFields({
 }) {
   const set = (changes: Partial<ProfileDraft>) => onChange({ ...draft, ...changes });
   const checkId = useId();
+  const networkId = useId();
   return (
     <div className="grid gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -118,6 +131,43 @@ export function ProfileFields({
           )}
         </Field>
       </div>
+      <fieldset className="grid gap-2">
+        <legend className="text-sm font-medium">Network</legend>
+        <p className="text-muted-foreground text-xs">
+          How a worker tells make where the test's Network is.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name={networkId}
+              checked={draft.network === "variable"}
+              onChange={() => set({ network: "variable" })}
+            />
+            Set the make variable
+          </label>
+          <Input
+            aria-label="Network make variable"
+            required={draft.network === "variable"}
+            disabled={draft.network === "none"}
+            pattern="[A-Za-z_][A-Za-z0-9_]*"
+            title="A make variable name, such as EVALFILE."
+            value={draft.network_make_variable}
+            onChange={(event) => set({ network_make_variable: event.target.value })}
+            className="w-40 font-mono"
+          />
+          <span className="text-muted-foreground text-xs">to its path</span>
+        </div>
+        <label className="flex items-center gap-1.5 text-sm">
+          <input
+            type="radio"
+            name={networkId}
+            checked={draft.network === "none"}
+            onChange={() => set({ network: "none" })}
+          />
+          None: the engine bundles or downloads its own network
+        </label>
+      </fieldset>
       <CompilersField compilers={draft.compilers} onChange={(compilers) => set({ compilers })} />
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">Required CPU flags</legend>

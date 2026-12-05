@@ -34,6 +34,7 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
                 "name": "default",
                 "build_dir": "src",
                 "make_args": [],
+                "network_make_variable": "EVALFILE",
                 "is_default": True,
                 "reference_nps": None,
                 "check_bench": True,
@@ -233,6 +234,68 @@ async def test_make_args_are_variables_the_worker_does_not_set_itself(
             json={"name": "Stub", "repo_url": stub_engine.url, "make_args": make_args},
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, make_args
+
+
+async def test_a_build_profile_names_its_network_make_variable_or_none(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    custom = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "nnue", "network_make_variable": "NNUE_FILE"},
+    )
+    bundled = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "bundled", "network_make_variable": None},
+    )
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"network_make_variable": None}
+    )
+    restored = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/bundled", json={"network_make_variable": "EVALFILE"}
+    )
+    untouched = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/nnue", json={"check_bench": False}
+    )
+
+    assert custom.status_code == HTTPStatus.CREATED, custom.text
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
+    assert bundled.json()["build_profiles"][-1]["network_make_variable"] is None
+    assert edited.status_code == HTTPStatus.OK, edited.text
+    assert restored.status_code == HTTPStatus.OK, restored.text
+    profiles = {p["name"]: p["network_make_variable"] for p in untouched.json()["build_profiles"]}
+    assert profiles == {"default": None, "nnue": "NNUE_FILE", "bundled": "EVALFILE"}
+    edits = [
+        entry["details"]
+        for entry in (await instance.client.get("/api/v1/audit")).json()["items"]
+        if entry["action"] == "build_profile.edited"
+    ]
+    assert [(e["profile"], e.get("network_make_variable")) for e in edits] == [
+        ("nnue", None),
+        ("bundled", {"from": None, "to": "EVALFILE"}),
+        ("default", {"from": "EVALFILE", "to": None}),
+    ]
+
+
+async def test_a_network_make_variable_is_a_name_the_worker_does_not_set_itself(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Each name stands for one way the name can be invalid: empty, holding a value,
+    starting with a digit, and reserved for the worker."""
+    await instance.register_stub_engine(stub_engine)
+
+    for name in ("", "EVALFILE=nn.bin", "1EVAL", "EXE"):
+        created = await instance.client.post(
+            "/api/v1/engines/stub/profiles",
+            json={"name": "nnue", "network_make_variable": name},
+        )
+        edited = await instance.client.patch(
+            "/api/v1/engines/stub/profiles/default", json={"network_make_variable": name}
+        )
+        assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
+        assert edited.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
+        assert edited.headers["content-type"] == "application/problem+json"
 
 
 async def test_a_renamed_engine_redirects_from_its_old_slug(

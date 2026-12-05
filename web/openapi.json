@@ -816,6 +816,17 @@
             "title": "Name",
             "type": "string"
           },
+          "network_make_variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network Make Variable"
+          },
           "oses": {
             "items": {
               "$ref": "#/components/schemas/OperatingSystem"
@@ -839,6 +850,7 @@
           "name",
           "build_dir",
           "make_args",
+          "network_make_variable",
           "is_default",
           "reference_nps",
           "check_bench",
@@ -904,6 +916,21 @@
             "title": "Name",
             "type": "string"
           },
+          "network_make_variable": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "EVALFILE",
+            "title": "Network Make Variable"
+          },
           "oses": {
             "default": [],
             "items": {
@@ -934,7 +961,7 @@
       },
       "BuildProfileUpdate": {
         "additionalProperties": false,
-        "description": "The settings to change; those left out stay. `reference_nps` null falls back to the\nEngine's. `is_default` true makes it the default; to move the default, make another\nprofile the default.",
+        "description": "The settings to change; those left out stay. `reference_nps` null falls back to the\nEngine's, and `network_make_variable` null means the engine needs no Network path.\n`is_default` true makes it the default; to move the default, make another\nprofile the default.",
         "properties": {
           "build_dir": {
             "anyOf": [
@@ -1033,6 +1060,20 @@
               }
             ],
             "title": "Name"
+          },
+          "network_make_variable": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network Make Variable"
           },
           "oses": {
             "anyOf": [
@@ -1745,6 +1786,21 @@
             "pattern": "[A-Za-z0-9]",
             "title": "Name",
             "type": "string"
+          },
+          "network_make_variable": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "EVALFILE",
+            "title": "Network Make Variable"
           },
           "oses": {
             "default": [],
