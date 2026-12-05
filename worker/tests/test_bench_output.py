@@ -1,5 +1,6 @@
 """Reading the node count and speed from the `bench` output of real engines."""
 
+import sys
 from pathlib import Path
 
 import anyio
@@ -53,17 +54,25 @@ def test_a_node_count_too_large_to_report_is_an_error() -> None:
         parse_bench(f"OVERALL: {2**31} nodes 1000000 nps\n")
 
 
+# An engine that only benches, as a shell script, or a batch file on Windows.
+ENGINE_SCRIPT = {
+    False: "#!/bin/sh\necho 'OVERALL: 4120000 nodes 1650213 nps'\n",
+    True: "@echo OVERALL: 4120000 nodes 1650213 nps\r\n",
+}
+
+
 def test_a_bench_runs_a_binary_given_by_a_relative_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A worker home such as `.dev/worker` gives relative binary paths, and each bench
     runs in its binary's own directory."""
-    engine = tmp_path / "builds" / "engine"
+    name = "engine.cmd" if sys.platform == "win32" else "engine"
+    engine = tmp_path / "builds" / name
     engine.parent.mkdir()
-    engine.write_text("#!/bin/sh\necho 'OVERALL: 4120000 nodes 1650213 nps'\n")
+    engine.write_text(ENGINE_SCRIPT[sys.platform == "win32"])
     engine.chmod(0o755)
     monkeypatch.chdir(tmp_path)
 
-    result = anyio.run(bench_every_slot, Path("builds/engine"), 2)
+    result = anyio.run(bench_every_slot, Path("builds") / name, 2)
 
     assert result == BenchResult(nodes=[4120000] * 2, nps=[1650213.0] * 2)

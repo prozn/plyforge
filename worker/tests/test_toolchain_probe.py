@@ -129,21 +129,24 @@ async def test_apples_gxx_shim_reports_as_clang() -> None:
     assert {CpuFlag.NEON, CpuFlag.DOTPROD} <= toolchain.tools["clang"].cpu_flags
 
 
+# A compiler directory outside PATH, absolute on this platform as the probe makes pinned
+# paths: under `C:\\opt` on Windows.
+GCC_15_DIR = Path("/opt/gcc-15/bin").absolute()
+
+
 async def test_cc_and_cxx_pin_the_compilers_paths() -> None:
+    cc, cxx = str(GCC_15_DIR / "gcc"), str(GCC_15_DIR / "g++")
     tools = FakeTools(
         {
             **BASICS,
             **c_compiler("gcc", "g++", CLANG_DUMP),  # not the one wanted
-            **c_compiler("/opt/gcc-15/bin/gcc", "/opt/gcc-15/bin/g++", GCC_DUMP),
+            **c_compiler(cc, cxx, GCC_DUMP),
         }
     )
 
-    toolchain = await probe_toolchain(tools, cc="/opt/gcc-15/bin/gcc", cxx="/opt/gcc-15/bin/g++")
+    toolchain = await probe_toolchain(tools, cc=cc, cxx=cxx)
 
-    assert toolchain.tools["gcc"].make_vars == {
-        "CC": "/opt/gcc-15/bin/gcc",
-        "CXX": "/opt/gcc-15/bin/g++",
-    }
+    assert toolchain.tools["gcc"].make_vars == {"CC": cc, "CXX": cxx}
 
 
 async def test_pinned_paths_that_are_no_compiler_pair_are_an_error() -> None:
