@@ -1,0 +1,77 @@
+"""Building an engine with this machine's real git and make."""
+
+import shutil
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler
+from plyforge_worker.builds import build_engine
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = [pytest.mark.anyio, pytest.mark.native]
+
+# Names the binary as OpenBench expects, and as mudskipper's makefile does: `$(EXE)`,
+# with `.exe` on Windows. It writes a script rather than compiling, so no compiler is
+# needed.
+OPENBENCH_MAKEFILE = """\
+ifeq ($(OS),Windows_NT)
+    OUT := $(EXE).exe
+else
+    OUT := $(EXE)
+endif
+
+default:
+\tprintf 'engine\\n' > $(OUT)
+"""
+
+
+def _git(*args: str, cwd: Path) -> str:
+    git = shutil.which("git")
+    assert git is not None, "git is not on PATH"
+    command = [git, "-c", "user.name=test", "-c", "user.email=test@example.com", *args]
+    return subprocess.run(
+        command, cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _engine_repo(root: Path) -> tuple[Path, str]:
+    """A git repo with an OpenBench makefile in `openbench/tune`, and its commit."""
+    (root / "openbench" / "tune").mkdir(parents=True)
+    (root / "openbench" / "tune" / "Makefile").write_text(OPENBENCH_MAKEFILE)
+    _git("init", "--quiet", cwd=root)
+    _git("add", ".", cwd=root)
+    _git("commit", "--quiet", "-m", "engine", cwd=root)
+    return root, _git("rev-parse", "HEAD", cwd=root)
+
+
+async def test_the_binary_make_names_for_this_platform_is_built_and_then_reused(
+    tmp_path: Path,
+) -> None:
+    """On Windows that is `<EXE>.exe`. Runs the real git and make: `just test-worker`
+    includes it."""
+    repo, sha = _engine_repo(tmp_path / "engine")
+    spec = BuildSpec(
+        engine="engine",
+        repo_url=repo.as_uri(),
+        ref="main",
+        sha=sha,
+        build_dir="openbench/tune",
+        compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
+    )
+    home = tmp_path / "worker"
+
+    binary = await build_engine(spec, home, "gcc 15.2.0", {})
+
+    suffix = ".exe" if sys.platform == "win32" else ""
+    assert binary.name == f"engine-{sha[:12]}{suffix}"
+    assert binary.read_text() == "engine\n"
+
+    # Out of reach, so that only the built binary can answer the second call.
+    repo.rename(tmp_path / "gone")
+    (home / "repos").rename(tmp_path / "gone-repos")
+    assert await build_engine(spec, home, "gcc 15.2.0", {}) == binary
