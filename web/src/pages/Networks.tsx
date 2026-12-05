@@ -8,6 +8,7 @@ import {
   useListNetworks,
 } from "@/api/generated";
 import type { Engine, Network } from "@/api/generated/model";
+import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 import { uploadFile } from "@/api/upload";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,20 +22,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
+import { Badge } from "./Badge";
 import { Field } from "./Field";
 import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
 
 const PAGE_SIZE = 50;
-// The most Networks the API returns at once.
-const MOST = 200;
 const NONE: readonly Network[] = [];
-
-function Badge({ children }: { children: string }) {
-  return (
-    <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-xs">{children}</span>
-  );
-}
 
 /** What the form says once an upload is saved: a file the Engine already has keeps its
  * Network, which is live again if it was deleted or missing. */
@@ -114,17 +108,10 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
 }
 
 /** The Engine's Networks that aren't deleted, read a page at a time. */
-async function listAllNetworks(slug: string, signal?: AbortSignal): Promise<Network[]> {
-  const networks: Network[] = [];
-  for (;;) {
-    const page = await listNetworks(
-      slug,
-      { deleted: false, limit: MOST, offset: networks.length },
-      { signal },
-    );
-    networks.push(...page.items);
-    if (page.items.length === 0 || networks.length >= page.total) return networks;
-  }
+function listAllNetworks(slug: string, signal?: AbortSignal): Promise<Network[]> {
+  return readAll((offset) =>
+    listNetworks(slug, { deleted: false, limit: API_PAGE_LIMIT, offset }, { signal }),
+  );
 }
 
 /**

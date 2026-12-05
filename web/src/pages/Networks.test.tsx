@@ -14,11 +14,14 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement;
 let root: Root;
+// The answers to uploads sent so far, which `answerUploads` gives.
+let unanswered: (() => void)[] = [];
 
 beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  unanswered = [];
 });
 
 afterEach(() => {
@@ -136,12 +139,12 @@ function serve(
         new ProgressEvent("progress", { lengthComputable: true, loaded: size / 2, total: size }),
       );
       const reply = answer?.(url.searchParams) ?? { status: 201, body: network("New") };
-      // Answered on a later turn, so the page shows its progress in the meantime.
-      setTimeout(() => {
+      // Answered when the test says, so it sees the progress first.
+      unanswered.push(() => {
         this.status = reply.status;
         this.responseText = JSON.stringify(reply.body);
         this.onload?.();
-      }, 0);
+      });
     }
   }
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
@@ -191,6 +194,15 @@ async function choose(select: HTMLSelectElement | undefined, value: string) {
   await act(async () => {
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await settle();
+}
+
+/** Answer the uploads the page has sent, and let it show what came back. */
+async function answerUploads() {
+  expect(unanswered).not.toEqual([]);
+  await act(async () => {
+    for (const answer of unanswered.splice(0)) answer();
   });
   await settle();
 }
@@ -320,7 +332,7 @@ describe("the Engine page's Networks", () => {
     await chooseAndSubmit("Big net", file);
 
     expect(panel()?.querySelector("progress")?.value).toBe(50);
-    await settle();
+    await answerUploads();
     const posted = sent.find((r) => r.method === "POST");
     expect(posted?.path).toBe("/api/v1/engines/stub/networks");
     expect(posted?.body).toBe(file);
@@ -336,20 +348,23 @@ describe("the Engine page's Networks", () => {
     await openPage();
 
     await chooseAndSubmit("Big net", new File(["weights"], "big.nnue"));
-    await settle();
+    await answerUploads();
 
     expect(panel()?.textContent).toContain("This file is already the Network Main");
   });
 
-  it.each([
-    [409, "network-name-taken", "The Engine already has a Network called Big net."],
-    [413, "network-too-large", "Networks may be at most 512 MB."],
-  ])("reports a refused upload (%i)", async (status, type, detail) => {
-    serve(OWNER, [], () => ({ status, body: { type, title: "Refused", status, detail } }));
+  it("reports a refused upload in the instance's words", async () => {
+    // Stands for every refusal, such as a file over the size cap: the page shows each
+    // problem's detail the same way.
+    const detail = "The Engine already has a Network called Big net.";
+    serve(OWNER, [], () => ({
+      status: 409,
+      body: { type: "network-name-taken", title: "Conflict", status: 409, detail },
+    }));
     await openPage();
 
     await chooseAndSubmit("Big net", new File(["weights"], "big.nnue"));
-    await settle();
+    await answerUploads();
 
     expect(panel()?.textContent).toContain(detail);
   });

@@ -170,10 +170,10 @@ function capitalised(value: string): string {
 function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
-  // A Book by its short hash: the log keeps no name, which may change with re-uploads.
-  if (key === "book" && typeof value === "string") return shortHash(value);
-  // A Network by its short hash too: its name may change.
-  if (key === "default_network" && typeof value === "string") return shortHash(value);
+  // A Book or Network by its short hash: the log keeps no name, which may change.
+  if ((key === "book" || key === "default_network") && typeof value === "string") {
+    return shortHash(value);
+  }
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);

@@ -1,19 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { getListBooksQueryKey, listBooks } from "@/api/generated";
 import type { Book } from "@/api/generated/model";
+import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 
-// The most Books the API returns at once.
-const PAGE = 200;
 const NONE: readonly Book[] = [];
 
 /** Every Book on the instance, deleted ones too, read a page at a time. */
-export async function listAllBooks(signal?: AbortSignal): Promise<Book[]> {
-  const books: Book[] = [];
-  for (;;) {
-    const page = await listBooks({ limit: PAGE, offset: books.length }, { signal });
-    books.push(...page.items);
-    if (page.items.length === 0 || books.length >= page.total) return books;
-  }
+export function listAllBooks(signal?: AbortSignal): Promise<Book[]> {
+  return readAll((offset) => listBooks({ limit: API_PAGE_LIMIT, offset }, { signal }));
 }
 
 /**

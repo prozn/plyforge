@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/table";
 import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
+import { Badge } from "./Badge";
 import {
   blockedReason,
   defaultLabel,
@@ -39,12 +40,6 @@ import { TEST_STATE_LABELS } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
 const PAGE_SIZE = 50;
-
-function Badge({ children }: { children: string }) {
-  return (
-    <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-xs">{children}</span>
-  );
-}
 
 /** Engines › Books: the instance's Books, adding one, and deleting those nothing uses. */
 export function Books() {

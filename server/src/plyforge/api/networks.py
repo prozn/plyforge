@@ -65,14 +65,6 @@ def _view(network: models.Network, store: NetworkStore) -> Network:
     )
 
 
-async def _of_engine(db: AsyncSession, engine_id: int, sha256: str) -> models.Network | None:
-    return await db.scalar(
-        select(models.Network).where(
-            models.Network.engine_id == engine_id, models.Network.sha256 == sha256
-        )
-    )
-
-
 @router.get("/{slug}/networks")
 async def list_networks(
     engine: PathEngine,
@@ -212,7 +204,9 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
                 services.database, engine.id, staged.sha256
             )
 
-        if (existing := await _of_engine(db, engine.id, staged.sha256)) is not None:
+        if (
+            existing := await network_lifecycle.network_of(db, engine.id, staged.sha256)
+        ) is not None:
             if network_state(store, existing) is not models.NetworkState.LIVE:
                 await network_lifecycle.restore(
                     db,

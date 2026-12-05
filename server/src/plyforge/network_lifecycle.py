@@ -24,6 +24,15 @@ if TYPE_CHECKING:
     from plyforge.networks import NetworkStore, StagedNetwork
 
 
+async def network_of(db: AsyncSession, engine_id: int, sha256: str) -> models.Network | None:
+    """The Engine's Network of this file, deleted or not, if it has one."""
+    return await db.scalar(
+        select(models.Network).where(
+            models.Network.engine_id == engine_id, models.Network.sha256 == sha256
+        )
+    )
+
+
 async def committed(database: Database, engine_id: int, sha256: str) -> bool:
     """Whether the Engine's Network of this file is live after a commit that raised, as
     when Postgres committed but the reply was lost. True when that can't be told, since a
@@ -117,11 +126,7 @@ async def set_default(
     )
     chosen = None
     if sha256 is not None:
-        chosen = await db.scalar(
-            select(models.Network).where(
-                models.Network.engine_id == engine.id, models.Network.sha256 == sha256
-            )
-        )
+        chosen = await network_of(db, engine.id, sha256)
         if chosen is None:
             raise NetworkNotFound(sha256)
         if network_state(store, chosen) is not models.NetworkState.LIVE:

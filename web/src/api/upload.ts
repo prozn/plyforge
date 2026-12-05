@@ -1,5 +1,5 @@
 // Uploads that report their progress, which fetch can't: a Network may be hundreds of MB.
-import { ApiProblem, problemOf } from "./fetcher";
+import { ApiProblem, CSRF_HEADER, problemOf } from "./fetcher";
 
 /** What the server answered a successful upload with. */
 export interface Uploaded<T> {
@@ -20,15 +20,21 @@ export function uploadFile<T>(
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", url);
-    request.setRequestHeader("X-Plyforge-CSRF", "1");
+    request.setRequestHeader(CSRF_HEADER.name, CSRF_HEADER.value);
     request.setRequestHeader("Content-Type", "application/octet-stream");
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
     };
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) {
-        // The generated client names T from the schema; the body is trusted to match it.
-        resolve({ status: request.status, body: JSON.parse(request.responseText || "null") });
+        try {
+          // The generated client names T from the schema; the body is trusted to match it.
+          resolve({ status: request.status, body: JSON.parse(request.responseText || "null") });
+        } catch {
+          reject(
+            new ApiProblem({ title: "The server's answer wasn't JSON.", status: request.status }),
+          );
+        }
         return;
       }
       const response = new Response(request.responseText, {
