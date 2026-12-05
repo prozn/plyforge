@@ -163,6 +163,7 @@ async def test_a_worker_too_slow_for_the_limit_is_refused_that_test(
 async def test_a_nodes_test_plays_unscaled_on_a_worker_too_slow_for_a_clock(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Stands for depth tests too: neither plays on time."""
     _, token = await stub_test(instance, stub_engine, reference_nps=4_000_000, tc="N=25000")
 
     async with raw_worker(instance, token, threads=THREADS) as slow:

@@ -397,9 +397,8 @@ async def _save_tc(instance: Instance, path: str, tc: str) -> httpx2.Response:
         case "engine defaults":
             return await client.put("/api/v1/engines/stub/defaults/sprt", json={"tc": tc})
         case "preset":
-            name = tc.replace("=", "-")
             return await client.post(
-                "/api/v1/engines/stub/presets", json={"name": name, "settings": {"tc": tc}}
+                "/api/v1/engines/stub/presets", json={"name": "Fixed", "settings": {"tc": tc}}
             )
         case _:
             body = draft(
@@ -410,16 +409,17 @@ async def _save_tc(instance: Instance, path: str, tc: str) -> httpx2.Response:
 
 @pytest.mark.anyio  # before collection ends, or the parameters are lost
 @pytest.mark.parametrize("path", ["instance defaults", "engine defaults", "preset", "overrides"])
-async def test_every_place_settings_are_saved_takes_each_time_control_form(
+async def test_every_place_settings_are_saved_checks_the_time_control(
     instance: Instance, stub_engine: StubEngineRepo, path: str
 ) -> None:
-    """The unit tests in test_time_control cover which time controls are refused."""
+    """The unit tests in test_time_control cover which time controls are accepted and
+    refused; this checks each save path uses those rules."""
     await instance.register_stub_engine(stub_engine)
 
-    saved = [await _save_tc(instance, path, tc) for tc in ("40/60", "MT=100", "N=25000", "D=12")]
+    saved = await _save_tc(instance, path, "N=25000")
     refused = await _save_tc(instance, path, "D=256")
 
-    assert all(r.is_success for r in saved), [r.text for r in saved]
+    assert saved.is_success, saved.text
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     [error] = refused.json()["errors"]
     assert error["loc"][-1] == "tc"

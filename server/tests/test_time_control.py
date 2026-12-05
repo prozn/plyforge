@@ -17,11 +17,22 @@ def test_each_form_is_accepted(tc: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("tc", "message"),
+    [
+        ("0", "some time"),
+        ("0+0", "some time"),
+        ("0/10", "at least 1"),
+        ("D=256", "at most 255"),
+    ],
+)
+def test_a_time_control_that_gives_nothing_to_search_is_refused(tc: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        checked_time_control(tc)
+
+
+@pytest.mark.parametrize(
     "tc",
     [
-        "0",
-        "0+0",
-        "0/10",
         "MT=0",
         "N=0",
         "D=0",
@@ -30,7 +41,6 @@ def test_each_form_is_accepted(tc: str) -> None:
         "MT=1.5",
         "N=100.0",
         "D=2.5",
-        "D=256",
         "mt=100",
         "MT=",
         "MT=100+1",
@@ -38,8 +48,8 @@ def test_each_form_is_accepted(tc: str) -> None:
         "S=10",
     ],
 )
-def test_anything_else_is_refused(tc: str) -> None:
-    with pytest.raises(ValueError, match=r"."):
+def test_anything_but_the_four_forms_is_refused(tc: str) -> None:
+    with pytest.raises(ValueError, match="not a time control"):
         checked_time_control(tc)
 
 

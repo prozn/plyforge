@@ -276,6 +276,25 @@ describe("field errors", () => {
     });
   });
 
+  it("put a refused time control beside the Time control setting", () => {
+    const refused = new ApiProblem({
+      type: "validation-error",
+      title: "Unprocessable Content",
+      status: 422,
+      errors: [
+        {
+          loc: ["body", "overrides", "tc"],
+          msg: "the depth must be at most 255",
+          type: "value_error",
+        },
+      ],
+    });
+    expect(fieldErrors(refused)).toEqual({
+      fields: { tc: ["the depth must be at most 255."] },
+      rest: [],
+    });
+  });
+
   it("put a problem that names no field apart", () => {
     const missing = new ApiProblem({
       type: "revision-not-found",

@@ -102,7 +102,7 @@ const ROWS = [
     types: ALL,
     editor: { kind: "text" },
     help: [
-      "One limit both sides search every move to, at Reference NPS:",
+      "What both sides play every move at, at Reference NPS:",
       "a clock, [moves/]seconds[+increment], such as 10+0.1 or 40/60;",
       "MT=<ms>, a fixed time a move, such as MT=100;",
       "N=<nodes>, a fixed number of nodes a move, such as N=25000;",

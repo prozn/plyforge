@@ -210,7 +210,7 @@ def _option_value(value: OptionValue) -> str:
 MOVETIME_MARGIN_MS = 250
 
 
-def _search_limit(tc: str) -> list[str]:
+def _time_control_options(tc: str) -> list[str]:
     """An engine's fastchess options for a Batch's time control: `MT=<ms>` is a movetime
     with `MOVETIME_MARGIN_MS` of margin, `N=<nodes>` and `D=<depth>` search to that limit
     with no clock, and anything else is a clock fastchess reads as it is."""
@@ -298,7 +298,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             "-srand", str(batch.opening_seed),
         ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     pgn = [] if pgnout is None else ["-pgnout", f"file={pgnout}"]
-    limit = _search_limit(tc)
+    limit = _time_control_options(tc)
     return [
         str(fastchess),
         "-events", "file=-",
