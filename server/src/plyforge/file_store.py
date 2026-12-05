@@ -96,12 +96,16 @@ class FileStore:
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
 
+    def _staging_dir(self) -> Path:
+        """The staging directory, created if it is not there yet. Blocking."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        return self.staging
+
     @contextlib.contextmanager
     def scratch(self) -> Generator[tuple[Path, IO[bytes]]]:
         """A scratch file in the staging directory for an upload as it arrived, removed
         afterwards."""
-        self.staging.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=self.staging, prefix="raw-") as file:
+        with tempfile.NamedTemporaryFile(dir=self._staging_dir(), prefix="raw-") as file:
             yield Path(file.name), file
 
     @contextlib.asynccontextmanager
@@ -109,8 +113,7 @@ class FileStore:
         """Stage a file for the block: `stage` writes it into the staging directory it is
         given, outside the event loop, and says where and under which hash. The staged
         copy is gone afterwards, whether it was published or not."""
-        self.staging.mkdir(parents=True, exist_ok=True)
-        staged = await anyio.to_thread.run_sync(stage, self.staging)
+        staged = await anyio.to_thread.run_sync(lambda: stage(self._staging_dir()))
         try:
             yield staged
         finally:

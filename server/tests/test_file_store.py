@@ -26,8 +26,15 @@ async def body(*chunks: bytes) -> AsyncIterator[bytes]:
 
 async def test_a_declared_size_over_the_cap_is_refused_before_a_byte_is_read() -> None:
     target = io.BytesIO()
+    reads: list[bytes] = []
+
+    async def watched() -> AsyncIterator[bytes]:
+        reads.append(b"x")
+        yield b"x"
+
     with pytest.raises(FileTooLarge, match=r"^The file is larger than 1 MB\.$"):
-        await receive(target, body(b"x"), MB, content_length=str(10 * MB))
+        await receive(target, watched(), MB, content_length=str(10 * MB))
+    assert reads == []
     assert target.getvalue() == b""
 
 
