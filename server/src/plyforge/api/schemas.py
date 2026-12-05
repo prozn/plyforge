@@ -38,6 +38,7 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    NetworkState,
     Role,
     ScaleMethod,
     Side,
@@ -71,6 +72,8 @@ NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 
 # The highest cap an admin may set on a Book's size: 64 GB.
 MAX_BOOK_MB = 65536
+# The highest cap an admin may set on a Network's size: 64 GB.
+MAX_NETWORK_MB = 65536
 
 
 class Model(BaseModel):
@@ -240,6 +243,8 @@ class InstanceSettings(Model):
     github_callback_url: str
     # The largest a Book's plain text may be, in MB (MiB).
     max_book_mb: int
+    # The largest a Network may be, in MB (MiB), as it was uploaded.
+    max_network_mb: int
     # PGN retention, each off when None: delete a closed test's PGNs this many days
     # after it finished, and keep all PGNs within this many MB (MiB) by deleting the
     # oldest closed tests' first. A running test's PGNs are never deleted.
@@ -256,6 +261,7 @@ class InstanceSettingsUpdate(Model):
     github_client_id: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     github_client_secret: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     max_book_mb: Annotated[int, Field(ge=1, le=MAX_BOOK_MB)] | None = None
+    max_network_mb: Annotated[int, Field(ge=1, le=MAX_NETWORK_MB)] | None = None
     # Null switches that retention rule off; leaving it out keeps it as it is.
     pgn_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
     pgn_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
@@ -552,6 +558,40 @@ class BookUpload(BaseModel):
     variant: BookVariant
     plies: BookPlies | None = None
     # The uploaded file's name, kept to say where the Book came from.
+    filename: Annotated[str, StringConstraints(max_length=255)] | None = None
+
+
+NetworkName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+
+class Network(Model):
+    """An Engine's weights file, identified by the SHA-256 of the file as uploaded."""
+
+    sha256: str
+    # Tests may choose only a live Network.
+    state: NetworkState
+    # Unique within its Engine, in any case.
+    name: str
+    # Bytes, as uploaded.
+    size: int
+    # The name of the file uploaded, if the uploader gave one.
+    filename: str | None
+    # Who added it, by username.
+    added_by: str
+    added_at: datetime
+    # Who deleted it, by username, and when; None while it isn't deleted.
+    deleted_by: str | None
+    deleted_at: datetime | None
+
+
+class NetworkUpload(BaseModel):
+    """What an Owner says about a Network they upload, sent as query parameters beside
+    the file in the request body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: NetworkName
+    # The uploaded file's name, kept to say where the Network came from.
     filename: Annotated[str, StringConstraints(max_length=255)] | None = None
 
 

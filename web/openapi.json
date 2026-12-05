@@ -202,7 +202,9 @@
           "worker.pins_changed",
           "book.created",
           "book.deleted",
-          "book.restored"
+          "book.restored",
+          "network.created",
+          "network.restored"
         ],
         "title": "AuditAction",
         "type": "string"
@@ -333,7 +335,8 @@
           "worker_token",
           "api_token",
           "worker",
-          "book"
+          "book",
+          "network"
         ],
         "title": "AuditSubject",
         "type": "string"
@@ -2279,6 +2282,10 @@
             "title": "Max Book Mb",
             "type": "integer"
           },
+          "max_network_mb": {
+            "title": "Max Network Mb",
+            "type": "integer"
+          },
           "open_registration": {
             "title": "Open Registration",
             "type": "boolean"
@@ -2313,6 +2320,7 @@
           "github_client_secret_set",
           "github_callback_url",
           "max_book_mb",
+          "max_network_mb",
           "pgn_retention_days",
           "pgn_max_mb"
         ],
@@ -2371,6 +2379,19 @@
               }
             ],
             "title": "Max Book Mb"
+          },
+          "max_network_mb": {
+            "anyOf": [
+              {
+                "maximum": 65536.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Network Mb"
           },
           "open_registration": {
             "anyOf": [
@@ -2574,6 +2595,92 @@
         "type": "object"
       },
       "JsonValue": {},
+      "Network": {
+        "description": "An Engine's weights file, identified by the SHA-256 of the file as uploaded.",
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "title": "Added By",
+            "type": "string"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "deleted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted By"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NetworkState"
+          }
+        },
+        "required": [
+          "sha256",
+          "state",
+          "name",
+          "size",
+          "filename",
+          "added_by",
+          "added_at",
+          "deleted_by",
+          "deleted_at"
+        ],
+        "title": "Network",
+        "type": "object"
+      },
+      "NetworkState": {
+        "description": "Whether tests may choose a Network: live while its file is here; missing when its\nfile went from the disk but nobody deleted it, which uploading it again mends;\ndeleted when someone deleted it, which keeps the row.",
+        "enum": [
+          "live",
+          "missing",
+          "deleted"
+        ],
+        "title": "NetworkState",
+        "type": "string"
+      },
       "NewApiToken": {
         "description": "An API token just created. `token` is shown this once and never again.",
         "properties": {
@@ -7295,6 +7402,108 @@
         "summary": "Set Fork",
         "tags": [
           "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/networks": {
+      "post": {
+        "description": "Add a Network to the Engine from the file sent as the request body, kept exactly\nas it came. The Engine's Owners and approvers may add one, while it isn't archived.\nA file the Engine already has comes back as its Network, with 200.",
+        "operationId": "upload_network",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filename"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            },
+            "description": "The Network was already here."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Upload Network",
+        "tags": [
+          "networks"
         ]
       }
     },

@@ -10,9 +10,11 @@ import io
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import anyio
+import anyio.lowlevel
 import pytest
 
-from plyforge.file_store import MB, FileStore, FileTooLarge, receive
+from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileStore, FileTooLarge, receive
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -38,19 +40,38 @@ async def test_a_declared_size_over_the_cap_is_refused_before_a_byte_is_read() -
     assert target.getvalue() == b""
 
 
-async def test_an_upload_within_the_cap_arrives_whole() -> None:
-    """The arrival cap allows a megabyte for an archive's headers around a file of
-    exactly the cap, whatever size the request declared, or none."""
+async def test_an_upload_within_the_cap_and_its_headroom_arrives_whole() -> None:
+    """Headroom allows a megabyte for an archive's headers around a file of exactly the
+    cap, whatever size the request declared, or none."""
     target = io.BytesIO()
-    await receive(target, body(b"x" * MB, b"x" * MB), MB, content_length=None)
+    await receive(
+        target, body(b"x" * MB, b"x" * MB), MB, content_length=None, headroom=ARCHIVE_HEADROOM
+    )
     assert target.getvalue() == b"x" * (2 * MB)
+
+
+async def test_without_headroom_the_cap_is_exact() -> None:
+    """A file kept as it was uploaded, such as a Network, may be exactly the cap."""
+    exactly = io.BytesIO()
+    await receive(exactly, body(b"x" * MB), MB, content_length=str(MB))
+    assert len(exactly.getvalue()) == MB
+    with pytest.raises(FileTooLarge):
+        await receive(io.BytesIO(), body(b"x" * MB, b"x"), MB, content_length=None)
+    with pytest.raises(FileTooLarge):
+        await receive(io.BytesIO(), body(b"x"), MB, content_length=str(MB + 1))
 
 
 async def test_an_upload_is_counted_as_it_streams_and_refused_once_past_the_cap() -> None:
     """A declared size within the cap does not let a longer body through."""
     target = io.BytesIO()
     with pytest.raises(FileTooLarge):
-        await receive(target, body(b"x" * MB, b"x" * MB, b"x"), MB, content_length="5")
+        await receive(
+            target,
+            body(b"x" * MB, b"x" * MB, b"x"),
+            MB,
+            content_length="5",
+            headroom=ARCHIVE_HEADROOM,
+        )
     assert len(target.getvalue()) == 2 * MB
 
 
@@ -119,6 +140,25 @@ async def test_a_file_stays_when_its_commit_raised_but_went_through_after_all(
             async with store.publishing(staged, committed=lambda: committed_is(True)):
                 raise Failed
     assert store.path(staged.sha256).read_bytes() == b"content"
+
+
+async def test_a_file_published_for_a_commit_that_was_cancelled_is_removed(
+    tmp_path: Path,
+) -> None:
+    """Checking whether the commit went through waits on the database, which the
+    cancellation must not cut short."""
+    store = FileStore(tmp_path / "files")
+
+    async def not_committed() -> bool:
+        await anyio.lowlevel.checkpoint()
+        return False
+
+    async with store.staged(stage(b"content")) as staged, store.adding:
+        with anyio.CancelScope() as scope:
+            async with store.publishing(staged, committed=not_committed):
+                scope.cancel()
+                await anyio.lowlevel.checkpoint()
+    assert not store.has(staged.sha256)
 
 
 async def test_a_removed_file_is_gone_and_removing_it_again_is_harmless(tmp_path: Path) -> None:

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import anyio
 from alembic import command
 from alembic.config import Config
+from psycopg.errors import UniqueViolation
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -17,7 +18,14 @@ from sqlalchemy.ext.asyncio import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    from sqlalchemy.exc import IntegrityError
+
 logger = logging.getLogger(__name__)
+
+
+def violates(error: IntegrityError, constraint: str) -> bool:
+    """Whether a flush or commit failed because a row broke the unique `constraint`."""
+    return isinstance(error.orig, UniqueViolation) and error.orig.diag.constraint_name == constraint
 
 
 class _Turns:

@@ -50,16 +50,20 @@ class CappedWriter:
 
 
 async def receive(
-    target: IO[bytes], body: AsyncIterable[bytes], cap: int, content_length: str | None
+    target: IO[bytes],
+    body: AsyncIterable[bytes],
+    cap: int,
+    content_length: str | None,
+    *,
+    headroom: int = 0,
 ) -> None:
-    """Write an upload to `target` as it arrives, compressed or not, and flush it.
+    """Write an upload to `target` as it arrives and flush it.
 
     Raises FileTooLarge at once if `content_length`, the size the request declared,
-    passes the cap, and otherwise as soon as the body does. The cap allows a little over
-    `cap` for an archive's own headers around content of exactly `cap` bytes."""
-    capped = CappedWriter(
-        target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB."
-    )
+    passes the cap, and otherwise as soon as the body does. `headroom` allows that many
+    bytes over `cap`, such as `ARCHIVE_HEADROOM` for an archive's own headers around
+    content of exactly `cap` bytes; without it the cap is exact."""
+    capped = CappedWriter(target, cap + headroom, f"The file is larger than {cap // MB} MB.")
     if content_length is not None and content_length.isdigit():
         capped.expect(int(content_length))
     async for chunk in body:
@@ -135,6 +139,8 @@ class FileStore:
         try:
             yield
         except BaseException:
-            if not await committed():
-                self.remove(staged.sha256)
+            # Shielded, so a request cancelled mid-commit still tidies up after itself.
+            with anyio.CancelScope(shield=True):
+                if not await committed():
+                    self.remove(staged.sha256)
             raise

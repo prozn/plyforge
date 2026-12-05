@@ -6,7 +6,7 @@ import type {
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
-import { BOOK_STATE_LABELS, isBookState, isVariant, VARIANT_LABELS } from "./bookLabels";
+import { BOOK_STATE_LABELS, isBookState, isVariant, sizeLabel, VARIANT_LABELS } from "./bookLabels";
 import { shortBookHash } from "./newTestForm";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { ROLE_LABELS, ROLES } from "./userLabels";
@@ -63,6 +63,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "book.created": "Book added",
   "book.deleted": "Book deleted",
   "book.restored": "Book restored",
+  "network.created": "Network added",
+  "network.restored": "Network restored",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -75,6 +77,7 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   api_token: "API tokens",
   worker: "Workers",
   book: "Books",
+  network: "Networks",
 };
 
 const BLOCK_REASONS: Record<BlockReason, string> = {
@@ -95,6 +98,7 @@ const SETTING_LABELS: Record<string, string> = {
   github_client_id: "GitHub client ID",
   github_client_secret: "GitHub client secret",
   max_book_mb: "Book size cap in MB",
+  max_network_mb: "Network size cap in MB",
   pgn_retention_days: "PGN retention in days",
   pgn_max_mb: "PGN size cap in MB",
   role: "role",
@@ -244,8 +248,14 @@ function bookAdded(details: Record<string, unknown>): string {
   return `${text(details.format).toUpperCase()}, ${positions}, ${variant}, from ${text(details.source)}`;
 }
 
-/** A Book's change of state: `File missing → Live`. */
-function bookState(change: unknown): string {
+/** A Network added: `stub, 1.5 KB, from nn.bin`. */
+function networkAdded(details: Record<string, unknown>): string {
+  const size = typeof details.size === "number" ? sizeLabel(details.size) : text(details.size);
+  return `${text(details.engine)}, ${size}, from ${text(details.source)}`;
+}
+
+/** A Book's or Network's change of state, whose states are the same: `File missing → Live`. */
+function fileState(change: unknown): string {
   if (typeof change !== "object" || change === null) return "";
   if (!("from" in change) || !("to" in change)) return "";
   const label = (state: unknown) => (isBookState(state) ? BOOK_STATE_LABELS[state] : text(state));
@@ -314,10 +324,17 @@ export function entryDetail(entry: AuditEntry): string {
     case "book.created":
       return bookAdded(details);
     case "book.deleted":
-      return bookState(details.state);
+      return fileState(details.state);
     case "book.restored": {
       const from = details.source == null ? "" : `from ${text(details.source)}`;
-      return [bookState(details.state), from].filter(Boolean).join(", ");
+      return [fileState(details.state), from].filter(Boolean).join(", ");
+    }
+    case "network.created":
+      return networkAdded(details);
+    case "network.restored": {
+      const from = details.source == null ? "" : `from ${text(details.source)}`;
+      const state = `${text(details.engine)}: ${fileState(details.state)}`;
+      return [state, from].filter(Boolean).join(", ");
     }
     default:
       return "";

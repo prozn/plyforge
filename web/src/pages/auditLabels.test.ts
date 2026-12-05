@@ -265,6 +265,28 @@ describe("entryDetail", () => {
     expect(entryDetail(unnamed)).toBe("Deleted → Live");
   });
 
+  it("gives a Network's Engine, size and source", () => {
+    const added = entry({
+      action: "network.created",
+      subject_type: "network",
+      details: { engine: "stub", sha256: "a".repeat(64), size: 1536, source: "nn.bin" },
+    });
+
+    expect(ACTION_LABELS[added.action]).toBe("Network added");
+    expect(entryDetail(added)).toBe("stub, 1.5 KB, from nn.bin");
+  });
+
+  it("gives a restored Network's Engine, change of state and, if named, its file", () => {
+    const restored = entry({
+      action: "network.restored",
+      subject_type: "network",
+      details: { engine: "stub", state: { from: "missing", to: "live" }, source: "nn.bin" },
+    });
+
+    expect(ACTION_LABELS[restored.action]).toBe("Network restored");
+    expect(entryDetail(restored)).toBe("stub: File missing → Live, from nn.bin");
+  });
+
   it("gives a deleted Book's change of state", () => {
     const deleted = entry({
       action: "book.deleted",

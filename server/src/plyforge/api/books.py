@@ -9,17 +9,18 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Query, Request, Response
-from psycopg.errors import UniqueViolation
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from plyforge import book_lifecycle, models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUpload, PagingQuery
+from plyforge.api.uploads import received
 from plyforge.audit import of_book
-from plyforge.books import BookError, BookTooLarge, Intake, book_state, stage_book
+from plyforge.books import BookError, BookStore, BookTooLarge, Intake, book_state, stage_book
+from plyforge.db import violates
 from plyforge.defaults import BookRef, book_issues, books_named
-from plyforge.file_store import MB, FileTooLarge, receive
+from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileTooLarge
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -31,24 +32,23 @@ if TYPE_CHECKING:
     from plyforge.audit import Auditor
     from plyforge.book_lifecycle import Usage
     from plyforge.defaults import RawLayer
-    from plyforge.file_store import FileStore
     from plyforge.problems import ValidationIssue
     from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"], responses=RESPONSES)
 
 
-async def _views(db: AsyncSession, store: FileStore, books: Sequence[models.Book]) -> list[Book]:
+async def _views(db: AsyncSession, store: BookStore, books: Sequence[models.Book]) -> list[Book]:
     found = await book_lifecycle.usages(db, [book.sha256 for book in books])
     return [_view(book, store, found[book.sha256]) for book in books]
 
 
-async def _book(db: AsyncSession, store: FileStore, book: models.Book) -> Book:
+async def _book(db: AsyncSession, store: BookStore, book: models.Book) -> Book:
     [view] = await _views(db, store, [book])
     return view
 
 
-def _view(book: models.Book, store: FileStore, usage: Usage) -> Book:
+def _view(book: models.Book, store: BookStore, usage: Usage) -> Book:
     return Book(
         sha256=book.sha256,
         state=book_state(store, book),
@@ -98,7 +98,7 @@ async def books_by_sha256(
 
 
 async def book_refs(
-    db: AsyncSession, store: FileStore, hashes: Collection[str], *, for_share: bool = False
+    db: AsyncSession, store: BookStore, hashes: Collection[str], *, for_share: bool = False
 ) -> dict[str, BookRef]:
     """The Books with these hashes as the defaults resolver needs them; `for_share` as for
     `books_by_sha256`."""
@@ -107,7 +107,7 @@ async def book_refs(
 
 
 async def layer_book_issues(
-    db: AsyncSession, store: FileStore, layer: RawLayer, at: tuple[str | int, ...]
+    db: AsyncSession, store: BookStore, layer: RawLayer, at: tuple[str | int, ...]
 ) -> list[ValidationIssue]:
     """What is wrong with the Book a layer about to be saved names, located at `at` and
     `book`: a layer may name only a live Book, or none. The Book is held until the
@@ -200,14 +200,9 @@ async def upload_book(  # noqa: PLR0913  # the request and its dependencies
     is, with 200."""
     # The caller is signed in and may add Books before a byte of the body is read.
     cap = await _cap(db)
-    # Release the connection while the body arrives and is checked, which may take
-    # minutes; the Book is looked up and added on a fresh one afterwards.
-    await db.commit()
-    with services.books.scratch() as (raw, out):
-        try:
-            await receive(out, request.stream(), cap, request.headers.get("content-length"))
-        except FileTooLarge as error:
-            raise _too_large(error) from error
+    async with received(
+        request, db, services.books, cap, headroom=ARCHIVE_HEADROOM, too_large=_TOO_LARGE
+    ) as raw:
         return await _add(
             raw, upload, response=response, db=db, services=services, auditor=auditor, cap=cap
         )
@@ -303,21 +298,17 @@ async def _insert(db: Db, book: models.Book) -> None:
     try:
         await db.flush()
     except IntegrityError as error:
-        if _violates(error, models.BOOK_NAME_UNIQUE):
+        if violates(error, models.BOOK_NAME_UNIQUE):
             raise _name_taken(book.name) from error
         raise
 
 
 async def _already_here(
-    db: AsyncSession, book: models.Book, response: Response, store: FileStore
+    db: AsyncSession, book: models.Book, response: Response, store: BookStore
 ) -> Book:
     """The Book whose plain text was already here, answered with 200."""
     response.status_code = HTTPStatus.OK
     return await _book(db, store, book)
-
-
-def _violates(error: IntegrityError, constraint: str) -> bool:
-    return isinstance(error.orig, UniqueViolation) and error.orig.diag.constraint_name == constraint
 
 
 def _name_taken(name: str) -> Problem:
@@ -326,5 +317,8 @@ def _name_taken(name: str) -> Problem:
     )
 
 
+_TOO_LARGE = "book-too-large"
+
+
 def _too_large(error: FileTooLarge) -> Problem:
-    return Problem(HTTPStatus.CONTENT_TOO_LARGE, "book-too-large", str(error))
+    return Problem(HTTPStatus.CONTENT_TOO_LARGE, _TOO_LARGE, str(error))

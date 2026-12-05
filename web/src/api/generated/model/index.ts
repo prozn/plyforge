@@ -130,6 +130,8 @@ export const AuditAction = {
   bookcreated: "book.created",
   bookdeleted: "book.deleted",
   bookrestored: "book.restored",
+  networkcreated: "network.created",
+  networkrestored: "network.restored",
 } as const;
 
 export interface JsonValue {}
@@ -151,6 +153,7 @@ export const AuditSubject = {
   api_token: "api_token",
   worker: "worker",
   book: "book",
+  network: "network",
 } as const;
 
 /**
@@ -938,6 +941,7 @@ export interface InstanceSettings {
   github_client_secret_set: boolean;
   github_sign_in: boolean;
   max_book_mb: number;
+  max_network_mb: number;
   open_registration: boolean;
   pgn_max_mb: number | null;
   pgn_retention_days: number | null;
@@ -948,6 +952,7 @@ export interface InstanceSettingsUpdate {
   github_client_secret?: string | null;
   github_sign_in?: boolean | null;
   max_book_mb?: number | null;
+  max_network_mb?: number | null;
   open_registration?: boolean | null;
   pgn_max_mb?: number | null;
   pgn_retention_days?: number | null;
@@ -1014,6 +1019,34 @@ export interface InvitePage {
 export interface InvitePreview {
   expires_at: string;
   role: Role;
+}
+
+/**
+ * Whether tests may choose a Network: live while its file is here; missing when its
+ * file went from the disk but nobody deleted it, which uploading it again mends;
+ * deleted when someone deleted it, which keeps the row.
+ */
+export type NetworkState = (typeof NetworkState)[keyof typeof NetworkState];
+
+export const NetworkState = {
+  live: "live",
+  missing: "missing",
+  deleted: "deleted",
+} as const;
+
+/**
+ * An Engine's weights file, identified by the SHA-256 of the file as uploaded.
+ */
+export interface Network {
+  added_at: string;
+  added_by: string;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  filename: string | null;
+  name: string;
+  sha256: string;
+  size: number;
+  state: NetworkState;
 }
 
 /**
@@ -2025,6 +2058,15 @@ export type ListEnginesParams = {
   /** @minimum 0 */
   offset?: number;
   archived?: boolean | null;
+};
+
+export type UploadNetworkParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  filename?: string | null;
 };
 
 export type ResolveRevisionParams = {
