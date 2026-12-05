@@ -278,24 +278,24 @@ async def test_a_build_profile_names_its_network_make_variable_or_none(
     ]
 
 
-async def test_a_network_make_variable_is_a_name_the_worker_does_not_set_itself(
+async def test_an_invalid_network_make_variable_is_refused_with_a_problem(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """Each name stands for one way the name can be invalid: empty, holding a value,
-    starting with a digit, and reserved for the worker."""
+    """Creating and editing a profile take the name through separate request models. The
+    names a `MakeVariable` refuses are tabled in `test_builds.py`."""
     await instance.register_stub_engine(stub_engine)
 
-    for name in ("", "EVALFILE=nn.bin", "1EVAL", "EXE"):
-        created = await instance.client.post(
-            "/api/v1/engines/stub/profiles",
-            json={"name": "nnue", "network_make_variable": name},
-        )
-        edited = await instance.client.patch(
-            "/api/v1/engines/stub/profiles/default", json={"network_make_variable": name}
-        )
-        for response in (created, edited):
-            assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, name
-            assert response.headers["content-type"] == "application/problem+json"
+    created = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "nnue", "network_make_variable": "EVALFILE=nn.bin"},
+    )
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"network_make_variable": "EXE"}
+    )
+
+    for response in (created, edited):
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+        assert response.headers["content-type"] == "application/problem+json"
 
 
 async def test_a_renamed_engine_redirects_from_its_old_slug(
