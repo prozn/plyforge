@@ -16,10 +16,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from plyforge import book_lifecycle, models
 from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
 from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUpload, PagingQuery
+from plyforge.api.uploads import received
 from plyforge.audit import of_book
 from plyforge.books import BookError, BookStore, BookTooLarge, Intake, book_state, stage_book
 from plyforge.defaults import BookRef, book_issues, books_named
-from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileTooLarge, receive
+from plyforge.file_store import ARCHIVE_HEADROOM, MB, FileTooLarge
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -199,20 +200,9 @@ async def upload_book(  # noqa: PLR0913  # the request and its dependencies
     is, with 200."""
     # The caller is signed in and may add Books before a byte of the body is read.
     cap = await _cap(db)
-    # Release the connection while the body arrives and is checked, which may take
-    # minutes; the Book is looked up and added on a fresh one afterwards.
-    await db.commit()
-    with services.books.scratch() as (raw, out):
-        try:
-            await receive(
-                out,
-                request.stream(),
-                cap,
-                request.headers.get("content-length"),
-                headroom=ARCHIVE_HEADROOM,
-            )
-        except FileTooLarge as error:
-            raise _too_large(error) from error
+    async with received(
+        request, db, services.books, cap, headroom=ARCHIVE_HEADROOM, too_large=_TOO_LARGE
+    ) as raw:
         return await _add(
             raw, upload, response=response, db=db, services=services, auditor=auditor, cap=cap
         )
@@ -331,5 +321,8 @@ def _name_taken(name: str) -> Problem:
     )
 
 
+_TOO_LARGE = "book-too-large"
+
+
 def _too_large(error: FileTooLarge) -> Problem:
-    return Problem(HTTPStatus.CONTENT_TOO_LARGE, "book-too-large", str(error))
+    return Problem(HTTPStatus.CONTENT_TOO_LARGE, _TOO_LARGE, str(error))

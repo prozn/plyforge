@@ -12,25 +12,25 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Query, Request, Response
 from psycopg.errors import UniqueViolation
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError
 
-from plyforge import models
+from plyforge import models, network_lifecycle
 from plyforge.api.deps import ENGINES_PREFIX, CurrentAuditor, Db, PathEngine, ServicesDep
 from plyforge.api.engines import check_editor_of_live_engine
 from plyforge.api.schemas import Network, NetworkUpload
+from plyforge.api.uploads import received
 from plyforge.audit import of_network
-from plyforge.file_store import MB, FileTooLarge, receive
+from plyforge.file_store import MB
 from plyforge.networks import network_state, stage_network
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
-    from plyforge.networks import NetworkStore, StagedNetwork
+    from plyforge.networks import NetworkStore
     from plyforge.services import Services
 
 router = APIRouter(prefix=ENGINES_PREFIX, tags=["networks"], responses=RESPONSES)
@@ -88,24 +88,22 @@ async def upload_network(  # noqa: PLR0913  # the request and its dependencies
     check_editor_of_live_engine(auditor.actor, engine)
     settings = await db.get_one(models.InstanceSettings, 1)
     cap = settings.max_network_mb * MB
-    engine_id = engine.id
-    # Release the connection while the body arrives, which may take minutes; the Network
-    # is looked up and added on a fresh one afterwards.
-    await db.commit()
-    with services.networks.scratch() as (raw, out):
-        try:
-            await receive(out, request.stream(), cap, request.headers.get("content-length"))
-        except FileTooLarge as error:
-            raise Problem(HTTPStatus.CONTENT_TOO_LARGE, "network-too-large", str(error)) from error
+    async with received(request, db, services.networks, cap, too_large="network-too-large") as raw:
         return await _add(
-            raw, upload, engine_id, response=response, db=db, services=services, auditor=auditor
+            raw,
+            upload,
+            engine,
+            response=response,
+            db=db,
+            services=services,
+            auditor=auditor,
         )
 
 
 async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
     raw: Path,
     new: NetworkUpload,
-    engine_id: int,
+    engine: models.Engine,
     *,
     response: Response,
     db: Db,
@@ -119,11 +117,11 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
     async with stage_network(store, raw) as staged, store.adding:
 
         async def committed() -> bool:
-            return await _needed(services, staged.sha256)
+            return await network_lifecycle.needed(services.database, staged.sha256)
 
-        if (existing := await _of_engine(db, engine_id, staged.sha256)) is not None:
+        if (existing := await _of_engine(db, engine.id, staged.sha256)) is not None:
             if network_state(store, existing) is not models.NetworkState.LIVE:
-                await _restore(
+                await network_lifecycle.restore(
                     db,
                     store,
                     auditor,
@@ -135,7 +133,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
             response.status_code = HTTPStatus.OK
             return _view(existing, store)
         network = models.Network(
-            engine_id=engine_id,
+            engine_id=engine.id,
             sha256=staged.sha256,
             name=new.name,
             size=staged.size,
@@ -148,7 +146,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
             models.AuditAction.NETWORK_CREATED,
             of_network(network),
             details={
-                "engine": await _slug(db, engine_id),
+                "engine": engine.slug,
                 "sha256": network.sha256,
                 "size": network.size,
                 "source": network.filename,
@@ -157,56 +155,6 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
         async with store.publishing(staged, committed=committed):
             await db.commit()
         return _view(network, store)
-
-
-async def _restore(  # noqa: PLR0913  # the Network, its file and what records it
-    db: AsyncSession,
-    store: NetworkStore,
-    auditor: Auditor,
-    network: models.Network,
-    *,
-    staged: StagedNetwork,
-    source: str | None,
-    committed: Callable[[], Awaitable[bool]],
-) -> None:
-    """Bring back a Network that someone deleted, or whose file went missing, and commit:
-    the same row, as it was, so history stays whole. Hold `store.adding`."""
-    before = network_state(store, network)
-    network.deleted_at = None
-    network.deleted_by = None
-    auditor.record(
-        models.AuditAction.NETWORK_RESTORED,
-        of_network(network),
-        details={
-            "engine": await _slug(db, network.engine_id),
-            "state": {"from": before.value, "to": models.NetworkState.LIVE.value},
-            "source": source,
-        },
-    )
-    async with store.publishing(staged, committed=committed):
-        await db.commit()
-
-
-async def _slug(db: AsyncSession, engine_id: int) -> str:
-    engine = await db.get_one(models.Engine, engine_id)
-    return engine.slug
-
-
-async def _needed(services: Services, sha256: str) -> bool:
-    """Whether a live Network of any Engine has this file after a commit that raised, as
-    when Postgres committed but the reply was lost, or the file already backed another
-    Engine's Network. True when that can't be told, since a file left over does less harm
-    than a Network without its file."""
-    try:
-        async with services.database.session() as session:
-            found = await session.scalar(
-                select(models.Network.id)
-                .where(models.Network.sha256 == sha256, models.Network.deleted_at.is_(None))
-                .limit(1)
-            )
-            return found is not None
-    except SQLAlchemyError, OSError:
-        return True
 
 
 async def _insert(db: AsyncSession, network: models.Network) -> None:
