@@ -1,8 +1,8 @@
 """The content-addressed file store, through its own interface: the cap on a file as it
 arrives, staging, publishing for a commit with rollback, and removal.
 
-Books and Networks each keep their files in one; `test_books` covers the Book uploads
-built on it.
+Each kind of file kept by its hash has its own store; `test_books` covers the Book
+uploads built on one.
 """
 
 import hashlib
@@ -12,37 +12,43 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from plyforge.file_store import MB, FileStore, FileTooLarge, arrival_writer
+from plyforge.file_store import MB, FileStore, FileTooLarge, receive
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
     from pathlib import Path
 
 
-def test_a_declared_size_over_the_cap_is_refused_before_a_byte_arrives() -> None:
+async def body(*chunks: bytes) -> AsyncIterator[bytes]:
+    for chunk in chunks:
+        yield chunk
+
+
+async def test_a_declared_size_over_the_cap_is_refused_before_a_byte_is_read() -> None:
     target = io.BytesIO()
-    writer = arrival_writer(target, MB)
-    with pytest.raises(FileTooLarge, match="larger than 1 MB"):
-        writer.expect(10 * MB)
+    with pytest.raises(FileTooLarge, match=r"^The file is larger than 1 MB\.$"):
+        await receive(target, body(b"x"), MB, content_length=str(10 * MB))
     assert target.getvalue() == b""
 
 
-def test_a_file_is_counted_as_it_streams_and_refused_once_past_the_cap() -> None:
+async def test_an_upload_within_the_cap_arrives_whole() -> None:
     """The arrival cap allows a megabyte for an archive's headers around a file of
-    exactly the cap."""
+    exactly the cap, whatever size the request declared, or none."""
     target = io.BytesIO()
-    writer = arrival_writer(target, MB)
-    writer.expect(2 * MB)
-    writer.write(b"x" * MB)
-    writer.write(b"x" * MB)
-    assert writer.size == 2 * MB
+    await receive(target, body(b"x" * MB, b"x" * MB), MB, content_length=None)
+    assert target.getvalue() == b"x" * (2 * MB)
+
+
+async def test_an_upload_is_counted_as_it_streams_and_refused_once_past_the_cap() -> None:
+    """A declared size within the cap does not let a longer body through."""
+    target = io.BytesIO()
     with pytest.raises(FileTooLarge):
-        writer.write(b"x")
+        await receive(target, body(b"x" * MB, b"x" * MB, b"x"), MB, content_length="5")
     assert len(target.getvalue()) == 2 * MB
 
 
 class Failed(Exception):
-    """The commit a file was published for."""
+    """The commit a file was published for failed."""
 
 
 def stage(content: bytes) -> Callable[[Path], StagedFile]:
@@ -62,7 +68,8 @@ class StagedFile:
     sha256: str
 
 
-async def answer(value: bool) -> bool:  # stands in for `committed`
+async def committed_is(value: bool) -> bool:
+    """Stands in for `committed`, saying whether the commit went through."""
     return value
 
 
@@ -71,7 +78,7 @@ async def test_a_staged_file_published_for_a_commit_is_kept_by_its_hash(tmp_path
     async with store.staged(stage(b"content")) as staged, store.adding:
         assert staged.path.read_bytes() == b"content"
         assert not store.has(staged.sha256)
-        async with store.publishing(staged, committed=lambda: answer(False)):
+        async with store.publishing(staged, committed=lambda: committed_is(False)):
             pass
     assert store.has(staged.sha256)
     assert store.path(staged.sha256) == tmp_path / "files" / hashlib.sha256(b"content").hexdigest()
@@ -91,7 +98,7 @@ async def test_a_file_published_for_a_commit_that_failed_is_removed(tmp_path: Pa
     store = FileStore(tmp_path / "files")
     async with store.staged(stage(b"content")) as staged, store.adding:
         with pytest.raises(Failed):
-            async with store.publishing(staged, committed=lambda: answer(False)):
+            async with store.publishing(staged, committed=lambda: committed_is(False)):
                 raise Failed
     assert not store.has(staged.sha256)
 
@@ -102,7 +109,7 @@ async def test_a_file_stays_when_its_commit_raised_but_went_through_after_all(
     store = FileStore(tmp_path / "files")
     async with store.staged(stage(b"content")) as staged, store.adding:
         with pytest.raises(Failed):
-            async with store.publishing(staged, committed=lambda: answer(True)):
+            async with store.publishing(staged, committed=lambda: committed_is(True)):
                 raise Failed
     assert store.path(staged.sha256).read_bytes() == b"content"
 
@@ -112,7 +119,7 @@ async def test_a_removed_file_is_gone_and_removing_it_again_is_harmless(tmp_path
     async with (
         store.staged(stage(b"content")) as staged,
         store.adding,
-        store.publishing(staged, committed=lambda: answer(False)),
+        store.publishing(staged, committed=lambda: committed_is(False)),
     ):
         pass
     store.remove(staged.sha256)

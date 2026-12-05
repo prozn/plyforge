@@ -19,7 +19,7 @@ from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUplo
 from plyforge.audit import of_book
 from plyforge.books import BookError, BookTooLarge, Intake, book_state, stage_book
 from plyforge.defaults import BookRef, book_issues, books_named
-from plyforge.file_store import MB, FileTooLarge, arrival_writer
+from plyforge.file_store import MB, FileTooLarge, receive
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
@@ -205,14 +205,9 @@ async def upload_book(  # noqa: PLR0913  # the request and its dependencies
     await db.commit()
     with services.books.scratch() as (raw, out):
         try:
-            capped = arrival_writer(out, cap)
-            if (declared := request.headers.get("content-length", "")).isdigit():
-                capped.expect(int(declared))
-            async for chunk in request.stream():
-                capped.write(chunk)
+            await receive(out, request.stream(), cap, request.headers.get("content-length"))
         except FileTooLarge as error:
             raise _too_large(error) from error
-        out.flush()
         return await _add(
             raw, upload, response=response, db=db, services=services, auditor=auditor, cap=cap
         )

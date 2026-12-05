@@ -16,7 +16,7 @@ from typing import IO, TYPE_CHECKING, Protocol
 import anyio
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Generator
 
 MB = 1024 * 1024
 # What a compressed file may hold beyond its content: its headers, or the little a
@@ -49,10 +49,22 @@ class CappedWriter:
         self._target.write(chunk)
 
 
-def arrival_writer(target: IO[bytes], cap: int) -> CappedWriter:
-    """A writer for a file as it arrives, compressed or not. It allows a little over
+async def receive(
+    target: IO[bytes], body: AsyncIterable[bytes], cap: int, content_length: str | None
+) -> None:
+    """Write an upload to `target` as it arrives, compressed or not, and flush it.
+
+    Raises FileTooLarge at once if `content_length`, the size the request declared,
+    passes the cap, and otherwise as soon as the body does. The cap allows a little over
     `cap` for an archive's own headers around content of exactly `cap` bytes."""
-    return CappedWriter(target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB.")
+    capped = CappedWriter(
+        target, cap + ARCHIVE_HEADROOM, f"The file is larger than {cap // MB} MB."
+    )
+    if content_length is not None and content_length.isdigit():
+        capped.expect(int(content_length))
+    async for chunk in body:
+        capped.write(chunk)
+    target.flush()
 
 
 class Staged(Protocol):
