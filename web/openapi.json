@@ -175,6 +175,7 @@
           "engine.owner_added",
           "engine.owner_removed",
           "engine.defaults_changed",
+          "engine.default_network_set",
           "preset.created",
           "preset.edited",
           "preset.deleted",
@@ -1250,6 +1251,48 @@
         ],
         "title": "DefaultKind",
         "type": "string"
+      },
+      "DefaultNetwork": {
+        "description": "An Engine's default Network, or null if it has none.",
+        "properties": {
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Network"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "network"
+        ],
+        "title": "DefaultNetwork",
+        "type": "object"
+      },
+      "DefaultNetworkChoice": {
+        "additionalProperties": false,
+        "description": "The Network to make an Engine's default, by hash, or null for none.",
+        "properties": {
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "title": "DefaultNetworkChoice",
+        "type": "object"
       },
       "DevSide": {
         "additionalProperties": false,
@@ -2641,6 +2684,10 @@
             ],
             "title": "Filename"
           },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2661,6 +2708,7 @@
           "sha256",
           "state",
           "name",
+          "is_default",
           "size",
           "filename",
           "added_by",
@@ -2669,6 +2717,37 @@
           "deleted_at"
         ],
         "title": "Network",
+        "type": "object"
+      },
+      "NetworkPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Network"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "NetworkPage",
         "type": "object"
       },
       "NetworkState": {
@@ -7161,6 +7240,69 @@
         ]
       }
     },
+    "/api/v1/engines/{slug}/default-network": {
+      "put": {
+        "description": "Make one of the Engine's live Networks its default, by hash, or leave it with none\n(null). Each side of a new test uses the default unless something else picks a\nNetwork; tests already created keep theirs. The Engine's Owners and approvers may.",
+        "operationId": "set_default_network",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultNetworkChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultNetwork"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Set Default Network",
+        "tags": [
+          "networks"
+        ]
+      }
+    },
     "/api/v1/engines/{slug}/defaults/{test_type}": {
       "get": {
         "description": "The Engine's test defaults for a test type. Its test-wide values apply to tests\nwith it on Dev; its `dev` and `base` values to the side it plays. A setting left out\npasses the instance's default through.",
@@ -7406,6 +7548,96 @@
       }
     },
     "/api/v1/engines/{slug}/networks": {
+      "get": {
+        "description": "The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which\ntests may not choose; `deleted=true` lists only those.",
+        "operationId": "list_networks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Deleted"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Networks",
+        "tags": [
+          "networks"
+        ]
+      },
       "post": {
         "description": "Add a Network to the Engine from the file sent as the request body, kept exactly\nas it came. The Engine's Owners and approvers may add one, while it isn't archived.\nA file the Engine already has comes back as its Network, with 200.",
         "operationId": "upload_network",

@@ -572,6 +572,9 @@ class Network(Model):
     state: NetworkState
     # Unique within its Engine, in any case.
     name: str
+    # Whether each side of a new test uses it unless something else picks a Network. An
+    # Engine has at most one default, which is live.
+    is_default: bool
     # Bytes, as uploaded.
     size: int
     # The name of the file uploaded, if the uploader gave one.
@@ -582,6 +585,32 @@ class Network(Model):
     # Who deleted it, by username, and when; None while it isn't deleted.
     deleted_by: str | None
     deleted_at: datetime | None
+
+
+class NetworkPage(Page[Network]):
+    pass
+
+
+class NetworkFilters(Paging):
+    # True lists only deleted Networks, false only the others; left out lists both.
+    deleted: bool | None = None
+
+
+NetworkFiltersQuery = Annotated[NetworkFilters, Query()]
+
+
+class DefaultNetworkChoice(BaseModel):
+    """The Network to make an Engine's default, by hash, or null for none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sha256: str | None
+
+
+class DefaultNetwork(Model):
+    """An Engine's default Network, or null if it has none."""
+
+    network: Network | None
 
 
 class NetworkUpload(BaseModel):

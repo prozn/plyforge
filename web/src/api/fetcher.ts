@@ -1,6 +1,10 @@
 // The fetch function every generated API call goes through.
 import type { ProblemDetail, ValidationIssue } from "./generated/model";
 
+/** The header every request that changes something carries, which a cross-site form
+ * can't send. */
+export const CSRF_HEADER = { name: "X-Plyforge-CSRF", value: "1" } as const;
+
 /** An error response from the server, carrying its RFC 9457 problem details. */
 export class ApiProblem extends Error implements ProblemDetail {
   readonly type: string;
@@ -31,7 +35,8 @@ function isProblem(body: unknown): body is ProblemDetail {
   );
 }
 
-async function problemOf(response: Response): Promise<ApiProblem> {
+/** The problem an error response carries, or one made from its status. */
+export async function problemOf(response: Response): Promise<ApiProblem> {
   const body: unknown = await response.json().catch(() => null);
   if (isProblem(body)) return new ApiProblem(body);
   return new ApiProblem({
@@ -46,7 +51,7 @@ async function problemOf(response: Response): Promise<ApiProblem> {
  */
 export async function apiFetch<T>(url: string, options: RequestInit): Promise<T> {
   const headers = new Headers(options.headers);
-  headers.set("X-Plyforge-CSRF", "1");
+  headers.set(CSRF_HEADER.name, CSRF_HEADER.value);
   const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   if (!response.ok) throw await problemOf(response);
   const text = await response.text();

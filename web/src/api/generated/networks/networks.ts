@@ -6,15 +6,27 @@
  */
 
 import type {
+  DataTag,
+  DefinedInitialDataOptions,
+  DefinedUseQueryResult,
   MutationFunction,
   QueryClient,
+  QueryFunction,
+  QueryKey,
+  UndefinedInitialDataOptions,
   UseMutationOptions,
   UseMutationResult,
+  UseQueryOptions,
+  UseQueryResult,
 } from "@tanstack/react-query";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
+  DefaultNetwork,
+  DefaultNetworkChoice,
+  ListNetworksParams,
   Network,
+  NetworkPage,
   ProblemDetail,
   UploadNetworkParams,
   ValidationProblemDetail,
@@ -56,6 +68,277 @@ const getHeaders = (
     Record<string, unknown>
   >;
 };
+
+const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
+  const result = { queryKey } as T & { queryKey: K };
+  for (const key of Object.keys(query)) {
+    // The explicit queryKey always wins, matching the previous
+    // `{ ...query, queryKey }` spread where it was set last.
+    if (key === "queryKey") continue;
+    Object.defineProperty(result, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => (query as Record<string, unknown>)[key],
+    });
+  }
+  return result;
+};
+
+export const getSetDefaultNetworkUrl = (slug: string) => {
+  return `/api/v1/engines/${slug}/default-network`;
+};
+
+/**
+ * Make one of the Engine's live Networks its default, by hash, or leave it with none
+ * (null). Each side of a new test uses the default unless something else picks a
+ * Network; tests already created keep theirs. The Engine's Owners and approvers may.
+ * @summary Set Default Network
+ */
+export const setDefaultNetwork = async (
+  slug: string,
+  defaultNetworkChoice: DefaultNetworkChoice,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DefaultNetwork> => {
+  return apiFetch<DefaultNetwork>(getSetDefaultNetworkUrl(slug), {
+    ...options,
+    method: "PUT",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(defaultNetworkChoice),
+  });
+};
+
+export const getSetDefaultNetworkMutationKey = () => ["setDefaultNetwork"] as const;
+
+export const getSetDefaultNetworkMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setDefaultNetwork>>,
+    TError,
+    SetDefaultNetworkMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setDefaultNetwork>>,
+  TError,
+  SetDefaultNetworkMutationVariables,
+  TContext
+> => {
+  const mutationKey = getSetDefaultNetworkMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setDefaultNetwork>>,
+    SetDefaultNetworkMutationVariables
+  > = (props) => {
+    const { slug, data } = props ?? {};
+
+    return setDefaultNetwork(slug, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetDefaultNetworkMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setDefaultNetwork>>
+>;
+export type SetDefaultNetworkMutationBody = DefaultNetworkChoice;
+export type SetDefaultNetworkMutationError = ValidationProblemDetail | ProblemDetail;
+export type SetDefaultNetworkMutationVariables = { slug: string; data: DefaultNetworkChoice };
+
+/**
+ * Make one of the Engine's live Networks its default, by hash, or leave it with none
+ * (null). Each side of a new test uses the default unless something else picks a
+ * Network; tests already created keep theirs. The Engine's Owners and approvers may.
+ * @summary Set Default Network
+ */
+export const useSetDefaultNetwork = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof setDefaultNetwork>>,
+      TError,
+      SetDefaultNetworkMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof setDefaultNetwork>>,
+  TError,
+  SetDefaultNetworkMutationVariables,
+  TContext
+> => {
+  return useMutation(getSetDefaultNetworkMutationOptions(options), queryClient);
+};
+export const getListNetworksUrl = (slug: string, params?: ListNetworksParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/engines/${slug}/networks?${stringifiedParams}`
+    : `/api/v1/engines/${slug}/networks`;
+};
+
+/**
+ * The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+ * tests may not choose; `deleted=true` lists only those.
+ * @summary List Networks
+ */
+export const listNetworks = async (
+  slug: string,
+  params?: ListNetworksParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<NetworkPage> => {
+  return apiFetch<NetworkPage>(getListNetworksUrl(slug, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListNetworksQueryKey = (slug: string, params?: ListNetworksParams) => {
+  return [`/api/v1/engines/${slug}/networks`, ...(params ? [params] : [])] as const;
+};
+
+export const getListNetworksQueryOptions = <
+  TData = Awaited<ReturnType<typeof listNetworks>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  params?: ListNetworksParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListNetworksQueryKey(slug, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listNetworks>>> = ({ signal }) =>
+    listNetworks(slug, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: slug !== null && slug !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListNetworksQueryResult = NonNullable<Awaited<ReturnType<typeof listNetworks>>>;
+export type ListNetworksQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+ * tests may not choose; `deleted=true` lists only those.
+ * @summary List Networks
+ */
+export function useListNetworks<
+  TData = Awaited<ReturnType<typeof listNetworks>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  params: undefined | ListNetworksParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listNetworks>>,
+          TError,
+          Awaited<ReturnType<typeof listNetworks>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+ * tests may not choose; `deleted=true` lists only those.
+ * @summary List Networks
+ */
+export function useListNetworks<
+  TData = Awaited<ReturnType<typeof listNetworks>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  params?: ListNetworksParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listNetworks>>,
+          TError,
+          Awaited<ReturnType<typeof listNetworks>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+ * tests may not choose; `deleted=true` lists only those.
+ * @summary List Networks
+ */
+export function useListNetworks<
+  TData = Awaited<ReturnType<typeof listNetworks>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  params?: ListNetworksParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Networks by name. `deleted=false` leaves out the deleted ones, which
+ * tests may not choose; `deleted=true` lists only those.
+ * @summary List Networks
+ */
+export function useListNetworks<
+  TData = Awaited<ReturnType<typeof listNetworks>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  params?: ListNetworksParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listNetworks>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListNetworksQueryOptions(slug, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getUploadNetworkUrl = (slug: string, params: UploadNetworkParams) => {
   const normalizedParams = new URLSearchParams();

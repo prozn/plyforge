@@ -64,4 +64,22 @@ describe("a pager", () => {
     expect(button("Newer")).toBeDefined();
     expect(button("Older")).toBeDefined();
   });
+
+  it("goes back to the last page there is when the list shrinks past its page", () => {
+    const onOffset = vi.fn();
+
+    render({ page: { total: 51, offset: 100 }, onOffset });
+    render({ page: { total: 50, offset: 50 }, onOffset });
+
+    expect(onOffset.mock.calls).toEqual([[50], [0]]);
+  });
+
+  it("stays put on a page the list still reaches", () => {
+    const onOffset = vi.fn();
+
+    render({ page: { total: 120, offset: 100 }, onOffset });
+    render({ page: { total: 0, offset: 0 }, onOffset });
+
+    expect(onOffset).not.toHaveBeenCalled();
+  });
 });

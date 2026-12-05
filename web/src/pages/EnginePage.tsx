@@ -46,6 +46,7 @@ import {
   testCountsLabel,
 } from "./engineSettings";
 import { Field } from "./Field";
+import { Networks } from "./Networks";
 import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
 import { stateLabel } from "./testLabels";
 
@@ -54,7 +55,7 @@ const route = getRouteApi("/_app/engines/$slug");
 
 /**
  * One long page about an Engine: its repository and forks, recent tests, Build profiles,
- * test defaults and Presets, and Owners. An archived Engine is read-only, apart from Unarchive.
+ * Networks, test defaults and Presets, and Owners. An archived Engine is read-only, apart from Unarchive.
  */
 export function EnginePage() {
   const { slug } = route.useParams();
@@ -157,6 +158,9 @@ function EngineDetails({ engine }: { engine: Engine }) {
       </div>
       <Panel title="Build profiles">
         <Profiles engine={engine} editable={editable} />
+      </Panel>
+      <Panel title="Networks">
+        <Networks engine={engine} editable={editable} />
       </Panel>
       <Panel title="Test defaults">
         <EngineDefaults engine={engine} editable={editable} />

@@ -287,6 +287,17 @@ describe("entryDetail", () => {
     expect(entryDetail(restored)).toBe("stub: File missing → Live, from nn.bin");
   });
 
+  it("gives an Engine's default Network before and after by short hash, or none", () => {
+    const moved = entry({
+      action: "engine.default_network_set",
+      subject_type: "engine",
+      details: { default_network: { from: null, to: "ab".repeat(32) } },
+    });
+
+    expect(ACTION_LABELS[moved.action]).toBe("Default Network set");
+    expect(entryDetail(moved)).toBe("Default Network none → abababababab");
+  });
+
   it("gives a deleted Book's change of state", () => {
     const deleted = entry({
       action: "book.deleted",

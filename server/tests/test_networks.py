@@ -1,4 +1,5 @@
-"""Adding Networks: uploads to an Engine, stored exactly as they came, by content hash."""
+"""Networks: uploads to an Engine, stored exactly as they came, by content hash; listing
+them; and the Engine's default Network."""
 
 import gzip
 import hashlib
@@ -68,6 +69,7 @@ async def test_an_owner_uploads_a_network_which_is_stored_as_it_came(
         "sha256": sha256,
         "state": "live",
         "name": "Big net",
+        "is_default": False,
         "size": len(WEIGHTS),
         "filename": "big.nnue",
         "added_by": "bea",
@@ -93,6 +95,17 @@ def stored(instance: Instance) -> list[str]:
 
 # How many MB `counted_body` sends unless told otherwise.
 BODY_MB = 8
+
+
+async def delete_network(connection: AsyncConnection, name: str) -> None:
+    """Delete a Network as deleting one will: its row kept with who and when. Its file
+    stays, as another Engine's Network may need it."""
+    await connection.execute(
+        text(
+            "UPDATE networks SET deleted_at = now(), deleted_by_id = added_by_id WHERE name = :name"
+        ),
+        {"name": name},
+    )
 
 
 async def counted_body(sent: list[int], chunks: int = BODY_MB) -> AsyncIterator[bytes]:
@@ -449,3 +462,242 @@ async def refuse_commits_of_networks(url: str, *, refuse: bool) -> None:
             await connection.execute(text("DROP TRIGGER refuse_network ON networks"))
             await connection.execute(text("DROP FUNCTION refuse_network()"))
     await engine.dispose()
+
+
+async def test_an_engines_networks_list_by_name_with_deleted_ones_apart(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """Any member may list them; another Engine's Networks stay out of the list."""
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    await instance.register_engine(stub_engine.url, name="Other")
+    await upload(instance.client, b"zeta", name="zeta")
+    await upload(instance.client, b"alpha", name="Alpha")
+    await upload(instance.client, b"gone", name="Beta")
+    await upload(instance.client, b"elsewhere", engine="other", name="Elsewhere")
+    await delete_network(connection, "Beta")
+    member = await instance.join("bea")
+
+    every = await member.get(networks_path())
+    live = await member.get(networks_path(), params={"deleted": "false"})
+    deleted = await member.get(networks_path(), params={"deleted": "true"})
+
+    assert every.status_code == HTTPStatus.OK, every.text
+    names = [n["name"] for n in every.json()["items"]]
+    assert names == ["Alpha", "Beta", "zeta"]
+    assert every.json()["total"] == len(names)
+    assert [n["name"] for n in live.json()["items"]] == ["Alpha", "zeta"]
+    assert [(n["name"], n["state"]) for n in deleted.json()["items"]] == [("Beta", "deleted")]
+
+
+async def test_listing_networks_needs_a_signed_in_member(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+
+    response = await (await instance.browser()).get(networks_path())
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED, response.text
+
+
+def default_network_path(engine: str = "stub") -> str:
+    return f"/api/v1/engines/{engine}/default-network"
+
+
+async def test_an_owner_makes_a_network_the_default_in_place_of_the_last_one(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    owner = await instance.join("bea")
+    registered = await owner.post(
+        "/api/v1/engines", json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": "src"}
+    )
+    assert registered.status_code == HTTPStatus.CREATED, registered.text
+    first = (await upload(owner, b"first", name="First")).json()
+    second = (await upload(owner, b"second", name="Second")).json()
+
+    made = await owner.put(default_network_path(), json={"sha256": first["sha256"]})
+    moved = await owner.put(default_network_path(), json={"sha256": second["sha256"]})
+
+    assert made.status_code == HTTPStatus.OK, made.text
+    assert made.json()["network"] == {**first, "is_default": True}
+    assert moved.status_code == HTTPStatus.OK, moved.text
+    listed = (await owner.get(networks_path())).json()["items"]
+    assert [(n["name"], n["is_default"]) for n in listed] == [("First", False), ("Second", True)]
+
+
+async def test_an_engine_starts_with_no_default_network_and_may_go_back_to_none(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    network = (await upload(instance.client, WEIGHTS)).json()
+    assert network["is_default"] is False
+    await instance.client.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    cleared = await instance.client.put(default_network_path(), json={"sha256": None})
+
+    assert cleared.status_code == HTTPStatus.OK, cleared.text
+    assert cleared.json() == {"network": None}
+    listed = (await instance.client.get(networks_path())).json()["items"]
+    assert [n["is_default"] for n in listed] == [False]
+
+
+async def test_changing_the_default_network_is_audited_against_the_engine(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    first = (await upload(instance.client, b"first", name="First")).json()
+    second = (await upload(instance.client, b"second", name="Second")).json()
+    await instance.client.put(default_network_path(), json={"sha256": first["sha256"]})
+
+    await instance.client.put(default_network_path(), json={"sha256": second["sha256"]})
+
+    entry = (await instance.client.get("/api/v1/audit")).json()["items"][0]
+    assert entry["action"] == "engine.default_network_set"
+    assert (entry["subject_type"], entry["subject_label"]) == ("engine", "stub")
+    assert entry["details"] == {
+        "default_network": {"from": first["sha256"], "to": second["sha256"]}
+    }
+
+
+async def test_making_the_default_network_the_default_again_changes_nothing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    network = (await upload(instance.client, WEIGHTS)).json()
+    await instance.client.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    again = await instance.client.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    assert again.status_code == HTTPStatus.OK, again.text
+    actions = [e["action"] for e in (await instance.client.get("/api/v1/audit")).json()["items"]]
+    assert actions.count("engine.default_network_set") == 1
+
+
+@pytest.mark.parametrize("state", ["deleted", "missing"])
+async def test_a_deleted_or_missing_network_may_not_become_the_default(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection, state: str
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    network = (await upload(instance.client, WEIGHTS)).json()
+    if state == "deleted":
+        await delete_network(connection, network["name"])
+    else:
+        instance.networks_dir.joinpath(network["sha256"]).unlink()
+
+    response = await instance.client.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    assert response.status_code == HTTPStatus.CONFLICT, response.text
+    assert response.json()["type"] == "network-not-live"
+    listed = (await instance.client.get(networks_path())).json()["items"]
+    assert not any(n["is_default"] for n in listed)
+
+
+async def test_another_engines_network_may_not_become_the_default(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    await instance.register_engine(stub_engine.url, name="Other")
+    network = (await upload(instance.client, WEIGHTS, engine="other")).json()
+
+    response = await instance.client.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    assert response.status_code == HTTPStatus.NOT_FOUND, response.text
+    assert response.json()["type"] == "network-not-found"
+
+
+@pytest.mark.parametrize(
+    ("caller", "status", "problem"),
+    [
+        ("signed out", HTTPStatus.UNAUTHORIZED, None),
+        ("read-only token", HTTPStatus.FORBIDDEN, None),
+        ("another member", HTTPStatus.FORBIDDEN, "engine-forbidden"),
+        ("owner of an archived engine", HTTPStatus.CONFLICT, "engine-archived"),
+    ],
+)
+async def test_only_owners_and_approvers_of_a_live_engine_choose_its_default_network(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    caller: str,
+    status: HTTPStatus,
+    problem: str | None,
+) -> None:
+    """Approvers may, as they may upload (see the approver upload test): one check
+    guards both."""
+    await instance.create_first_admin()
+    await instance.register_engine(stub_engine.url)
+    network = (await upload(instance.client, WEIGHTS)).json()
+    browser = instance.client
+    if caller == "signed out":
+        browser = await instance.browser()
+    elif caller == "read-only token":
+        browser = await instance.browser()
+        token = await instance.client.post(
+            "/api/v1/api-tokens", json={"label": "ci", "scope": "read"}
+        )
+        browser.headers["Authorization"] = f"Bearer {token.json()['token']}"
+    elif caller == "another member":
+        browser = await instance.join("bea")
+    else:
+        await instance.client.post("/api/v1/engines/stub/archive")
+
+    response = await browser.put(default_network_path(), json={"sha256": network["sha256"]})
+
+    assert response.status_code == status, response.text
+    if problem is not None:
+        assert response.json()["type"] == problem
+    listed = (await instance.client.get(networks_path())).json()["items"]
+    assert not any(n["is_default"] for n in listed)
+
+
+WAITING_ON_A_LOCK = text(
+    "SELECT count(*) > 0 FROM pg_stat_activity"
+    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+)
+
+
+async def test_an_engine_archived_while_its_default_network_changes_refuses_the_change(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The change is checked again once it holds the Engine's row, which the archiving,
+    committed meanwhile, held first."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        await instance.register_engine(stub_engine.url)
+        network = (await upload(instance.client, WEIGHTS)).json()
+        elsewhere = create_async_engine(own_database, poolclass=NullPool)
+        changed: list[httpx2.Response] = []
+
+        async def change() -> None:
+            changed.append(
+                await instance.client.put(
+                    default_network_path(), json={"sha256": network["sha256"]}
+                )
+            )
+
+        try:
+            async with elsewhere.connect() as archiving, elsewhere.connect() as watching:
+                transaction = await archiving.begin()
+                await archiving.execute(
+                    text("UPDATE engines SET archived_at = now() WHERE slug = 'stub'")
+                )
+                with anyio.fail_after(10):
+                    async with anyio.create_task_group() as tasks:
+                        tasks.start_soon(change)
+                        # Until the change waits on the archiving's lock on the row.
+                        while True:
+                            if await watching.scalar(WAITING_ON_A_LOCK):
+                                break
+                            await anyio.sleep(0.02)
+                        await transaction.commit()
+        finally:
+            await elsewhere.dispose()
+
+        assert changed[0].status_code == HTTPStatus.CONFLICT, changed[0].text
+        assert changed[0].json()["type"] == "engine-archived"

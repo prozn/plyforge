@@ -411,6 +411,8 @@ class NetworkState(enum.StrEnum):
 NETWORK_NAME_UNIQUE = "uq_networks_engine_id_name_lower"
 # The name of the unique constraint on a Network's hash within its Engine.
 NETWORK_SHA256_UNIQUE = "uq_networks_engine_id_sha256"
+# The name of the partial unique index that lets an Engine have one default Network.
+NETWORK_ONE_DEFAULT = "uq_networks_one_default"
 
 
 class Network(Base):
@@ -422,12 +424,16 @@ class Network(Base):
     __table_args__ = (
         Index(NETWORK_NAME_UNIQUE, "engine_id", text("lower(name)"), unique=True),
         UniqueConstraint("engine_id", "sha256", name=NETWORK_SHA256_UNIQUE),
+        Index(NETWORK_ONE_DEFAULT, "engine_id", unique=True, postgresql_where=text("is_default")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
     sha256: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(64))
+    # Whether it is its Engine's default, which each side of a new test uses unless
+    # something else picks a Network. Only a live Network becomes the default.
+    is_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Bytes, as uploaded.
     size: Mapped[int] = mapped_column(BigInteger)
     # The name of the file uploaded.
@@ -1062,6 +1068,7 @@ class AuditAction(enum.StrEnum):
     ENGINE_OWNER_ADDED = "engine.owner_added"
     ENGINE_OWNER_REMOVED = "engine.owner_removed"
     ENGINE_DEFAULTS_CHANGED = "engine.defaults_changed"
+    ENGINE_DEFAULT_NETWORK_SET = "engine.default_network_set"
     PRESET_CREATED = "preset.created"
     PRESET_EDITED = "preset.edited"
     PRESET_DELETED = "preset.deleted"
