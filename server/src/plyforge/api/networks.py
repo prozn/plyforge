@@ -117,7 +117,13 @@ async def set_default_network(
     check_editor_of_live_engine(auditor.actor, engine)
     store = services.networks
     try:
-        chosen = await network_lifecycle.set_default(db, store, auditor, engine, body.sha256)
+        async with store.adding:
+            await network_lifecycle.lock_engine(db, engine)
+            # Checked again under the lock: the Engine may have been archived, or the
+            # caller lost the right to change it, while this waited.
+            await db.refresh(auditor.actor)
+            check_editor_of_live_engine(auditor.actor, engine)
+            chosen = await network_lifecycle.set_default(db, store, auditor, engine, body.sha256)
     except network_lifecycle.NetworkNotFound as error:
         raise Problem(
             HTTPStatus.NOT_FOUND,

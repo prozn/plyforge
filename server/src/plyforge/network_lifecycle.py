@@ -85,6 +85,18 @@ class NetworkNotLive(Exception):
         self.network = network
 
 
+async def lock_engine(db: AsyncSession, engine: models.Engine) -> None:
+    """Lock the Engine's row and reload it, so changes of its default take turns and each
+    sees the Engine, and the default, as the last left them. Hold `NetworkStore.adding`
+    first: adding a Network takes the store's lock and then the row's."""
+    await db.execute(
+        select(models.Engine)
+        .where(models.Engine.id == engine.id)
+        .with_for_update(of=models.Engine)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def set_default(
     db: AsyncSession,
     store: NetworkStore,
@@ -94,13 +106,10 @@ async def set_default(
 ) -> models.Network | None:
     """Make the Engine's live Network with this hash its default, in place of the last, or
     leave it with none (None), and commit; returns the default. Choosing the default it
-    has changes nothing.
+    has changes nothing. Hold `store.adding`, so no file that a failed upload is about to
+    take back is taken for live, and then the Engine's lock (`lock_engine`).
 
     Raises NetworkNotFound, or NetworkNotLive for a deleted or missing Network."""
-    # Changes of the default take turns, so each moves it from the one the last left.
-    await db.execute(
-        select(models.Engine.id).where(models.Engine.id == engine.id).with_for_update()
-    )
     previous = await db.scalar(
         select(models.Network).where(
             models.Network.engine_id == engine.id, models.Network.is_default

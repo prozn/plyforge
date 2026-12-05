@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -15,6 +16,13 @@ export function Pager({
   onOffset: (offset: number) => void;
   newestFirst?: boolean;
 }) {
+  // A list that shrank past the page shown, as when its last row went elsewhere, goes
+  // back to the last page it still has, rather than showing an empty one.
+  const beyond = page !== undefined && page.offset > 0 && page.offset >= page.total;
+  const lastPage = page === undefined ? 0 : Math.max(0, Math.ceil(page.total / size) - 1) * size;
+  useEffect(() => {
+    if (beyond) onOffset(lastPage);
+  }, [beyond, lastPage, onOffset]);
   if (!page || page.total <= size) return null;
   const { offset, total } = page;
   const last = Math.min(offset + size, total);

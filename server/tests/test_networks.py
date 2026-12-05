@@ -654,3 +654,50 @@ async def test_only_owners_and_approvers_of_a_live_engine_choose_its_default_net
         assert response.json()["type"] == problem
     listed = (await instance.client.get(networks_path())).json()["items"]
     assert not any(n["is_default"] for n in listed)
+
+
+WAITING_ON_A_LOCK = text(
+    "SELECT count(*) > 0 FROM pg_stat_activity"
+    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+)
+
+
+async def test_an_engine_archived_while_its_default_network_changes_refuses_the_change(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The change is checked again once it holds the Engine's row, which the archiving,
+    committed meanwhile, held first."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        await instance.register_engine(stub_engine.url)
+        network = (await upload(instance.client, WEIGHTS)).json()
+        elsewhere = create_async_engine(own_database, poolclass=NullPool)
+        changed: list[httpx2.Response] = []
+
+        async def change() -> None:
+            changed.append(
+                await instance.client.put(
+                    default_network_path(), json={"sha256": network["sha256"]}
+                )
+            )
+
+        try:
+            async with elsewhere.connect() as archiving, elsewhere.connect() as watching:
+                transaction = await archiving.begin()
+                await archiving.execute(
+                    text("UPDATE engines SET archived_at = now() WHERE slug = 'stub'")
+                )
+                with anyio.fail_after(10):
+                    async with anyio.create_task_group() as tasks:
+                        tasks.start_soon(change)
+                        # Until the change waits on the archiving's lock on the row.
+                        while True:
+                            if await watching.scalar(WAITING_ON_A_LOCK):
+                                break
+                            await anyio.sleep(0.02)
+                        await transaction.commit()
+        finally:
+            await elsewhere.dispose()
+
+        assert changed[0].status_code == HTTPStatus.CONFLICT, changed[0].text
+        assert changed[0].json()["type"] == "engine-archived"

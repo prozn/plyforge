@@ -196,8 +196,9 @@ function DeletedNetworks({ engine }: { engine: Engine }) {
     { deleted: true, limit: PAGE_SIZE, offset },
     { query: { placeholderData: keepPreviousData } },
   );
-  const items = deleted.data?.items ?? [];
-  if (items.length === 0) return null;
+  // Hidden only once there are none: an empty page past the last goes back a page.
+  if (!deleted.data || deleted.data.total === 0) return null;
+  const items = deleted.data.items;
   return (
     <div className="grid gap-1 text-sm" data-deleted-networks>
       <h3 className="text-muted-foreground font-medium">Deleted</h3>
