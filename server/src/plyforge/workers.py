@@ -18,7 +18,7 @@ from plyforge.credentials import credential_for
 from plyforge.eligibility import Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
-from plyforge.time_control import planned_pair_seconds, scaled_time_control
+from plyforge.time_control import plays_on_time, scaled_time_control
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     WORKER_TOKEN_PREFIX,
@@ -230,9 +230,12 @@ def slot_bench(worker: models.Worker) -> SlotBench | None:
     return SlotBench.of(worker.slot_nps) if worker.slot_nps else None
 
 
-def pairs_per_slot(tc: str, batch_minutes: int) -> int:
-    """The whole pairs one game slot plays in about `batch_minutes`; at least one."""
-    return max(1, math.floor(batch_minutes * 60 / planned_pair_seconds(tc)))
+def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_minutes: int) -> int:
+    """The whole pairs one of the worker's `slots` game slots plays of the test in about
+    `batch_minutes`, at its measured pace (`pace.worker_rate`); at least one. Before the
+    worker reports any pairs of the test, that is the nominal pace."""
+    rate = pace.worker_rate(test, worker_id, slots)
+    return max(1, math.floor(batch_minutes * 60 * rate / slots))
 
 
 async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> int:
@@ -412,7 +415,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
         if test is None:
             continue
         slots = concurrency(capabilities, requirements)
-        limit = slots * pairs_per_slot(test.tc, settings.batch_minutes)
+        limit = slots * pairs_per_slot(test, worker.id, slots, settings.batch_minutes)
         if test.spsa is not None:
             limit = tuning.batch_pairs(test.spsa, slots, limit)
         pairs = first_free_pairs(test, now, limit)
@@ -749,7 +752,7 @@ async def record_bench(
         # consistent: the first reported bench becomes the expected one.
         test.dev_bench = report.dev.nodes[0]
         test.base_bench = report.base.nodes[0]
-    if block is None and factor > settings.max_nps_factor:
+    if block is None and plays_on_time(test.tc) and factor > settings.max_nps_factor:
         block = models.TestBlock(reason=models.BlockReason.TOO_SLOW, nps_factor=factor)
     if block is not None:
         await _block(db, worker, batch, block, now)
@@ -805,7 +808,9 @@ async def record_failure(
 def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
     """A Block if the worker's time forfeits on the test pass MAX_TIME_FORFEIT_SHARE of
     its games there, since it last restarted or was retried, once those games reach
-    MIN_TIME_FORFEIT_GAMES."""
+    MIN_TIME_FORFEIT_GAMES. A test that doesn't play on time never gives one."""
+    if not plays_on_time(test.tc):
+        return None
     batches = [
         batch
         for batch in test.batches

@@ -43,7 +43,7 @@ An Engine an admin restricts a worker to; a pinned worker plays only tests of th
 _Avoid_: Focus, only list
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit, too many Time forfeits, or a file such as a Book whose hash doesn't match or that the instance lacks) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit on a test played on time, too many Time forfeits on one, or a file such as a Book whose hash doesn't match or that the instance lacks) until it restarts or someone retries it; other tests are unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
@@ -143,8 +143,12 @@ _Avoid_: Aborted, killed
 A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
 _Avoid_: SSPA, tune (as a noun for the run)
 
+**Time control**:
+The one search limit both sides of a test play every move to, at Reference NPS: a clock (`[moves/]seconds[+increment]`, such as `10+0.1`), a movetime (`MT=<ms>`), a number of nodes (`N=<nodes>`) or a depth (`D=<depth>`). Clocks and movetimes are played on time; nodes and depth are not.
+_Avoid_: TC (in formal text), search limit
+
 **Time forfeit**:
-A game an engine lost by running out of time on its clock. It counts as a normal result, but a worker whose time forfeits pass 5% of at least 50 games on a test is Blocked from it for time losses.
+A game an engine lost by running out of time on its clock or movetime. It counts as a normal result, but a worker whose time forfeits pass 5% of at least 50 games on a test played on time is Blocked from it for time losses; a nodes or depth test never Blocks for them.
 _Avoid_: Time loss (for one game), flag
 
 **Priority**:
@@ -196,11 +200,11 @@ A setting value a test's author chose in place of the default, kept even if it e
 _Avoid_: Custom setting, change
 
 **Reference NPS**:
-The search speed that time controls are scaled to, so a test plays at the same effective strength on fast and slow workers.
+The search speed that clocks and movetimes are scaled to, and that estimates how long a nodes Time control takes, so a test plays at the same effective strength on fast and slow workers.
 _Avoid_: Scale NPS, base NPS
 
 **NPS factor**:
-A test's Reference NPS over a worker's bench speed at full load, measured at the start of each Batch; the worker plays the test's time control multiplied by it, and one over the instance's limit makes the worker too slow for that test.
+A test's Reference NPS over a worker's bench speed at full load, measured at the start of each Batch; the worker plays a clock or movetime multiplied by it, and one over the instance's limit makes the worker too slow for that test. A nodes or depth Time control is never scaled, and no factor makes a worker too slow for it.
 _Avoid_: Scale factor, speed ratio
 
 **Scale method**:

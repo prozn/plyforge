@@ -206,6 +206,27 @@ def _option_value(value: OptionValue) -> str:
     return format(Decimal(repr(value)), "f")
 
 
+# fastchess's margin for a movetime, in milliseconds, before a move over it loses on time.
+MOVETIME_MARGIN_MS = 250
+
+
+def _search_limit(tc: str) -> list[str]:
+    """An engine's fastchess options for a Batch's time control: `MT=<ms>` is a movetime
+    with `MOVETIME_MARGIN_MS` of margin, `N=<nodes>` and `D=<depth>` search to that limit
+    with no clock, and anything else is a clock fastchess reads as it is."""
+    prefix, _, value = tc.partition("=")
+    match prefix:
+        case "MT":
+            seconds = f"{int(value) / 1000:.3f}".rstrip("0").rstrip(".")
+            return [f"st={seconds}", f"timemargin={MOVETIME_MARGIN_MS}"]
+        case "N":
+            return ["tc=inf", f"nodes={value}"]
+        case "D":
+            return ["tc=inf", f"depth={value}"]
+        case _:
+            return [f"tc={tc}"]
+
+
 def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker's setup
     fastchess: Path,
     batch: Batch,
@@ -219,7 +240,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     pgnout: Path | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
-    `tc`: the test's time control scaled to this worker's speed. With a `perturbation`,
+    `tc`: the test's time control scaled to this worker's speed, a clock, `MT=<ms>`,
+    `N=<nodes>` or `D=<depth>`. With a `perturbation`,
     one of an SPSA Batch's, they play only its pairs, each engine given its side's value
     of every tuned parameter.
 
@@ -276,6 +298,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             "-srand", str(batch.opening_seed),
         ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
     pgn = [] if pgnout is None else ["-pgnout", f"file={pgnout}"]
+    limit = _search_limit(tc)
     return [
         str(fastchess),
         "-events", "file=-",
@@ -288,8 +311,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         *tablebases,
         *pinned,
         *pgn,
-        "-engine", f"cmd={dev}", f"name={DEV}", f"tc={tc}", *dev_options,
-        "-engine", f"cmd={base}", f"name={BASE}", f"tc={tc}", *base_options,
+        "-engine", f"cmd={dev}", f"name={DEV}", *limit, *dev_options,
+        "-engine", f"cmd={base}", f"name={BASE}", *limit, *base_options,
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 

@@ -106,6 +106,7 @@ export interface LayerRow {
   path: SettingPath;
   label: string;
   editor: Editor;
+  help?: string | undefined;
 }
 
 /**
@@ -131,6 +132,7 @@ export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
         path: row.path,
         label: preset && onlyType ? `${label} (${TEST_TYPE_LABELS[onlyType]})` : label,
         editor: preset ? row.editor : editorOf(row, type),
+        help: row.help,
       },
     ];
   });

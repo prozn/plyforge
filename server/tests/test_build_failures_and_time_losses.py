@@ -307,6 +307,23 @@ async def test_time_forfeits_in_fewer_than_50_games_never_block(
     assert row["block"] is None
 
 
+async def test_time_forfeits_never_block_a_worker_on_a_depth_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Stands for nodes tests too: neither plays on time."""
+    test_id, token = await setup_test(instance, stub_engine, games=2000, tc="D=10")
+
+    # A fixed depth paces a pair at 240 s, so 3 pairs a slot: 12 slots give 36 pairs.
+    async with raw_worker(instance, token, threads=12) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        reply = await worker.report(batch["id"], **forfeited_pairs(batch["pair_start"], 31, 4))
+
+    assert reply.json()["action"] == "continue"
+    [row] = await workers_of(instance, test_id)
+    assert row["block"] is None
+
+
 async def test_after_a_retry_earlier_time_forfeits_no_longer_count(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

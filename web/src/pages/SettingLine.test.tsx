@@ -100,6 +100,15 @@ describe("a setting line", () => {
     expect(tag()?.getAttribute("title")).toBe("Instance: 10+0.1\nStockfish: 20+0.2");
   });
 
+  it("explains the forms a time control takes on hover", () => {
+    render({ row: row("tc") });
+    const label = [...container.querySelectorAll("span")].find(
+      (s) => s.textContent === "Time control",
+    );
+    const help = label?.getAttribute("title") ?? "";
+    for (const form of ["10+0.1", "40/60", "MT=", "N=", "D="]) expect(help).toContain(form);
+  });
+
   it("shows an Override equal to the default as an Override", () => {
     render({ row: row("tc"), overrides: { tc: "20+0.2" } });
     expect(tag()?.textContent).toBe("Override");

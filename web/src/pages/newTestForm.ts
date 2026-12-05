@@ -52,6 +52,8 @@ interface SettingDef {
   editor: Editor;
   // False for a setting the instance's defaults never give.
   inInstance?: boolean;
+  // More on the setting, shown on hovering its label.
+  help?: string;
 }
 
 const ALL: readonly TestType[] = ["fixed_games", "sprt", "spsa"];
@@ -99,6 +101,14 @@ const ROWS = [
     group: "Time & games",
     types: ALL,
     editor: { kind: "text" },
+    help: [
+      "One limit both sides search every move to, at Reference NPS:",
+      "a clock, [moves/]seconds[+increment], such as 10+0.1 or 40/60;",
+      "MT=<ms>, a fixed time a move, such as MT=100;",
+      "N=<nodes>, a fixed number of nodes a move, such as N=25000;",
+      "D=<depth>, a fixed depth a move, up to 255, such as D=12.",
+      "Clocks and movetimes scale to each worker's speed; nodes and depth never do.",
+    ].join("\n"),
   },
   {
     path: "games",

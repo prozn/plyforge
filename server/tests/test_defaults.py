@@ -4,7 +4,10 @@ into a test's settings by the same resolver for the preview and for creation."""
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import pytest
 from stub_engine import StubEngineRepo
+
+from conftest import draft
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -382,6 +385,45 @@ async def test_every_problem_with_a_draft_is_reported_at_once(
         ["settings", "dev", "profile"],
         ["settings", "elo1"],
     ]
+
+
+async def _save_tc(instance: Instance, path: str, tc: str) -> httpx2.Response:
+    """Save `tc` at one of the places settings are saved."""
+    client = instance.client
+    match path:
+        case "instance defaults":
+            shipped = (await client.get("/api/v1/instance/defaults/sprt")).json()
+            return await client.put("/api/v1/instance/defaults/sprt", json={**shipped, "tc": tc})
+        case "engine defaults":
+            return await client.put("/api/v1/engines/stub/defaults/sprt", json={"tc": tc})
+        case "preset":
+            name = tc.replace("=", "-")
+            return await client.post(
+                "/api/v1/engines/stub/presets", json={"name": name, "settings": {"tc": tc}}
+            )
+        case _:
+            body = draft(
+                {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": tc, "games": 2}
+            )
+            return await client.post("/api/v1/tests", json=body)
+
+
+@pytest.mark.anyio  # before collection ends, or the parameters are lost
+@pytest.mark.parametrize("path", ["instance defaults", "engine defaults", "preset", "overrides"])
+async def test_every_place_settings_are_saved_takes_each_time_control_form(
+    instance: Instance, stub_engine: StubEngineRepo, path: str
+) -> None:
+    """The unit tests in test_time_control cover which time controls are refused."""
+    await instance.register_stub_engine(stub_engine)
+
+    saved = [await _save_tc(instance, path, tc) for tc in ("40/60", "MT=100", "N=25000", "D=12")]
+    refused = await _save_tc(instance, path, "D=256")
+
+    assert all(r.is_success for r in saved), [r.text for r in saved]
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    [error] = refused.json()["errors"]
+    assert error["loc"][-1] == "tc"
+    assert "depth must be at most 255" in error["msg"]
 
 
 async def test_engine_defaults_name_its_own_profiles_and_settings_of_their_type(

@@ -37,15 +37,21 @@ def _elapsed(batch: models.Batch) -> float:
     return (batch.reported_at - batch.created_at).total_seconds()
 
 
-def pair_rate(batch: models.Batch, test: models.Test) -> float:
-    """The pairs a second the Batch plays: its worker's measured pace over every Batch
-    of the test, starting from one round of pairs on every slot at the nominal pace of
-    `planned_pair_seconds`. So a worker's next Batch keeps the pace its last one showed."""
-    played = [b for b in test.batches if b.worker_id == batch.worker_id]
+def worker_rate(test: models.Test, worker_id: uuid.UUID, concurrency: int) -> float:
+    """The pairs a second the worker plays the test on `concurrency` slots: its measured
+    pace over every Batch it has had of the test, starting from one round of pairs on
+    every slot at the nominal pace of `planned_pair_seconds`."""
+    played = [b for b in test.batches if b.worker_id == worker_id]
     finished = sum(finished_pairs(b) for b in played)
     elapsed = sum(_elapsed(b) for b in played)
-    nominal = planned_pair_seconds(test.tc)
-    return (finished + batch.concurrency) / (elapsed + nominal)
+    nominal = planned_pair_seconds(test.tc, test.reference_nps)
+    return (finished + concurrency) / (elapsed + nominal)
+
+
+def pair_rate(batch: models.Batch, test: models.Test) -> float:
+    """The pairs a second the Batch plays: its worker's `worker_rate` on its slots. So a
+    worker's next Batch keeps the pace its last one showed."""
+    return worker_rate(test, batch.worker_id, batch.concurrency)
 
 
 def pool_rate(test: models.Test, now: datetime) -> float:
