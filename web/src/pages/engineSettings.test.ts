@@ -20,6 +20,7 @@ function profile(name: string, overrides: Partial<BuildProfile> = {}): BuildProf
     name,
     build_dir: "src",
     make_args: [],
+    network_make_variable: "EVALFILE",
     is_default: false,
     reference_nps: null,
     check_bench: true,

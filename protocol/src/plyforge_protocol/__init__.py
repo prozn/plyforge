@@ -154,6 +154,7 @@ RESERVED_MAKE_VARIABLES = frozenset({"EXE", "CC", "CXX"})
 
 
 def _not_reserved(argument: str) -> str:
+    """Refuse a `NAME=value` argument, or a bare `NAME`, that the worker sets itself."""
     name = argument.partition("=")[0]
     if name in RESERVED_MAKE_VARIABLES:
         raise ValueError(f"{name} is set by the worker")
@@ -167,6 +168,14 @@ MakeArg = Annotated[
     AfterValidator(_not_reserved),
 ]
 MAX_MAKE_ARGS = 16
+# The name of a `make` variable the worker doesn't set itself, such as `EVALFILE`.
+MakeVariable = Annotated[
+    str,
+    Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"),
+    AfterValidator(_not_reserved),
+]
+# The make variable a Build profile sets to the Network's path unless it says otherwise.
+DEFAULT_NETWORK_MAKE_VARIABLE = "EVALFILE"
 
 # The username git sends with a read credential. GitHub, GitLab and Gitea take a token
 # as the password whatever the username.
@@ -696,6 +705,7 @@ class ReportReply(Message):
 __all__ = [
     "COMPANIONS",
     "CPU_FLAG_MACROS",
+    "DEFAULT_NETWORK_MAKE_VARIABLE",
     "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
@@ -734,6 +744,7 @@ __all__ = [
     "FileFailure",
     "Hello",
     "MakeArg",
+    "MakeVariable",
     "OperatingSystem",
     "OptionName",
     "OptionValue",

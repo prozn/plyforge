@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from plyforge_protocol import AcceptedCompiler, CpuFlag, OperatingSystem
+from plyforge_protocol import (
+    DEFAULT_NETWORK_MAKE_VARIABLE,
+    AcceptedCompiler,
+    CpuFlag,
+    MakeVariable,
+    OperatingSystem,
+)
 
 if TYPE_CHECKING:
     from plyforge import models
@@ -20,6 +26,10 @@ class BuildSnapshot(BaseModel):
     # Where `make` runs, relative to the repository root, and its extra arguments.
     build_dir: str
     make_args: tuple[str, ...]
+    # The `make` variable a worker sets to the Network's path; None for an engine that
+    # bundles or downloads its own. Tests created before Build profiles had one read as
+    # `EVALFILE`.
+    network_make_variable: MakeVariable | None = DEFAULT_NETWORK_MAKE_VARIABLE
     # Accepted in order of preference; a worker builds with the first it has.
     compilers: tuple[AcceptedCompiler, ...]
     cpu_flags: frozenset[CpuFlag]
@@ -33,6 +43,7 @@ class BuildSnapshot(BaseModel):
             {
                 "build_dir": profile.build_dir,
                 "make_args": profile.make_args,
+                "network_make_variable": profile.network_make_variable,
                 "compilers": profile.compilers,
                 "cpu_flags": profile.cpu_flags,
                 "oses": profile.oses,

@@ -394,6 +394,7 @@ export interface BuildProfile {
   is_default: boolean;
   make_args: string[];
   name: string;
+  network_make_variable: string | null;
   oses: OperatingSystem[];
   reference_nps: number | null;
 }
@@ -425,13 +426,15 @@ export interface BuildProfileCreate {
    * @pattern ^[\w.-]+$
    */
   name: string;
+  network_make_variable?: string | null;
   oses?: OperatingSystem[];
   reference_nps?: number | null;
 }
 
 /**
  * The settings to change; those left out stay. `reference_nps` null falls back to the
- * Engine's. `is_default` true makes it the default; to move the default, make another
+ * Engine's, and `network_make_variable` null means the engine needs no Network path.
+ * `is_default` true makes it the default; to move the default, make another
  * profile the default.
  */
 export interface BuildProfileUpdate {
@@ -442,6 +445,7 @@ export interface BuildProfileUpdate {
   is_default?: true | null;
   make_args?: string[] | null;
   name?: string | null;
+  network_make_variable?: string | null;
   oses?: OperatingSystem[] | null;
   reference_nps?: number | null;
 }
@@ -781,6 +785,7 @@ export interface EngineCreate {
    * @pattern [A-Za-z0-9]
    */
   name: string;
+  network_make_variable?: string | null;
   oses?: OperatingSystem[];
   /**
    * @minimum 1
