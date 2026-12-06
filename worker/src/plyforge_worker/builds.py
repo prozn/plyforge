@@ -105,11 +105,12 @@ async def build_engine(
     exe = f"{spec.engine}-{spec.sha[:12]}"
     variables = [*spec.make_variables, *(f"{name}={value}" for name, value in make_vars.items())]
     # A target never holds `=` and a variable always does, so neither can pass for the
-    # other; with no targets the key is as it was before Build profiles had them.
+    # other; with no targets the key is as it was before Build profiles had them. The
+    # Network's parts follow a mark that is neither, so they can't pass for targets.
     key_parts = [spec.build_dir, compiler, *spec.make_targets, *variables]
     if (network := spec.network) is not None:
         variables.append(f"{network.make_variable}={files[network.sha256].resolve()}")
-        key_parts += [network.make_variable, network.sha256]
+        key_parts += ["\x01", network.make_variable, network.sha256]
     key = "\0".join(key_parts)
     target = binary_cache_dir(home) / f"{exe}-{_digest(key)}"
     binary = target / spec.build_dir / _binary_name(exe)

@@ -1,8 +1,7 @@
 """How a Build profile builds: the make variable names and make targets it accepts, and
 how snapshots taken before Build profiles had a network make variable or make targets
-read. That a test keeps
-building as its profile said when it was created shows through its Batches, in
-`test_engines.py`."""
+read. That a test keeps building as its profile said when it was created shows through
+its Batches, in `test_engines.py`."""
 
 from typing import TYPE_CHECKING
 

@@ -39,10 +39,10 @@ def _git(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def _engine_repo(root: Path) -> tuple[Path, str]:
-    """A git repo with an OpenBench makefile in `openbench/tune`, and its commit."""
-    (root / "openbench" / "tune").mkdir(parents=True)
-    (root / "openbench" / "tune" / "Makefile").write_text(OPENBENCH_MAKEFILE)
+def _engine_repo(root: Path, makefile: str, build_dir: str = ".") -> tuple[Path, str]:
+    """A git repo with `makefile` in `build_dir`, and its commit."""
+    (root / build_dir).mkdir(parents=True)
+    (root / build_dir / "Makefile").write_text(makefile)
     _git("init", "--quiet", cwd=root)
     _git("add", ".", cwd=root)
     _git("commit", "--quiet", "-m", "engine", cwd=root)
@@ -54,7 +54,7 @@ async def test_the_binary_make_names_for_this_platform_is_built_and_then_reused(
 ) -> None:
     """On Windows that is `<EXE>.exe`. Runs the real git and make: `just test-worker`
     includes it."""
-    repo, sha = _engine_repo(tmp_path / "engine")
+    repo, sha = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE, "openbench/tune")
     spec = BuildSpec(
         engine="engine",
         repo_url=repo.as_uri(),
@@ -95,13 +95,7 @@ async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
 ) -> None:
     """The make variables also set the variable, as a snapshot taken before the API
     refused that may: the worker's value comes last, so it wins."""
-    root = tmp_path / "engine"
-    root.mkdir()
-    (root / "Makefile").write_text(NETWORK_MAKEFILE)
-    _git("init", "--quiet", cwd=root)
-    _git("add", ".", cwd=root)
-    _git("commit", "--quiet", "-m", "engine", cwd=root)
-    sha = _git("rev-parse", "HEAD", cwd=root)
+    root, sha = _engine_repo(tmp_path / "engine", NETWORK_MAKEFILE)
     networks = tmp_path / "files"
     networks.mkdir()
     first, second = networks / ("a" * 64), networks / ("b" * 64)
@@ -156,13 +150,7 @@ async def test_the_profiles_make_targets_are_built_in_order_and_cached_apart(
     tmp_path: Path,
 ) -> None:
     """A target that doesn't write the binary named by EXE is a build error."""
-    root = tmp_path / "engine"
-    root.mkdir()
-    (root / "Makefile").write_text(TARGETS_MAKEFILE)
-    _git("init", "--quiet", cwd=root)
-    _git("add", ".", cwd=root)
-    _git("commit", "--quiet", "-m", "engine", cwd=root)
-    sha = _git("rev-parse", "HEAD", cwd=root)
+    root, sha = _engine_repo(tmp_path / "engine", TARGETS_MAKEFILE)
 
     def spec(*targets: str) -> BuildSpec:
         return BuildSpec(
