@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated";
+import type { Role } from "@/api/generated/model";
 import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";
@@ -26,10 +27,11 @@ import { SettingsLayout } from "@/pages/SettingsLayout";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { Storage } from "@/pages/Storage";
-import { maySeeSection } from "@/pages/settingsSections";
+import { SETTINGS_SECTIONS } from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
 import { Users } from "@/pages/Users";
+import { atLeast } from "@/pages/userLabels";
 import { WorkerPage } from "@/pages/WorkerPage";
 import { Workers } from "@/pages/Workers";
 import { WorkerTokens } from "@/pages/WorkerTokens";
@@ -86,42 +88,45 @@ const settingsRoute = createRoute({
   component: SettingsLayout,
 });
 
+const ENGINES = SETTINGS_SECTIONS.engines;
+
 const settingsIndexRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/",
   beforeLoad: () => {
-    throw redirect({ to: "/settings/engines" });
+    throw redirect({ to: ENGINES.to });
   },
 });
 
-/** A Settings section, opened only by the roles `SETTINGS_SECTIONS` gives it, even by URL. */
-function settingsSection<TPath extends string>(path: TPath, component: () => ReactNode) {
+/** A Settings section's route, opened only by the roles its entry gives it, even by URL. */
+function settingsSection<TPath extends `/${string}`>(
+  { path, role }: { path: TPath; role: Role },
+  component: () => ReactNode,
+) {
   return createRoute({
     getParentRoute: () => settingsRoute,
     path,
     beforeLoad: ({ context }) => {
-      if (!maySeeSection(context.me.role, `/settings${path}`)) {
-        throw redirect({ to: "/settings/engines" });
-      }
+      if (!atLeast(context.me.role, role)) throw redirect({ to: ENGINES.to });
     },
     component,
   });
 }
 
-const enginesRoute = settingsSection("/engines", Engines);
+const enginesRoute = settingsSection(ENGINES, Engines);
 
 // Under Engines, which the sidebar shows as the current section.
 const engineRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/engines/$slug",
+  path: `${ENGINES.path}/$slug`,
   component: EnginePage,
 });
 
-const booksRoute = settingsSection("/books", Books);
-const testDefaultsRoute = settingsSection("/test-defaults", TestDefaults);
-const storageRoute = settingsSection("/storage", Storage);
-const usersRoute = settingsSection("/users", Users);
-const auditRoute = settingsSection("/audit-log", AuditLog);
+const booksRoute = settingsSection(SETTINGS_SECTIONS.books, Books);
+const testDefaultsRoute = settingsSection(SETTINGS_SECTIONS.testDefaults, TestDefaults);
+const storageRoute = settingsSection(SETTINGS_SECTIONS.storage, Storage);
+const usersRoute = settingsSection(SETTINGS_SECTIONS.users, Users);
+const auditRoute = settingsSection(SETTINGS_SECTIONS.auditLog, AuditLog);
 
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
