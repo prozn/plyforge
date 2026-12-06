@@ -205,6 +205,7 @@
           "book.deleted",
           "book.restored",
           "network.created",
+          "network.deleted",
           "network.restored"
         ],
         "title": "AuditAction",
@@ -2758,6 +2759,13 @@
             ],
             "title": "Filename"
           },
+          "in_use_by": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkTestUse"
+            },
+            "title": "In Use By",
+            "type": "array"
+          },
           "is_default": {
             "title": "Is Default",
             "type": "boolean"
@@ -2765,6 +2773,13 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "presets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Presets",
+            "type": "array"
           },
           "sha256": {
             "title": "Sha256",
@@ -2788,7 +2803,9 @@
           "added_by",
           "added_at",
           "deleted_by",
-          "deleted_at"
+          "deleted_at",
+          "in_use_by",
+          "presets"
         ],
         "title": "Network",
         "type": "object"
@@ -2833,6 +2850,37 @@
         ],
         "title": "NetworkState",
         "type": "string"
+      },
+      "NetworkTestUse": {
+        "description": "A test that is queued, running or paused with a Network, which keeps the Network\nfrom being deleted.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "sides": {
+            "items": {
+              "$ref": "#/components/schemas/Side"
+            },
+            "title": "Sides",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state",
+          "sides"
+        ],
+        "title": "NetworkTestUse",
+        "type": "object"
       },
       "NewApiToken": {
         "description": "An API token just created. `token` is shown this once and never again.",
@@ -7873,6 +7921,128 @@
           }
         },
         "summary": "Upload Network",
+        "tags": [
+          "networks"
+        ]
+      }
+    },
+    "/api/v1/engines/{slug}/networks/{sha256}": {
+      "delete": {
+        "description": "Delete one of the Engine's Networks: its row stays, so old tests still show what\nthey used, and its file goes unless another Engine's live Network has the same file.\nUploading the file again restores it. The Engine's Owners and approvers may, even\nwhile it is archived: then only its live tests keep the Network, as its default and\nPresets start none, and a default deleted stops being the default.",
+        "operationId": "delete_network",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Network",
+        "tags": [
+          "networks"
+        ]
+      },
+      "get": {
+        "description": "The Engine's Network of the file with this SHA-256, deleted or not, with what uses\nit now.",
+        "operationId": "get_network",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Network",
         "tags": [
           "networks"
         ]

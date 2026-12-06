@@ -64,7 +64,7 @@ from plyforge.defaults import (
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
 from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_priority
-from plyforge.problems import RESPONSES, Invalid, Problem
+from plyforge.problems import RESPONSES, Invalid, Problem, listed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -177,8 +177,9 @@ def refuse_archived(engine: models.Engine) -> None:
         )
 
 
-def _check_editor(user: models.User, engine: models.Engine) -> None:
-    """Refuse unless `user` is one of the Engine's Owners, or an approver."""
+def check_editor(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` is one of the Engine's Owners, or an approver: for what an
+    archived Engine allows, Unarchive and deleting a Network."""
     if not may_edit_engine(user, engine):
         raise Problem(
             HTTPStatus.FORBIDDEN,
@@ -190,7 +191,7 @@ def _check_editor(user: models.User, engine: models.Engine) -> None:
 def check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
     """Refuse unless `user` may edit the Engine and it isn't archived: every change but
     unarchiving it."""
-    _check_editor(user, engine)
+    check_editor(user, engine)
     refuse_archived(engine)
 
 
@@ -464,7 +465,7 @@ async def _rename(db: Db, engine: models.Engine, slug: str) -> None:
 async def _set_archived(
     engine: models.Engine, db: Db, services: Services, auditor: Auditor, *, archive: bool
 ) -> Engine:
-    _check_editor(auditor.actor, engine)
+    check_editor(auditor.actor, engine)
     if (engine.archived_at is not None) != archive:
         engine.archived_at = services.clock.now() if archive else None
         action = (
@@ -734,11 +735,6 @@ def _layers_naming(
     return [(label, row) for label, row in rows if names_profile(row.settings, name)]
 
 
-def _listed(labels: list[str]) -> str:
-    """`a`, `a and b`, `a, b and c`."""
-    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
-
-
 @router.post("/{slug}/profiles", status_code=HTTPStatus.CREATED)
 async def create_build_profile(
     engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
@@ -848,7 +844,7 @@ async def delete_build_profile(
         raise Problem(
             HTTPStatus.CONFLICT,
             "build-profile-in-use",
-            f"The {_listed(naming)} {verb} {name}, so it stays. Change them first.",
+            f"The {listed(naming)} {verb} {name}, so it stays. Change them first.",
         )
     engine.build_profiles.remove(profile)
     auditor.record(

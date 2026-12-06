@@ -1,12 +1,15 @@
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
+  deleteNetwork,
   getListNetworksQueryKey,
+  getNetwork,
   getUploadNetworkUrl,
   setDefaultNetwork,
   useListNetworks,
 } from "@/api/generated";
-import type { Engine, Network } from "@/api/generated/model";
+import type { Engine, Network, NetworkTestUse } from "@/api/generated/model";
 import { uploadFile } from "@/api/upload";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +26,9 @@ import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import { Field } from "./Field";
 import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
+import { blockedReason, sidesLabel } from "./networkLabels";
 import { Pager } from "./Pager";
+import { TEST_STATE_LABELS } from "./testLabels";
 import { useNetworksQuery } from "./useNetworks";
 
 const PAGE_SIZE = 50;
@@ -38,9 +43,19 @@ function uploadedMessage(saved: Pick<Network, "name">, status: number): string {
 
 /**
  * The Engine's Networks: live and missing ones in a table, where its Owners and approvers
- * choose the default and upload more, and deleted ones apart, which nothing may choose.
+ * choose the default, upload more and delete those nothing uses, and deleted ones apart,
+ * which nothing may choose. `editable` is for changes a live Engine takes; `deletable`
+ * for deleting, which an archived Engine takes too.
  */
-export function Networks({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Networks({
+  engine,
+  editable,
+  deletable,
+}: {
+  engine: Engine;
+  editable: boolean;
+  deletable: boolean;
+}) {
   const [offset, setOffset] = useState(0);
   const networks = useListNetworks(
     engine.slug,
@@ -67,33 +82,18 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
                 <TableHead>Hash</TableHead>
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead>Added by</TableHead>
+                <TableHead>Tests using it</TableHead>
+                {deletable && <TableHead />}
               </TableRow>
             </TableHeader>
             <TableBody>
               {shown.map((network) => (
-                <TableRow key={network.sha256}>
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">{network.name}</span>
-                      {network.is_default && <Badge>Default</Badge>}
-                      {network.state !== "live" && (
-                        <Badge>{FILE_STATE_LABELS[network.state]}</Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs" title={network.sha256}>
-                    {shortHash(network.sha256)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {sizeLabel(network.size)}
-                  </TableCell>
-                  <TableCell>
-                    <div>{network.added_by}</div>
-                    <div className="text-muted-foreground text-xs">
-                      {new Date(network.added_at).toLocaleDateString()}
-                    </div>
-                  </TableCell>
-                </TableRow>
+                <NetworkRow
+                  key={network.sha256}
+                  engine={engine}
+                  network={network}
+                  deletable={deletable}
+                />
               ))}
             </TableBody>
           </Table>
@@ -103,6 +103,113 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
       <DeletedNetworks engine={engine} />
       {editable && <UploadNetwork engine={engine} />}
     </div>
+  );
+}
+
+/**
+ * A Network's row. Delete reads the Network afresh, as the list may be out of date, and
+ * asks first, unless something keeps it in use: then the row says what, as it does when
+ * the instance refuses.
+ */
+function NetworkRow({
+  engine,
+  network,
+  deletable,
+}: {
+  engine: Engine;
+  network: Network;
+  deletable: boolean;
+}) {
+  const queryClient = useQueryClient();
+  // The Network as it was read afresh on the last Delete, after which the row says what
+  // keeps it in use.
+  const [checked, setChecked] = useState<Network | null>(null);
+  const archived = engine.archived_at !== null;
+  const remove = useMutation({
+    mutationFn: async () => {
+      const fresh = await getNetwork(engine.slug, network.sha256);
+      setChecked(fresh);
+      if (blockedReason(fresh, { archived }) !== null) return;
+      if (window.confirm(`Delete ${network.name}? Old tests still show it.`)) {
+        await deleteNetwork(engine.slug, network.sha256);
+      }
+    },
+    // Deleted, refused or not, the list shows what uses each Network now.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
+  });
+  const reason = checked === null ? null : blockedReason(checked, { archived });
+
+  return (
+    <>
+      <TableRow>
+        <TableCell>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{network.name}</span>
+            {network.is_default && <Badge>Default</Badge>}
+            {network.state !== "live" && <Badge>{FILE_STATE_LABELS[network.state]}</Badge>}
+          </div>
+        </TableCell>
+        <TableCell className="font-mono text-xs" title={network.sha256}>
+          {shortHash(network.sha256)}
+        </TableCell>
+        <TableCell className="text-right tabular-nums">{sizeLabel(network.size)}</TableCell>
+        <TableCell>
+          <div>{network.added_by}</div>
+          <div className="text-muted-foreground text-xs">
+            {new Date(network.added_at).toLocaleDateString()}
+          </div>
+        </TableCell>
+        <TableCell className="whitespace-normal">
+          <TestLinks tests={network.in_use_by} />
+        </TableCell>
+        {deletable && (
+          <TableCell className="text-right">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              Delete
+            </Button>
+          </TableCell>
+        )}
+      </TableRow>
+      {(reason !== null || remove.error !== null) && (
+        <TableRow>
+          <TableCell colSpan={6} className="bg-muted/40 whitespace-normal">
+            <div className="grid gap-2 text-sm" role="status">
+              {reason !== null && <p className="font-medium">{reason}</p>}
+              <FormError error={remove.error} />
+            </div>
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  );
+}
+
+/** Live tests, each a link with its state and the sides that play the Network. */
+function TestLinks({ tests }: { tests: NetworkTestUse[] }) {
+  if (tests.length === 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <ul className="grid gap-0.5 text-sm">
+      {tests.map((test) => (
+        <li key={test.id}>
+          <Link
+            to="/tests/$testId"
+            params={{ testId: test.id }}
+            className="underline-offset-2 hover:underline"
+          >
+            {test.title === "" ? `#${test.id}` : `#${test.id} ${test.title}`}
+          </Link>{" "}
+          <span className="text-muted-foreground">
+            ({TEST_STATE_LABELS[test.state].toLowerCase()}, {sidesLabel(test.sides)})
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

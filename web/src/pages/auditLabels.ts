@@ -65,6 +65,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "book.deleted": "Book deleted",
   "book.restored": "Book restored",
   "network.created": "Network added",
+  "network.deleted": "Network deleted",
   "network.restored": "Network restored",
 };
 
@@ -341,6 +342,10 @@ export function entryDetail(entry: AuditEntry): string {
     }
     case "network.created":
       return networkAdded(details);
+    case "network.deleted": {
+      const state = `${text(details.engine)}: ${fileState(details.state)}`;
+      return details.is_default == null ? state : `${state}, no longer the default`;
+    }
     case "network.restored": {
       const from = details.source == null ? "" : `from ${text(details.source)}`;
       const state = `${text(details.engine)}: ${fileState(details.state)}`;

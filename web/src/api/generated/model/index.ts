@@ -132,6 +132,7 @@ export const AuditAction = {
   bookdeleted: "book.deleted",
   bookrestored: "book.restored",
   networkcreated: "network.created",
+  networkdeleted: "network.deleted",
   networkrestored: "network.restored",
 } as const;
 
@@ -497,6 +498,17 @@ export interface CredentialSet {
 }
 
 /**
+ * A test that is queued, running or paused with a Network, which keeps the Network
+ * from being deleted.
+ */
+export interface NetworkTestUse {
+  id: number;
+  sides: Side[];
+  state: TestState;
+  title: string;
+}
+
+/**
  * Whether tests may choose a Network: live while its file is here; missing when its
  * file went from the disk but nobody deleted it, which uploading it again mends;
  * deleted when someone deleted it, which keeps the row.
@@ -518,8 +530,10 @@ export interface Network {
   deleted_at: string | null;
   deleted_by: string | null;
   filename: string | null;
+  in_use_by: NetworkTestUse[];
   is_default: boolean;
   name: string;
+  presets: string[];
   sha256: string;
   size: number;
   state: NetworkState;

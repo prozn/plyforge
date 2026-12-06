@@ -348,7 +348,7 @@ async def _until(url: str, done: Callable[[], bool], waiting: int) -> None:
         await engine.dispose()
 
 
-async def _race(
+async def race(
     url: str,
     lock: str,
     paused: Callable[[], Awaitable[httpx2.Response]],
@@ -398,7 +398,7 @@ async def test_a_book_chosen_by_a_test_being_created_is_not_deleted_under_it(
 
         # The test's row names its Engine, so creating it waits there, after the Book
         # was checked.
-        created, deleted = await _race(
+        created, deleted = await race(
             own_database,
             "SELECT 1 FROM engines FOR UPDATE",
             lambda: instance.client.post("/api/v1/tests", json=new_test),
@@ -423,7 +423,7 @@ async def test_a_book_being_made_a_default_is_not_deleted_under_it(
         defaults = {**(await instance.client.get(path)).json(), "book": EPD_SHA}
 
         # Saving the defaults waits for their row, after the Book was checked.
-        chosen, deleted = await _race(
+        chosen, deleted = await race(
             own_database,
             "SELECT 1 FROM instance_defaults FOR UPDATE",
             lambda: instance.client.put(path, json=defaults),
@@ -447,7 +447,7 @@ async def test_a_test_created_while_its_book_is_deleted_is_refused(
         # Recording who deleted the Book waits for their row, after the deletion took
         # the Book. It holds the Book until it commits, so the test, checking it
         # meanwhile, finds it deleted.
-        deleted, created = await _race(
+        deleted, created = await race(
             own_database,
             "SELECT 1 FROM users FOR UPDATE",
             lambda: _delete(instance.client),

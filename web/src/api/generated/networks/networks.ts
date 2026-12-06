@@ -451,3 +451,246 @@ export const useUploadNetwork = <
 > => {
   return useMutation(getUploadNetworkMutationOptions(options), queryClient);
 };
+export const getDeleteNetworkUrl = (slug: string, sha256: string) => {
+  return `/api/v1/engines/${slug}/networks/${sha256}`;
+};
+
+/**
+ * Delete one of the Engine's Networks: its row stays, so old tests still show what
+ * they used, and its file goes unless another Engine's live Network has the same file.
+ * Uploading the file again restores it. The Engine's Owners and approvers may, even
+ * while it is archived: then only its live tests keep the Network, as its default and
+ * Presets start none, and a default deleted stops being the default.
+ * @summary Delete Network
+ */
+export const deleteNetwork = async (
+  slug: string,
+  sha256: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Network> => {
+  return apiFetch<Network>(getDeleteNetworkUrl(slug, sha256), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteNetworkMutationKey = () => ["deleteNetwork"] as const;
+
+export const getDeleteNetworkMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteNetwork>>,
+    TError,
+    DeleteNetworkMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteNetwork>>,
+  TError,
+  DeleteNetworkMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteNetworkMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteNetwork>>,
+    DeleteNetworkMutationVariables
+  > = (props) => {
+    const { slug, sha256 } = props ?? {};
+
+    return deleteNetwork(slug, sha256, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteNetworkMutationResult = NonNullable<Awaited<ReturnType<typeof deleteNetwork>>>;
+
+export type DeleteNetworkMutationError = ValidationProblemDetail | ProblemDetail;
+export type DeleteNetworkMutationVariables = { slug: string; sha256: string };
+
+/**
+ * Delete one of the Engine's Networks: its row stays, so old tests still show what
+ * they used, and its file goes unless another Engine's live Network has the same file.
+ * Uploading the file again restores it. The Engine's Owners and approvers may, even
+ * while it is archived: then only its live tests keep the Network, as its default and
+ * Presets start none, and a default deleted stops being the default.
+ * @summary Delete Network
+ */
+export const useDeleteNetwork = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteNetwork>>,
+      TError,
+      DeleteNetworkMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteNetwork>>,
+  TError,
+  DeleteNetworkMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteNetworkMutationOptions(options), queryClient);
+};
+export const getGetNetworkUrl = (slug: string, sha256: string) => {
+  return `/api/v1/engines/${slug}/networks/${sha256}`;
+};
+
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export const getNetwork = async (
+  slug: string,
+  sha256: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Network> => {
+  return apiFetch<Network>(getGetNetworkUrl(slug, sha256), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetNetworkQueryKey = (slug: string, sha256: string) => {
+  return [`/api/v1/engines/${slug}/networks/${sha256}`] as const;
+};
+
+export const getGetNetworkQueryOptions = <
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetNetworkQueryKey(slug, sha256);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getNetwork>>> = ({ signal }) =>
+    getNetwork(slug, sha256, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: slug !== null && slug !== undefined && sha256 !== null && sha256 !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetNetworkQueryResult = NonNullable<Awaited<ReturnType<typeof getNetwork>>>;
+export type GetNetworkQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNetwork>>,
+          TError,
+          Awaited<ReturnType<typeof getNetwork>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNetwork>>,
+          TError,
+          Awaited<ReturnType<typeof getNetwork>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetNetworkQueryOptions(slug, sha256, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
