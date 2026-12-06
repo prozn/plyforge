@@ -138,20 +138,21 @@ async def test_an_unreachable_repo_is_refused(instance: Instance, tmp_path: Path
     assert (await instance.client.get("/api/v1/engines")).json()["total"] == 0
 
 
-async def test_no_engine_may_take_the_slug_of_the_books_page(
+async def test_an_engine_may_take_the_slug_books(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Books lives under Settings, beside Engines, so no page shares an Engine's slug.
+    Registering takes the slug, and renaming back to it covers the rename path."""
     await instance.create_first_admin()
-    await instance.register_engine(stub_engine.url)
+    engine = await instance.register_engine(stub_engine.url, name="Books")
+    assert engine["slug"] == "books"
 
-    named = await instance.client.post(
-        "/api/v1/engines", json={"name": "Books", "repo_url": stub_engine.url}
-    )
-    renamed = await instance.client.patch("/api/v1/engines/stub", json={"slug": "books"})
+    away = await instance.client.patch("/api/v1/engines/books", json={"slug": "openings"})
+    back = await instance.client.patch("/api/v1/engines/openings", json={"slug": "books"})
 
-    for refused in (named, renamed):
-        assert refused.status_code == HTTPStatus.CONFLICT, refused.text
-        assert refused.json()["type"] == "engine-slug-reserved"
+    assert away.status_code == HTTPStatus.OK, away.text
+    assert back.status_code == HTTPStatus.OK, back.text
+    assert back.json()["slug"] == "books"
 
 
 async def test_engine_names_are_unique(instance: Instance, stub_engine: StubEngineRepo) -> None:

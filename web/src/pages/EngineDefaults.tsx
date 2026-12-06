@@ -38,7 +38,7 @@ export function EngineDefaults({ engine, editable }: { engine: Engine; editable:
   const [type, setType] = useState<TestType>("sprt");
   return (
     <div className="grid gap-3">
-      <p className="text-muted-foreground text-sm">
+      <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
         Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
         side it plays. A setting it leaves out takes the instance's.
       </p>
@@ -127,7 +127,9 @@ export function Presets({ engine, editable }: { engine: Engine; editable: boolea
   return (
     <div className="grid gap-4">
       {engine.presets.length === 0 && (
-        <p className="text-muted-foreground text-sm">{engine.name} has no Presets.</p>
+        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+          {engine.name} has no Presets.
+        </p>
       )}
       {engine.presets.map((preset) => (
         <PresetItem key={preset.name} engine={engine} preset={preset} editable={editable} />

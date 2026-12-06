@@ -41,7 +41,7 @@ import { TEST_STATE_LABELS } from "./testLabels";
 const appRoute = getRouteApi("/_app");
 const PAGE_SIZE = 50;
 
-/** Engines › Books: the instance's Books, adding one, and deleting those nothing uses. */
+/** Settings › Books: the instance's Books, adding one, and deleting those nothing uses. */
 export function Books() {
   const [offset, setOffset] = useState(0);
   const books = useListBooks(
@@ -52,9 +52,6 @@ export function Books() {
 
   return (
     <div className="grid gap-6">
-      <Link to="/engines" className="text-muted-foreground text-sm hover:underline">
-        ← Engines
-      </Link>
       <h1 className="text-xl font-semibold">Books</h1>
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <section className="grid min-w-0 content-start gap-4">
@@ -235,7 +232,7 @@ function DefaultLink({ use }: { use: BookDefault }) {
   if (use.engine === null) return <>{defaultLabel(use)}</>;
   return (
     <Link
-      to="/engines/$slug"
+      to="/settings/engines/$slug"
       params={{ slug: use.engine }}
       className="underline-offset-2 hover:underline"
     >

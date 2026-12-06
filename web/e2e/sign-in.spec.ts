@@ -14,6 +14,13 @@ test("the first admin is created from the setup link and signs in", async ({ pag
   await page.getByRole("button", { name: "Create admin account" }).click();
   await expect(page.getByTestId("signed-in-as")).toHaveText(username);
 
+  // The username menu holds the personal actions, Sign out last.
+  await page.getByTestId("signed-in-as").click();
+  await expect(page.getByTestId("user-menu").locator("a, button")).toHaveText([
+    "Account",
+    "Worker tokens",
+    "Sign out",
+  ]);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 

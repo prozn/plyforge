@@ -6,8 +6,10 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated";
+import type { Role } from "@/api/generated/model";
 import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";
@@ -19,13 +21,17 @@ import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
 import { githubErrorParam } from "@/pages/githubSignIn";
 import { NewTest } from "@/pages/NewTest";
-import { People } from "@/pages/People";
 import { Register } from "@/pages/Register";
 import { ResetPassword } from "@/pages/ResetPassword";
-import { Settings } from "@/pages/Settings";
+import { SettingsLayout } from "@/pages/SettingsLayout";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
+import { Storage } from "@/pages/Storage";
+import { SETTINGS_SECTIONS } from "@/pages/settingsSections";
+import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
+import { Users } from "@/pages/Users";
+import { atLeast } from "@/pages/userLabels";
 import { WorkerPage } from "@/pages/WorkerPage";
 import { Workers } from "@/pages/Workers";
 import { WorkerTokens } from "@/pages/WorkerTokens";
@@ -75,24 +81,52 @@ const dashboardRoute = createRoute({
   component: Dashboard,
 });
 
-const enginesRoute = createRoute({
+/** Settings: the instance's shared resources and configuration. It opens at Engines. */
+const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/engines",
-  component: Engines,
+  path: "/settings",
+  component: SettingsLayout,
 });
 
-// Before the Engine route in meaning: no Engine may have the slug `books`.
-const booksRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/engines/books",
-  component: Books,
+const ENGINES = SETTINGS_SECTIONS.engines;
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/",
+  beforeLoad: () => {
+    throw redirect({ to: ENGINES.to });
+  },
 });
 
+/** A Settings section's route, opened only by the roles its entry gives it, even by URL. */
+function settingsSection<TPath extends `/${string}`>(
+  { path, role }: { path: TPath; role: Role },
+  component: () => ReactNode,
+) {
+  return createRoute({
+    getParentRoute: () => settingsRoute,
+    path,
+    beforeLoad: ({ context }) => {
+      if (!atLeast(context.me.role, role)) throw redirect({ to: ENGINES.to });
+    },
+    component,
+  });
+}
+
+const enginesRoute = settingsSection(ENGINES, Engines);
+
+// Under Engines, which the sidebar shows as the current section.
 const engineRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/engines/$slug",
+  getParentRoute: () => settingsRoute,
+  path: `${ENGINES.path}/$slug`,
   component: EnginePage,
 });
+
+const booksRoute = settingsSection(SETTINGS_SECTIONS.books, Books);
+const testDefaultsRoute = settingsSection(SETTINGS_SECTIONS.testDefaults, TestDefaults);
+const storageRoute = settingsSection(SETTINGS_SECTIONS.storage, Storage);
+const usersRoute = settingsSection(SETTINGS_SECTIONS.users, Users);
+const auditRoute = settingsSection(SETTINGS_SECTIONS.auditLog, AuditLog);
 
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -136,33 +170,6 @@ const workerRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workers/$workerId",
   component: WorkerPage,
-});
-
-const peopleRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/people",
-  beforeLoad: ({ context }) => {
-    if (context.me.role !== "admin") throw redirect({ to: "/" });
-  },
-  component: People,
-});
-
-const settingsRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/settings",
-  beforeLoad: ({ context }) => {
-    if (context.me.role !== "admin") throw redirect({ to: "/" });
-  },
-  component: Settings,
-});
-
-const auditRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/audit",
-  beforeLoad: ({ context }) => {
-    if (context.me.role === "member") throw redirect({ to: "/" });
-  },
-  component: AuditLog,
 });
 
 const accountRoute = createRoute({
@@ -239,9 +246,16 @@ const resetPasswordRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
-    enginesRoute,
-    booksRoute,
-    engineRoute,
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      enginesRoute,
+      engineRoute,
+      booksRoute,
+      testDefaultsRoute,
+      storageRoute,
+      usersRoute,
+      auditRoute,
+    ]),
     newTestRoute,
     testRoute,
     buildLogRoute,
@@ -249,9 +263,6 @@ const routeTree = rootRoute.addChildren([
     workerRoute,
     workerTokensRoute,
     accountRoute,
-    peopleRoute,
-    auditRoute,
-    settingsRoute,
   ]),
   awaitingApprovalRoute,
   signInRoute,

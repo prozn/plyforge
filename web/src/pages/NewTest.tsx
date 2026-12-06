@@ -308,7 +308,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <PageHeader title="New test" />
         <p className="text-sm">
           Register an Engine first, on the{" "}
-          <Link to="/engines" className="underline">
+          <Link to="/settings/engines" className="underline">
             Engines
           </Link>{" "}
           page.

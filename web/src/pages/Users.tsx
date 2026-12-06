@@ -81,11 +81,11 @@ function RoleSelect({
   );
 }
 
-/** An admin's one place for the instance's people: who joins, their roles and access. */
-export function People() {
+/** Users, for admins: who joins, their roles and access, and how people sign in. */
+export function Users() {
   return (
     <>
-      <PageHeader title="People" />
+      <PageHeader title="Users" />
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <section className="grid content-start gap-6">
           <Pending />

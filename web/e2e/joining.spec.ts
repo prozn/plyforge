@@ -8,7 +8,8 @@ test("an admin invites a member, who joins and may control only their own tests"
 }) => {
   await signIn(page);
   const testId = await createTest(page);
-  await page.getByRole("link", { name: "People" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Users", exact: true }).click();
   await page.getByLabel("Role", { exact: true }).selectOption("member");
   await page.getByRole("button", { name: "Create Invite" }).click();
   const link = await page.getByRole("status").locator("pre").textContent();
@@ -23,11 +24,46 @@ test("an admin invites a member, who joins and may control only their own tests"
   await joiner.getByLabel("Confirm password").fill("grace-password");
   await joiner.getByRole("button", { name: "Create account" }).click();
   await expect(joiner.getByTestId("signed-in-as")).toHaveText("grace");
-  await expect(joiner.getByRole("link", { name: "People" })).toHaveCount(0);
+
+  // A member's Settings holds only what every active account may use.
+  await joiner.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(joiner).toHaveURL(/\/settings\/engines$/);
+  await expect(joiner.getByRole("navigation", { name: "Settings" }).getByRole("link")).toHaveText([
+    "Engines",
+    "Books",
+  ]);
+  for (const path of ["users", "storage", "test-defaults", "audit-log"]) {
+    await joiner.goto(`/settings/${path}`);
+    await expect(joiner).toHaveURL(/\/settings\/engines$/);
+  }
+  await joiner.getByTestId("signed-in-as").click();
+  await expect(joiner.getByTestId("user-menu").locator("a, button")).toHaveText([
+    "Account",
+    "Worker tokens",
+    "Sign out",
+  ]);
 
   await joiner.goto(`/tests/${testId}`);
   await expect(joiner.getByText(`stub · #${testId}`, { exact: false })).toBeVisible();
   await expect(joiner.getByTestId("test-actions")).toHaveCount(0);
+
+  // An approver's Settings adds the Audit log.
+  const promoted = await page.request.patch("/api/v1/users/grace", {
+    headers: CSRF,
+    data: { role: "approver" },
+  });
+  expect(promoted.ok()).toBe(true);
+  await joiner.goto("/settings/audit-log");
+  await expect(joiner.getByRole("heading", { name: "Audit log", level: 1 })).toBeVisible();
+  await expect(joiner.getByRole("navigation", { name: "Settings" }).getByRole("link")).toHaveText([
+    "Engines",
+    "Books",
+    "Audit log",
+  ]);
+  for (const path of ["users", "storage", "test-defaults"]) {
+    await joiner.goto(`/settings/${path}`);
+    await expect(joiner).toHaveURL(/\/settings\/engines$/);
+  }
   await guest.close();
 });
 

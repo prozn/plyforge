@@ -178,7 +178,7 @@ async function settle() {
 }
 
 async function openPage() {
-  window.history.pushState({}, "", "/engines/stub");
+  window.history.pushState({}, "", "/settings/engines/stub");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = makeRouter(queryClient);
   await act(async () =>

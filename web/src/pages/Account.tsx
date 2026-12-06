@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import { useId } from "react";
 import {
   getGetSignInMethodsQueryKey,
   linkGithub,
@@ -13,6 +14,7 @@ import { FormError } from "./AuthCard";
 import { PageHeader } from "./Field";
 import { GitHubError } from "./GitHubButton";
 import { githubErrorMessage } from "./githubSignIn";
+import { useSignOut } from "./useSignOut";
 
 const route = getRouteApi("/_app/account");
 
@@ -23,6 +25,7 @@ export function Account() {
       <PageHeader title="Account" />
       <div className="grid max-w-xl gap-6">
         <SignInMethods />
+        <Sessions />
       </div>
     </>
   );
@@ -98,5 +101,59 @@ function SignInMethods() {
         <FormError error={unlink.error ?? link.error} />
       </CardContent>
     </Card>
+  );
+}
+
+/** The account's browser sessions: ending this one, or every one after a confirmation. */
+function Sessions() {
+  const signOut = useSignOut();
+  const heading = useId();
+  return (
+    <section aria-labelledby={heading}>
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h2 id={heading}>Sessions</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 text-sm">
+          <div className="flex items-center gap-4">
+            <p className="text-muted-foreground">End this browser's session.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto"
+              disabled={signOut.isPending}
+              onClick={() => signOut.mutate({ everywhere: false })}
+            >
+              Sign out
+            </Button>
+          </div>
+          <div className="flex items-center gap-4">
+            <p className="text-muted-foreground">
+              End every browser session for this account, this one included.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto shrink-0"
+              disabled={signOut.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Sign out of every browser, including this one? You'll need to sign in again everywhere.",
+                  )
+                ) {
+                  signOut.mutate({ everywhere: true });
+                }
+              }}
+            >
+              Sign out everywhere
+            </Button>
+          </div>
+          <FormError error={signOut.error} />
+        </CardContent>
+      </Card>
+    </section>
   );
 }

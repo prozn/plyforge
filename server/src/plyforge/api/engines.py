@@ -365,19 +365,8 @@ async def create_engine(
     return view
 
 
-# Slugs that other pages under /engines use, such as the Books page.
-RESERVED_SLUGS = frozenset({"books"})
-
-
 async def _check_slug_free(db: Db, slug: str, engine: models.Engine | None = None) -> None:
-    """Refuse a slug another Engine has, now or from before a rename, or that another
-    page under /engines has."""
-    if slug in RESERVED_SLUGS:
-        raise Problem(
-            HTTPStatus.CONFLICT,
-            "engine-slug-reserved",
-            f"{slug} is the name of another page. Choose another name for the Engine.",
-        )
+    """Refuse a slug another Engine has, now or from before a rename."""
     other = -1 if engine is None else engine.id
     current = select(models.Engine.id).where(models.Engine.slug == slug, models.Engine.id != other)
     former = select(models.EngineSlug.slug).where(

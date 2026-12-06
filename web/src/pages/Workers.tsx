@@ -4,7 +4,7 @@ import { type ComponentProps, type ReactNode, useEffect, useState } from "react"
 import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
 import type { WorkerRow, WorkerState } from "@/api/generated/model";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -65,9 +65,6 @@ export function Workers() {
           />
           Mine
         </label>
-        <Link to="/worker-tokens" className={buttonVariants({ variant: "outline", size: "sm" })}>
-          Worker tokens
-        </Link>
         <ConnectWorker />
       </PageHeader>
       <Totals />

@@ -9,6 +9,11 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: "Admin",
 };
 
+/** Whether `role` is `least` or above it. */
+export function atLeast(role: Role, least: Role): boolean {
+  return ROLES.indexOf(role) >= ROLES.indexOf(least);
+}
+
 /** The role a `<select>` of `ROLES` chose. */
 export function roleOf(value: FormDataEntryValue | null): Role {
   return ROLES.find((role) => role === value) ?? "member";
