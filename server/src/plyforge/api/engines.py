@@ -647,6 +647,7 @@ def _profile_exists(engine: models.Engine, name: str) -> Problem:
 # apart from the forms `_apply_settings` gives them.
 BUILD_SETTINGS = (
     "build_dir",
+    "make_targets",
     "make_variables",
     "network_make_variable",
     "check_bench",

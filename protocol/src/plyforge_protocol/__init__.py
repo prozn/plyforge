@@ -90,7 +90,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 15
+PROTOCOL_VERSION = 16
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -170,6 +170,13 @@ MakeVariableAssignment = Annotated[
     AfterValidator(_not_reserved),
 ]
 MAX_MAKE_VARIABLES = 16
+# A make target a Build profile builds, such as `profile-build`. It can't start with
+# `-`, which make would read as an option, or hold `=`, which it would read as a
+# variable, nor `/` or shell metacharacters.
+MakeTarget = Annotated[
+    str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+]
+MAX_MAKE_TARGETS = 8
 # The name of a `make` variable the worker doesn't set itself, such as `EVALFILE`.
 MakeVariable = Annotated[
     str,
@@ -392,6 +399,10 @@ class BuildSpec(Message):
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
+    # The make targets its Build profile builds, in order; empty builds make's default.
+    make_targets: Annotated[list[MakeTarget], Field(max_length=MAX_MAKE_TARGETS)] = Field(
+        default_factory=list
+    )
     # The `NAME=value` make variables its Build profile sets.
     make_variables: Annotated[
         list[MakeVariableAssignment], Field(max_length=MAX_MAKE_VARIABLES)
@@ -730,6 +741,7 @@ __all__ = [
     "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
+    "MAX_MAKE_TARGETS",
     "MAX_MAKE_VARIABLES",
     "MAX_SYZYGY_PIECES",
     "MIN_SYZYGY_PIECES",
@@ -764,6 +776,7 @@ __all__ = [
     "Failure",
     "FileFailure",
     "Hello",
+    "MakeTarget",
     "MakeVariable",
     "MakeVariableAssignment",
     "NetworkSpec",

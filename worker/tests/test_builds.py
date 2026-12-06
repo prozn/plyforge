@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler, NetworkSpec
-from plyforge_worker.builds import build_engine
+from plyforge_worker.builds import BuildError, build_engine
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,3 +130,58 @@ async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
     assert one.read_text() == f"{first}\n"
     assert two.read_text() == f"{second}\n"
     assert again == one
+
+
+# Its default target fails, so only the targets named build. `build` writes the targets
+# make was given, in order, and a make variable into the "binary"; `strip` writes none.
+TARGETS_MAKEFILE = """\
+ifeq ($(OS),Windows_NT)
+    OUT := $(EXE).exe
+else
+    OUT := $(EXE)
+endif
+
+default:
+\tfalse
+
+build:
+\tprintf '%s %s\\n' '$(MAKECMDGOALS)' '$(TUNE)' > $(OUT)
+
+strip:
+\t@true
+"""
+
+
+async def test_the_profiles_make_targets_are_built_in_order_and_cached_apart(
+    tmp_path: Path,
+) -> None:
+    """A target that doesn't write the binary named by EXE is a build error."""
+    root = tmp_path / "engine"
+    root.mkdir()
+    (root / "Makefile").write_text(TARGETS_MAKEFILE)
+    _git("init", "--quiet", cwd=root)
+    _git("add", ".", cwd=root)
+    _git("commit", "--quiet", "-m", "engine", cwd=root)
+    sha = _git("rev-parse", "HEAD", cwd=root)
+
+    def spec(*targets: str) -> BuildSpec:
+        return BuildSpec(
+            engine="engine",
+            repo_url=root.as_uri(),
+            ref="main",
+            sha=sha,
+            build_dir=".",
+            make_targets=list(targets),
+            make_variables=["TUNE=1"],
+            compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
+        )
+
+    home = tmp_path / "worker"
+
+    both = await build_engine(spec("build", "strip"), home, "gcc 15.2.0", {}, {})
+    one = await build_engine(spec("build"), home, "gcc 15.2.0", {}, {})
+    with pytest.raises(BuildError, match="did not produce"):
+        await build_engine(spec("strip"), home, "gcc 15.2.0", {}, {})
+
+    assert both.read_text() == "build strip 1\n"
+    assert one.read_text() == "build 1\n"

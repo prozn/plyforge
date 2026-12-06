@@ -821,6 +821,13 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "make_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Make Targets",
+            "type": "array"
+          },
           "make_variables": {
             "items": {
               "type": "string"
@@ -865,6 +872,7 @@
         "required": [
           "name",
           "build_dir",
+          "make_targets",
           "make_variables",
           "network_make_variable",
           "is_default",
@@ -913,6 +921,18 @@
             "default": false,
             "title": "Is Default",
             "type": "boolean"
+          },
+          "make_targets": {
+            "default": [],
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Make Targets",
+            "type": "array"
           },
           "make_variables": {
             "default": [],
@@ -1045,6 +1065,24 @@
               }
             ],
             "title": "Is Default"
+          },
+          "make_targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Targets"
           },
           "make_variables": {
             "anyOf": [
@@ -1838,6 +1876,18 @@
             "pattern": "^[^\\s-]\\S*$",
             "title": "Default Base Ref",
             "type": "string"
+          },
+          "make_targets": {
+            "default": [],
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Make Targets",
+            "type": "array"
           },
           "make_variables": {
             "default": [],

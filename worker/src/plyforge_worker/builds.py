@@ -95,14 +95,18 @@ async def build_engine(
     files: Mapping[str, Path],
 ) -> Path:
     """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
-    `make_vars` go to make, such as `CC` and `CXX`, after the Build profile's own
-    make variables. `files` are the Batch's files in the file cache, by SHA-256: when `spec`
-    names a Network, make gets its variable set to the Network's absolute path, last,
-    so it wins over a make variable that sets it too. A binary built before by the same
-    compiler, with the same Network, is reused."""
+    make builds the Build profile's make targets, or its default target when there are
+    none, and must still write the binary named by `EXE`. `make_vars` go to make, such as
+    `CC` and `CXX`, after the Build profile's own make variables. `files` are the Batch's
+    files in the file cache, by SHA-256: when `spec` names a Network, make gets its
+    variable set to the Network's absolute path, last, so it wins over a make variable
+    that sets it too. A binary built before by the same compiler, with the same targets,
+    variables and Network, is reused."""
     exe = f"{spec.engine}-{spec.sha[:12]}"
     variables = [*spec.make_variables, *(f"{name}={value}" for name, value in make_vars.items())]
-    key_parts = [spec.build_dir, compiler, *variables]
+    # A target never holds `=` and a variable always does, so neither can pass for the
+    # other; with no targets the key is as it was before Build profiles had them.
+    key_parts = [spec.build_dir, compiler, *spec.make_targets, *variables]
     if (network := spec.network) is not None:
         variables.append(f"{network.make_variable}={files[network.sha256].resolve()}")
         key_parts += [network.make_variable, network.sha256]
@@ -118,7 +122,10 @@ async def build_engine(
         await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
         await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
         logger.info("Building %s at %s with %s", spec.engine, spec.sha[:12], compiler)
-        output = await _run(["make", "-j", f"EXE={exe}", *variables], cwd=scratch / spec.build_dir)
+        output = await _run(
+            ["make", "-j", *spec.make_targets, f"EXE={exe}", *variables],
+            cwd=scratch / spec.build_dir,
+        )
         if not (scratch / spec.build_dir / binary.name).is_file():
             raise BuildError(
                 f"make did not produce {binary.name} in {spec.build_dir}", log_tail(output)

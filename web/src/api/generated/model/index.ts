@@ -397,6 +397,7 @@ export interface BuildProfile {
   compilers: AcceptedCompiler[];
   cpu_flags: CpuFlag[];
   is_default: boolean;
+  make_targets: string[];
   make_variables: string[];
   name: string;
   network_make_variable: string | null;
@@ -419,6 +420,13 @@ export interface BuildProfileCreate {
   compilers?: AcceptedCompiler[];
   cpu_flags?: CpuFlag[];
   is_default?: boolean;
+  /**
+   * @maxItems 8
+   * @items.minLength 1
+   * @items.maxLength 64
+   * @items.pattern ^[A-Za-z0-9_][A-Za-z0-9_.+-]*$
+   */
+  make_targets?: string[];
   /**
    * @maxItems 16
    * @items.maxLength 256
@@ -448,6 +456,7 @@ export interface BuildProfileUpdate {
   compilers?: AcceptedCompiler[] | null;
   cpu_flags?: CpuFlag[] | null;
   is_default?: true | null;
+  make_targets?: string[] | null;
   make_variables?: string[] | null;
   name?: string | null;
   network_make_variable?: string | null;
@@ -823,6 +832,13 @@ export interface EngineCreate {
    * @pattern ^[^\s-]\S*$
    */
   default_base_ref?: string;
+  /**
+   * @maxItems 8
+   * @items.minLength 1
+   * @items.maxLength 64
+   * @items.pattern ^[A-Za-z0-9_][A-Za-z0-9_.+-]*$
+   */
+  make_targets?: string[];
   /**
    * @maxItems 16
    * @items.maxLength 256
