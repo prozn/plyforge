@@ -7,7 +7,7 @@ import {
   mayEditEngine,
   mayRemoveOwner,
   needsConfirming,
-  parseMakeArgs,
+  parseMakeVariables,
   profileNamed,
   referenceNps,
   requiresLabel,
@@ -19,7 +19,7 @@ function profile(name: string, overrides: Partial<BuildProfile> = {}): BuildProf
   return {
     name,
     build_dir: "src",
-    make_args: [],
+    make_variables: [],
     network_make_variable: "EVALFILE",
     is_default: false,
     reference_nps: null,
@@ -66,10 +66,10 @@ describe("referenceNps and checksBench", () => {
   });
 });
 
-describe("parseMakeArgs", () => {
+describe("parseMakeVariables", () => {
   it("splits the typed arguments on whitespace", () => {
-    expect(parseMakeArgs("  TUNE=1   PGO=off\n")).toEqual(["TUNE=1", "PGO=off"]);
-    expect(parseMakeArgs("")).toEqual([]);
+    expect(parseMakeVariables("  TUNE=1   PGO=off\n")).toEqual(["TUNE=1", "PGO=off"]);
+    expect(parseMakeVariables("")).toEqual([]);
   });
 });
 

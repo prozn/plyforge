@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 class BuildSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    # Where `make` runs, relative to the repository root, and its extra arguments.
+    # Where `make` runs, relative to the repository root, and the make variables it sets.
     build_dir: str
-    make_args: tuple[str, ...]
+    make_variables: tuple[str, ...]
     # The `make` variable a worker sets to the Network's path; None for an engine that
     # bundles or downloads its own. Tests created before Build profiles had one read as
     # `EVALFILE`.
@@ -42,7 +42,7 @@ class BuildSnapshot(BaseModel):
         return cls.model_validate(
             {
                 "build_dir": profile.build_dir,
-                "make_args": profile.make_args,
+                "make_variables": profile.make_variables,
                 "network_make_variable": profile.network_make_variable,
                 "compilers": profile.compilers,
                 "cpu_flags": profile.cpu_flags,

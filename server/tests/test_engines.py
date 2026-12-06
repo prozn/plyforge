@@ -37,7 +37,7 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
             {
                 "name": "default",
                 "build_dir": "src",
-                "make_args": [],
+                "make_variables": [],
                 "network_make_variable": "EVALFILE",
                 "is_default": True,
                 "reference_nps": None,
@@ -215,7 +215,7 @@ async def test_a_rust_engine_registers_with_its_compilers_flags_and_operating_sy
             "compilers": [{"compiler": "rust", "min_version": "1.80"}],
             "cpu_flags": ["avx2", "bmi2"],
             "oses": ["linux"],
-            "make_args": ["PGO=off"],
+            "make_variables": ["PGO=off"],
         },
     )
 
@@ -224,20 +224,20 @@ async def test_a_rust_engine_registers_with_its_compilers_flags_and_operating_sy
     assert profile["compilers"] == [{"compiler": "rust", "min_version": "1.80"}]
     assert profile["cpu_flags"] == ["avx2", "bmi2"]
     assert profile["oses"] == ["linux"]
-    assert profile["make_args"] == ["PGO=off"]
+    assert profile["make_variables"] == ["PGO=off"]
 
 
-async def test_make_args_are_variables_the_worker_does_not_set_itself(
+async def test_make_variables_are_variables_the_worker_does_not_set_itself(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.create_first_admin()
 
-    for make_args in (["-f", "/etc/passwd"], ["EXE=other"], ["CC=tcc"], ["A=b\nc"]):
+    for make_variables in (["-f", "/etc/passwd"], ["EXE=other"], ["CC=tcc"], ["A=b\nc"]):
         response = await instance.client.post(
             "/api/v1/engines",
-            json={"name": "Stub", "repo_url": stub_engine.url, "make_args": make_args},
+            json={"name": "Stub", "repo_url": stub_engine.url, "make_variables": make_variables},
         )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, make_args
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, make_variables
 
 
 async def test_a_build_profile_names_its_network_make_variable_or_none(
@@ -305,40 +305,44 @@ async def test_an_invalid_network_make_variable_is_refused_with_a_problem(
         assert response.headers["content-type"] == "application/problem+json"
 
 
-async def test_make_args_may_not_set_the_profiles_own_network_make_variable(
+async def test_make_variables_may_not_set_the_profiles_own_network_make_variable(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     """The worker sets that variable to the Network's path. One case for each request
     that can bring the two together: creating a profile with both, editing in make
-    arguments that set the variable, and editing in the variable a make argument sets.
+    variables that set the variable, and editing in the variable a make variable sets.
     A profile that sets no variable may pass EVALFILE itself."""
     await instance.register_stub_engine(stub_engine)
     await instance.client.patch(
-        "/api/v1/engines/stub/profiles/default", json={"make_args": ["NNUE=nn.bin"]}
+        "/api/v1/engines/stub/profiles/default", json={"make_variables": ["NNUE=nn.bin"]}
     )
 
     created = await instance.client.post(
         "/api/v1/engines/stub/profiles",
-        json={"name": "nnue", "make_args": ["EVALFILE=nn.bin"]},
+        json={"name": "nnue", "make_variables": ["EVALFILE=nn.bin"]},
     )
     args_edited = await instance.client.patch(
-        "/api/v1/engines/stub/profiles/default", json={"make_args": ["EVALFILE=nn.bin"]}
+        "/api/v1/engines/stub/profiles/default", json={"make_variables": ["EVALFILE=nn.bin"]}
     )
     variable_edited = await instance.client.patch(
         "/api/v1/engines/stub/profiles/default", json={"network_make_variable": "NNUE"}
     )
     bundled = await instance.client.post(
         "/api/v1/engines/stub/profiles",
-        json={"name": "bundled", "make_args": ["EVALFILE=nn.bin"], "network_make_variable": None},
+        json={
+            "name": "bundled",
+            "make_variables": ["EVALFILE=nn.bin"],
+            "network_make_variable": None,
+        },
     )
 
     for response in (created, args_edited, variable_edited):
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
-        assert response.json()["type"] == "network-make-variable-in-make-args"
+        assert response.json()["type"] == "network-make-variable-in-make-variables"
     assert bundled.status_code == HTTPStatus.CREATED, bundled.text
     engine = (await instance.client.get("/api/v1/engines/stub")).json()
     [default] = [p for p in engine["build_profiles"] if p["name"] == "default"]
-    assert (default["make_args"], default["network_make_variable"]) == (
+    assert (default["make_variables"], default["network_make_variable"]) == (
         ["NNUE=nn.bin"],
         "EVALFILE",
     )
@@ -347,16 +351,18 @@ async def test_make_args_may_not_set_the_profiles_own_network_make_variable(
 async def test_a_profile_saved_with_the_clash_still_takes_other_edits(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    """Profiles saved before make arguments were checked against the variable."""
+    """Profiles saved before make variables were checked against the variable."""
     await instance.register_stub_engine(stub_engine)
-    await connection.execute(text("UPDATE build_profiles SET make_args = ARRAY['EVALFILE=nn.bin']"))
+    await connection.execute(
+        text("UPDATE build_profiles SET make_variables = ARRAY['EVALFILE=nn.bin']")
+    )
 
     # As the profile form sends it: every field, the clashing two unchanged.
     edited = await instance.client.patch(
         "/api/v1/engines/stub/profiles/default",
         json={
             "name": "renamed",
-            "make_args": ["EVALFILE=nn.bin"],
+            "make_variables": ["EVALFILE=nn.bin"],
             "network_make_variable": "EVALFILE",
         },
     )
@@ -586,7 +592,7 @@ async def test_build_profiles_are_added_edited_made_default_and_deleted(
         json={
             "name": "tune",
             "build_dir": "src",
-            "make_args": ["TUNE=1"],
+            "make_variables": ["TUNE=1"],
             "reference_nps": 500_000,
         },
     )
@@ -651,7 +657,7 @@ async def test_each_side_builds_with_its_chosen_profile(
         json={
             "name": "tune",
             "build_dir": "src",
-            "make_args": ["TUNE=1"],
+            "make_variables": ["TUNE=1"],
             "reference_nps": TUNE_NPS,
             "check_bench": False,
         },
@@ -679,7 +685,7 @@ async def test_each_side_builds_with_its_chosen_profile(
     async with raw_worker(instance, token, threads=1) as worker:
         batch = await worker.request_batch(bench=False)
     assert batch is not None
-    assert (batch["dev"]["make_args"], batch["base"]["make_args"]) == (["TUNE=1"], [])
+    assert (batch["dev"]["make_variables"], batch["base"]["make_variables"]) == (["TUNE=1"], [])
 
 
 async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
@@ -689,7 +695,7 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     profile or repo change only the tests created after them."""
     await instance.register_stub_engine(stub_engine)
     await instance.client.patch(
-        "/api/v1/engines/stub/profiles/default", json={"make_args": ["A=1"]}
+        "/api/v1/engines/stub/profiles/default", json={"make_variables": ["A=1"]}
     )
     uploaded = await upload_network(instance.client, b"weights")
     assert uploaded.status_code == HTTPStatus.CREATED, uploaded.text
@@ -703,7 +709,7 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
         "/api/v1/engines/stub/profiles/default",
         json={
             "build_dir": ".",
-            "make_args": ["A=2"],
+            "make_variables": ["A=2"],
             "network_make_variable": None,
             "oses": ["windows"],
         },
@@ -719,6 +725,6 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     async with raw_worker(instance, token, threads=1) as worker:
         batch = await worker.request_batch(bench=False)
     assert batch is not None
-    assert (batch["dev"]["build_dir"], batch["dev"]["make_args"]) == ("src", ["A=1"])
+    assert (batch["dev"]["build_dir"], batch["dev"]["make_variables"]) == ("src", ["A=1"])
     assert batch["dev"]["network"] == {"sha256": network, "make_variable": "EVALFILE"}
     assert batch["dev"]["repo_url"] == stub_engine.url

@@ -95,13 +95,13 @@ async def build_engine(
     files: Mapping[str, Path],
 ) -> Path:
     """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
-    `make_vars` go to make, such as `CC` and `CXX`, after the Build profile's own make
-    arguments. `files` are the Batch's files in the file cache, by SHA-256: when `spec`
+    `make_vars` go to make, such as `CC` and `CXX`, after the Build profile's own
+    make variables. `files` are the Batch's files in the file cache, by SHA-256: when `spec`
     names a Network, make gets its variable set to the Network's absolute path, last,
-    so it wins over a make argument that sets it too. A binary built before by the same
+    so it wins over a make variable that sets it too. A binary built before by the same
     compiler, with the same Network, is reused."""
     exe = f"{spec.engine}-{spec.sha[:12]}"
-    variables = [*spec.make_args, *(f"{name}={value}" for name, value in make_vars.items())]
+    variables = [*spec.make_variables, *(f"{name}={value}" for name, value in make_vars.items())]
     key_parts = [spec.build_dir, compiler, *variables]
     if (network := spec.network) is not None:
         variables.append(f"{network.make_variable}={files[network.sha256].resolve()}")

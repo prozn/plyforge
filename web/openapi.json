@@ -821,11 +821,11 @@
             "title": "Is Default",
             "type": "boolean"
           },
-          "make_args": {
+          "make_variables": {
             "items": {
               "type": "string"
             },
-            "title": "Make Args",
+            "title": "Make Variables",
             "type": "array"
           },
           "name": {
@@ -865,7 +865,7 @@
         "required": [
           "name",
           "build_dir",
-          "make_args",
+          "make_variables",
           "network_make_variable",
           "is_default",
           "reference_nps",
@@ -914,7 +914,7 @@
             "title": "Is Default",
             "type": "boolean"
           },
-          "make_args": {
+          "make_variables": {
             "default": [],
             "items": {
               "maxLength": 256,
@@ -922,7 +922,7 @@
               "type": "string"
             },
             "maxItems": 16,
-            "title": "Make Args",
+            "title": "Make Variables",
             "type": "array"
           },
           "name": {
@@ -1046,7 +1046,7 @@
             ],
             "title": "Is Default"
           },
-          "make_args": {
+          "make_variables": {
             "anyOf": [
               {
                 "items": {
@@ -1061,7 +1061,7 @@
                 "type": "null"
               }
             ],
-            "title": "Make Args"
+            "title": "Make Variables"
           },
           "name": {
             "anyOf": [
@@ -1839,7 +1839,7 @@
             "title": "Default Base Ref",
             "type": "string"
           },
-          "make_args": {
+          "make_variables": {
             "default": [],
             "items": {
               "maxLength": 256,
@@ -1847,7 +1847,7 @@
               "type": "string"
             },
             "maxItems": 16,
-            "title": "Make Args",
+            "title": "Make Variables",
             "type": "array"
           },
           "name": {
