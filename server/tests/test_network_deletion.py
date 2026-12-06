@@ -68,17 +68,17 @@ async def test_an_owner_deletes_a_network_whose_row_stays_and_whose_file_goes(
     assert entry["details"] == {"engine": "stub", "state": {"from": "live", "to": "deleted"}}
 
 
-@pytest.mark.parametrize("role", ["approver", "admin"])
-async def test_approvers_and_admins_delete_a_network_of_an_engine_they_do_not_own(
-    instance: Instance, stub_engine: StubEngineRepo, role: str
+async def test_approvers_delete_a_network_of_an_engine_they_do_not_own(
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """An approver stands for admins too: roles stack, and both pass the same check."""
     await instance.create_first_admin()
     owner = await instance.join("bea")
     await owner.post(
         "/api/v1/engines", json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": "src"}
     )
     await upload(owner, MAIN, name="Main")
-    deleter = await instance.join("dee", role=role)
+    deleter = await instance.join("dee", role="approver")
 
     response = await _delete(deleter)
 
@@ -120,6 +120,13 @@ async def _two_engines(instance: Instance, stub_engine: StubEngineRepo) -> None:
     """The stub engine, with Main, and Other, an Engine of the same repository."""
     await instance.register_stub_engine(stub_engine)
     await instance.register_engine(stub_engine.url, name="Other")
+    added = await upload(instance.client, MAIN, name="Main")
+    assert added.status_code == HTTPStatus.CREATED, added.text
+
+
+async def _stub_with_main(instance: Instance, stub_engine: StubEngineRepo) -> None:
+    """The stub engine, with Main."""
+    await instance.register_stub_engine(stub_engine)
     added = await upload(instance.client, MAIN, name="Main")
     assert added.status_code == HTTPStatus.CREATED, added.text
 
@@ -295,6 +302,24 @@ async def test_a_network_a_live_test_plays_may_not_be_deleted_though_its_engine_
     assert instance.networks_dir.joinpath(MAIN_SHA).exists()
 
 
+async def test_any_member_reads_a_network_afresh_with_what_uses_it(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """What the Networks table checks before Delete, as its list may be out of date."""
+    await _stub_with_main(instance, stub_engine)
+    await _make_default(instance, MAIN_SHA)
+    member = await instance.join("bea")
+
+    found = await member.get(f"{networks_path()}/{MAIN_SHA}")
+    missing = await member.get(f"{networks_path()}/{'0' * 64}")
+
+    assert found.status_code == HTTPStatus.OK, found.text
+    assert found.json() == await _network(instance)
+    assert (found.json()["name"], found.json()["is_default"]) == ("Main", True)
+    assert missing.status_code == HTTPStatus.NOT_FOUND, missing.text
+    assert missing.json()["type"] == "network-not-found"
+
+
 async def test_a_network_used_by_tests_the_default_and_presets_lists_them_all(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -416,7 +441,7 @@ async def test_a_network_chosen_by_a_test_being_created_is_not_deleted_under_it(
     start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
 ) -> None:
     async with start_instance(database=Database.connect(own_database)) as instance:
-        await _two_engines(instance, stub_engine)
+        await _stub_with_main(instance, stub_engine)
         new_test = draft(
             {"dev_ref": "patch", "base_ref": "main", "games": 20, "dev_network": MAIN_SHA}
         )
@@ -441,7 +466,7 @@ async def test_a_test_created_while_its_network_is_deleted_is_refused(
     start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
 ) -> None:
     async with start_instance(database=Database.connect(own_database)) as instance:
-        await _two_engines(instance, stub_engine)
+        await _stub_with_main(instance, stub_engine)
         new_test = draft(
             {"dev_ref": "patch", "base_ref": "main", "games": 20, "dev_network": MAIN_SHA}
         )

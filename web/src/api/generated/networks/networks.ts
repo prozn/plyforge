@@ -547,3 +547,150 @@ export const useDeleteNetwork = <
 > => {
   return useMutation(getDeleteNetworkMutationOptions(options), queryClient);
 };
+export const getGetNetworkUrl = (slug: string, sha256: string) => {
+  return `/api/v1/engines/${slug}/networks/${sha256}`;
+};
+
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export const getNetwork = async (
+  slug: string,
+  sha256: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Network> => {
+  return apiFetch<Network>(getGetNetworkUrl(slug, sha256), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetNetworkQueryKey = (slug: string, sha256: string) => {
+  return [`/api/v1/engines/${slug}/networks/${sha256}`] as const;
+};
+
+export const getGetNetworkQueryOptions = <
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetNetworkQueryKey(slug, sha256);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getNetwork>>> = ({ signal }) =>
+    getNetwork(slug, sha256, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: slug !== null && slug !== undefined && sha256 !== null && sha256 !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetNetworkQueryResult = NonNullable<Awaited<ReturnType<typeof getNetwork>>>;
+export type GetNetworkQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNetwork>>,
+          TError,
+          Awaited<ReturnType<typeof getNetwork>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNetwork>>,
+          TError,
+          Awaited<ReturnType<typeof getNetwork>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+ * it now.
+ * @summary Get Network
+ */
+export function useGetNetwork<
+  TData = Awaited<ReturnType<typeof getNetwork>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  sha256: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getNetwork>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetNetworkQueryOptions(slug, sha256, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}

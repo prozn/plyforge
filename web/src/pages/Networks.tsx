@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import {
   deleteNetwork,
   getListNetworksQueryKey,
+  getNetwork,
   getUploadNetworkUrl,
   setDefaultNetwork,
   useListNetworks,
@@ -106,8 +107,9 @@ export function Networks({
 }
 
 /**
- * A Network's row. Delete asks first, unless something keeps the Network in use: then the
- * row says what, as it does when the instance refuses because the list was out of date.
+ * A Network's row. Delete reads the Network afresh, as the list may be out of date, and
+ * asks first, unless something keeps it in use: then the row says what, as it does when
+ * the instance refuses.
  */
 function NetworkRow({
   engine,
@@ -119,13 +121,15 @@ function NetworkRow({
   deletable: boolean;
 }) {
   const queryClient = useQueryClient();
-  // Whether Delete was pressed, after which the row says what keeps the Network in use.
-  const [tried, setTried] = useState(false);
+  // The Network as it was read afresh on the last Delete, after which the row says what
+  // keeps it in use.
+  const [checked, setChecked] = useState<Network | null>(null);
   const archived = engine.archived_at !== null;
   const remove = useMutation({
     mutationFn: async () => {
-      setTried(true);
-      if (blockedReason(network, { archived }) !== null) return;
+      const fresh = await getNetwork(engine.slug, network.sha256);
+      setChecked(fresh);
+      if (blockedReason(fresh, { archived }) !== null) return;
       if (window.confirm(`Delete ${network.name}? Old tests still show it.`)) {
         await deleteNetwork(engine.slug, network.sha256);
       }
@@ -134,7 +138,7 @@ function NetworkRow({
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
   });
-  const reason = tried ? blockedReason(network, { archived }) : null;
+  const reason = checked === null ? null : blockedReason(checked, { archived });
 
   return (
     <>

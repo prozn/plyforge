@@ -151,6 +151,17 @@ async def set_default_network(
     )
 
 
+@router.get("/{slug}/networks/{sha256}")
+async def get_network(
+    engine: PathEngine, sha256: str, _: CurrentUser, db: Db, services: ServicesDep
+) -> Network:
+    """The Engine's Network of the file with this SHA-256, deleted or not, with what uses
+    it now."""
+    if (network := await network_lifecycle.network_of(db, engine.id, sha256)) is None:
+        raise _not_found(engine)
+    return await _network_view(db, services.networks, network)
+
+
 @router.delete("/{slug}/networks/{sha256}")
 async def delete_network(
     engine: PathEngine, sha256: str, db: Db, services: ServicesDep, auditor: CurrentAuditor

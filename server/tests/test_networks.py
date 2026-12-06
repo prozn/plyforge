@@ -446,7 +446,7 @@ async def refuse_commits_of_networks(url: str, *, refuse: bool) -> None:
 
 
 async def test_an_engines_networks_list_by_name_with_deleted_ones_apart(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     """Any member may list them; another Engine's Networks stay out of the list."""
     await instance.create_first_admin()
@@ -454,9 +454,9 @@ async def test_an_engines_networks_list_by_name_with_deleted_ones_apart(
     await instance.register_engine(stub_engine.url, name="Other")
     await upload(instance.client, b"zeta", name="zeta")
     await upload(instance.client, b"alpha", name="Alpha")
-    await upload(instance.client, b"gone", name="Beta")
+    beta = (await upload(instance.client, b"gone", name="Beta")).json()
     await upload(instance.client, b"elsewhere", engine="other", name="Elsewhere")
-    await delete_network(connection, "Beta")
+    await instance.client.delete(f"{networks_path()}/{beta['sha256']}")
     member = await instance.join("bea")
 
     every = await member.get(networks_path())
@@ -561,13 +561,13 @@ async def test_making_the_default_network_the_default_again_changes_nothing(
 
 @pytest.mark.parametrize("state", ["deleted", "missing"])
 async def test_a_deleted_or_missing_network_may_not_become_the_default(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection, state: str
+    instance: Instance, stub_engine: StubEngineRepo, state: str
 ) -> None:
     await instance.create_first_admin()
     await instance.register_engine(stub_engine.url)
     network = (await upload(instance.client, WEIGHTS)).json()
     if state == "deleted":
-        await delete_network(connection, network["name"])
+        await instance.client.delete(f"{networks_path()}/{network['sha256']}")
     else:
         instance.networks_dir.joinpath(network["sha256"]).unlink()
 

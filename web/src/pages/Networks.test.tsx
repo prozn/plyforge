@@ -85,7 +85,8 @@ interface Answer {
  * The instance as the Engine page sees it: `me` signed in and `listed` the Engine's
  * Networks, deleted ones too. Uploads, sent with XMLHttpRequest for their progress, get
  * `answer`. A change of default gets `refusal` if given, and a deletion `deletion`, or the
- * Network as deleted. Returns what the page sent.
+ * Network as deleted. A Network read on its own is as `fresh` has it, else as listed.
+ * Returns what the page sent.
  */
 function serve(
   me: User,
@@ -93,6 +94,7 @@ function serve(
   answer?: (params: URLSearchParams) => Answer,
   refusal?: Answer,
   deletion?: Answer,
+  fresh: Network[] = listed,
 ): Sent[] {
   const sent: Sent[] = [];
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -110,6 +112,9 @@ function serve(
       return Response.json({ items, total: items.length, limit: 50, offset: 0 });
     }
     const deleting = url.pathname.match(/^\/api\/v1\/engines\/stub\/networks\/(\w+)$/);
+    if (deleting && method === "GET") {
+      return Response.json(fresh.find((n) => n.sha256 === deleting[1]));
+    }
     if (deleting && method === "DELETE") {
       if (deletion) return Response.json(deletion.body, { status: deletion.status });
       const gone = listed.find((n) => n.sha256 === deleting[1]);
@@ -394,6 +399,24 @@ describe("the Engine page's Networks", () => {
 
     const deletes = sent.filter((r) => r.method === "DELETE").map((r) => r.path);
     expect(deletes).toEqual([`/api/v1/engines/stub/networks/${main.sha256}`]);
+  });
+
+  it("deletes a Network the list still shows in use once nothing uses it", async () => {
+    const listed = network("Main", {
+      in_use_by: [{ id: 12, title: "", state: "running", sides: ["dev"] }],
+    });
+    // Test 12 finished after the list was read.
+    const sent = serve(OWNER, [listed], undefined, undefined, undefined, [
+      { ...listed, in_use_by: [] },
+    ]);
+    vi.stubGlobal("confirm", () => true);
+    await openPage();
+
+    await act(async () => buttonIn(rowOf("Main"), "Delete")?.click());
+    await settle();
+
+    const deletes = sent.filter((r) => r.method === "DELETE").map((r) => r.path);
+    expect(deletes).toEqual([`/api/v1/engines/stub/networks/${listed.sha256}`]);
   });
 
   it("says why the instance refused a deletion", async () => {
