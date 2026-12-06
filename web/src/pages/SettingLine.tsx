@@ -315,6 +315,7 @@ function ValueEditor({
     editor.kind === "book" ||
     editor.kind === "network"
   ) {
+    const picksFile = editor.kind === "book" || editor.kind === "network";
     const choices =
       editor.kind === "choice"
         ? editor.choices
@@ -325,7 +326,6 @@ function ValueEditor({
             : editor.kind === "book"
               ? fileChoices("No Book", books)
               : fileChoices("No Network", networks);
-    const picksFile = editor.kind === "book" || editor.kind === "network";
     return (
       <NativeSelect
         aria-label={label}

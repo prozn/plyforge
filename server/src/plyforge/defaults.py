@@ -56,10 +56,12 @@ Hash = Annotated[int, Field(ge=1, le=65_536)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 # Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
+# A file in the instance's store, by its SHA-256.
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # A Book, by the SHA-256 of its plain text.
-BookHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+BookHash = Sha256
 # A Network of a side's Engine, by the SHA-256 of its file.
-NetworkHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+NetworkHash = Sha256
 # Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
 # such extreme hypotheses in every model.
 ELO_BOUND_LIMIT = 200
@@ -487,8 +489,11 @@ def _layers(
     return layers
 
 
-def _skipped(entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side) -> str | None:
-    """Why a side passes over the entry's value, or None if it takes it. A Build profile
+def _skipped(
+    entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side
+) -> tuple[str, str] | None:
+    """Why a side passes over the entry's value, and the notice's type, or None if it
+    takes it. A Build profile
     and a Network belong to one Engine, and a Preset's per-side values apply to both
     sides, so a Preset's applies only to the sides whose Engine has it. A Preset's null
     Network, for none, applies to both."""
@@ -498,7 +503,8 @@ def _skipped(entry: StackEntry, setting: Setting, engine: EngineLayer, side: Sid
     if setting.name == "profile" and entry.value not in engine.profiles:
         return (
             f"{name}'s Engine {engine.name} has no Build profile called {entry.value}, "
-            f"so {entry.label}'s doesn't apply to {name}."
+            f"so {entry.label}'s doesn't apply to {name}.",
+            "preset_profile_skipped",
         )
     if (
         setting.name == "network"
@@ -507,12 +513,10 @@ def _skipped(entry: StackEntry, setting: Setting, engine: EngineLayer, side: Sid
     ):
         return (
             f"{name}'s Engine {engine.name} has no Network {entry.value[:12]}, "
-            f"so {entry.label}'s doesn't apply to {name}."
+            f"so {entry.label}'s doesn't apply to {name}.",
+            "preset_network_skipped",
         )
     return None
-
-
-_SKIPPED_TYPES = {"profile": "preset_profile_skipped", "network": "preset_network_skipped"}
 
 
 def resolve(
@@ -546,9 +550,9 @@ def resolve(
             if side is not None:
                 engine = loaded.engine(side)
                 for index, entry in enumerate(stack):
-                    if (why := _skipped(entry, setting, engine, side)) is not None:
+                    if (skipped := _skipped(entry, setting, engine, side)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
-                        notices.append(_issue(loc, why, _SKIPPED_TYPES[setting.name]))
+                        notices.append(_issue(loc, *skipped))
             applied = [entry for entry in stack if entry.applied]
             if not applied:
                 errors.append(_issue(loc, f"No default gives the {setting.label}.", "missing"))

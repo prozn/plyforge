@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import models
 from plyforge.audit import of_engine, of_network
-from plyforge.defaults import NetworkRef
+from plyforge.defaults import NetworkRef, network_issues
 from plyforge.networks import network_state
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from plyforge.audit import Auditor
     from plyforge.db import Database
     from plyforge.networks import NetworkStore, StagedNetwork
+    from plyforge.problems import ValidationIssue
 
 
 async def network_of(db: AsyncSession, engine_id: int, sha256: str) -> models.Network | None:
@@ -55,6 +56,22 @@ async def network_refs(
     refs = {n.sha256: NetworkRef(n.name, network_state(store, n)) for n in networks}
     default = next((n.sha256 for n in networks if n.is_default), None)
     return refs, default
+
+
+async def live_network_issues(
+    db: AsyncSession,
+    store: NetworkStore,
+    engine: models.Engine,
+    sha256: str | None,
+    loc: tuple[str | int, ...],
+) -> list[ValidationIssue]:
+    """What is wrong with naming the Network `sha256` of the Engine in a change about to
+    commit, such as a new test or a Preset: it must be a live one, or None. Its Networks
+    are held until the change commits (`network_refs`' `for_share`)."""
+    if sha256 is None:
+        return []
+    networks, _ = await network_refs(db, store, engine.id, for_share=True)
+    return network_issues(sha256, networks, engine.name, loc)
 
 
 async def committed(database: Database, engine_id: int, sha256: str) -> bool:

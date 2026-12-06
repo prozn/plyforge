@@ -103,7 +103,6 @@ from plyforge.defaults import (
     StackEntry,
     book_issues,
     books_named,
-    network_issues,
     resolve,
     spsa_parameter,
 )
@@ -679,14 +678,11 @@ async def create_test(
         (models.Side.DEV, draft.dev_engine, settings.dev.network),
         (models.Side.BASE, draft.base_engine, settings.base.network),
     ):
-        if network is None:
-            continue
         # As for the Book: checked again, and held until the test commits.
-        refs, _ = await network_lifecycle.network_refs(
-            db, services.networks, engine.id, for_share=True
-        )
         loc = ("settings", side.value, "network")
-        if issues := network_issues(network, refs, engine.name, loc):
+        if issues := await network_lifecycle.live_network_issues(
+            db, services.networks, engine, network, loc
+        ):
             raise Invalid(issues)
     sprt = body.type == models.TestType.SPRT
     test = models.Test(

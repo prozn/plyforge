@@ -27,6 +27,7 @@ import { Pager } from "./Pager";
 import { useNetworksQuery } from "./useNetworks";
 
 const PAGE_SIZE = 50;
+const NO_NETWORKS: readonly Network[] = [];
 
 /** What the form says once an upload is saved: a file the Engine already has keeps its
  * Network, which is live again if it was deleted or missing. */
@@ -112,7 +113,7 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
 function DefaultNetworkPicker({ engine }: { engine: Engine }) {
   const queryClient = useQueryClient();
   const all = useNetworksQuery(engine.slug);
-  const networks = all.data ?? [];
+  const networks = all.data ?? NO_NETWORKS;
   const current = networks.find((network) => network.is_default);
   const choices = networks.filter((network) => network.state === "live" || network.is_default);
   const choose = useMutation({
