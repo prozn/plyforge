@@ -1,5 +1,6 @@
 """Building an engine with this machine's real git and make."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -175,7 +176,7 @@ async def test_the_profiles_make_targets_are_built_in_order_and_cached_apart(
 
 
 async def test_targets_that_spell_out_a_network_do_not_share_its_binary(tmp_path: Path) -> None:
-    """The cache key marks where the Network's parts begin: without the mark, targets
+    """The cache key marks where the targets end: without the mark, targets
     `EVALFILE <hash>` would give the key of a build with that Network, and be served
     its binary rather than run make, which has no such targets."""
     root, sha = _engine_repo(tmp_path / "engine", NETWORK_MAKEFILE)
@@ -201,3 +202,55 @@ async def test_targets_that_spell_out_a_network_do_not_share_its_binary(tmp_path
 
     with pytest.raises(BuildError):
         await build_engine(spec(["EVALFILE", network.name], None), home, "gcc 15.2.0", {}, {})
+
+
+# Stands in for make: writes its arguments, one per line, into the binary named by EXE.
+FAKE_MAKE = """\
+#!/bin/sh
+for argument in "$@"; do
+    case "$argument" in EXE=*) exe="${argument#EXE=}" ;; esac
+done
+printf '%s\\n' "$@" > "$exe"
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake make is a shell script")
+async def test_make_gets_its_flags_then_the_targets_then_the_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker's own variables and the Network's come after the profile's, so they
+    win."""
+    root, sha = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "make").write_text(FAKE_MAKE)
+    (tools / "make").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    network = tmp_path / "files" / ("a" * 64)
+    network.parent.mkdir()
+    network.write_bytes(b"weights")
+    spec = BuildSpec(
+        engine="engine",
+        repo_url=root.as_uri(),
+        ref="main",
+        sha=sha,
+        build_dir=".",
+        make_targets=["profile-build", "strip"],
+        make_variables=["TUNE=1"],
+        compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
+        network=NetworkSpec(sha256=network.name, make_variable="EVALFILE"),
+    )
+
+    binary = await build_engine(
+        spec, tmp_path / "worker", "gcc 15.2.0", {"CC": "gcc"}, {network.name: network}
+    )
+
+    assert binary.read_text().splitlines() == [
+        "-j",
+        "profile-build",
+        "strip",
+        f"EXE=engine-{sha[:12]}",
+        "TUNE=1",
+        "CC=gcc",
+        f"EVALFILE={network.resolve()}",
+    ]
