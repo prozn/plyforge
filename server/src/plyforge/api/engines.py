@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from pydantic import JsonValue
 from sqlalchemy import exists, func, or_, select
 
-from plyforge import models
+from plyforge import models, network_lifecycle
 from plyforge.api.books import layer_book_issues
 from plyforge.api.deps import (
     ENGINES_PREFIX,
@@ -58,6 +58,7 @@ from plyforge.defaults import (
     engine_issues,
     layer_changes,
     names_profile,
+    network_issues,
     preset_from_overrides,
     preset_issues,
     with_profile_renamed,
@@ -932,10 +933,16 @@ async def _checked_preset_settings(  # noqa: PLR0913  # the Preset and what chec
     before: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
     """A Preset's settings as stored, once its Build profile is the Engine's, its Book
-    is live and anyone but an approver keeps the priority it had (`before`)."""
+    is live, its Network is a live one of the Engine's and anyone but an approver keeps
+    the priority it had (`before`)."""
     stored: dict[str, JsonValue] = PRESET_SETTINGS.dump_python(settings, mode="json")
     issues = preset_issues(settings, engine.profile_names, ("body", field))
     issues += await layer_book_issues(db, services.books, stored, ("body", field))
+    if isinstance(network := stored.get("network"), str):
+        networks, _ = await network_lifecycle.network_refs(
+            db, services.networks, engine.id, for_share=True
+        )
+        issues += network_issues(network, networks, engine.name, ("body", field, "network"))
     if issues:
         raise Invalid(issues)
     _check_priority_kept(user, before, stored)

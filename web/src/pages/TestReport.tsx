@@ -41,7 +41,14 @@ import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
-import { bookLabel, mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
+import {
+  bookLabel,
+  mayRetry,
+  networkLabel,
+  pgnsLabel,
+  stateLabel,
+  TEST_TYPE_LABELS,
+} from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { workerStatusLabel } from "./workerLabels";
 
@@ -352,7 +359,9 @@ function Configuration({ test }: { test: Test }) {
     { term: "Save PGNs", value: formatValue("save_pgns", test.save_pgns), paths: ["save_pgns"] },
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
-      return value == null ? [] : [{ term: label, value, paths: [path] }];
+      if (value == null) return [];
+      const shown = typeof value === "object" ? networkLabel(value) : value;
+      return [{ term: label, value: shown, paths: [path] }];
     }),
     { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },
     { term: "Throughput", value: test.throughput, testId: "throughput", paths: ["throughput"] },

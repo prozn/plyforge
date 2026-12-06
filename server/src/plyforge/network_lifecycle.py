@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import models
 from plyforge.audit import of_engine, of_network
+from plyforge.defaults import NetworkRef
 from plyforge.networks import network_state
 
 if TYPE_CHECKING:
@@ -31,6 +32,29 @@ async def network_of(db: AsyncSession, engine_id: int, sha256: str) -> models.Ne
             models.Network.engine_id == engine_id, models.Network.sha256 == sha256
         )
     )
+
+
+async def network_refs(
+    db: AsyncSession, store: NetworkStore, engine_id: int, *, for_share: bool = False
+) -> tuple[dict[str, NetworkRef], str | None]:
+    """The Engine's Networks by hash, deleted ones too, as the defaults resolver needs
+    them, and its default one's hash, if it has one.
+
+    `for_share` is for a change that will name one, such as a new test: it reads them
+    afresh and holds them until that change commits, so a Network is never deleted
+    between being checked here and being named.
+    """
+    query = select(models.Network).where(models.Network.engine_id == engine_id)
+    if for_share:
+        query = (
+            query.order_by(models.Network.id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    networks = list(await db.scalars(query))
+    refs = {n.sha256: NetworkRef(n.name, network_state(store, n)) for n in networks}
+    default = next((n.sha256 for n in networks if n.is_default), None)
+    return refs, default
 
 
 async def committed(database: Database, engine_id: int, sha256: str) -> bool:

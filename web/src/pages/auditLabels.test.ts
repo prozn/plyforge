@@ -298,6 +298,16 @@ describe("entryDetail", () => {
     expect(entryDetail(moved)).toBe("Default Network none → abababababab");
   });
 
+  it("gives a Preset's Network before and after by short hash", () => {
+    const changed = entry({
+      action: "preset.edited",
+      subject_type: "engine",
+      details: { preset: "LTC", network: { from: "ab".repeat(32), to: null } },
+    });
+
+    expect(entryDetail(changed)).toBe("LTC: Network abababababab → none");
+  });
+
   it("gives a deleted Book's change of state", () => {
     const deleted = entry({
       action: "book.deleted",

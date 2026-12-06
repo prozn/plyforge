@@ -3,13 +3,13 @@ import { ApiProblem } from "@/api/fetcher";
 import type { SettingLayer, SpsaParameter } from "@/api/generated/model";
 import {
   BLANK_SIDES,
-  bookNames,
   defaultLayer,
   draftOverrides,
   draftSide,
   type Editing,
   editorOf,
   fieldErrors,
+  fileNames,
   formatParameters,
   formatValue,
   overridesOf,
@@ -100,12 +100,18 @@ describe("the settings list", () => {
     expect(overridesOf(edits, "sprt")).toEqual(edits);
   });
 
-  it("drops only that side's Build profile when a side's Engine changes", () => {
-    const overrides = { "dev.profile": "tune", "base.profile": "tune", "dev.threads": 2 };
+  it("drops only that side's Build profile and Network when a side's Engine changes", () => {
+    const overrides = {
+      "dev.profile": "tune",
+      "dev.network": "a".repeat(64),
+      "base.profile": "tune",
+      "base.network": null,
+      "dev.threads": 2,
+    };
     const picked = { ...BLANK_SIDES, base: { engine: "other", ref: "v1", bench: "" } };
     expect(withEngine(picked, overrides, "dev", "stub")).toEqual({
       sides: { ...picked, dev: { engine: "stub", ref: "", bench: "" } },
-      edits: { "base.profile": "tune", "dev.threads": 2 },
+      edits: { "base.profile": "tune", "base.network": null, "dev.threads": 2 },
     });
   });
 
@@ -182,7 +188,7 @@ describe("the draft's Overrides", () => {
   it("send an Override of every setting the form shows", () => {
     const sample = (row: (typeof SETTING_ROWS)[number]) => {
       if (row.editor.kind === "choice") return row.editor.choices[0]?.value ?? "";
-      if (row.editor.kind === "book") return "a".repeat(64);
+      if (row.editor.kind === "book" || row.editor.kind === "network") return "a".repeat(64);
       if (row.editor.kind === "switch") return true;
       if (row.editor.kind === "parameters") {
         return [{ name: "P", kind: "int", start: 1, min: 0, max: 2, c_end: 1, r_end: 1 }];
@@ -300,7 +306,7 @@ describe("Books", () => {
   const live = "a".repeat(64);
   const deleted = "b".repeat(64);
   const missing = "d".repeat(64);
-  const books = bookNames([
+  const books = fileNames([
     { sha256: live, name: "UHO 2024", state: "live" },
     { sha256: deleted, name: "Old openings", state: "deleted" },
     { sha256: missing, name: "Lost openings", state: "missing" },
@@ -325,6 +331,35 @@ describe("Books", () => {
       applied: true,
     };
     expect(stackTitle("book", [layer], books)).toBe("Instance: Old openings (Deleted)");
+  });
+});
+
+describe("Networks", () => {
+  const live = "a".repeat(64);
+  const deleted = "b".repeat(64);
+  const networks = fileNames([
+    { sha256: live, name: "nn-1", state: "live" },
+    { sha256: deleted, name: "nn-0", state: "deleted" },
+  ]);
+
+  it("send each side's Network by hash, and no Network as an explicit none", () => {
+    const edits = withOverride(
+      withOverride({}, "dev.network", "sprt", live),
+      "base.network",
+      "sprt",
+      null,
+    );
+    expect(draftOverrides(edits, "spsa")).toEqual({
+      dev: { network: live },
+      base: { network: null },
+    });
+  });
+
+  it("show a side's Network by name from its Engine's, marking one deleted", () => {
+    expect(formatValue("dev.network", live, undefined, networks)).toBe("nn-1");
+    expect(formatValue("base.network", deleted, undefined, networks)).toBe("nn-0 (Deleted)");
+    expect(formatValue("dev.network", null, undefined, networks)).toBe("No Network");
+    expect(formatValue("dev.network", "c".repeat(64))).toBe("cccccccccccc");
   });
 });
 

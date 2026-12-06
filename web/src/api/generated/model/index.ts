@@ -189,6 +189,7 @@ export interface BaseValues {
    * @maximum 65536
    */
   hash: number;
+  network: string | null;
   profile: string;
   ref: string;
   threads: number;
@@ -549,6 +550,7 @@ export interface DevValues {
    * @maximum 65536
    */
   hash: number;
+  network: string | null;
   profile: string;
   ref: string | null;
   threads: number;
@@ -722,6 +724,7 @@ export interface PresetSettings {
   hash?: number;
   /** @maximum 500000 */
   iterations?: number;
+  network?: string | null;
   pairs_per_perturbation?: number | null;
   /**
    * @minItems 1
@@ -1154,6 +1157,7 @@ export interface SideSettings {
    * @maximum 65536
    */
   hash?: number;
+  network?: string | null;
   /**
    * @minLength 1
    * @maxLength 64
@@ -1507,6 +1511,15 @@ export const TestAction = {
 } as const;
 
 /**
+ * A side's Network, by the hash the test was created with. Its name is the
+ * Network's own, from its Engine.
+ */
+export interface TestNetwork {
+  name: string;
+  sha256: string;
+}
+
+/**
  * A test's Book as it was when the test was created.
  */
 export interface TestBook {
@@ -1565,6 +1578,7 @@ export interface Test {
   base: Revision;
   base_engine: string;
   base_hash: number | null;
+  base_network: TestNetwork | null;
   base_profile: string;
   base_threads: number;
   book: TestBook | null;
@@ -1573,6 +1587,7 @@ export interface Test {
   description: string;
   dev: Revision;
   dev_hash: number | null;
+  dev_network: TestNetwork | null;
   dev_profile: string;
   dev_threads: number;
   endings: GameEndings;

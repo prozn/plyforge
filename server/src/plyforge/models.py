@@ -12,6 +12,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -562,7 +563,20 @@ class Test(Base):
     """
 
     __tablename__ = "tests"
-    __table_args__ = (CheckConstraint("throughput > 0", name="throughput_positive"),)
+    __table_args__ = (
+        CheckConstraint("throughput > 0", name="throughput_positive"),
+        # Each side's Network is one of its own Engine's.
+        ForeignKeyConstraint(
+            ["dev_engine_id", "dev_network_sha256"],
+            ["networks.engine_id", "networks.sha256"],
+            name="fk_tests_dev_network_networks",
+        ),
+        ForeignKeyConstraint(
+            ["base_engine_id", "base_network_sha256"],
+            ["networks.engine_id", "networks.sha256"],
+            name="fk_tests_base_network_networks",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     type: Mapped[TestType] = mapped_column(_enum(TestType, "test_type"))
@@ -612,6 +626,10 @@ class Test(Base):
     # The Book its games open from, as a `books.BookSnapshot` taken at creation; None
     # for no Book, as for every test created before Books.
     book: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    # Each side's Network of its Engine, by the hash it had at creation; None for none,
+    # as for every test created before Networks.
+    dev_network_sha256: Mapped[str | None] = mapped_column(String(64))
+    base_network_sha256: Mapped[str | None] = mapped_column(String(64))
     # Whether its workers upload the games they play, and when retention deleted them;
     # None while they are kept.
     save_pgns: Mapped[bool] = mapped_column(server_default=text("false"))
@@ -668,6 +686,18 @@ class Test(Base):
     base_engine: Mapped[Engine] = relationship(foreign_keys=[base_engine_id], lazy="selectin")
     base_profile: Mapped[BuildProfile] = relationship(
         foreign_keys=[base_profile_id], lazy="selectin"
+    )
+    dev_network: Mapped[Network | None] = relationship(
+        primaryjoin="and_(Network.engine_id == Test.dev_engine_id, "
+        "Network.sha256 == Test.dev_network_sha256)",
+        viewonly=True,
+        lazy="selectin",
+    )
+    base_network: Mapped[Network | None] = relationship(
+        primaryjoin="and_(Network.engine_id == Test.base_engine_id, "
+        "Network.sha256 == Test.base_network_sha256)",
+        viewonly=True,
+        lazy="selectin",
     )
     batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
     blocks: Mapped[list[TestBlock]] = relationship(lazy="selectin")

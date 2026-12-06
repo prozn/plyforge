@@ -111,13 +111,15 @@ export interface LayerRow {
 
 /**
  * The settings a layer holds: the instance's and an Engine's for one test type; a
- * Preset's for either, since it applies to both.
+ * Preset's for either, since it applies to both. An Engine's defaults never name a
+ * Network: its default Network does.
  */
 export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
   const rows = kind === "preset" ? SETTING_ROWS : rowsOf(type);
   return rows.flatMap((row) => {
     if (kind === "instance" && row.inInstance === false) return [];
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
+    if (kind === "engine" && side?.inEngine === false) return [];
     const shared = side && kind !== "engine" ? side : undefined;
     if (shared && (shared.path !== shared.sharedPath || !hasSharedSetting(kind, shared))) {
       return [];

@@ -350,6 +350,17 @@
             "title": "Hash",
             "type": "integer"
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -365,6 +376,7 @@
         },
         "required": [
           "profile",
+          "network",
           "threads",
           "hash",
           "ref"
@@ -1338,6 +1350,17 @@
             "title": "Hash",
             "type": "integer"
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -1360,6 +1383,7 @@
         },
         "required": [
           "profile",
+          "network",
           "threads",
           "hash",
           "ref"
@@ -3138,6 +3162,18 @@
             "title": "Iterations",
             "type": "integer"
           },
+          "network": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "pairs_per_perturbation": {
             "anyOf": [
               {
@@ -3587,6 +3623,18 @@
             "minimum": 1.0,
             "title": "Hash",
             "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
           },
           "profile": {
             "maxLength": 64,
@@ -4231,6 +4279,16 @@
             ],
             "title": "Base Hash"
           },
+          "base_network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "base_profile": {
             "title": "Base Profile",
             "type": "string"
@@ -4275,6 +4333,16 @@
               }
             ],
             "title": "Dev Hash"
+          },
+          "dev_network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dev_profile": {
             "title": "Dev Profile",
@@ -4489,6 +4557,8 @@
           "base_hash",
           "syzygy",
           "book",
+          "dev_network",
+          "base_network",
           "save_pgns",
           "pgns",
           "priority",
@@ -4799,6 +4869,25 @@
           "samples"
         ],
         "title": "TestHistory",
+        "type": "object"
+      },
+      "TestNetwork": {
+        "description": "A side's Network, by the hash the test was created with. Its name is the\nNetwork's own, from its Engine.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "name"
+        ],
+        "title": "TestNetwork",
         "type": "object"
       },
       "TestPage": {
