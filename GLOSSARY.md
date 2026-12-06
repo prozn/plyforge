@@ -48,6 +48,9 @@ _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
 
+**Account**:
+A person's identity on an instance, with a username, role, status and sign-in methods.
+
 **Member**:
 A person with an active account on an instance; can create tests and engines and run workers.
 _Avoid_: User (when the role is meant), contributor
