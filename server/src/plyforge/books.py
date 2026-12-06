@@ -391,10 +391,11 @@ class BookStore(FileStore):
         return bool(await db.scalar(select(live)))
 
     async def disk_usage(self, db: AsyncSession) -> DiskUsage:
-        """The plain bytes of the live Books whose files are here, and the files no live
-        Book has."""
-        rows = await db.execute(select(Book.sha256, Book.size).where(Book.deleted_at.is_(None)))
-        return await self.usage([(sha256, size) for sha256, size in rows])
+        """The bytes of the live Books' files here, their plain text, and the files no
+        live Book has."""
+        return await self.usage(
+            await db.scalars(select(Book.sha256).where(Book.deleted_at.is_(None)))
+        )
 
 
 def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:

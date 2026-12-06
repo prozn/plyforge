@@ -65,16 +65,21 @@ async def test_books_count_their_plain_text_once_per_file_while_live_and_present
     pgn = (await upload_book(instance.client, gzip.compress(PGN), name="Games")).json()
     added = await storage(instance.client)
     # The same plain text again is the same Book, with no second file.
-    await upload_book(instance.client, gzip.compress(EPD), name="Again")
+    again = await upload_book(instance.client, gzip.compress(EPD), name="Again")
     duplicated = await storage(instance.client)
 
     deleted = await instance.client.delete(f"/api/v1/books/{epd['sha256']}")
     after_deletion = await storage(instance.client)
+    # What is on disk counts, should it differ from what was recorded.
+    instance.books_dir.joinpath(pgn["sha256"]).write_bytes(b"x")
+    truncated = await storage(instance.client)
     instance.books_dir.joinpath(pgn["sha256"]).unlink()
 
+    assert (again.status_code, again.json()["sha256"]) == (HTTPStatus.OK, epd["sha256"])
     assert deleted.status_code == HTTPStatus.OK, deleted.text
     assert added["books"]["bytes"] == duplicated["books"]["bytes"] == len(EPD) + len(PGN)
     assert after_deletion["books"]["bytes"] == len(PGN)
+    assert truncated["books"]["bytes"] == 1
     assert await stored_bytes(instance.client, "books") == 0
 
 

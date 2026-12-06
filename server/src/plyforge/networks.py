@@ -40,10 +40,8 @@ class NetworkStore(FileStore):
     async def disk_usage(self, db: AsyncSession) -> DiskUsage:
         """The bytes of the files live Networks have here, each file once however many
         Engines' Networks share it, and the files no live Network has."""
-        rows = await db.execute(
-            select(Network.sha256, Network.size).where(Network.deleted_at.is_(None))
-        )
-        return await self.usage([(sha256, size) for sha256, size in rows])
+        live = await db.scalars(select(Network.sha256).where(Network.deleted_at.is_(None)))
+        return await self.usage(live)
 
 
 @dataclass(frozen=True)

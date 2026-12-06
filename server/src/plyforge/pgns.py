@@ -206,12 +206,10 @@ class PgnStore:
             kept.unlink(missing_ok=True)
 
     async def disk_usage(self, db: AsyncSession) -> DiskUsage:
-        """The compressed bytes of the Saved PGNs whose files are here, and the files no
-        row names. PGN retention removes a file's row with it."""
-        rows = await db.execute(
-            select(models.PgnFile.test_id, models.PgnFile.batch_id, models.PgnFile.bytes)
-        )
-        recorded = {self.path(test_id, batch_id): size for test_id, batch_id, size in rows}
+        """The bytes of the Saved PGNs' files here, gzip-compressed, and the files no row
+        names. PGN retention removes a file's row with it."""
+        rows = await db.execute(select(models.PgnFile.test_id, models.PgnFile.batch_id))
+        recorded = {self.path(test_id, batch_id) for test_id, batch_id in rows}
         return await anyio.to_thread.run_sync(disk_usage, self.root, recorded)
 
     def remove_test(self, test_id: int) -> None:

@@ -45,8 +45,24 @@ export function Settings() {
       </section>
       <PgnRetention />
       <Storage />
+      <SizeCaps />
     </div>
   );
+}
+
+/**
+ * Saving instance settings. Every save applies PGN retention, which may delete PGNs, so
+ * the storage totals are read again.
+ */
+function useUpdateSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
+      await queryClient.invalidateQueries({ queryKey: getGetInstanceStorageQueryKey() });
+    },
+  });
 }
 
 /** A retention limit as typed: a whole number, or null for none when left blank. */
@@ -57,16 +73,8 @@ function limitOf(text: FormDataEntryValue | null): number | null {
 
 /** The two PGN retention rules, each off when left blank. */
 function PgnRetention() {
-  const queryClient = useQueryClient();
   const settings = useGetInstanceSettings().data;
-  const mutation = useMutation({
-    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
-    onSuccess: async (updated) => {
-      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
-      // Saving PGN retention deletes the PGNs it no longer keeps.
-      await queryClient.invalidateQueries({ queryKey: getGetInstanceStorageQueryKey() });
-    },
-  });
+  const mutation = useUpdateSettings();
   if (!settings) return null;
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -121,7 +129,7 @@ function PgnRetention() {
 
 /**
  * The disk each kind of file takes under `/data`, each file counted once, with the orphaned
- * files no live record names, and the caps on a Book and a Network.
+ * files no live record names.
  */
 function Storage() {
   const storage = useGetInstanceStorage().data;
@@ -161,19 +169,14 @@ function Storage() {
           such as a deleted Book's file that could not be removed. They are not in the totals above.
         </p>
       )}
-      <SizeCaps />
     </section>
   );
 }
 
 /** The largest a Book's plain text, and a Network as uploaded, may be. */
 function SizeCaps() {
-  const queryClient = useQueryClient();
   const settings = useGetInstanceSettings().data;
-  const mutation = useMutation({
-    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
-    onSuccess: (updated) => queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated),
-  });
+  const mutation = useUpdateSettings();
   if (!settings) return null;
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -186,36 +189,44 @@ function SizeCaps() {
   }
 
   return (
-    <form onSubmit={save} className="grid max-w-sm gap-3">
-      <Field label="Largest Book, in MB of plain text">
-        {(id) => (
-          <Input
-            id={id}
-            name="max_book_mb"
-            type="number"
-            min={1}
-            required
-            defaultValue={settings.max_book_mb}
-          />
-        )}
-      </Field>
-      <Field label="Largest Network, in MB as uploaded">
-        {(id) => (
-          <Input
-            id={id}
-            name="max_network_mb"
-            type="number"
-            min={1}
-            required
-            defaultValue={settings.max_network_mb}
-          />
-        )}
-      </Field>
-      <Button type="submit" variant="outline" disabled={mutation.isPending}>
-        Save size caps
-      </Button>
-      <FormError error={mutation.error} />
-    </form>
+    <section className="grid gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="font-medium">Size caps</h2>
+        <p className="text-muted-foreground text-sm">
+          The largest file of each kind members may add. Files already added stay.
+        </p>
+      </div>
+      <form onSubmit={save} className="grid max-w-sm gap-3">
+        <Field label="Largest Book, in MB of plain text">
+          {(id) => (
+            <Input
+              id={id}
+              name="max_book_mb"
+              type="number"
+              min={1}
+              required
+              defaultValue={settings.max_book_mb}
+            />
+          )}
+        </Field>
+        <Field label="Largest Network, in MB as uploaded">
+          {(id) => (
+            <Input
+              id={id}
+              name="max_network_mb"
+              type="number"
+              min={1}
+              required
+              defaultValue={settings.max_network_mb}
+            />
+          )}
+        </Field>
+        <Button type="submit" variant="outline" disabled={mutation.isPending}>
+          Save size caps
+        </Button>
+        <FormError error={mutation.error} />
+      </form>
+    </section>
   );
 }
 

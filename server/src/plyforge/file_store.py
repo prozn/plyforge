@@ -26,9 +26,9 @@ if TYPE_CHECKING:
         AsyncIterable,
         Awaitable,
         Callable,
+        Collection,
         Generator,
         Iterable,
-        Mapping,
     )
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -115,10 +115,10 @@ class FileStore:
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
 
-    async def usage(self, live: Iterable[tuple[str, int]]) -> DiskUsage:
-        """What the store takes on disk, given the hash and recorded size of each file a
-        live record names; a hash may come more than once."""
-        recorded = {self.path(sha256): size for sha256, size in live}
+    async def usage(self, live: Iterable[str]) -> DiskUsage:
+        """What the store takes on disk, given the hash of each file a live record names;
+        a hash may come more than once."""
+        recorded = {self.path(sha256) for sha256 in live}
         return await anyio.to_thread.run_sync(disk_usage, self.root, recorded)
 
     def _staging_dir(self) -> Path:
@@ -179,10 +179,10 @@ class DiskUsage:
     orphaned_bytes: int = 0
 
 
-def disk_usage(root: Path, recorded: Mapping[Path, int]) -> DiskUsage:
-    """What the files under `root` take, its staging directory left out. A file in
-    `recorded` counts its recorded size; a recorded file that isn't here counts nothing.
-    Blocking: call it outside the event loop."""
+def disk_usage(root: Path, recorded: Collection[Path]) -> DiskUsage:
+    """What the files under `root` take as they are on disk, its staging directory left
+    out: those at `recorded` paths are live, any other is orphaned, and a recorded file
+    that isn't here counts nothing. Blocking: call it outside the event loop."""
     used = orphaned_files = orphaned_bytes = 0
     if not root.is_dir():
         return DiskUsage()
@@ -191,15 +191,16 @@ def disk_usage(root: Path, recorded: Mapping[Path, int]) -> DiskUsage:
             subdirectories.remove(".staging")
         for name in names:
             path = directory / name
-            if (size := recorded.get(path)) is not None:
-                used += size
-                continue
             try:
-                orphaned_bytes += path.stat().st_size
+                size = path.stat().st_size
             except FileNotFoundError:
-                # Removed since the directory was listed.
+                # Removed since the directory was listed, or a link to nothing.
                 continue
-            orphaned_files += 1
+            if path in recorded:
+                used += size
+            else:
+                orphaned_files += 1
+                orphaned_bytes += size
     return DiskUsage(used, orphaned_files, orphaned_bytes)
 
 
