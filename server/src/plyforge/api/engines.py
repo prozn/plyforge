@@ -961,7 +961,8 @@ async def create_preset(
     await _lock(db, engine)
     _check_preset_name_free(engine, body.name)
     if body.overrides is not None:
-        settings, field = preset_from_overrides(body.overrides), "overrides"
+        networks, _ = await network_lifecycle.network_refs(db, services.networks, engine.id)
+        settings, field = preset_from_overrides(body.overrides, networks), "overrides"
     else:
         settings, field = body.settings or PresetSettings(), "settings"
     stored = await _checked_preset_settings(

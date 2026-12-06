@@ -810,14 +810,18 @@ def _profile_missing(loc: tuple[str | int, ...], name: str) -> ValidationIssue:
     return _issue(loc, f"There is no Build profile called {name}.", "profile_not_found")
 
 
-def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
-    """A test's Overrides as a Preset of Dev's Engine: its test-wide values and one value
-    of each per-side setting, for both sides. A Preset can't hold separate Dev and Base
-    values, so where both sides give one, Dev's is kept; where only Base gives one,
-    Base's is."""
+def preset_from_overrides(overrides: SidedSettings, networks: Collection[str]) -> PresetSettings:
+    """A test's Overrides as a Preset of Dev's Engine, which has the Networks with the
+    hashes `networks`: its test-wide values and one value of each per-side setting, for
+    both sides. A Preset can't hold separate Dev and Base values, so where both sides
+    give one, Dev's is kept; where only Base gives one, Base's is, but for a Network
+    Dev's Engine doesn't have, which belongs to Base's."""
     given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    base = dict(_side_values(given, Side.BASE))
+    if isinstance(network := base.get("network"), str) and network not in networks:
+        del base["network"]
     return PRESET_SETTINGS.validate_python(
-        {**_test_values(given), **_side_values(given, Side.BASE), **_side_values(given, Side.DEV)}
+        {**_test_values(given), **base, **_side_values(given, Side.DEV)}
     )
 
 

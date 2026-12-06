@@ -47,12 +47,12 @@ import {
   labelOf,
   type Overrides,
   overridesOf,
+  presetNotes,
   recall,
   referenceNpsNote,
   remember,
   type SettingPath,
   type SettingRow,
-  SIDE_SETTINGS,
   type Side,
   type SideInputs,
   type Sides,
@@ -260,18 +260,10 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   });
 
   function saveAsPreset(engine: Engine, overrides: Overrides) {
-    // A Preset holds one value of each per-side setting, for both sides.
-    const hasConflict = SIDE_SETTINGS.some(
-      ({ key: name }) =>
-        `dev.${name}` in overrides &&
-        `base.${name}` in overrides &&
-        overrides[`dev.${name}`] !== overrides[`base.${name}`],
-    );
+    const notes = presetNotes(overrides, new Set(devNetworks.map((n) => n.sha256)));
     const name = window.prompt(
       `Save these Overrides as a Preset of ${engine.name}, named:` +
-        (hasConflict
-          ? "\n\nA Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved."
-          : ""),
+        notes.map((note) => `\n\n${note}`).join(""),
     );
     if (name?.trim()) savePreset.mutate({ engine: engine.slug, name: name.trim() });
   }

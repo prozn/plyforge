@@ -148,6 +148,8 @@ def _lose_file(instance: Instance, sha256: str) -> None:
 async def test_a_side_may_play_only_a_live_network_of_its_own_engine(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
+    """One case stands for each refusal, as the resolver checks a default and each
+    side's Override the same way: missing, deleted and another Engine's, then none."""
     await _cross_engines(instance, stub_engine)
     await delete_network(connection, "Next")
     _lose_file(instance, MAIN_SHA)
@@ -185,7 +187,13 @@ async def test_a_side_may_play_only_a_live_network_of_its_own_engine(
 async def test_a_preset_names_only_a_live_network_of_its_engine_and_engine_defaults_none(
     instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
-    await _cross_engines(instance, stub_engine)
+    """One case stands for the saved layers that may name a Network: a Preset added or
+    edited, refused another Engine's or a deleted one, and an Engine's defaults, which
+    may name none."""
+    await instance.register_stub_engine(stub_engine)
+    await instance.register_engine(stub_engine.url, name="Other")
+    await _networks(instance, "stub", (MAIN, "Main"), (NEXT, "Next"))
+    await _networks(instance, "other", (OTHER, "Other net"))
     await delete_network(connection, "Next")
     client = instance.client
 
@@ -306,3 +314,19 @@ async def test_a_test_created_before_networks_shows_and_clones_with_none(
     assert clone["original"]["dev.network"] is None
     assert {"dev.network", "base.network"} <= set(clone["changed"])
     assert again["dev_network"] == {"sha256": MAIN_SHA, "name": "Main"}
+
+
+async def test_save_as_preset_leaves_out_a_network_only_base_overrode_on_another_engine(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await _cross_engines(instance, stub_engine)
+    overrides = {"base": {"network": OTHER_SHA, "threads": 2}}
+
+    saved = await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "Mixed", "overrides": overrides}
+    )
+
+    assert saved.status_code == HTTPStatus.CREATED, saved.text
+    # Base's Network belongs to Other, not to the stub that the Preset belongs to.
+    presets = {p["name"]: p["settings"] for p in saved.json()["presets"]}
+    assert presets["Mixed"] == {"threads": 2}

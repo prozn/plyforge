@@ -15,6 +15,7 @@ import {
   overridesOf,
   parseEdit,
   parseParameters,
+  presetNotes,
   referenceNpsNote,
   rowsOf,
   SETTING_ROWS,
@@ -360,6 +361,25 @@ describe("Networks", () => {
     expect(formatValue("base.network", deleted, undefined, networks)).toBe("nn-0 (Deleted)");
     expect(formatValue("dev.network", null, undefined, networks)).toBe("No Network");
     expect(formatValue("dev.network", "c".repeat(64))).toBe("cccccccccccc");
+  });
+});
+
+describe("saving Overrides as a Preset", () => {
+  const sha = "a".repeat(64);
+
+  it("says Dev's value is kept where the sides differ", () => {
+    expect(presetNotes({ "dev.threads": 2, "base.threads": 4 }, new Set())).toEqual([
+      "A Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved.",
+    ]);
+  });
+
+  it("says a Network only Base overrode, which Dev's Engine lacks, isn't saved", () => {
+    expect(presetNotes({ "base.network": sha }, new Set())).toEqual([
+      "Base's Network isn't one of Dev's Engine's, so the Preset leaves it out.",
+    ]);
+    expect(presetNotes({ "base.network": sha }, new Set([sha]))).toEqual([]);
+    expect(presetNotes({ "base.network": null }, new Set())).toEqual([]);
+    expect(presetNotes({ "dev.network": sha, "base.network": sha }, new Set())).toEqual([]);
   });
 });
 

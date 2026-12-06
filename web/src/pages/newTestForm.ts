@@ -364,6 +364,36 @@ export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
   return sidedSettings(overridesOf(edits, type));
 }
 
+/**
+ * What saving Overrides as a Preset of Dev's Engine, which has the Networks with the
+ * hashes `devNetworks`, does otherwise than the author may expect. A Preset holds one
+ * value of each per-side setting, so Dev's wins where the sides differ; Base's alone
+ * stands for both, but for a Network Dev's Engine doesn't have.
+ */
+export function presetNotes(overrides: Overrides, devNetworks: ReadonlySet<string>): string[] {
+  const notes: string[] = [];
+  const differ = SIDE_SETTINGS.some(
+    ({ key }) =>
+      `dev.${key}` in overrides &&
+      `base.${key}` in overrides &&
+      !sameValue(overrides[`dev.${key}`], overrides[`base.${key}`]),
+  );
+  if (differ) {
+    notes.push(
+      "A Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved.",
+    );
+  }
+  const baseNetwork = overrides["base.network"];
+  if (
+    !("dev.network" in overrides) &&
+    typeof baseNetwork === "string" &&
+    !devNetworks.has(baseNetwork)
+  ) {
+    notes.push("Base's Network isn't one of Dev's Engine's, so the Preset leaves it out.");
+  }
+  return notes;
+}
+
 /** Values by path as a layer's settings: test-wide ones, and each side's. */
 export function sidedSettings(given: Overrides): SidedSettings {
   const sent: SidedSettings = {};
