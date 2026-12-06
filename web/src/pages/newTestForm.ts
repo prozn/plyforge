@@ -635,18 +635,38 @@ export function stackTitle(
     .join("\n");
 }
 
-/** The layers that gave a setting a value, with the form's own Override on top. */
+/**
+ * The layers that gave a setting a value, with the form's own Override on top. The
+ * Override applies unless the preview says it doesn't, as for the Network of a side
+ * whose Build profile sets no network make variable.
+ */
 export function stackWith(
   preview: TestPreview | undefined,
   path: SettingPath,
   overrides: Overrides,
 ): SettingLayer[] {
-  const layers = (preview?.stack[path] ?? []).filter((layer) => layer.source !== "override");
+  const stack = preview?.stack[path] ?? [];
+  const layers = stack.filter((layer) => layer.source !== "override");
   if (!(path in overrides)) return layers;
+  const applied = stack.find((layer) => layer.source === "override")?.applied ?? true;
   return [
     ...layers,
-    { source: "override", label: "Override", value: overrides[path] ?? null, applied: true },
+    { source: "override", label: "Override", value: overrides[path] ?? null, applied },
   ];
+}
+
+/**
+ * A setting's value as the test would take it: the form's Override, or else the
+ * defaults'. None where the stack has layers but applies none of them, as for the
+ * Network of a side whose Build profile sets no network make variable.
+ */
+export function effectiveValue(
+  layers: readonly SettingLayer[],
+  path: SettingPath,
+  overrides: Overrides,
+): JsonValue | OverrideValue | undefined {
+  if (layers.length > 0 && !layers.some((layer) => layer.applied)) return null;
+  return path in overrides ? overrides[path] : defaultLayer(layers)?.value;
 }
 
 /** The setting being edited, and whether it was an Override when the edit began. */

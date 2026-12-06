@@ -309,6 +309,32 @@ async def test_a_clone_carries_each_sides_network_and_needs_live_ones(
     assert (shown["dev_network"]["name"], shown["base_network"]["name"]) == ("Next", "Other net")
 
 
+async def test_a_clone_leaves_out_a_network_its_original_did_not_use(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Dev's Override named a Network its Build profile left unused. Once that profile
+    sets a variable, the clone takes Dev's Engine default rather than bringing it back."""
+    await _cross_engines(instance, stub_engine)
+    bundled = await instance.client.post(
+        "/api/v1/engines/stub/profiles", json={"name": "bundled", "network_make_variable": None}
+    )
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
+    overrides = {"dev": {"profile": "bundled", "network": NEXT_SHA}}
+    test = await _create(instance, {**CROSS_DRAFT, "overrides": overrides})
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/bundled", json={"network_make_variable": "EVALFILE"}
+    )
+    assert edited.status_code == HTTPStatus.OK, edited.text
+
+    clone, draft = await _clone_draft(instance, test["id"])
+    again = await _create(instance, draft)
+
+    assert clone["overrides"] == {"dev": {"profile": "bundled"}}
+    assert clone["original"]["dev.network"] is None
+    assert "dev.network" in clone["changed"]
+    assert again["dev_network"] == {"sha256": MAIN_SHA, "name": "Main"}
+
+
 async def test_tests_and_engines_without_networks_still_work(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

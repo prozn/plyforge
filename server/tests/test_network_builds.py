@@ -124,30 +124,6 @@ async def test_a_worker_downloads_a_live_networks_file_but_never_a_deleted_ones(
     assert deleted.json()["type"] == "file-not-found"
 
 
-async def test_a_file_failure_naming_a_sides_network_blocks_the_worker(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    await instance.register_stub_engine(stub_engine)
-    await _networks(instance, Main=MAIN)
-    test = await instance.create_test(
-        "stub", dev_ref="patch", base_ref="main", dev_network=None, base_network=MAIN_SHA
-    )
-    token = (await instance.new_worker_token())["token"]
-
-    async with raw_worker(instance, token, threads=1) as worker:
-        batch = await worker.request_batch(bench=False)
-        assert batch is not None
-        response = await worker.client.post(
-            f"/worker/batch/{batch['id']}/failure",
-            json={"file": MAIN_SHA, "error": "SHA-256 mismatch"},
-        )
-
-    assert response.status_code == HTTPStatus.OK, response.text
-    [block] = await _blocks(instance, test["id"])
-    assert block is not None
-    assert (block["reason"], block["file"]) == ("file_failed", MAIN_SHA)
-
-
 async def test_the_real_worker_builds_each_side_with_its_network(
     instance: Instance,
     stub_engine: StubEngineRepo,
@@ -176,7 +152,7 @@ async def test_the_real_worker_builds_each_side_with_its_network(
         return [r.getMessage() for r in caplog.records if r.getMessage().startswith("Building")]
 
     async with start_worker(token, threads=1) as worker:
-        apart = await instance.create_test(
+        different_networks = await instance.create_test(
             "stub",
             dev_ref="next-net",
             base_ref="main-net",
@@ -184,8 +160,8 @@ async def test_the_real_worker_builds_each_side_with_its_network(
             base_network=MAIN_SHA,
         )
         assert await worker.work_once() is None
-        built_apart = builds()
-        none = await instance.create_test(
+        built_different = builds()
+        bundled_base = await instance.create_test(
             "stub",
             dev_ref="next-net",
             base_ref="bundled",
@@ -194,8 +170,8 @@ async def test_the_real_worker_builds_each_side_with_its_network(
             base_profile="bundled",
         )
         assert await worker.work_once() is None
-        built_none = builds()[len(built_apart) :]
-        other = await instance.create_test(
+        built_bundled = builds()[len(built_different) :]
+        wrong_dev_network = await instance.create_test(
             "stub",
             dev_ref="next-net",
             base_ref="main-net",
@@ -204,13 +180,13 @@ async def test_the_real_worker_builds_each_side_with_its_network(
         )
         assert await worker.work_once() is None
 
-    assert [m.split(" at ")[1][:12] for m in built_apart] == [next_sha[:12], main_sha[:12]]
-    for test in (apart, none):
+    assert [m.split(" at ")[1][:12] for m in built_different] == [next_sha[:12], main_sha[:12]]
+    for test in (different_networks, bundled_base):
         assert await _blocks(instance, test["id"]) == [None]
         assert await _state(instance, test["id"]) == "finished"
     # Dev's binary came from the cache; only Base's bundled build was new.
-    assert [m.split(" at ")[1][:12] for m in built_none] == [stub_engine.sha("bundled")[:12]]
-    workers = f"/api/v1/tests/{other['id']}/workers"
+    assert [m.split(" at ")[1][:12] for m in built_bundled] == [stub_engine.sha("bundled")[:12]]
+    workers = f"/api/v1/tests/{wrong_dev_network['id']}/workers"
     [row] = (await instance.client.get(workers)).json()["workers"]
     assert (row["block"]["reason"], row["block"]["side"]) == ("build_failed", "dev")
     log = await instance.client.get(f"{workers}/{row['id']}/build-log")

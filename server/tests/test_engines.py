@@ -351,8 +351,14 @@ async def test_a_profile_saved_with_the_clash_still_takes_other_edits(
     await instance.register_stub_engine(stub_engine)
     await connection.execute(text("UPDATE build_profiles SET make_args = ARRAY['EVALFILE=nn.bin']"))
 
+    # As the profile form sends it: every field, the clashing two unchanged.
     edited = await instance.client.patch(
-        "/api/v1/engines/stub/profiles/default", json={"check_bench": False}
+        "/api/v1/engines/stub/profiles/default",
+        json={
+            "name": "renamed",
+            "make_args": ["EVALFILE=nn.bin"],
+            "network_make_variable": "EVALFILE",
+        },
     )
 
     assert edited.status_code == HTTPStatus.OK, edited.text

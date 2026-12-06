@@ -557,15 +557,15 @@ def resolve(
                     if (skipped := _skipped(entry, setting, engine, side)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
                         notices.append(_issue(loc, *skipped))
+            applied = [entry for entry in stack if entry.applied]
             if (
                 setting.name == "network"
                 and side is not None
-                and (unused := _network_unused(side, stack, settings, loaded, loc)) is not None
+                and (unused := _network_unused(side, stack, applied, settings, loaded)) is not None
             ):
                 settings[path], notice = unused
                 notices += notice
                 continue
-            applied = [entry for entry in stack if entry.applied]
             if not applied:
                 errors.append(_issue(loc, f"No default gives the {setting.label}.", "missing"))
                 invalid.add(path)
@@ -606,29 +606,50 @@ def resolve(
 def _network_unused(
     side: Side,
     stack: list[StackEntry],
+    applied: list[StackEntry],
     settings: Mapping[str, Resolved],
     loaded: DefaultLayers,
-    loc: tuple[str | int, ...],
 ) -> tuple[Resolved, list[ValidationIssue]] | None:
     """No Network, from the side's Build profile, if that profile sets no network make
-    variable, with a notice if the stack would have given one; None if it sets one."""
+    variable, with a notice if the `applied` entries of its stack would have given one;
+    None if it sets one."""
     profile = settings.get(f"{side.value}.profile")
     if profile is None or profile.value not in loaded.engine(side).networkless_profiles:
         return None
-    applied = [entry for entry in stack if entry.applied]
     passed_over = tuple(StackEntry(e.source, e.label, e.value, False) for e in stack)
     notices = []
     if applied and applied[-1].value is not None:
         name = _side_label(side)
         notices.append(
             _issue(
-                loc,
+                ("settings", side.value, "network"),
                 f"{name}'s Build profile {profile.value} sets no network make variable, "
                 f"so {name} builds without a Network.",
                 "network_unused",
             )
         )
     return Resolved(None, profile.source, passed_over), notices
+
+
+def stored_overrides(overrides: SidedSettings, resolution: Resolution) -> dict[str, JsonValue]:
+    """The Overrides as a test keeps them for its clones: without a side's Network that
+    its Build profile left unused, so a clone never brings back a Network the test
+    didn't play with."""
+    stored: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    for side in SIDES:
+        resolved = resolution.settings.get(f"{side.value}.network")
+        values = stored.get(side.value)
+        if (
+            resolved is not None
+            and isinstance(values, dict)
+            and any(e.source == Source.OVERRIDE and not e.applied for e in resolved.stack)
+        ):
+            kept = {name: value for name, value in values.items() if name != "network"}
+            if kept:
+                stored[side.value] = kept
+            else:
+                del stored[side.value]
+    return stored
 
 
 def books_named(*layers: RawLayer) -> set[str]:
