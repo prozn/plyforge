@@ -28,6 +28,7 @@ from plyforge.problems import listed
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection
 
+    from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
@@ -335,10 +336,13 @@ async def delete(
     """Delete the Engine's Network with this hash and commit: its row records who deleted
     it and when, and its file goes unless a live Network of another Engine has it. A
     Network already deleted stays as it was, though a file it left behind is removed.
-    Hold `store.adding`, then the Engine's lock (`lock_engine`).
+    Hold `store.adding`, then the Engine's lock (`lock_engine`), which reloads the
+    Engine, so whether it is archived is as last committed.
 
-    Raises NetworkNotFound, or NetworkInUse while a live test, the Engine's default or
-    a Preset uses it."""
+    Raises NetworkNotFound, or NetworkInUse while a live test uses it or, unless the
+    Engine is archived, while it is the Engine's default or a Preset names it. An
+    archived Engine starts no tests, so its default and Presets use nothing; deleting its
+    default leaves it with none."""
     network = await db.scalar(
         select(models.Network)
         .where(models.Network.engine_id == engine.id, models.Network.sha256 == sha256)
@@ -354,19 +358,22 @@ async def delete(
     # Under the Engine's lock and the row's, which a test, a Preset or a change of the
     # default naming the Network holds until it commits, so what this finds still holds
     # when the deletion commits.
-    if (usage := (await usages(db, engine.id, [sha256]))[sha256]).blocks:
+    usage = (await usages(db, engine.id, [sha256]))[sha256]
+    if engine.archived_at is not None:
+        usage = Usage(tests=usage.tests)
+    if usage.blocks:
         raise NetworkInUse(network, engine, usage)
     before = network_state(store, network)
     network.deleted_at = auditor.clock.now()
     network.deleted_by = auditor.actor
-    auditor.record(
-        models.AuditAction.NETWORK_DELETED,
-        of_network(network),
-        details={
-            "engine": engine.slug,
-            "state": {"from": before.value, "to": models.NetworkState.DELETED.value},
-        },
-    )
+    details: dict[str, JsonValue] = {
+        "engine": engine.slug,
+        "state": {"from": before.value, "to": models.NetworkState.DELETED.value},
+    }
+    if network.is_default:
+        network.is_default = False
+        details["is_default"] = {"from": True, "to": False}
+    auditor.record(models.AuditAction.NETWORK_DELETED, of_network(network), details=details)
     await db.commit()
     # Only once the deletion is kept: a commit that fails leaves the Network whole.
     await _remove_file(db, store, sha256)

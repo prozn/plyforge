@@ -13,16 +13,18 @@ export function sidesLabel(sides: Side[]): string {
   return listed(sides.map((side) => SIDE_LABELS[side]));
 }
 
-/** What has to happen before a Network may be deleted, or null if nothing does. */
+/** What has to happen before a Network may be deleted, or null if nothing does. On an
+ * `archived` Engine only live tests count: its default and Presets start none. */
 export function blockedReason(
   network: Pick<Network, "in_use_by" | "is_default" | "presets">,
+  { archived = false }: { archived?: boolean } = {},
 ): string | null {
   const steps: string[] = [];
   const tests = network.in_use_by.length;
   if (tests === 1) steps.push("stop the test that uses it");
   if (tests > 1) steps.push(`stop the ${tests} tests that use it`);
-  if (network.is_default) steps.push("choose another default");
-  if (network.presets.length > 0) {
+  if (!archived && network.is_default) steps.push("choose another default");
+  if (!archived && network.presets.length > 0) {
     const noun = network.presets.length === 1 ? "Preset" : "Presets";
     steps.push(`choose another Network in ${noun} ${listed(network.presets)}`);
   }

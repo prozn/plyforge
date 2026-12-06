@@ -177,8 +177,9 @@ def refuse_archived(engine: models.Engine) -> None:
         )
 
 
-def _check_editor(user: models.User, engine: models.Engine) -> None:
-    """Refuse unless `user` is one of the Engine's Owners, or an approver."""
+def check_editor(user: models.User, engine: models.Engine) -> None:
+    """Refuse unless `user` is one of the Engine's Owners, or an approver: for what an
+    archived Engine allows, Unarchive and deleting a Network."""
     if not may_edit_engine(user, engine):
         raise Problem(
             HTTPStatus.FORBIDDEN,
@@ -190,7 +191,7 @@ def _check_editor(user: models.User, engine: models.Engine) -> None:
 def check_editor_of_live_engine(user: models.User, engine: models.Engine) -> None:
     """Refuse unless `user` may edit the Engine and it isn't archived: every change but
     unarchiving it."""
-    _check_editor(user, engine)
+    check_editor(user, engine)
     refuse_archived(engine)
 
 
@@ -464,7 +465,7 @@ async def _rename(db: Db, engine: models.Engine, slug: str) -> None:
 async def _set_archived(
     engine: models.Engine, db: Db, services: Services, auditor: Auditor, *, archive: bool
 ) -> Engine:
-    _check_editor(auditor.actor, engine)
+    check_editor(auditor.actor, engine)
     if (engine.archived_at is not None) != archive:
         engine.archived_at = services.clock.now() if archive else None
         action = (

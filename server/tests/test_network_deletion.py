@@ -86,36 +86,20 @@ async def test_approvers_and_admins_delete_a_network_of_an_engine_they_do_not_ow
     assert (response.json()["state"], response.json()["deleted_by"]) == ("deleted", "dee")
 
 
-@pytest.mark.parametrize(
-    ("caller", "status", "problem"),
-    [
-        ("another member", HTTPStatus.FORBIDDEN, "engine-forbidden"),
-        ("owner of an archived engine", HTTPStatus.CONFLICT, "engine-archived"),
-    ],
-)
-async def test_only_owners_and_approvers_of_a_live_engine_delete_its_networks(
-    instance: Instance,
-    stub_engine: StubEngineRepo,
-    caller: str,
-    status: HTTPStatus,
-    problem: str,
+async def test_another_member_may_not_delete_an_engines_network(
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.create_first_admin()
     await instance.register_engine(stub_engine.url)
     await upload(instance.client, MAIN, name="Main")
-    browser = instance.client
-    if caller == "another member":
-        browser = await instance.join("bea")
-    else:
-        await instance.client.post("/api/v1/engines/stub/archive")
+    member = await instance.join("bea")
 
-    response = await _delete(browser)
+    response = await _delete(member)
 
-    assert response.status_code == status, response.text
-    assert response.json()["type"] == problem
+    assert response.status_code == HTTPStatus.FORBIDDEN, response.text
+    assert response.json()["type"] == "engine-forbidden"
     assert instance.networks_dir.joinpath(MAIN_SHA).exists()
-    listed = (await instance.client.get(networks_path())).json()["items"]
-    assert [network["state"] for network in listed] == ["live"]
+    assert (await _network(instance))["state"] == "live"
 
 
 async def test_deleting_a_network_the_engine_does_not_have_is_not_found(
@@ -257,6 +241,57 @@ async def test_a_network_its_engines_default_or_a_preset_names_may_not_be_delete
         where == "default",
         ["Fast"] if where == "preset" else [],
     )
+    assert instance.networks_dir.joinpath(MAIN_SHA).exists()
+
+
+async def _archive(instance: Instance, engine: str = "stub") -> None:
+    response = await instance.client.post(f"/api/v1/engines/{engine}/archive")
+    assert response.status_code == HTTPStatus.OK, response.text
+
+
+async def test_an_archived_engines_default_network_named_by_a_preset_may_be_deleted(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """An archived Engine starts no tests, so neither its default nor its Presets use the
+    Network; and they can't be changed while it is archived."""
+    await instance.create_first_admin()
+    owner = await instance.join("bea")
+    await owner.post(
+        "/api/v1/engines", json={"name": "Stub", "repo_url": stub_engine.url, "build_dir": "src"}
+    )
+    await upload(owner, MAIN, name="Main")
+    await _make_default(instance, MAIN_SHA)
+    await _preset(instance, "Fast", MAIN_SHA)
+    await _archive(instance)
+
+    response = await _delete(owner)
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert (response.json()["state"], response.json()["is_default"]) == ("deleted", False)
+    assert not instance.networks_dir.joinpath(MAIN_SHA).exists()
+    entry = (await _audit(instance))[0]
+    assert (entry["action"], entry["actor"]) == ("network.deleted", "bea")
+    assert entry["details"] == {
+        "engine": "stub",
+        "state": {"from": "live", "to": "deleted"},
+        "is_default": {"from": True, "to": False},
+    }
+
+
+async def test_a_network_a_live_test_plays_may_not_be_deleted_though_its_engine_is_archived(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Archiving leaves the Engine's live tests running, so they still need the file."""
+    await _two_engines(instance, stub_engine)
+    test_id = await _network_test(instance, "dev")
+    await _make_default(instance, MAIN_SHA)
+    await _archive(instance)
+
+    response = await _delete(instance.client)
+
+    assert response.status_code == HTTPStatus.CONFLICT, response.text
+    # Only the test: the archived Engine's default no longer counts.
+    assert response.json()["detail"] == f"Main is used by test {test_id}. Stop it first."
     assert instance.networks_dir.joinpath(MAIN_SHA).exists()
 
 

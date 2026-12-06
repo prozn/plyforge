@@ -43,9 +43,18 @@ function uploadedMessage(saved: Pick<Network, "name">, status: number): string {
 /**
  * The Engine's Networks: live and missing ones in a table, where its Owners and approvers
  * choose the default, upload more and delete those nothing uses, and deleted ones apart,
- * which nothing may choose.
+ * which nothing may choose. `editable` is for changes a live Engine takes; `deletable`
+ * for deleting, which an archived Engine takes too.
  */
-export function Networks({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Networks({
+  engine,
+  editable,
+  deletable,
+}: {
+  engine: Engine;
+  editable: boolean;
+  deletable: boolean;
+}) {
   const [offset, setOffset] = useState(0);
   const networks = useListNetworks(
     engine.slug,
@@ -73,7 +82,7 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead>Added by</TableHead>
                 <TableHead>Tests using it</TableHead>
-                {editable && <TableHead />}
+                {deletable && <TableHead />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -82,7 +91,7 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
                   key={network.sha256}
                   engine={engine}
                   network={network}
-                  editable={editable}
+                  deletable={deletable}
                 />
               ))}
             </TableBody>
@@ -103,19 +112,20 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
 function NetworkRow({
   engine,
   network,
-  editable,
+  deletable,
 }: {
   engine: Engine;
   network: Network;
-  editable: boolean;
+  deletable: boolean;
 }) {
   const queryClient = useQueryClient();
   // Whether Delete was pressed, after which the row says what keeps the Network in use.
   const [tried, setTried] = useState(false);
+  const archived = engine.archived_at !== null;
   const remove = useMutation({
     mutationFn: async () => {
       setTried(true);
-      if (blockedReason(network) !== null) return;
+      if (blockedReason(network, { archived }) !== null) return;
       if (window.confirm(`Delete ${network.name}? Old tests still show it.`)) {
         await deleteNetwork(engine.slug, network.sha256);
       }
@@ -124,7 +134,7 @@ function NetworkRow({
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
   });
-  const reason = tried ? blockedReason(network) : null;
+  const reason = tried ? blockedReason(network, { archived }) : null;
 
   return (
     <>
@@ -149,7 +159,7 @@ function NetworkRow({
         <TableCell className="whitespace-normal">
           <TestLinks tests={network.in_use_by} />
         </TableCell>
-        {editable && (
+        {deletable && (
           <TableCell className="text-right">
             <Button
               variant="outline"

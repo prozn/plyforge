@@ -22,7 +22,7 @@ from plyforge.api.deps import (
     PathEngine,
     ServicesDep,
 )
-from plyforge.api.engines import check_editor_of_live_engine
+from plyforge.api.engines import check_editor, check_editor_of_live_engine
 from plyforge.api.schemas import (
     DefaultNetwork,
     DefaultNetworkChoice,
@@ -157,15 +157,17 @@ async def delete_network(
 ) -> Network:
     """Delete one of the Engine's Networks: its row stays, so old tests still show what
     they used, and its file goes unless another Engine's live Network has the same file.
-    Uploading the file again restores it. The Engine's Owners and approvers may."""
-    check_editor_of_live_engine(auditor.actor, engine)
+    Uploading the file again restores it. The Engine's Owners and approvers may, even
+    while it is archived: then only its live tests keep the Network, as its default and
+    Presets start none, and a default deleted stops being the default."""
+    check_editor(auditor.actor, engine)
     store = services.networks
     try:
         async with store.adding:
             await network_lifecycle.lock_engine(db, engine)
             # Checked again under the lock, as for the default.
             await db.refresh(auditor.actor)
-            check_editor_of_live_engine(auditor.actor, engine)
+            check_editor(auditor.actor, engine)
             network = await network_lifecycle.delete(db, store, auditor, engine, sha256)
     except network_lifecycle.NetworkNotFound as error:
         raise _not_found(engine) from error

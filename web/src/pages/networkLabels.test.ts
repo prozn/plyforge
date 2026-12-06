@@ -24,6 +24,16 @@ describe("blockedReason", () => {
   });
 });
 
+describe("blockedReason on an archived Engine", () => {
+  it("counts only live tests, as its default and Presets start none", () => {
+    const network = { in_use_by: [], is_default: true, presets: ["Fast"] };
+    expect(blockedReason(network, { archived: true })).toBeNull();
+    expect(blockedReason({ ...network, in_use_by: [test(1)] }, { archived: true })).toBe(
+      "Stop the test that uses it before deleting it.",
+    );
+  });
+});
+
 describe("sidesLabel", () => {
   it.each([
     [["dev"], "Dev"],

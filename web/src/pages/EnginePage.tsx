@@ -56,7 +56,8 @@ const route = getRouteApi("/_app/engines/$slug");
 
 /**
  * One long page about an Engine: its repository and forks, recent tests, Build profiles,
- * Networks, test defaults and Presets, and Owners. An archived Engine is read-only, apart from Unarchive.
+ * Networks, test defaults and Presets, and Owners. An archived Engine is read-only, apart from
+ * Unarchive and deleting its Networks.
  */
 export function EnginePage() {
   const { slug } = route.useParams();
@@ -161,7 +162,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
         <Profiles engine={engine} editable={editable} />
       </Panel>
       <Panel title="Networks">
-        <Networks engine={engine} editable={editable} />
+        <Networks engine={engine} editable={editable} deletable={mayEditEngine(engine, me)} />
       </Panel>
       <Panel title="Test defaults">
         <EngineDefaults engine={engine} editable={editable} />

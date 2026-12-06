@@ -287,6 +287,27 @@ describe("entryDetail", () => {
     expect(entryDetail(restored)).toBe("stub: File missing → Live, from nn.bin");
   });
 
+  it("gives a deleted Network's Engine, change of state and whether it stopped being the default", () => {
+    const deleted = entry({
+      action: "network.deleted",
+      subject_type: "network",
+      details: { engine: "stub", state: { from: "live", to: "deleted" } },
+    });
+    const wasDefault = entry({
+      action: "network.deleted",
+      subject_type: "network",
+      details: {
+        engine: "stub",
+        state: { from: "live", to: "deleted" },
+        is_default: { from: true, to: false },
+      },
+    });
+
+    expect(ACTION_LABELS[deleted.action]).toBe("Network deleted");
+    expect(entryDetail(deleted)).toBe("stub: Live → Deleted");
+    expect(entryDetail(wasDefault)).toBe("stub: Live → Deleted, no longer the default");
+  });
+
   it("gives an Engine's default Network before and after by short hash, or none", () => {
     const moved = entry({
       action: "engine.default_network_set",

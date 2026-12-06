@@ -342,8 +342,10 @@ export function entryDetail(entry: AuditEntry): string {
     }
     case "network.created":
       return networkAdded(details);
-    case "network.deleted":
-      return `${text(details.engine)}: ${fileState(details.state)}`;
+    case "network.deleted": {
+      const state = `${text(details.engine)}: ${fileState(details.state)}`;
+      return details.is_default == null ? state : `${state}, no longer the default`;
+    }
     case "network.restored": {
       const from = details.source == null ? "" : `from ${text(details.source)}`;
       const state = `${text(details.engine)}: ${fileState(details.state)}`;

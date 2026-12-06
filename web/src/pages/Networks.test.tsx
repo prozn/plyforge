@@ -16,12 +16,15 @@ let container: HTMLDivElement;
 let root: Root;
 // The answers to uploads sent so far, which `answerUploads` gives.
 let unanswered: (() => void)[] = [];
+// The Engine the page shows: ENGINE unless a test archives it.
+let shownEngine: Engine;
 
 beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   unanswered = [];
+  shownEngine = ENGINE;
 });
 
 afterEach(() => {
@@ -98,7 +101,7 @@ function serve(
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
     sent.push({ method, path: url.pathname, params: url.searchParams, body });
     if (url.pathname === "/api/v1/me") return Response.json(me);
-    if (url.pathname === "/api/v1/engines/stub") return Response.json(ENGINE);
+    if (url.pathname === "/api/v1/engines/stub") return Response.json(shownEngine);
     if (url.pathname === "/api/v1/engines/stub/networks") {
       const deleted = url.searchParams.get("deleted");
       const items = listed.filter(
@@ -374,6 +377,23 @@ describe("the Engine page's Networks", () => {
     );
     expect(confirm).not.toHaveBeenCalled();
     expect(sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  });
+
+  it("offers an archived Engine's Owner Delete, but neither Upload nor a choice of default", async () => {
+    shownEngine = { ...ENGINE, archived_at: "2026-03-01T12:00:00Z" };
+    // Its default and Presets start no tests while it is archived, so they don't block.
+    const main = network("Main", { is_default: true, presets: ["Fast"] });
+    const sent = serve(OWNER, [main]);
+    vi.stubGlobal("confirm", () => true);
+    await openPage();
+
+    expect(defaultPicker()).toBeUndefined();
+    expect(buttonIn(panel(), "Upload Network")).toBeUndefined();
+    await act(async () => buttonIn(rowOf("Main"), "Delete")?.click());
+    await settle();
+
+    const deletes = sent.filter((r) => r.method === "DELETE").map((r) => r.path);
+    expect(deletes).toEqual([`/api/v1/engines/stub/networks/${main.sha256}`]);
   });
 
   it("says why the instance refused a deletion", async () => {

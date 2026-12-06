@@ -458,7 +458,9 @@ export const getDeleteNetworkUrl = (slug: string, sha256: string) => {
 /**
  * Delete one of the Engine's Networks: its row stays, so old tests still show what
  * they used, and its file goes unless another Engine's live Network has the same file.
- * Uploading the file again restores it. The Engine's Owners and approvers may.
+ * Uploading the file again restores it. The Engine's Owners and approvers may, even
+ * while it is archived: then only its live tests keep the Network, as its default and
+ * Presets start none, and a default deleted stops being the default.
  * @summary Delete Network
  */
 export const deleteNetwork = async (
@@ -518,7 +520,9 @@ export type DeleteNetworkMutationVariables = { slug: string; sha256: string };
 /**
  * Delete one of the Engine's Networks: its row stays, so old tests still show what
  * they used, and its file goes unless another Engine's live Network has the same file.
- * Uploading the file again restores it. The Engine's Owners and approvers may.
+ * Uploading the file again restores it. The Engine's Owners and approvers may, even
+ * while it is archived: then only its live tests keep the Network, as its default and
+ * Presets start none, and a default deleted stops being the default.
  * @summary Delete Network
  */
 export const useDeleteNetwork = <

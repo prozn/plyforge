@@ -7928,7 +7928,7 @@
     },
     "/api/v1/engines/{slug}/networks/{sha256}": {
       "delete": {
-        "description": "Delete one of the Engine's Networks: its row stays, so old tests still show what\nthey used, and its file goes unless another Engine's live Network has the same file.\nUploading the file again restores it. The Engine's Owners and approvers may.",
+        "description": "Delete one of the Engine's Networks: its row stays, so old tests still show what\nthey used, and its file goes unless another Engine's live Network has the same file.\nUploading the file again restores it. The Engine's Owners and approvers may, even\nwhile it is archived: then only its live tests keep the Network, as its default and\nPresets start none, and a default deleted stops being the default.",
         "operationId": "delete_network",
         "parameters": [
           {
