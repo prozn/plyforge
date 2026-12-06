@@ -367,23 +367,22 @@ class Worker:
             if stop.is_set():  # a report during the download said stop
                 return True
             files = fetched
-        book = None if batch.book is None else files[batch.book.sha256]
         return await self._build_bench_and_play(
-            batch, tally, stop, report_now, book=book, pgn_runs=pgn_runs
+            batch, tally, stop, report_now, files=files, pgn_runs=pgn_runs
         )
 
-    async def _build_bench_and_play(  # noqa: PLR0913  # `_build_and_play`'s, and the Book's path
+    async def _build_bench_and_play(  # noqa: PLR0913  # `_build_and_play`'s, and the Batch's files
         self,
         batch: Batch,
         tally: PairTally | PerturbationTally,
         stop: anyio.Event,
         report_now: Callable[[], None],
         *,
-        book: Path | None,
+        files: Mapping[str, Path],
         pgn_runs: list[PgnRun],
     ) -> bool:
-        """`_build_and_play` once the Batch's files are in the cache, its Book at
-        `book`."""
+        """`_build_and_play` once the Batch's files are in the cache, at `files` by
+        SHA-256."""
         fastchess = self._fastchess or await ensure_fastchess(
             self._home / "cache", self._http, release_for_this_machine()
         )
@@ -392,7 +391,7 @@ class Worker:
         if machine is None:
             raise RuntimeError("a Batch before hello")
         compilers: dict[Side, UsedCompiler] = {}
-        engines = await self._build_both(batch, machine, compilers)
+        engines = await self._build_both(batch, machine, compilers, files)
         if engines is None:
             return False
         dev, base = engines
@@ -434,7 +433,7 @@ class Worker:
                 (dev, base),
                 reply.tc,
                 machine.syzygy_path,
-                book=book,
+                book=None if batch.book is None else files[batch.book.sha256],
                 affinity=cpus,
                 perturbation=perturbation,
                 pgnout=pgnout,
@@ -446,14 +445,19 @@ class Worker:
         return True
 
     async def _build_both(
-        self, batch: Batch, machine: Machine, compilers: dict[Side, UsedCompiler]
+        self,
+        batch: Batch,
+        machine: Machine,
+        compilers: dict[Side, UsedCompiler],
+        files: Mapping[str, Path],
     ) -> tuple[Path, Path] | None:
-        """Dev's and Base's engines, or None if either failed to build. `compilers` gets
-        the compiler each side was built, or tried to be built, with."""
-        dev = await self._build(batch, "dev", machine, compilers)
+        """Dev's and Base's engines, each with its Network from `files`, or None if either
+        failed to build. `compilers` gets the compiler each side was built, or tried to
+        be built, with."""
+        dev = await self._build(batch, "dev", machine, compilers, files)
         if dev is None:
             return None
-        base = await self._build(batch, "base", machine, compilers)
+        base = await self._build(batch, "base", machine, compilers, files)
         return None if base is None else (dev, base)
 
     async def _build(
@@ -462,6 +466,7 @@ class Worker:
         side: Side,
         machine: Machine,
         compilers: dict[Side, UsedCompiler],
+        files: Mapping[str, Path],
     ) -> Path | None:
         """Build one side's engine with the first compiler its Build profile accepts that
         this worker has. When the build fails, tell the instance, which Blocks this worker
@@ -473,7 +478,7 @@ class Worker:
                 raise BuildError(_no_compiler(spec, machine), "")
             compilers[side] = compiler
             tool = machine.toolchain.tools[compiler.compiler]
-            return await build_engine(spec, self._home, str(compiler), tool.make_vars)
+            return await build_engine(spec, self._home, str(compiler), tool.make_vars, files)
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
             failure = BuildFailure(

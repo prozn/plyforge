@@ -113,7 +113,7 @@ def database_url() -> Iterator[str]:
 
 
 # A draft's per-side settings, in the flat names `draft` takes: `dev_threads` and so on.
-SIDE_SETTINGS = ("profile", "threads", "hash")
+SIDE_SETTINGS = ("profile", "threads", "hash", "network")
 
 
 def draft(settings: Mapping[str, object]) -> dict[str, object]:

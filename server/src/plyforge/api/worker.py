@@ -13,7 +13,6 @@ from typing import Annotated
 import anyio
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
@@ -28,6 +27,7 @@ from plyforge.api.deps import (
 )
 from plyforge.api.tests import prune_pgns, publish_test
 from plyforge.api.worker_views import publish_worker
+from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
@@ -130,11 +130,9 @@ async def upload_pgn(
 
 
 async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:
-    """Where the instance keeps the file named `sha256`: only Books so far, and never a
-    deleted one's, should its file have stayed behind."""
-    path = services.books.path(sha256)
-    book = await db.scalar(select(models.Book).where(models.Book.sha256 == sha256))
-    if book is None or book.deleted_at is not None or not path.is_file():
+    """Where the instance keeps the live Book's or Network's file named `sha256`."""
+    path = await live_file(db, services.worker_files, sha256)
+    if path is None:
         raise Problem(
             HTTPStatus.NOT_FOUND, ProblemType.FILE_NOT_FOUND, "The instance holds no such file."
         )

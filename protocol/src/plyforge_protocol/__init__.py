@@ -16,7 +16,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    backoff while the Batch's reports keep its lease. A file whose SHA-256 doesn't
    match, or that the instance answers with `file-not-found`, it tries once more, then
    sends a `FileFailure` to `POST /worker/batch/{id}/failure`: like a failed build,
-   that Blocks it from the test and the reply is a `StopBatch`.
+   that Blocks it from the test and the reply is a `StopBatch`. A side whose
+   `BuildSpec` names a `network` and a `network_make_variable` builds with that
+   variable set to the absolute path of the Network in the worker's file cache.
 3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
    slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
    is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
@@ -88,7 +90,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -393,6 +395,11 @@ class BuildSpec(Message):
     # passing gcc and clang to make as `CC=` and `CXX=`.
     compilers: Annotated[list[AcceptedCompiler], Field(min_length=1)]
     cpu_flags: list[CpuFlag] = Field(default_factory=list)
+    # This side's Network, by SHA-256: one of the Batch's `files`. None for none.
+    network: Sha256 | None = None
+    # The make variable the worker sets to the Network's absolute path in its file
+    # cache, after `make_args`, so its value wins. None, or no `network`, sets none.
+    network_make_variable: MakeVariable | None = None
 
 
 class BookFormat(enum.StrEnum):
@@ -452,8 +459,8 @@ class Batch(Message):
     dev: BuildSpec
     base: BuildSpec
     lease_seconds: float
-    # The files the test plays with, such as its Book, by SHA-256: fetch them from
-    # `GET /worker/files/{sha256}` before building.
+    # The files the test plays with, such as its Book and each side's Network, by
+    # SHA-256: fetch them from `GET /worker/files/{sha256}` before building.
     files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
     book: BookSpec | None = None
     # An SPSA test's Perturbations, which tile the Batch's pairs in order; empty for
@@ -467,6 +474,13 @@ class Batch(Message):
     def _book_is_one_of_the_files(self) -> Batch:
         if self.book is not None and self.book.sha256 not in self.files:
             raise ValueError("book must be one of the Batch's files")
+        return self
+
+    @model_validator(mode="after")
+    def _networks_are_among_the_files(self) -> Batch:
+        for spec in (self.dev, self.base):
+            if spec.network is not None and spec.network not in self.files:
+                raise ValueError("each side's network must be one of the Batch's files")
         return self
 
     @model_validator(mode="after")

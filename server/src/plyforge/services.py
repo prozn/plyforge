@@ -36,3 +36,8 @@ class Services:
     events: Broker[InstanceEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.
     session_secret: bytes = b""
+
+    @property
+    def worker_files(self) -> tuple[BookStore, NetworkStore]:
+        """The stores of the files Batches play with, which workers fetch by hash."""
+        return (self.books, self.networks)
