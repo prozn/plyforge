@@ -25,7 +25,7 @@ import { useBooks } from "./useBooks";
 /**
  * Instance-wide settings, for admins: the instance's test defaults for each test type,
  * the bottom of every test's defaults stack, how long PGNs are kept, the disk each kind of
- * file takes and the largest Book.
+ * file takes and the largest Book and Network.
  */
 export function Settings() {
   const [type, setType] = useState<TestType>("sprt");
@@ -121,7 +121,7 @@ function PgnRetention() {
 
 /**
  * The disk each kind of file takes under `/data`, each file counted once, with the orphaned
- * files no live record names, and the cap on a Book beside the Books' total.
+ * files no live record names, and the caps on a Book and a Network.
  */
 function Storage() {
   const storage = useGetInstanceStorage().data;
@@ -161,13 +161,13 @@ function Storage() {
           such as a deleted Book's file that could not be removed. They are not in the totals above.
         </p>
       )}
-      <BookCap />
+      <SizeCaps />
     </section>
   );
 }
 
-/** The largest a Book's plain text may be. */
-function BookCap() {
+/** The largest a Book's plain text, and a Network as uploaded, may be. */
+function SizeCaps() {
   const queryClient = useQueryClient();
   const settings = useGetInstanceSettings().data;
   const mutation = useMutation({
@@ -179,7 +179,10 @@ function BookCap() {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    mutation.mutate({ max_book_mb: Number(form.get("max_book_mb")) });
+    mutation.mutate({
+      max_book_mb: Number(form.get("max_book_mb")),
+      max_network_mb: Number(form.get("max_network_mb")),
+    });
   }
 
   return (
@@ -196,8 +199,20 @@ function BookCap() {
           />
         )}
       </Field>
+      <Field label="Largest Network, in MB as uploaded">
+        {(id) => (
+          <Input
+            id={id}
+            name="max_network_mb"
+            type="number"
+            min={1}
+            required
+            defaultValue={settings.max_network_mb}
+          />
+        )}
+      </Field>
       <Button type="submit" variant="outline" disabled={mutation.isPending}>
-        Save Book cap
+        Save size caps
       </Button>
       <FormError error={mutation.error} />
     </form>
