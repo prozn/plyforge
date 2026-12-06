@@ -67,7 +67,7 @@ describe("referenceNps and checksBench", () => {
 });
 
 describe("parseMakeVariables", () => {
-  it("splits the typed arguments on whitespace", () => {
+  it("splits the typed make variables on whitespace", () => {
     expect(parseMakeVariables("  TUNE=1   PGO=off\n")).toEqual(["TUNE=1", "PGO=off"]);
     expect(parseMakeVariables("")).toEqual([]);
   });

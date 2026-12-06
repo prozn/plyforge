@@ -321,7 +321,7 @@ async def test_make_variables_may_not_set_the_profiles_own_network_make_variable
         "/api/v1/engines/stub/profiles",
         json={"name": "nnue", "make_variables": ["EVALFILE=nn.bin"]},
     )
-    args_edited = await instance.client.patch(
+    variables_edited = await instance.client.patch(
         "/api/v1/engines/stub/profiles/default", json={"make_variables": ["EVALFILE=nn.bin"]}
     )
     variable_edited = await instance.client.patch(
@@ -336,7 +336,7 @@ async def test_make_variables_may_not_set_the_profiles_own_network_make_variable
         },
     )
 
-    for response in (created, args_edited, variable_edited):
+    for response in (created, variables_edited, variable_edited):
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
         assert response.json()["type"] == "network-make-variable-in-make-variables"
     assert bundled.status_code == HTTPStatus.CREATED, bundled.text
