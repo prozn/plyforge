@@ -18,6 +18,7 @@ from plyforge.audit import of_book
 from plyforge.books import book_state
 from plyforge.defaults import TYPE_LABELS
 from plyforge.permissions import may_delete_book
+from plyforge.problems import listed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection
@@ -30,11 +31,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-# The states of a test that may still take Batches, and so still needs its Book's file.
-LIVE_STATES = frozenset(
-    {models.TestState.PENDING, models.TestState.RUNNING, models.TestState.PAUSED}
-)
 
 
 @dataclass(frozen=True)
@@ -95,17 +91,13 @@ class Usage:
         if self.tests:
             ids = [str(test.id) for test in self.tests]
             one = len(ids) == 1
-            clauses.append(f"is used by {'test' if one else 'tests'} {_listed(ids)}")
+            clauses.append(f"is used by {'test' if one else 'tests'} {listed(ids)}")
             advice.append("stop it" if one else "stop them")
         if self.defaults:
-            clauses.append(f"is the Book in {_listed([use.label for use in self.defaults])}")
+            clauses.append(f"is the Book in {listed([use.label for use in self.defaults])}")
             advice.append("choose another Book there")
         todo = " and ".join(advice)
         return f"{name} {' and '.join(clauses)}. {todo[0].upper()}{todo[1:]} first."
-
-
-def _listed(items: list[str]) -> str:
-    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 async def usages(db: AsyncSession, hashes: Collection[str]) -> dict[str, Usage]:
@@ -123,7 +115,7 @@ async def _live_tests(db: AsyncSession, hashes: Collection[str]) -> list[tuple[s
     sha256 = models.Test.book["sha256"].astext
     rows = await db.execute(
         select(sha256, models.Test.id, models.Test.title, models.Test.state)
-        .where(sha256.in_(hashes), models.Test.state.in_(LIVE_STATES))
+        .where(sha256.in_(hashes), models.Test.state.in_(models.LIVE_STATES))
         .order_by(models.Test.id)
     )
     return [(sha, TestUse(test_id, title, state)) for sha, test_id, title, state in rows]

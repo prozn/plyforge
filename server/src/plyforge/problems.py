@@ -19,6 +19,11 @@ logger = logging.getLogger(__name__)
 MEDIA_TYPE = "application/problem+json"
 
 
+def listed(items: list[str]) -> str:
+    """Items as a problem's detail lists them: `a`, `a and b`, `a, b and c`."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
 class ProblemDetail(BaseModel):
     """An error, as RFC 9457 problem details. `type` names the kind of problem."""
 

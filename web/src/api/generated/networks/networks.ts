@@ -451,3 +451,95 @@ export const useUploadNetwork = <
 > => {
   return useMutation(getUploadNetworkMutationOptions(options), queryClient);
 };
+export const getDeleteNetworkUrl = (slug: string, sha256: string) => {
+  return `/api/v1/engines/${slug}/networks/${sha256}`;
+};
+
+/**
+ * Delete one of the Engine's Networks: its row stays, so old tests still show what
+ * they used, and its file goes unless another Engine's live Network has the same file.
+ * Uploading the file again restores it. The Engine's Owners and approvers may.
+ * @summary Delete Network
+ */
+export const deleteNetwork = async (
+  slug: string,
+  sha256: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Network> => {
+  return apiFetch<Network>(getDeleteNetworkUrl(slug, sha256), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteNetworkMutationKey = () => ["deleteNetwork"] as const;
+
+export const getDeleteNetworkMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteNetwork>>,
+    TError,
+    DeleteNetworkMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteNetwork>>,
+  TError,
+  DeleteNetworkMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteNetworkMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteNetwork>>,
+    DeleteNetworkMutationVariables
+  > = (props) => {
+    const { slug, sha256 } = props ?? {};
+
+    return deleteNetwork(slug, sha256, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteNetworkMutationResult = NonNullable<Awaited<ReturnType<typeof deleteNetwork>>>;
+
+export type DeleteNetworkMutationError = ValidationProblemDetail | ProblemDetail;
+export type DeleteNetworkMutationVariables = { slug: string; sha256: string };
+
+/**
+ * Delete one of the Engine's Networks: its row stays, so old tests still show what
+ * they used, and its file goes unless another Engine's live Network has the same file.
+ * Uploading the file again restores it. The Engine's Owners and approvers may.
+ * @summary Delete Network
+ */
+export const useDeleteNetwork = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteNetwork>>,
+      TError,
+      DeleteNetworkMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteNetwork>>,
+  TError,
+  DeleteNetworkMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteNetworkMutationOptions(options), queryClient);
+};

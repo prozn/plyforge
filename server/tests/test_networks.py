@@ -76,6 +76,8 @@ async def test_an_owner_uploads_a_network_which_is_stored_as_it_came(
         "added_at": "2026-01-01T12:00:00Z",
         "deleted_by": None,
         "deleted_at": None,
+        "in_use_by": [],
+        "presets": [],
     }
     assert instance.networks_dir.joinpath(sha256).read_bytes() == WEIGHTS
 
@@ -98,8 +100,10 @@ BODY_MB = 8
 
 
 async def delete_network(connection: AsyncConnection, name: str) -> None:
-    """Delete a Network as deleting one will: its row kept with who and when. Its file
-    stays, as another Engine's Network may need it."""
+    """Mark a Network deleted in the database, with who and when, keeping its file: a
+    shortcut for tests of what a deleted Network does elsewhere. Deleting one through the
+    API refuses while a live test uses it, and removes its file unless another Engine's
+    live Network has it (`test_network_deletion.py`)."""
     await connection.execute(
         text(
             "UPDATE networks SET deleted_at = now(), deleted_by_id = added_by_id WHERE name = :name"
@@ -355,29 +359,6 @@ async def test_re_uploading_a_network_whose_file_went_missing_restores_it(
         "state": {"from": "missing", "to": "live"},
         "source": "again.bin",
     }
-
-
-async def test_re_uploading_a_deleted_network_restores_the_same_network(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
-) -> None:
-    """Deleting a Network comes in a later ticket, so the row is deleted as it will be:
-    its file removed and who and when recorded."""
-    await instance.create_first_admin()
-    await instance.register_engine(stub_engine.url)
-    first = (await upload(instance.client, WEIGHTS)).json()
-    await connection.execute(
-        text("UPDATE networks SET deleted_at = now(), deleted_by_id = added_by_id")
-    )
-    instance.networks_dir.joinpath(first["sha256"]).unlink()
-
-    again = await upload(instance.client, WEIGHTS)
-
-    assert again.status_code == HTTPStatus.OK, again.text
-    assert again.json() == first
-    assert instance.networks_dir.joinpath(first["sha256"]).read_bytes() == WEIGHTS
-    entry = (await instance.client.get("/api/v1/audit")).json()["items"][0]
-    assert entry["action"] == "network.restored"
-    assert entry["details"]["state"] == {"from": "deleted", "to": "live"}
 
 
 async def test_the_same_network_uploaded_at_once_makes_one_network(

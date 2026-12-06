@@ -572,6 +572,18 @@ class BookUpload(BaseModel):
 NetworkName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
+class NetworkTestUse(Model):
+    """A test that is queued, running or paused with a Network, which keeps the Network
+    from being deleted."""
+
+    id: int
+    # The author's title; empty if they gave none.
+    title: str
+    state: TestState
+    # The sides that play the Network.
+    sides: list[Side]
+
+
 class Network(Model):
     """An Engine's weights file, identified by the SHA-256 of the file as uploaded."""
 
@@ -593,6 +605,11 @@ class Network(Model):
     # Who deleted it, by username, and when; None while it isn't deleted.
     deleted_by: str | None
     deleted_at: datetime | None
+    # The live tests that play it, which keep it from being deleted, as being the default
+    # and the Presets that name it do.
+    in_use_by: list[NetworkTestUse]
+    # The names of the Engine's Presets that name it.
+    presets: list[str]
 
 
 class NetworkPage(Page[Network]):

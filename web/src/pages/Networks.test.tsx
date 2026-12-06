@@ -59,6 +59,8 @@ function network(name: string, overrides: Partial<Network> = {}): Network {
     added_at: "2026-01-01T12:00:00Z",
     deleted_by: null,
     deleted_at: null,
+    in_use_by: [],
+    presets: [],
     ...overrides,
   };
 }
@@ -79,13 +81,15 @@ interface Answer {
 /**
  * The instance as the Engine page sees it: `me` signed in and `listed` the Engine's
  * Networks, deleted ones too. Uploads, sent with XMLHttpRequest for their progress, get
- * `answer`. A change of default gets `refusal` if given. Returns what the page sent.
+ * `answer`. A change of default gets `refusal` if given, and a deletion `deletion`, or the
+ * Network as deleted. Returns what the page sent.
  */
 function serve(
   me: User,
   listed: Network[],
   answer?: (params: URLSearchParams) => Answer,
   refusal?: Answer,
+  deletion?: Answer,
 ): Sent[] {
   const sent: Sent[] = [];
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -101,6 +105,12 @@ function serve(
         (n) => deleted === null || (n.state === "deleted") === (deleted === "true"),
       );
       return Response.json({ items, total: items.length, limit: 50, offset: 0 });
+    }
+    const deleting = url.pathname.match(/^\/api\/v1\/engines\/stub\/networks\/(\w+)$/);
+    if (deleting && method === "DELETE") {
+      if (deletion) return Response.json(deletion.body, { status: deletion.status });
+      const gone = listed.find((n) => n.sha256 === deleting[1]);
+      return Response.json({ ...gone, state: "deleted" });
     }
     if (url.pathname === "/api/v1/engines/stub/default-network") {
       if (refusal) return Response.json(refusal.body, { status: refusal.status });
@@ -305,7 +315,7 @@ describe("the Engine page's Networks", () => {
     expect(panel()?.textContent).toContain(detail);
   });
 
-  it("offers other members neither Upload nor a choice of default", async () => {
+  it("offers other members neither Upload, Delete nor a choice of default", async () => {
     serve({ username: "cy", role: "member", status: "active" }, [network("Next")]);
 
     await openPage();
@@ -313,6 +323,73 @@ describe("the Engine page's Networks", () => {
     expect(rowOf("Next")).toBeDefined();
     expect(defaultPicker()).toBeUndefined();
     expect(buttonIn(panel(), "Upload Network")).toBeUndefined();
+    expect(buttonIn(rowOf("Next"), "Delete")).toBeUndefined();
+  });
+
+  it("shows the live tests that use each Network", async () => {
+    serve(OWNER, [
+      network("Main", {
+        in_use_by: [{ id: 12, title: "Bigger net", state: "paused", sides: ["dev", "base"] }],
+      }),
+    ]);
+
+    await openPage();
+
+    expect(rowOf("Main")?.textContent).toContain("#12 Bigger net (paused, Dev and Base)");
+  });
+
+  it("deletes a Network nothing uses once the Owner confirms", async () => {
+    const next = network("Next");
+    const sent = serve(OWNER, [next]);
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await openPage();
+
+    await act(async () => buttonIn(rowOf("Next"), "Delete")?.click());
+    await settle();
+
+    expect(confirm).toHaveBeenCalledOnce();
+    const deletes = sent.filter((r) => r.method === "DELETE").map((r) => r.path);
+    expect(deletes).toEqual([`/api/v1/engines/stub/networks/${next.sha256}`]);
+  });
+
+  it("shows what keeps a Network in use instead of deleting it", async () => {
+    const sent = serve(OWNER, [
+      network("Main", {
+        is_default: true,
+        presets: ["Fast"],
+        in_use_by: [{ id: 12, title: "", state: "pending", sides: ["base"] }],
+      }),
+    ]);
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await openPage();
+
+    await act(async () => buttonIn(rowOf("Main"), "Delete")?.click());
+    await settle();
+
+    const text = panel()?.textContent ?? "";
+    expect(text).toContain(
+      "Stop the test that uses it, choose another default and choose another Network in Preset Fast before deleting it.",
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  });
+
+  it("says why the instance refused a deletion", async () => {
+    // The list was out of date: a test started using the Network since it was read.
+    const detail = "Next is used by test 13. Stop it first.";
+    serve(OWNER, [network("Next")], undefined, undefined, {
+      status: 409,
+      body: { type: "network-in-use", title: "Conflict", status: 409, detail },
+    });
+    vi.stubGlobal("confirm", () => true);
+    await openPage();
+
+    await act(async () => buttonIn(rowOf("Next"), "Delete")?.click());
+    await settle();
+
+    expect(panel()?.textContent).toContain(detail);
   });
 
   it("offers approvers Upload and a choice of default on an Engine they don't own", async () => {

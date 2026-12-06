@@ -518,6 +518,9 @@ class TestState(enum.StrEnum):
 
 # The states in which a test takes new Batches.
 OPEN_STATES = frozenset({TestState.PENDING, TestState.RUNNING})
+# The states of a test that may still take Batches, and so still needs its Book's and
+# Networks' files.
+LIVE_STATES = frozenset({TestState.PENDING, TestState.RUNNING, TestState.PAUSED})
 # The states in which a test has ended, by a verdict, its last pair or someone's action.
 CLOSED_STATES = frozenset({TestState.FINISHED, TestState.CANCELLED})
 
@@ -1134,6 +1137,9 @@ class AuditAction(enum.StrEnum):
     # it went missing, or after someone deleted it.
     BOOK_RESTORED = "book.restored"
     NETWORK_CREATED = "network.created"
+    # Its file was removed, unless another Engine's live Network has the same file; its
+    # row stays so old tests still show what they used.
+    NETWORK_DELETED = "network.deleted"
     # Its file came back by an upload of the same file, after it went missing or after
     # someone deleted it.
     NETWORK_RESTORED = "network.restored"

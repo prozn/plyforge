@@ -64,7 +64,7 @@ from plyforge.defaults import (
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
 from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_priority
-from plyforge.problems import RESPONSES, Invalid, Problem
+from plyforge.problems import RESPONSES, Invalid, Problem, listed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -734,11 +734,6 @@ def _layers_naming(
     return [(label, row) for label, row in rows if names_profile(row.settings, name)]
 
 
-def _listed(labels: list[str]) -> str:
-    """`a`, `a and b`, `a, b and c`."""
-    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
-
-
 @router.post("/{slug}/profiles", status_code=HTTPStatus.CREATED)
 async def create_build_profile(
     engine: PathEngine, body: BuildProfileCreate, db: Db, auditor: CurrentAuditor
@@ -848,7 +843,7 @@ async def delete_build_profile(
         raise Problem(
             HTTPStatus.CONFLICT,
             "build-profile-in-use",
-            f"The {_listed(naming)} {verb} {name}, so it stays. Change them first.",
+            f"The {listed(naming)} {verb} {name}, so it stays. Change them first.",
         )
     engine.build_profiles.remove(profile)
     auditor.record(

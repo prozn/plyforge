@@ -29,6 +29,7 @@ from plyforge.api.schemas import (
     Network,
     NetworkFiltersQuery,
     NetworkPage,
+    NetworkTestUse,
     NetworkUpload,
 )
 from plyforge.api.uploads import received
@@ -39,18 +40,33 @@ from plyforge.networks import network_state, stage_network
 from plyforge.problems import RESPONSES, Problem
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
+    from plyforge.network_lifecycle import Usage
     from plyforge.networks import NetworkStore
     from plyforge.services import Services
 
 router = APIRouter(prefix=ENGINES_PREFIX, tags=["networks"], responses=RESPONSES)
 
 
-def _view(network: models.Network, store: NetworkStore) -> Network:
+async def _views(
+    db: AsyncSession, store: NetworkStore, engine_id: int, networks: Sequence[models.Network]
+) -> list[Network]:
+    """The Engine's `networks` as the API shows them, with what uses each."""
+    found = await network_lifecycle.usages(db, engine_id, [n.sha256 for n in networks])
+    return [_view(network, store, found[network.sha256]) for network in networks]
+
+
+async def _network_view(db: AsyncSession, store: NetworkStore, network: models.Network) -> Network:
+    [view] = await _views(db, store, network.engine_id, [network])
+    return view
+
+
+def _view(network: models.Network, store: NetworkStore, usage: Usage) -> Network:
     return Network(
         sha256=network.sha256,
         state=network_state(store, network),
@@ -62,6 +78,11 @@ def _view(network: models.Network, store: NetworkStore) -> Network:
         added_at=network.added_at,
         deleted_by=None if network.deleted_by is None else network.deleted_by.username,
         deleted_at=network.deleted_at,
+        in_use_by=[
+            NetworkTestUse(id=t.id, title=t.title, state=t.state, sides=list(t.sides))
+            for t in usage.tests
+        ],
+        presets=usage.presets,
     )
 
 
@@ -88,7 +109,7 @@ async def list_networks(
         .offset(filters.offset)
     )
     return NetworkPage(
-        items=[_view(network, services.networks) for network in networks],
+        items=await _views(db, services.networks, engine.id, networks.all()),
         total=total or 0,
         limit=filters.limit,
         offset=filters.offset,
@@ -117,11 +138,7 @@ async def set_default_network(
             check_editor_of_live_engine(auditor.actor, engine)
             chosen = await network_lifecycle.set_default(db, store, auditor, engine, body.sha256)
     except network_lifecycle.NetworkNotFound as error:
-        raise Problem(
-            HTTPStatus.NOT_FOUND,
-            "network-not-found",
-            f"{engine.name} has no Network with that hash.",
-        ) from error
+        raise _not_found(engine) from error
     except network_lifecycle.NetworkNotLive as error:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -129,7 +146,38 @@ async def set_default_network(
             f"{error.network.name} is deleted or its file is missing, so it can't be the"
             " default. Upload it again first.",
         ) from error
-    return DefaultNetwork(network=None if chosen is None else _view(chosen, store))
+    return DefaultNetwork(
+        network=None if chosen is None else await _network_view(db, store, chosen)
+    )
+
+
+@router.delete("/{slug}/networks/{sha256}")
+async def delete_network(
+    engine: PathEngine, sha256: str, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> Network:
+    """Delete one of the Engine's Networks: its row stays, so old tests still show what
+    they used, and its file goes unless another Engine's live Network has the same file.
+    Uploading the file again restores it. The Engine's Owners and approvers may."""
+    check_editor_of_live_engine(auditor.actor, engine)
+    store = services.networks
+    try:
+        async with store.adding:
+            await network_lifecycle.lock_engine(db, engine)
+            # Checked again under the lock, as for the default.
+            await db.refresh(auditor.actor)
+            check_editor_of_live_engine(auditor.actor, engine)
+            network = await network_lifecycle.delete(db, store, auditor, engine, sha256)
+    except network_lifecycle.NetworkNotFound as error:
+        raise _not_found(engine) from error
+    except network_lifecycle.NetworkInUse as error:
+        raise Problem(HTTPStatus.CONFLICT, "network-in-use", str(error)) from error
+    return await _network_view(db, store, network)
+
+
+def _not_found(engine: models.Engine) -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND, "network-not-found", f"{engine.name} has no Network with that hash."
+    )
 
 
 @router.post(
@@ -218,7 +266,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
                     keep_file=keep_file,
                 )
             response.status_code = HTTPStatus.OK
-            return _view(existing, store)
+            return await _network_view(db, store, existing)
         network = models.Network(
             engine_id=engine.id,
             sha256=staged.sha256,
@@ -241,7 +289,7 @@ async def _add(  # noqa: PLR0913  # the upload and the request's dependencies
         )
         async with store.publishing(staged, committed=keep_file):
             await db.commit()
-        return _view(network, store)
+        return await _network_view(db, store, network)
 
 
 async def _insert(db: AsyncSession, network: models.Network) -> None:
