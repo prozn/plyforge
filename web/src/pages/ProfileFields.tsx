@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { parseMakeVariables } from "./engineSettings";
+import { parseMakeWords } from "./engineSettings";
 import { Field } from "./Field";
 
 /** A Build profile as the form holds it; blank Reference NPS falls back to the Engine's.
@@ -18,6 +18,7 @@ import { Field } from "./Field";
  * typed stays while "none" is chosen, in case the choice is undone. */
 export type ProfileDraft = {
   build_dir: string;
+  make_targets: string;
   make_variables: string;
   network: "variable" | "none";
   network_make_variable: string;
@@ -33,6 +34,7 @@ const DEFAULT_NETWORK_MAKE_VARIABLE = "EVALFILE";
 
 export const NEW_PROFILE: ProfileDraft = {
   build_dir: ".",
+  make_targets: "",
   make_variables: "",
   network: "variable",
   network_make_variable: DEFAULT_NETWORK_MAKE_VARIABLE,
@@ -49,6 +51,7 @@ export const NEW_PROFILE: ProfileDraft = {
 export function draftOf(profile: BuildProfile): ProfileDraft {
   return {
     build_dir: profile.build_dir,
+    make_targets: profile.make_targets.join(" "),
     make_variables: profile.make_variables.join(" "),
     network: profile.network_make_variable === null ? "none" : "variable",
     network_make_variable: profile.network_make_variable ?? DEFAULT_NETWORK_MAKE_VARIABLE,
@@ -64,7 +67,8 @@ export function draftOf(profile: BuildProfile): ProfileDraft {
 export function profileBody(draft: ProfileDraft) {
   return {
     build_dir: draft.build_dir,
-    make_variables: parseMakeVariables(draft.make_variables),
+    make_targets: parseMakeWords(draft.make_targets),
+    make_variables: parseMakeWords(draft.make_variables),
     network_make_variable: draft.network === "none" ? null : draft.network_make_variable,
     compilers: draft.compilers.map((c) => ({
       compiler: c.compiler,
@@ -108,14 +112,27 @@ export function ProfileFields({
   const networkId = useId();
   return (
     <div className="grid gap-4">
+      <Field label="Build directory" hint="Where make runs, relative to the repository.">
+        {(id) => (
+          <Input
+            id={id}
+            required
+            value={draft.build_dir}
+            onChange={(event) => set({ build_dir: event.target.value })}
+            className="font-mono"
+          />
+        )}
+      </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Build directory" hint="Where make runs, relative to the repository.">
+        <Field
+          label="Make targets"
+          hint="Words such as profile-build; empty runs the default target. Must still write the binary named by EXE."
+        >
           {(id) => (
             <Input
               id={id}
-              required
-              value={draft.build_dir}
-              onChange={(event) => set({ build_dir: event.target.value })}
+              value={draft.make_targets}
+              onChange={(event) => set({ make_targets: event.target.value })}
               className="font-mono"
             />
           )}

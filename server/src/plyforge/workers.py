@@ -278,6 +278,7 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
         ref=test.dev_ref if dev else test.base_ref,
         sha=test.dev_sha if dev else test.base_sha,
         build_dir=build.build_dir,
+        make_targets=list(build.make_targets),
         make_variables=list(build.make_variables),
         compilers=list(build.compilers),
         cpu_flags=in_list_order(build.cpu_flags),

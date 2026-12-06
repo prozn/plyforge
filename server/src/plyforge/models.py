@@ -313,6 +313,9 @@ class BuildProfile(Base):
     is_default: Mapped[bool]
     # Where `make` runs, relative to the repository root.
     build_dir: Mapped[str] = mapped_column(String(255))
+    # The make targets it builds, in order, such as `profile-build`; empty builds make's
+    # default target.
+    make_targets: Mapped[list[str]] = mapped_column(ARRAY(String(64)), server_default="{}")
     # The `NAME=value` make variables it sets, such as `TUNE=1`.
     make_variables: Mapped[list[str]] = mapped_column(ARRAY(String(256)), server_default="{}")
     # The `make` variable a worker sets to the Network's path; None for an engine that

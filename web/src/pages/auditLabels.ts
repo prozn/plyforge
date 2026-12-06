@@ -110,6 +110,7 @@ const SETTING_LABELS: Record<string, string> = {
   default_base_ref: "default Base ref",
   reference_nps: "Reference NPS",
   build_dir: "build directory",
+  make_targets: "make targets",
   make_variables: "make variables",
   network_make_variable: "network make variable",
   check_bench: "bench check",

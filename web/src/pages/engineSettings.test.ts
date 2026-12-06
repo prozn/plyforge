@@ -4,10 +4,11 @@ import type { BuildProfile, Engine } from "@/api/generated/model";
 import {
   checksBench,
   compilersLabel,
+  makeCommand,
   mayEditEngine,
   mayRemoveOwner,
   needsConfirming,
-  parseMakeVariables,
+  parseMakeWords,
   profileNamed,
   referenceNps,
   requiresLabel,
@@ -19,6 +20,7 @@ function profile(name: string, overrides: Partial<BuildProfile> = {}): BuildProf
   return {
     name,
     build_dir: "src",
+    make_targets: [],
     make_variables: [],
     network_make_variable: "EVALFILE",
     is_default: false,
@@ -66,10 +68,21 @@ describe("referenceNps and checksBench", () => {
   });
 });
 
-describe("parseMakeVariables", () => {
-  it("splits the typed make variables on whitespace", () => {
-    expect(parseMakeVariables("  TUNE=1   PGO=off\n")).toEqual(["TUNE=1", "PGO=off"]);
-    expect(parseMakeVariables("")).toEqual([]);
+describe("makeCommand", () => {
+  it("runs make with the targets, then the variables", () => {
+    expect(
+      makeCommand({ build_dir: "src", make_targets: ["profile-build"], make_variables: ["A=1"] }),
+    ).toBe("cd src && make profile-build A=1");
+    expect(makeCommand({ build_dir: ".", make_targets: [], make_variables: [] })).toBe(
+      "cd . && make",
+    );
+  });
+});
+
+describe("parseMakeWords", () => {
+  it("splits the typed make targets or variables on whitespace", () => {
+    expect(parseMakeWords("  TUNE=1   PGO=off\n")).toEqual(["TUNE=1", "PGO=off"]);
+    expect(parseMakeWords("")).toEqual([]);
   });
 });
 

@@ -25,9 +25,23 @@ export function checksBench(profile: BuildProfile | undefined): boolean {
   return profile?.check_bench ?? true;
 }
 
-/** Make variables as typed, one `NAME=value` per word. */
-export function parseMakeVariables(text: string): string[] {
+/** Make targets or variables as typed, one per word. */
+export function parseMakeWords(text: string): string[] {
   return text.split(/\s+/).filter((word) => word !== "");
+}
+
+/** How a profile runs make, such as `cd src && make profile-build TUNE=1`. */
+export function makeCommand(
+  profile: Pick<BuildProfile, "build_dir" | "make_targets" | "make_variables">,
+): string {
+  return [
+    "cd",
+    profile.build_dir,
+    "&&",
+    "make",
+    ...profile.make_targets,
+    ...profile.make_variables,
+  ].join(" ");
 }
 
 /** Compilers in order of preference, such as `gcc → clang 15+`. */

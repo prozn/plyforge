@@ -39,6 +39,7 @@ import { EngineBadges } from "./EngineBadges";
 import { EngineDefaults, Presets } from "./EngineDefaults";
 import {
   compilersLabel,
+  makeCommand,
   mayEditEngine,
   mayRemoveOwner,
   needsConfirming,
@@ -519,9 +520,7 @@ function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
                     <span className="text-muted-foreground ml-1 text-xs">default</span>
                   )}
                 </TableCell>
-                <TableCell className="font-mono text-xs">
-                  cd {profile.build_dir} && make {profile.make_variables.join(" ")}
-                </TableCell>
+                <TableCell className="font-mono text-xs">{makeCommand(profile)}</TableCell>
                 <TableCell className="text-xs">{compilersLabel(profile.compilers)}</TableCell>
                 <TableCell className="text-muted-foreground text-xs">
                   {requiresLabel(profile)}
