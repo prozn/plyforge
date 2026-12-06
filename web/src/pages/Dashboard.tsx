@@ -409,7 +409,7 @@ function FinishedFilters({ finished }: { finished: Finished }) {
   const engines = useListEngines({ limit: 200 }).data?.items ?? [];
   const users = useListUsers({ limit: 200 }).data?.items ?? [];
   const { filter, mine, setFilter, setMine } = finished;
-  const select = "h-8 w-auto text-sm";
+  const select = "h-8 w-auto max-w-48 text-sm";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <NativeSelect

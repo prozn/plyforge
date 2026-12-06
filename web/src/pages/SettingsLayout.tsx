@@ -1,4 +1,4 @@
-import { getRouteApi, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, Link, Outlet, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { settingsSectionsFor } from "./settingsSections";
@@ -12,9 +12,10 @@ const route = getRouteApi("/_app");
 export function SettingsLayout() {
   const { me } = route.useRouteContext();
   const sections = settingsSectionsFor(me.role);
-  const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
-  const current = sections.find(({ to }) => pathname === to || pathname.startsWith(`${to}/`));
+  // Matched as the router matches, so an Engine's page selects Engines and case doesn't matter.
+  const matchRoute = useMatchRoute();
+  const current = sections.find(({ to }) => matchRoute({ to, fuzzy: true }));
 
   return (
     <div className="grid gap-6 md:grid-cols-[11rem_minmax(0,1fr)]">

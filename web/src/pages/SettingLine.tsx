@@ -84,12 +84,13 @@ export function SourceTag({
     <span
       title={title}
       className={cn(
-        "inline-flex shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
+        "inline-flex max-w-40 shrink-0 items-center rounded px-1.5 py-px font-sans text-[11px] font-medium ring-1",
         TAG_TONES[source],
       )}
       data-testid="source-tag"
     >
-      {children}
+      {/* A long Engine or Preset name stops short rather than widening the page. */}
+      <span className="truncate">{children}</span>
     </span>
   );
 }

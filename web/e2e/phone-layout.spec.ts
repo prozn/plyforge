@@ -1,6 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { signIn } from "./admin";
-import { createTest } from "./fixtures";
+import { CSRF, createTest } from "./fixtures";
 
 // An iPhone-sized screen. Signing in first also proves the sign-in page fits.
 test.use({ viewport: { width: 390, height: 844 } });
@@ -45,6 +45,9 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await picker(page).selectOption({ label: "Books" });
   await expect(page).toHaveURL(/\/settings\/books$/);
   await expect(picker(page).locator("option:checked")).toHaveText("Books");
+  // The router matches paths whatever their case, and so does the picker.
+  await page.goto("/settings/Books");
+  await expect(picker(page).locator("option:checked")).toHaveText("Books");
 
   // The username menu stays in the header.
   await page.getByTestId("signed-in-as").click();
@@ -57,41 +60,55 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await expect(page.getByTestId("user-menu")).toBeHidden();
 });
 
-/** Opens a page by `open` and waits for the list it loads, then checks it fits. */
-async function expectPageToFit(page: Page, list: string, open: () => Promise<void>) {
-  const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === list);
+/** Opens a page by `open`, waits for `ready` to show what it loaded, then checks it fits. */
+async function expectPageToFit(page: Page, ready: Locator, open: () => Promise<void>) {
   await open();
-  await loaded;
+  await expect(ready.first()).toBeVisible();
   await expectToFitTheScreen(page);
 }
 
+// The longest name an Engine may have, with no space to break it at.
+const LONG_NAME = "Long".repeat(16);
+
 test("on a phone every page fits the screen", async ({ page }) => {
+  const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
+  if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
   await signIn(page);
-  await expectPageToFit(page, "/api/v1/engines", async () => {
+  await createTest(page);
+  const engine = await page.request.post("/api/v1/engines", {
+    headers: CSRF,
+    data: { name: LONG_NAME, repo_url: repoUrl, build_dir: "src" },
+  });
+  expect(engine.ok()).toBe(true);
+
+  await expectPageToFit(page, page.getByRole("link", { name: LONG_NAME }), async () => {
     await openMenu(page);
     await page.getByRole("link", { name: "Settings" }).click();
   });
-  for (const [section, list] of [
-    ["Books", "/api/v1/books"],
-    ["Test defaults", "/api/v1/instance/defaults/sprt"],
-    ["Storage", "/api/v1/instance/storage"],
-    ["Users", "/api/v1/users"],
-    ["Audit log", "/api/v1/audit"],
+  await expectPageToFit(page, page.getByRole("heading", { name: LONG_NAME, level: 1 }), () =>
+    page.getByRole("link", { name: LONG_NAME }).click(),
+  );
+  for (const [section, ready] of [
+    ["Books", page.getByText("No Books yet").or(page.getByRole("table"))],
+    ["Test defaults", page.getByTestId("layer-instance")],
+    ["Storage", page.getByRole("heading", { name: "Disk usage" })],
+    ["Users", page.getByRole("heading", { name: "Accounts" })],
+    ["Audit log", page.getByTestId("audit-entry")],
   ] as const) {
-    await expectPageToFit(page, list, async () => {
+    await expectPageToFit(page, ready, async () => {
       await picker(page).selectOption({ label: section });
     });
   }
-  for (const [name, list] of [
-    ["Worker tokens", "/api/v1/worker-tokens"],
-    ["Account", "/api/v1/me/sign-in-methods"],
+  for (const [name, ready] of [
+    ["Worker tokens", page.getByText("No worker tokens yet.").or(page.getByRole("table"))],
+    ["Account", page.getByTestId("github-link")],
   ] as const) {
-    await expectPageToFit(page, list, async () => {
+    await expectPageToFit(page, ready, async () => {
       await page.getByTestId("signed-in-as").click();
       await page.getByTestId("user-menu").getByRole("link", { name }).click();
     });
   }
-  await expectPageToFit(page, "/api/v1/tests", async () => {
+  await expectPageToFit(page, page.getByTestId("tests-table"), async () => {
     await openMenu(page);
     await page.getByRole("link", { name: "Tests" }).click();
   });
