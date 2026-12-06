@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.file_store import DiskUsage
+
 _CHUNK = 1 << 20
 
 
@@ -34,6 +36,12 @@ class NetworkStore(FileStore):
         """Whether a Network of any Engine that isn't deleted has the file `sha256`."""
         live = exists().where(Network.sha256 == sha256, Network.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
+
+    async def disk_usage(self, db: AsyncSession) -> DiskUsage:
+        """The bytes of the files live Networks have here, each file once however many
+        Engines' Networks share it, and the files no live Network has."""
+        live = await db.scalars(select(Network.sha256).where(Network.deleted_at.is_(None)))
+        return await self.usage(live)
 
 
 @dataclass(frozen=True)

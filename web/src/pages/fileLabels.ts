@@ -1,5 +1,6 @@
 // What Books and Networks share: one file store, by SHA-256, and the same states.
-import type { BookState, NetworkState } from "@/api/generated/model";
+import type { BookState, NetworkState, StoredFiles } from "@/api/generated/model";
+import { count } from "@/lib/format";
 
 /** A Book's or Network's state: whether tests may choose it, or why not. */
 export type FileState = BookState | NetworkState;
@@ -31,4 +32,12 @@ export function sizeLabel(bytes: number): string {
   }
   const shown = unit === 0 ? String(value) : String(Math.round(value * 10) / 10);
   return `${shown} ${UNITS[unit]}`;
+}
+
+/** The orphaned files of a kind, such as `2 orphaned files, 1.5 KB`; null when none. */
+export function orphanedLabel(stored: StoredFiles): string | null {
+  const files = stored.orphaned_files;
+  if (files === 0) return null;
+  const noun = files === 1 ? "file" : "files";
+  return `${count(files)} orphaned ${noun}, ${sizeLabel(stored.orphaned_bytes)}`;
 }

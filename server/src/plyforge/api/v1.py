@@ -23,8 +23,10 @@ from plyforge.api.schemas import (
     InstanceEvent,
     InstanceSettings,
     InstanceSettingsUpdate,
+    InstanceStorage,
     InstanceTotals,
     SignInMethods,
+    StoredFiles,
     User,
 )
 from plyforge.api.tests import prune_pgns
@@ -162,6 +164,17 @@ async def set_instance_defaults(
         )
     await db.commit()
     return body
+
+
+@router.get("/instance/storage", tags=["instance"])
+async def get_instance_storage(_: AdminUser, db: Db, services: ServicesDep) -> InstanceStorage:
+    """How much disk the instance's Books, Networks and PGNs take, and the orphaned
+    files of each that no live record names."""
+    return InstanceStorage(
+        books=StoredFiles.model_validate(await services.books.disk_usage(db)),
+        networks=StoredFiles.model_validate(await services.networks.disk_usage(db)),
+        pgns=StoredFiles.model_validate(await services.pgns.disk_usage(db)),
+    )
 
 
 @router.get("/instance/totals", tags=["instance"])

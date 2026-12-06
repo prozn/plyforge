@@ -7,12 +7,14 @@ for the commit that records it and removed again if that commit fails. Each kind
 file has its own `FileStore`, with its own root under `/data` and its own `adding` lock.
 
 A kind of file whose records workers may fetch it by says which records are live, so
-`live_file` finds the file a hash names in whichever store holds a live one.
+`live_file` finds the file a hash names in whichever store holds a live one. What a kind
+takes on disk, and the orphaned files no live record names, come from `disk_usage`.
 """
 
 import contextlib
 import os
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
         AsyncIterable,
         Awaitable,
         Callable,
+        Collection,
         Generator,
         Iterable,
     )
@@ -112,6 +115,12 @@ class FileStore:
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
 
+    async def usage(self, live: Iterable[str]) -> DiskUsage:
+        """What the store takes on disk, given the hash of each file a live record names;
+        a hash may come more than once."""
+        recorded = {self.path(sha256) for sha256 in live}
+        return await anyio.to_thread.run_sync(disk_usage, self.root, recorded)
+
     def _staging_dir(self) -> Path:
         """The staging directory, created if it is not there yet. Blocking."""
         self.staging.mkdir(parents=True, exist_ok=True)
@@ -156,6 +165,43 @@ class FileStore:
                 if not await committed():
                     self.remove(staged.sha256)
             raise
+
+
+@dataclass(frozen=True)
+class DiskUsage:
+    """What a kind of file takes on disk: the bytes of the files its live records name,
+    and the orphaned files no live record names, such as a deleted record's file that
+    stayed behind. A file being added is orphaned for the moment between publishing
+    it and committing its record."""
+
+    bytes: int = 0
+    orphaned_files: int = 0
+    orphaned_bytes: int = 0
+
+
+def disk_usage(root: Path, recorded: Collection[Path]) -> DiskUsage:
+    """What the files under `root` take as they are on disk, its staging directory left
+    out: those at `recorded` paths are live, any other is orphaned, and a recorded file
+    that isn't here counts nothing. Blocking: call it outside the event loop."""
+    used = orphaned_files = orphaned_bytes = 0
+    if not root.is_dir():
+        return DiskUsage()
+    for directory, subdirectories, names in root.walk():
+        if directory == root and ".staging" in subdirectories:
+            subdirectories.remove(".staging")
+        for name in names:
+            path = directory / name
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                # Removed since the directory was listed, or a link to nothing.
+                continue
+            if path in recorded:
+                used += size
+            else:
+                orphaned_files += 1
+                orphaned_bytes += size
+    return DiskUsage(used, orphaned_files, orphaned_bytes)
 
 
 class RecordedStore(Protocol):

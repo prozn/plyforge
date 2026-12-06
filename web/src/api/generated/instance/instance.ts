@@ -25,6 +25,7 @@ import type {
   InstanceDefaults,
   InstanceSettings,
   InstanceSettingsUpdate,
+  InstanceStorage,
   InstanceTotals,
   ProblemDetail,
   TestType,
@@ -557,6 +558,141 @@ export const useUpdateInstanceSettings = <
 > => {
   return useMutation(getUpdateInstanceSettingsMutationOptions(options), queryClient);
 };
+export const getGetInstanceStorageUrl = () => {
+  return `/api/v1/instance/storage`;
+};
+
+/**
+ * How much disk the instance's Books, Networks and PGNs take, and the orphaned
+ * files of each that no live record names.
+ * @summary Get Instance Storage
+ */
+export const getInstanceStorage = async (
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<InstanceStorage> => {
+  return apiFetch<InstanceStorage>(getGetInstanceStorageUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetInstanceStorageQueryKey = () => {
+  return [`/api/v1/instance/storage`] as const;
+};
+
+export const getGetInstanceStorageQueryOptions = <
+  TData = Awaited<ReturnType<typeof getInstanceStorage>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceStorage>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetInstanceStorageQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getInstanceStorage>>> = ({ signal }) =>
+    getInstanceStorage({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getInstanceStorage>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetInstanceStorageQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getInstanceStorage>>
+>;
+export type GetInstanceStorageQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * How much disk the instance's Books, Networks and PGNs take, and the orphaned
+ * files of each that no live record names.
+ * @summary Get Instance Storage
+ */
+export function useGetInstanceStorage<
+  TData = Awaited<ReturnType<typeof getInstanceStorage>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceStorage>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceStorage>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceStorage>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * How much disk the instance's Books, Networks and PGNs take, and the orphaned
+ * files of each that no live record names.
+ * @summary Get Instance Storage
+ */
+export function useGetInstanceStorage<
+  TData = Awaited<ReturnType<typeof getInstanceStorage>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getInstanceStorage>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getInstanceStorage>>,
+          TError,
+          Awaited<ReturnType<typeof getInstanceStorage>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * How much disk the instance's Books, Networks and PGNs take, and the orphaned
+ * files of each that no live record names.
+ * @summary Get Instance Storage
+ */
+export function useGetInstanceStorage<
+  TData = Awaited<ReturnType<typeof getInstanceStorage>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceStorage>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * How much disk the instance's Books, Networks and PGNs take, and the orphaned
+ * files of each that no live record names.
+ * @summary Get Instance Storage
+ */
+export function useGetInstanceStorage<
+  TData = Awaited<ReturnType<typeof getInstanceStorage>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getInstanceStorage>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetInstanceStorageQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getGetInstanceTotalsUrl = () => {
   return `/api/v1/instance/totals`;
 };

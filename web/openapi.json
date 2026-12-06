@@ -2552,6 +2552,27 @@
         "title": "InstanceSettingsUpdate",
         "type": "object"
       },
+      "InstanceStorage": {
+        "description": "What the instance stores under `/data` for each kind of file.",
+        "properties": {
+          "books": {
+            "$ref": "#/components/schemas/StoredFiles"
+          },
+          "networks": {
+            "$ref": "#/components/schemas/StoredFiles"
+          },
+          "pgns": {
+            "$ref": "#/components/schemas/StoredFiles"
+          }
+        },
+        "required": [
+          "books",
+          "networks",
+          "pgns"
+        ],
+        "title": "InstanceStorage",
+        "type": "object"
+      },
       "InstanceTotals": {
         "description": "What the instance's workers are doing now.",
         "properties": {
@@ -4344,6 +4365,30 @@
           "parameters"
         ],
         "title": "SpsaSettings",
+        "type": "object"
+      },
+      "StoredFiles": {
+        "description": "What one kind of file takes on disk.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "orphaned_bytes": {
+            "title": "Orphaned Bytes",
+            "type": "integer"
+          },
+          "orphaned_files": {
+            "title": "Orphaned Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "orphaned_files",
+          "orphaned_bytes"
+        ],
+        "title": "StoredFiles",
         "type": "object"
       },
       "Test": {
@@ -8972,6 +9017,48 @@
           }
         },
         "summary": "Update Instance Settings",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/api/v1/instance/storage": {
+      "get": {
+        "description": "How much disk the instance's Books, Networks and PGNs take, and the orphaned\nfiles of each that no live record names.",
+        "operationId": "get_instance_storage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceStorage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Instance Storage",
         "tags": [
           "instance"
         ]

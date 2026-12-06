@@ -1045,6 +1045,27 @@ class TestWorkers(Model):
     workers: list[TestWorker]
 
 
+class StoredFiles(Model):
+    """What one kind of file takes on disk."""
+
+    # The files live records name, each once.
+    bytes: int
+    # Files no live record names, such as a deleted record's file that stayed behind.
+    orphaned_files: int
+    orphaned_bytes: int
+
+
+class InstanceStorage(Model):
+    """What the instance stores under `/data` for each kind of file."""
+
+    # The plain text of live Books.
+    books: StoredFiles
+    # Live Networks' files as they were uploaded.
+    networks: StoredFiles
+    # Saved PGNs, gzip-compressed as their workers uploaded them.
+    pgns: StoredFiles
+
+
 class InstanceTotals(Model):
     """What the instance's workers are doing now."""
 

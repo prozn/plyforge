@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.file_store import DiskUsage
+
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
@@ -387,6 +389,13 @@ class BookStore(FileStore):
         """Whether a Book that isn't deleted has the file `sha256`."""
         live = exists().where(Book.sha256 == sha256, Book.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
+
+    async def disk_usage(self, db: AsyncSession) -> DiskUsage:
+        """The bytes of the live Books' files here, their plain text, and the files no
+        live Book has."""
+        return await self.usage(
+            await db.scalars(select(Book.sha256).where(Book.deleted_at.is_(None)))
+        )
 
 
 def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:
