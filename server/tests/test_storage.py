@@ -93,7 +93,7 @@ async def test_networks_count_each_file_once_while_a_live_network_has_it_here(
     assert (await storage(instance.client))["networks"] == 0
 
 
-async def test_pgns_count_their_compressed_bytes_while_kept(
+async def test_saved_pgns_count_their_compressed_bytes_while_their_files_are_here(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
@@ -103,16 +103,19 @@ async def test_pgns_count_their_compressed_bytes_while_kept(
     async with raw_worker(instance, token, threads=1) as worker:
         _, finished_batch = await played_test(instance, worker, first, finish=True)
         instance.clock.advance(timedelta(days=10))
-        await played_test(instance, worker, second, finish=False)
+        running, running_batch = await played_test(instance, worker, second, finish=False)
         both = await storage(instance.client)
         # Sending a Batch's PGN again replaces its file.
         replaced = await upload_pgn(worker, finished_batch, replacement)
         after_replacing = await storage(instance.client)
-        pruned = await instance.client.patch(
+        retention = await instance.client.patch(
             "/api/v1/instance/settings", json={"pgn_retention_days": 5}
         )
+    after_retention = await storage(instance.client)
+    instance.data_dir.joinpath("pgns", str(running), f"{running_batch}.pgn.gz").unlink()
 
-    assert (replaced.status_code, pruned.status_code) == (HTTPStatus.NO_CONTENT, HTTPStatus.OK)
+    assert (replaced.status_code, retention.status_code) == (HTTPStatus.NO_CONTENT, HTTPStatus.OK)
     assert both["pgns"] == len(first) + len(second)
     assert after_replacing["pgns"] == len(replacement) + len(second)
-    assert (await storage(instance.client))["pgns"] == len(second)
+    assert after_retention["pgns"] == len(second)
+    assert (await storage(instance.client))["pgns"] == 0

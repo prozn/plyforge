@@ -63,7 +63,7 @@ function PgnRetention() {
     mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
     onSuccess: async (updated) => {
       queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
-      // Saving the rules prunes what they no longer keep.
+      // Saving PGN retention deletes the PGNs it no longer keeps.
       await queryClient.invalidateQueries({ queryKey: getGetInstanceStorageQueryKey() });
     },
   });

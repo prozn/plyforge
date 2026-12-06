@@ -1052,7 +1052,7 @@ class InstanceStorage(Model):
     books: int
     # Live Networks' files as they were uploaded.
     networks: int
-    # The gzip PGNs kept for tests.
+    # Saved PGNs, gzip-compressed as their workers uploaded them.
     pgns: int
 
 

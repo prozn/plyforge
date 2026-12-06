@@ -39,7 +39,7 @@ class NetworkStore(FileStore):
         """The bytes of the files live Networks have here, each file once however many
         Engines' Networks share it."""
         rows = await db.execute(
-            select(Network.sha256, Network.size).where(Network.deleted_at.is_(None)).distinct()
+            select(Network.sha256, Network.size).where(Network.deleted_at.is_(None))
         )
         return await self.present_bytes([(sha256, size) for sha256, size in rows])
 

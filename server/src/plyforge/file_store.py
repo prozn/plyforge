@@ -113,10 +113,11 @@ class FileStore:
         self.path(sha256).unlink(missing_ok=True)
 
     async def present_bytes(self, files: Iterable[tuple[str, int]]) -> int:
-        """The total size of those of `files`, each a hash and its size, that are here.
-        Pass each hash once."""
+        """The total size of those of `files`, each a hash and its size, that are here,
+        each hash once however often it comes."""
+        sizes = dict(files)
         return await anyio.to_thread.run_sync(
-            lambda: sum(size for sha256, size in files if self.has(sha256))
+            lambda: sum(size for sha256, size in sizes.items() if self.has(sha256))
         )
 
     def _staging_dir(self) -> Path:
