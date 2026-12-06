@@ -499,6 +499,11 @@ async def _engine_layer(
         name=engine.name,
         defaults={} if row is None else row.settings,
         profiles=engine.profile_names,
+        networkless_profiles=frozenset(
+            profile.name
+            for profile in engine.build_profiles
+            if profile.network_make_variable is None
+        ),
         default_profile=profile_named(engine, None).name,
         networks=networks,
         default_network=default_network,

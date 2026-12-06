@@ -71,8 +71,8 @@ async def test_a_batch_lists_each_sides_network_and_says_whose_it_is(
 async def test_a_side_with_no_network_or_whose_profile_sets_none_lists_none_for_it(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """Dev has a Network but its profile sets no variable, as for an engine that bundles
-    its own, so it builds without one; Base has none at all."""
+    """Dev's profile sets no variable, as for an engine that bundles its own, so Dev
+    plays with no Network though one was chosen; Base chose none."""
     await instance.register_stub_engine(stub_engine)
     await _networks(instance, Main=MAIN)
     bundled = await instance.client.post(
@@ -156,7 +156,7 @@ async def test_the_real_worker_builds_each_side_with_its_network(
 ) -> None:
     """Each commit's Makefile checks what arrives as EVALFILE. One scenario for the
     worker's build paths: sides with different Networks; a side whose profile sets no
-    variable, though it has a Network; a cached binary reused with the same Network; and
+    variable, though a Network was chosen for it; a cached binary reused with the same Network; and
     the same commit and profile with another Network built afresh, rather than taken
     from the cache, so its Makefile refuses it."""
     caplog.set_level(logging.INFO, logger="plyforge_worker.builds")

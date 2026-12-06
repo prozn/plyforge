@@ -373,6 +373,9 @@ class EngineLayer:
     # Its defaults for the test type, a `SidedSettings`.
     defaults: RawLayer
     profiles: frozenset[str]
+    # Its profiles that set no network make variable, for engines that bundle or
+    # download their own network: a side building with one plays with no Network.
+    networkless_profiles: frozenset[str]
     default_profile: str
     # Its Networks by hash, deleted ones too, and its default one's hash, if it has one.
     networks: Mapping[str, NetworkRef]
@@ -409,7 +412,8 @@ class StackEntry:
     label: str
     value: JsonValue
     # False for a Preset's Build profile or Network that the side's Engine doesn't
-    # have, which that side passes over.
+    # have, which that side passes over, and for every Network of a side whose Build
+    # profile sets no network make variable.
     applied: bool = True
 
 
@@ -553,6 +557,14 @@ def resolve(
                     if (skipped := _skipped(entry, setting, engine, side)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
                         notices.append(_issue(loc, *skipped))
+            if (
+                setting.name == "network"
+                and side is not None
+                and (unused := _network_unused(side, stack, settings, loaded, loc)) is not None
+            ):
+                settings[path], notice = unused
+                notices += notice
+                continue
             applied = [entry for entry in stack if entry.applied]
             if not applied:
                 errors.append(_issue(loc, f"No default gives the {setting.label}.", "missing"))
@@ -589,6 +601,34 @@ def resolve(
     values = {path: resolved.value for path, resolved in settings.items()}
     errors += resolved_issues(test_type, values, ("settings",), skip=invalid)
     return Resolution(settings, errors, notices)
+
+
+def _network_unused(
+    side: Side,
+    stack: list[StackEntry],
+    settings: Mapping[str, Resolved],
+    loaded: DefaultLayers,
+    loc: tuple[str | int, ...],
+) -> tuple[Resolved, list[ValidationIssue]] | None:
+    """No Network, from the side's Build profile, if that profile sets no network make
+    variable, with a notice if the stack would have given one; None if it sets one."""
+    profile = settings.get(f"{side.value}.profile")
+    if profile is None or profile.value not in loaded.engine(side).networkless_profiles:
+        return None
+    applied = [entry for entry in stack if entry.applied]
+    passed_over = tuple(StackEntry(e.source, e.label, e.value, False) for e in stack)
+    notices = []
+    if applied and applied[-1].value is not None:
+        name = _side_label(side)
+        notices.append(
+            _issue(
+                loc,
+                f"{name}'s Build profile {profile.value} sets no network make variable, "
+                f"so {name} builds without a Network.",
+                "network_unused",
+            )
+        )
+    return Resolved(None, profile.source, passed_over), notices
 
 
 def books_named(*layers: RawLayer) -> set[str]:

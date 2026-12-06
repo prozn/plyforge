@@ -119,6 +119,41 @@ async def test_a_presets_network_applies_only_to_a_side_whose_engine_has_it(
     assert test["base_network"] == {"sha256": OTHER_SHA, "name": "Other net"}
 
 
+async def test_a_side_whose_profile_sets_no_network_variable_plays_with_no_network(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Dev's profile builds an engine that bundles its own network, so Dev plays with
+    none whatever the stack gives, here its Engine's default and an Override, and says
+    so; Base keeps its Engine's default."""
+    await _cross_engines(instance, stub_engine)
+    bundled = await instance.client.post(
+        "/api/v1/engines/stub/profiles", json={"name": "bundled", "network_make_variable": None}
+    )
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
+    draft = {**CROSS_DRAFT, "overrides": {"dev": {"profile": "bundled", "network": NEXT_SHA}}}
+
+    preview = await instance.client.post("/api/v1/tests/preview", json=draft)
+    test = await _create(instance, draft)
+
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    body = preview.json()
+    assert (body["settings"]["dev"]["network"], body["sources"]["dev.network"]) == (
+        None,
+        "override",
+    )
+    assert body["stack"]["dev.network"] == [
+        {"source": "engine", "label": "Stub", "value": MAIN_SHA, "applied": False},
+        {"source": "override", "label": "Override", "value": NEXT_SHA, "applied": False},
+    ]
+    assert [(n["loc"], n["type"]) for n in body["notices"]] == [
+        (["settings", "dev", "network"], "network_unused")
+    ]
+    assert (test["dev_network"], test["base_network"]) == (
+        None,
+        {"sha256": OTHER_SHA, "name": "Other net"},
+    )
+
+
 async def test_a_member_overrides_each_sides_network_separately_or_with_none(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
