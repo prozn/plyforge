@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.file_store import DiskUsage
+
 _CHUNK = 1 << 20
 
 
@@ -35,13 +37,13 @@ class NetworkStore(FileStore):
         live = exists().where(Network.sha256 == sha256, Network.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
 
-    async def stored_bytes(self, db: AsyncSession) -> int:
+    async def disk_usage(self, db: AsyncSession) -> DiskUsage:
         """The bytes of the files live Networks have here, each file once however many
-        Engines' Networks share it."""
+        Engines' Networks share it, and the files no live Network has."""
         rows = await db.execute(
             select(Network.sha256, Network.size).where(Network.deleted_at.is_(None))
         )
-        return await self.present_bytes([(sha256, size) for sha256, size in rows])
+        return await self.usage([(sha256, size) for sha256, size in rows])
 
 
 @dataclass(frozen=True)

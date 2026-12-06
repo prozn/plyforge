@@ -28,6 +28,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import audit, models
+from plyforge.file_store import disk_usage
 from plyforge.pace import finished_pairs
 from plyforge.problems import Problem
 from plyforge.workers import workers_batch
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from anyio import AsyncFile
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.file_store import DiskUsage
     from plyforge.services import Services
 
 MB = 1024 * 1024
@@ -203,16 +205,14 @@ class PgnStore:
         finally:
             kept.unlink(missing_ok=True)
 
-    async def stored_bytes(self, db: AsyncSession) -> int:
-        """The compressed bytes of the Saved PGNs whose files are here. PGN retention
-        removes a file's row with it, so a file is gone from the total once deleted."""
+    async def disk_usage(self, db: AsyncSession) -> DiskUsage:
+        """The compressed bytes of the Saved PGNs whose files are here, and the files no
+        row names. PGN retention removes a file's row with it."""
         rows = await db.execute(
             select(models.PgnFile.test_id, models.PgnFile.batch_id, models.PgnFile.bytes)
         )
-        files = [(self.path(test_id, batch_id), size) for test_id, batch_id, size in rows]
-        return await anyio.to_thread.run_sync(
-            lambda: sum(size for path, size in files if path.is_file())
-        )
+        recorded = {self.path(test_id, batch_id): size for test_id, batch_id, size in rows}
+        return await anyio.to_thread.run_sync(disk_usage, self.root, recorded)
 
     def remove_test(self, test_id: int) -> None:
         shutil.rmtree(self.root / str(test_id), ignore_errors=True)

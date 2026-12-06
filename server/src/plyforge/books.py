@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.file_store import DiskUsage
+
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
@@ -388,11 +390,11 @@ class BookStore(FileStore):
         live = exists().where(Book.sha256 == sha256, Book.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
 
-    async def stored_bytes(self, db: AsyncSession) -> int:
-        """The plain bytes of the live Books whose files are here. Each Book has a file of
-        its own, so none is counted twice."""
+    async def disk_usage(self, db: AsyncSession) -> DiskUsage:
+        """The plain bytes of the live Books whose files are here, and the files no live
+        Book has."""
         rows = await db.execute(select(Book.sha256, Book.size).where(Book.deleted_at.is_(None)))
-        return await self.present_bytes([(sha256, size) for sha256, size in rows])
+        return await self.usage([(sha256, size) for sha256, size in rows])
 
 
 def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:

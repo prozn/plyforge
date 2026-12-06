@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
 import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { Field, PageHeader } from "./Field";
-import { sizeLabel } from "./fileLabels";
+import { orphanedLabel, sizeLabel } from "./fileLabels";
 import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
@@ -24,8 +24,8 @@ import { useBooks } from "./useBooks";
 
 /**
  * Instance-wide settings, for admins: the instance's test defaults for each test type,
- * the bottom of every test's defaults stack, how long PGNs are kept and the disk each kind of
- * file takes.
+ * the bottom of every test's defaults stack, how long PGNs are kept, the disk each kind of
+ * file takes and the largest Book.
  */
 export function Settings() {
   const [type, setType] = useState<TestType>("sprt");
@@ -119,15 +119,19 @@ function PgnRetention() {
   );
 }
 
-/** The disk each kind of file takes under `/data`, each file counted once. */
+/**
+ * The disk each kind of file takes under `/data`, each file counted once, with the orphaned
+ * files no live record names, and the cap on a Book beside the Books' total.
+ */
 function Storage() {
   const storage = useGetInstanceStorage().data;
   if (!storage) return null;
   const kinds = [
-    { label: "Books", bytes: storage.books, note: "plain text" },
-    { label: "Networks", bytes: storage.networks, note: "as uploaded" },
-    { label: "PGNs", bytes: storage.pgns, note: "compressed" },
+    { label: "Books", stored: storage.books, note: "plain text" },
+    { label: "Networks", stored: storage.networks, note: "as uploaded" },
+    { label: "PGNs", stored: storage.pgns, note: "compressed" },
   ];
+  const orphaned = kinds.some(({ stored }) => stored.orphaned_files > 0);
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -136,16 +140,67 @@ function Storage() {
           The disk the instance's files take, each file once however many use it.
         </p>
       </div>
-      <dl className="grid max-w-sm grid-cols-[auto_1fr_auto] gap-x-4 gap-y-1 text-sm">
-        {kinds.map(({ label, bytes, note }) => (
-          <div key={label} className="contents">
-            <dt className="font-medium">{label}</dt>
-            <dd className="text-muted-foreground">{note}</dd>
-            <dd className="text-right tabular-nums">{sizeLabel(bytes)}</dd>
-          </div>
-        ))}
+      <dl className="grid max-w-md grid-cols-[auto_1fr_auto] gap-x-4 gap-y-1 text-sm">
+        {kinds.map(({ label, stored, note }) => {
+          const orphans = orphanedLabel(stored);
+          return (
+            <div key={label} className="contents">
+              <dt className="font-medium">{label}</dt>
+              <dd className="text-muted-foreground">{note}</dd>
+              <dd className="text-right tabular-nums">{sizeLabel(stored.bytes)}</dd>
+              {orphans && (
+                <dd className="col-span-3 text-amber-600 dark:text-amber-400">{orphans}</dd>
+              )}
+            </div>
+          );
+        })}
       </dl>
+      {orphaned && (
+        <p className="text-muted-foreground max-w-md text-sm">
+          Orphaned files are in <code>/data</code> but no live Book, Network or test names them,
+          such as a deleted Book's file that could not be removed. They are not in the totals above.
+        </p>
+      )}
+      <BookCap />
     </section>
+  );
+}
+
+/** The largest a Book's plain text may be. */
+function BookCap() {
+  const queryClient = useQueryClient();
+  const settings = useGetInstanceSettings().data;
+  const mutation = useMutation({
+    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
+    onSuccess: (updated) => queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated),
+  });
+  if (!settings) return null;
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    mutation.mutate({ max_book_mb: Number(form.get("max_book_mb")) });
+  }
+
+  return (
+    <form onSubmit={save} className="grid max-w-sm gap-3">
+      <Field label="Largest Book, in MB of plain text">
+        {(id) => (
+          <Input
+            id={id}
+            name="max_book_mb"
+            type="number"
+            min={1}
+            required
+            defaultValue={settings.max_book_mb}
+          />
+        )}
+      </Field>
+      <Button type="submit" variant="outline" disabled={mutation.isPending}>
+        Save Book cap
+      </Button>
+      <FormError error={mutation.error} />
+    </form>
   );
 }
 

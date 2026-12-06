@@ -26,16 +26,25 @@ pytestmark = pytest.mark.anyio
 STORAGE = "/api/v1/instance/storage"
 
 
-async def storage(client: httpx2.AsyncClient) -> dict[str, int]:
+async def storage(client: httpx2.AsyncClient) -> dict[str, dict[str, int]]:
     response = await client.get(STORAGE)
     assert response.status_code == HTTPStatus.OK, response.text
     return response.json()
 
 
+async def stored_bytes(client: httpx2.AsyncClient, kind: str) -> int:
+    return (await storage(client))[kind]["bytes"]
+
+
 async def test_a_new_instance_stores_nothing_of_any_kind(instance: Instance) -> None:
     await instance.create_first_admin()
 
-    assert await storage(instance.client) == {"books": 0, "networks": 0, "pgns": 0}
+    nothing = {"bytes": 0, "orphaned_files": 0, "orphaned_bytes": 0}
+    assert await storage(instance.client) == {
+        "books": nothing,
+        "networks": nothing,
+        "pgns": nothing,
+    }
 
 
 async def test_only_admins_see_what_the_instance_stores(instance: Instance) -> None:
@@ -64,9 +73,9 @@ async def test_books_count_their_plain_text_once_per_file_while_live_and_present
     instance.books_dir.joinpath(pgn["sha256"]).unlink()
 
     assert deleted.status_code == HTTPStatus.OK, deleted.text
-    assert added["books"] == duplicated["books"] == len(EPD) + len(PGN)
-    assert after_deletion["books"] == len(PGN)
-    assert (await storage(instance.client))["books"] == 0
+    assert added["books"]["bytes"] == duplicated["books"]["bytes"] == len(EPD) + len(PGN)
+    assert after_deletion["books"]["bytes"] == len(PGN)
+    assert await stored_bytes(instance.client, "books") == 0
 
 
 async def test_networks_count_each_file_once_while_a_live_network_has_it_here(
@@ -88,9 +97,13 @@ async def test_networks_count_each_file_once_while_a_live_network_has_it_here(
     unshared = await storage(instance.client)
     instance.networks_dir.joinpath(own["sha256"]).unlink()
 
-    assert added["networks"] == still_shared["networks"] == len(WEIGHTS) + len(other_weights)
-    assert unshared["networks"] == len(other_weights)
-    assert (await storage(instance.client))["networks"] == 0
+    assert (
+        added["networks"]["bytes"]
+        == still_shared["networks"]["bytes"]
+        == len(WEIGHTS) + len(other_weights)
+    )
+    assert unshared["networks"]["bytes"] == len(other_weights)
+    assert await stored_bytes(instance.client, "networks") == 0
 
 
 async def test_saved_pgns_count_their_compressed_bytes_while_their_files_are_here(
@@ -115,7 +128,37 @@ async def test_saved_pgns_count_their_compressed_bytes_while_their_files_are_her
     instance.data_dir.joinpath("pgns", str(running), f"{running_batch}.pgn.gz").unlink()
 
     assert (replaced.status_code, retention.status_code) == (HTTPStatus.NO_CONTENT, HTTPStatus.OK)
-    assert both["pgns"] == len(first) + len(second)
-    assert after_replacing["pgns"] == len(replacement) + len(second)
-    assert after_retention["pgns"] == len(second)
-    assert (await storage(instance.client))["pgns"] == 0
+    assert both["pgns"]["bytes"] == len(first) + len(second)
+    assert after_replacing["pgns"]["bytes"] == len(replacement) + len(second)
+    assert after_retention["pgns"]["bytes"] == len(second)
+    assert await stored_bytes(instance.client, "pgns") == 0
+
+
+async def test_files_no_live_record_names_are_flagged_as_orphaned_apart_from_staging(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """A deleted Book's file that stayed behind stands for any file of a kind with
+    records by hash; the stray files for files nothing ever recorded."""
+    await instance.register_stub_engine(stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    book = (await upload_book(instance.client, EPD)).json()
+    await instance.client.delete(f"/api/v1/books/{book['sha256']}")
+    instance.books_dir.joinpath(book["sha256"]).write_bytes(EPD)
+    instance.networks_dir.mkdir(parents=True, exist_ok=True)
+    instance.networks_dir.joinpath("stray.nnue").write_bytes(WEIGHTS)
+    async with raw_worker(instance, token, threads=1) as worker:
+        test_id, batch_id = await played_test(instance, worker, pgn_of(1, 2), finish=False)
+    kept = pgn_of(1, 2)
+    instance.data_dir.joinpath("pgns", str(test_id), f"{batch_id + 1}.pgn.gz").write_bytes(b"x")
+    # Uploads in flight live in staging, which is no one's orphan.
+    for root in (instance.books_dir, instance.networks_dir, instance.data_dir / "pgns"):
+        root.joinpath(".staging").mkdir(exist_ok=True)
+        root.joinpath(".staging", "raw-upload").write_bytes(b"in flight")
+
+    found = await storage(instance.client)
+
+    assert found == {
+        "books": {"bytes": 0, "orphaned_files": 1, "orphaned_bytes": len(EPD)},
+        "networks": {"bytes": 0, "orphaned_files": 1, "orphaned_bytes": len(WEIGHTS)},
+        "pgns": {"bytes": len(kept), "orphaned_files": 1, "orphaned_bytes": 1},
+    }
