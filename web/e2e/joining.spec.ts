@@ -60,6 +60,10 @@ test("an admin invites a member, who joins and may control only their own tests"
     "Books",
     "Audit log",
   ]);
+  for (const path of ["users", "storage", "test-defaults"]) {
+    await joiner.goto(`/settings/${path}`);
+    await expect(joiner).toHaveURL(/\/settings\/engines$/);
+  }
   await guest.close();
 });
 

@@ -9,7 +9,6 @@ import {
 import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated";
-import type { Role } from "@/api/generated/model";
 import { Account } from "@/pages/Account";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";
@@ -27,7 +26,7 @@ import { SettingsLayout } from "@/pages/SettingsLayout";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { Storage } from "@/pages/Storage";
-import { atLeast } from "@/pages/settingsSections";
+import { maySeeSection } from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
 import { Users } from "@/pages/Users";
@@ -95,44 +94,34 @@ const settingsIndexRoute = createRoute({
   },
 });
 
-/** A Settings section only `least` and the roles above it may open, even by its URL. */
-function settingsSection<TPath extends string>(
-  path: TPath,
-  least: Role,
-  component: () => ReactNode,
-) {
+/** A Settings section, opened only by the roles `SETTINGS_SECTIONS` gives it, even by URL. */
+function settingsSection<TPath extends string>(path: TPath, component: () => ReactNode) {
   return createRoute({
     getParentRoute: () => settingsRoute,
     path,
     beforeLoad: ({ context }) => {
-      if (!atLeast(context.me.role, least)) throw redirect({ to: "/settings/engines" });
+      if (!maySeeSection(context.me.role, `/settings${path}`)) {
+        throw redirect({ to: "/settings/engines" });
+      }
     },
     component,
   });
 }
 
-const enginesRoute = createRoute({
-  getParentRoute: () => settingsRoute,
-  path: "/engines",
-  component: Engines,
-});
+const enginesRoute = settingsSection("/engines", Engines);
 
+// Under Engines, which the sidebar shows as the current section.
 const engineRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/engines/$slug",
   component: EnginePage,
 });
 
-const booksRoute = createRoute({
-  getParentRoute: () => settingsRoute,
-  path: "/books",
-  component: Books,
-});
-
-const testDefaultsRoute = settingsSection("/test-defaults", "admin", TestDefaults);
-const storageRoute = settingsSection("/storage", "admin", Storage);
-const usersRoute = settingsSection("/users", "admin", Users);
-const auditRoute = settingsSection("/audit-log", "approver", AuditLog);
+const booksRoute = settingsSection("/books", Books);
+const testDefaultsRoute = settingsSection("/test-defaults", TestDefaults);
+const storageRoute = settingsSection("/storage", Storage);
+const usersRoute = settingsSection("/users", Users);
+const auditRoute = settingsSection("/audit-log", AuditLog);
 
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,

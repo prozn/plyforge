@@ -1,15 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
-import { admin } from "./admin";
+import { expect, test } from "@playwright/test";
+import { admin, signIn } from "./admin";
 
 const { username, password } = admin;
-
-async function signInAs(page: Page) {
-  await page.goto("/sign-in");
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByTestId("signed-in-as")).toHaveText(username);
-}
 
 test("the first admin is created from the setup link and signs in", async ({ page }) => {
   const setupLink = process.env.PLYFORGE_E2E_SETUP_LINK;
@@ -43,7 +35,7 @@ test("the first admin is created from the setup link and signs in", async ({ pag
 });
 
 test("an admin finds every Settings section, and Settings opens Engines", async ({ page }) => {
-  await signInAs(page);
+  await signIn(page);
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
     "Tests",
     "Workers",
@@ -76,7 +68,7 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
 });
 
 test("Worker tokens are listed and created from the username menu", async ({ page }) => {
-  await signInAs(page);
+  await signIn(page);
   await page.getByRole("link", { name: "Workers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workers", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Worker tokens" })).toHaveCount(0);
@@ -98,10 +90,10 @@ test("signing out everywhere ends every browser's session after a confirmation",
   page,
   browser,
 }) => {
-  await signInAs(page);
+  await signIn(page);
   const other = await browser.newContext();
   const elsewhere = await other.newPage();
-  await signInAs(elsewhere);
+  await signIn(elsewhere);
 
   await page.getByTestId("signed-in-as").click();
   await page.getByTestId("user-menu").getByRole("link", { name: "Account" }).click();
@@ -124,11 +116,17 @@ test("signing out everywhere ends every browser's session after a confirmation",
   await other.close();
 
   // Sign out in Sessions ends only this browser's session.
-  await signInAs(page);
+  await signIn(page);
+  const kept = await browser.newContext();
+  const stillSignedIn = await kept.newPage();
+  await signIn(stillSignedIn);
   await page.goto("/account");
   await page
     .getByRole("region", { name: "Sessions" })
     .getByRole("button", { name: "Sign out", exact: true })
     .click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await stillSignedIn.reload();
+  await expect(stillSignedIn.getByTestId("signed-in-as")).toHaveText(username);
+  await kept.close();
 });

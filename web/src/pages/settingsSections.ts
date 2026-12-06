@@ -1,5 +1,5 @@
 import type { Role } from "@/api/generated/model";
-import { ROLES } from "./userLabels";
+import { atLeast } from "./userLabels";
 
 /** The Settings sections in sidebar order, each with the lowest role that sees it. */
 export const SETTINGS_SECTIONS = [
@@ -11,11 +11,10 @@ export const SETTINGS_SECTIONS = [
   { to: "/settings/audit-log", label: "Audit log", role: "approver" },
 ] as const satisfies readonly { to: string; label: string; role: Role }[];
 
-export type SettingsPath = (typeof SETTINGS_SECTIONS)[number]["to"];
-
-/** Whether `role` is `least` or above it. */
-export function atLeast(role: Role, least: Role): boolean {
-  return ROLES.indexOf(role) >= ROLES.indexOf(least);
+/** Whether `role` may open the section at `to`. */
+export function maySeeSection(role: Role, to: string): boolean {
+  const section = SETTINGS_SECTIONS.find((candidate) => candidate.to === to);
+  return section !== undefined && atLeast(role, section.role);
 }
 
 /** The sections an account with `role` sees, in sidebar order. */
