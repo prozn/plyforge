@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 # A snapshot as tests created before Build profiles had a network make variable stored it.
 LEGACY_SNAPSHOT: dict[str, JsonValue] = {
     "build_dir": "src",
-    "make_args": ["TUNE=1"],
+    "make_variables": ["TUNE=1"],
     "compilers": [{"compiler": "gcc", "min_version": None}],
     "cpu_flags": [],
     "oses": [],

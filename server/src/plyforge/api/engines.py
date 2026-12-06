@@ -647,7 +647,7 @@ def _profile_exists(engine: models.Engine, name: str) -> Problem:
 # apart from the forms `_apply_settings` gives them.
 BUILD_SETTINGS = (
     "build_dir",
-    "make_args",
+    "make_variables",
     "network_make_variable",
     "check_bench",
     "compilers",
@@ -664,9 +664,9 @@ def _apply_settings(
     fields: Iterable[str],
 ) -> None:
     """Copy `fields` of `body` onto `profile` in the forms it stores: compilers as JSON,
-    each CPU flag and operating system once. Refuses make arguments that set the
+    each CPU flag and operating system once. Refuses make variables that set the
     profile's network make variable, if this changes either."""
-    before = (profile.make_args, profile.network_make_variable)
+    before = (profile.make_variables, profile.network_make_variable)
     for field in fields:
         value = getattr(body, field)
         if field == "compilers":
@@ -674,20 +674,20 @@ def _apply_settings(
         elif field in {"cpu_flags", "oses"}:
             value = list(dict.fromkeys(value))
         setattr(profile, field, value)
-    if (profile.make_args, profile.network_make_variable) != before:
-        _refuse_network_variable_in_make_args(profile)
+    if (profile.make_variables, profile.network_make_variable) != before:
+        _refuse_network_variable_in_make_variables(profile)
 
 
-def _refuse_network_variable_in_make_args(profile: models.BuildProfile) -> None:
+def _refuse_network_variable_in_make_variables(profile: models.BuildProfile) -> None:
     """The worker sets the profile's network make variable to the Network's path, so its
-    make arguments may not set it too. Checked only when a change touches either, so a
+    make variables may not set it too. Checked only when a change touches either, so a
     profile saved before this rule still takes other edits."""
     variable = profile.network_make_variable
-    if any(argument.partition("=")[0] == variable for argument in profile.make_args):
+    if any(assignment.partition("=")[0] == variable for assignment in profile.make_variables):
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
-            "network-make-variable-in-make-args",
-            f"The worker sets {variable} to the Network's path, so make arguments may "
+            "network-make-variable-in-make-variables",
+            f"The worker sets {variable} to the Network's path, so make variables may "
             "not set it too.",
         )
 

@@ -313,8 +313,8 @@ class BuildProfile(Base):
     is_default: Mapped[bool]
     # Where `make` runs, relative to the repository root.
     build_dir: Mapped[str] = mapped_column(String(255))
-    # Extra `NAME=value` arguments to `make`, such as `TUNE=1`.
-    make_args: Mapped[list[str]] = mapped_column(ARRAY(String(256)), server_default="{}")
+    # The `NAME=value` make variables it sets, such as `TUNE=1`.
+    make_variables: Mapped[list[str]] = mapped_column(ARRAY(String(256)), server_default="{}")
     # The `make` variable a worker sets to the Network's path; None for an engine that
     # bundles or downloads its own network. No server default, so that None is stored
     # as given: the API defaults it to `EVALFILE`.

@@ -5,7 +5,7 @@ import { draftOf, NEW_PROFILE, profileBody } from "./ProfileFields";
 const PROFILE: BuildProfile = {
   name: "default",
   build_dir: "src",
-  make_args: [],
+  make_variables: [],
   network_make_variable: "EVALFILE",
   is_default: true,
   reference_nps: null,

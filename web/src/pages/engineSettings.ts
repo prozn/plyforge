@@ -25,8 +25,8 @@ export function checksBench(profile: BuildProfile | undefined): boolean {
   return profile?.check_bench ?? true;
 }
 
-/** Extra make arguments as typed, one `NAME=value` per word. */
-export function parseMakeArgs(text: string): string[] {
+/** Make variables as typed, one `NAME=value` per word. */
+export function parseMakeVariables(text: string): string[] {
   return text.split(/\s+/).filter((word) => word !== "");
 }
 

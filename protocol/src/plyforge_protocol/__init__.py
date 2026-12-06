@@ -90,7 +90,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 14
+PROTOCOL_VERSION = 15
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -163,13 +163,13 @@ def _not_reserved(argument: str) -> str:
     return argument
 
 
-# An extra argument to `make`: a `NAME=value` variable, such as `TUNE=1`.
-MakeArg = Annotated[
+# A make variable a Build profile sets: `NAME=value`, such as `TUNE=1`.
+MakeVariableAssignment = Annotated[
     str,
     Field(max_length=256, pattern=r"^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$"),
     AfterValidator(_not_reserved),
 ]
-MAX_MAKE_ARGS = 16
+MAX_MAKE_VARIABLES = 16
 # The name of a `make` variable the worker doesn't set itself, such as `EVALFILE`.
 MakeVariable = Annotated[
     str,
@@ -392,10 +392,10 @@ class BuildSpec(Message):
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
-    # Extra `NAME=value` arguments its Build profile gives `make`.
-    make_args: Annotated[list[MakeArg], Field(max_length=MAX_MAKE_ARGS)] = Field(
-        default_factory=list
-    )
+    # The `NAME=value` make variables its Build profile sets.
+    make_variables: Annotated[
+        list[MakeVariableAssignment], Field(max_length=MAX_MAKE_VARIABLES)
+    ] = Field(default_factory=list)
     # The read credential of a private repo, sent as a basic-auth password over HTTP(S).
     credential: str | None = None
     # The compilers its Build profile accepts, in order of preference, and the CPU flags
@@ -404,7 +404,7 @@ class BuildSpec(Message):
     compilers: Annotated[list[AcceptedCompiler], Field(min_length=1)]
     cpu_flags: list[CpuFlag] = Field(default_factory=list)
     # The Network this side builds with: the worker sets its make variable to the
-    # Network's absolute path in the file cache, after `make_args`, so its value wins.
+    # Network's absolute path in the file cache, after `make_variables`, so its value wins.
     # None when the side has no Network or its Build profile sets no variable.
     network: NetworkSpec | None = None
 
@@ -730,7 +730,7 @@ __all__ = [
     "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
     "MAX_BENCH",
-    "MAX_MAKE_ARGS",
+    "MAX_MAKE_VARIABLES",
     "MAX_SYZYGY_PIECES",
     "MIN_SYZYGY_PIECES",
     "PROBES",
@@ -764,8 +764,8 @@ __all__ = [
     "Failure",
     "FileFailure",
     "Hello",
-    "MakeArg",
     "MakeVariable",
+    "MakeVariableAssignment",
     "NetworkSpec",
     "OperatingSystem",
     "OptionName",

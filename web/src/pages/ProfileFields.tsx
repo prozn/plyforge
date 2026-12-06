@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { parseMakeArgs } from "./engineSettings";
+import { parseMakeVariables } from "./engineSettings";
 import { Field } from "./Field";
 
 /** A Build profile as the form holds it; blank Reference NPS falls back to the Engine's.
@@ -18,7 +18,7 @@ import { Field } from "./Field";
  * typed stays while "none" is chosen, in case the choice is undone. */
 export type ProfileDraft = {
   build_dir: string;
-  make_args: string;
+  make_variables: string;
   network: "variable" | "none";
   network_make_variable: string;
   compilers: AcceptedCompiler[];
@@ -33,7 +33,7 @@ const DEFAULT_NETWORK_MAKE_VARIABLE = "EVALFILE";
 
 export const NEW_PROFILE: ProfileDraft = {
   build_dir: ".",
-  make_args: "",
+  make_variables: "",
   network: "variable",
   network_make_variable: DEFAULT_NETWORK_MAKE_VARIABLE,
   compilers: [
@@ -49,7 +49,7 @@ export const NEW_PROFILE: ProfileDraft = {
 export function draftOf(profile: BuildProfile): ProfileDraft {
   return {
     build_dir: profile.build_dir,
-    make_args: profile.make_args.join(" "),
+    make_variables: profile.make_variables.join(" "),
     network: profile.network_make_variable === null ? "none" : "variable",
     network_make_variable: profile.network_make_variable ?? DEFAULT_NETWORK_MAKE_VARIABLE,
     compilers: profile.compilers,
@@ -64,7 +64,7 @@ export function draftOf(profile: BuildProfile): ProfileDraft {
 export function profileBody(draft: ProfileDraft) {
   return {
     build_dir: draft.build_dir,
-    make_args: parseMakeArgs(draft.make_args),
+    make_variables: parseMakeVariables(draft.make_variables),
     network_make_variable: draft.network === "none" ? null : draft.network_make_variable,
     compilers: draft.compilers.map((c) => ({
       compiler: c.compiler,
@@ -120,12 +120,12 @@ export function ProfileFields({
             />
           )}
         </Field>
-        <Field label="Extra make arguments" hint="NAME=value words, such as TUNE=1.">
+        <Field label="Make variables" hint="NAME=value words, such as TUNE=1.">
           {(id) => (
             <Input
               id={id}
-              value={draft.make_args}
-              onChange={(event) => set({ make_args: event.target.value })}
+              value={draft.make_variables}
+              onChange={(event) => set({ make_variables: event.target.value })}
               className="font-mono"
             />
           )}

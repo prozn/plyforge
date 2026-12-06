@@ -93,7 +93,7 @@ default:
 async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
     tmp_path: Path,
 ) -> None:
-    """The make arguments also set the variable, as a snapshot taken before the API
+    """The make variables also set the variable, as a snapshot taken before the API
     refused that may: the worker's value comes last, so it wins."""
     root = tmp_path / "engine"
     root.mkdir()
@@ -114,7 +114,7 @@ async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
             ref="main",
             sha=sha,
             build_dir=".",
-            make_args=["EVALFILE=stale.nnue"],
+            make_variables=["EVALFILE=stale.nnue"],
             compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
             network=NetworkSpec(sha256=network.name, make_variable="EVALFILE"),
         )

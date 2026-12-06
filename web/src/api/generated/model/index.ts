@@ -397,7 +397,7 @@ export interface BuildProfile {
   compilers: AcceptedCompiler[];
   cpu_flags: CpuFlag[];
   is_default: boolean;
-  make_args: string[];
+  make_variables: string[];
   name: string;
   network_make_variable: string | null;
   oses: OperatingSystem[];
@@ -424,7 +424,7 @@ export interface BuildProfileCreate {
    * @items.maxLength 256
    * @items.pattern ^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$
    */
-  make_args?: string[];
+  make_variables?: string[];
   /**
    * @minLength 1
    * @maxLength 64
@@ -448,7 +448,7 @@ export interface BuildProfileUpdate {
   compilers?: AcceptedCompiler[] | null;
   cpu_flags?: CpuFlag[] | null;
   is_default?: true | null;
-  make_args?: string[] | null;
+  make_variables?: string[] | null;
   name?: string | null;
   network_make_variable?: string | null;
   oses?: OperatingSystem[] | null;
@@ -828,7 +828,7 @@ export interface EngineCreate {
    * @items.maxLength 256
    * @items.pattern ^[A-Za-z_][A-Za-z0-9_]*=[^\x00\r\n]*$
    */
-  make_args?: string[];
+  make_variables?: string[];
   /**
    * @minLength 1
    * @maxLength 64

@@ -53,13 +53,13 @@ from plyforge.stats import EloModel
 from plyforge_protocol import (
     DEFAULT_NETWORK_MAKE_VARIABLE,
     MAX_BENCH,
-    MAX_MAKE_ARGS,
+    MAX_MAKE_VARIABLES,
     AcceptedCompiler,
     BuildDir,
     Compiler,
     CpuFlag,
-    MakeArg,
     MakeVariable,
+    MakeVariableAssignment,
     OperatingSystem,
     SyzygyPieces,
 )
@@ -316,7 +316,7 @@ Nps = Annotated[int, Field(ge=1, le=2**31 - 1)]
 EngineName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"[A-Za-z0-9]")]
 Slug = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 RepoUrl = Annotated[str, Field(min_length=1, max_length=2048)]
-MakeArgs = Annotated[list[MakeArg], Field(max_length=MAX_MAKE_ARGS)]
+MakeVariables = Annotated[list[MakeVariableAssignment], Field(max_length=MAX_MAKE_VARIABLES)]
 Compilers = Annotated[list[AcceptedCompiler], Field(min_length=1, max_length=8)]
 # A read credential: a token git sends as a basic-auth password.
 Credential = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^\S+$")]
@@ -334,8 +334,8 @@ def _gcc_then_clang() -> list[AcceptedCompiler]:
 class BuildProfile(Model):
     name: str
     build_dir: str
-    # Extra `NAME=value` arguments to `make`.
-    make_args: list[str]
+    # The `NAME=value` make variables it sets.
+    make_variables: list[str]
     # The `make` variable a worker sets to the Network's path, such as `EVALFILE`; null
     # for an engine that bundles or downloads its own network.
     network_make_variable: str | None
@@ -356,14 +356,14 @@ class BuildProfile(Model):
 
 class BuildSettings(Model):
     """How a Build profile builds and what it needs of a worker: where it runs `make`,
-    relative to the repository root, with which extra arguments, the `make` variable a
+    relative to the repository root, with which make variables, the `make` variable a
     worker sets to the Network's path (null for an engine that bundles or downloads its
     own), whether it checks each side's bench against its commit, its compilers in order
     of preference, its required CPU flags and the operating systems it allows (empty
     allows any)."""
 
     build_dir: BuildDir = "."
-    make_args: MakeArgs = []
+    make_variables: MakeVariables = []
     network_make_variable: MakeVariable | None = DEFAULT_NETWORK_MAKE_VARIABLE
     check_bench: bool = True
     compilers: Compilers = Field(default_factory=_gcc_then_clang)
@@ -394,7 +394,7 @@ class BuildProfileUpdate(Model):
 
     name: ProfileName | None = None
     build_dir: BuildDir | None = None
-    make_args: MakeArgs | None = None
+    make_variables: MakeVariables | None = None
     network_make_variable: MakeVariable | None = None
     is_default: Literal[True] | None = None
     reference_nps: Nps | None = None
