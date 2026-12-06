@@ -1,51 +1,30 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import type { FormEvent } from "react";
 import {
-  getGetInstanceDefaultsQueryKey,
   getGetInstanceSettingsQueryKey,
   getGetInstanceStorageQueryKey,
-  setInstanceDefaults,
   updateInstanceSettings,
-  useGetInstanceDefaults,
   useGetInstanceSettings,
   useGetInstanceStorage,
 } from "@/api/generated";
-import type { InstanceSettingsUpdate, TestType } from "@/api/generated/model";
+import type { InstanceSettingsUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
-import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { Field, PageHeader } from "./Field";
 import { orphanedLabel, sizeLabel } from "./fileLabels";
-import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
-import type { Overrides } from "./newTestForm";
-import { TestTypeToggle } from "./TestTypeToggle";
-import { useBooks } from "./useBooks";
 
 /**
- * Instance-wide settings, for admins: the instance's test defaults for each test type,
- * the bottom of every test's defaults stack, how long PGNs are kept, the disk each kind of
- * file takes and the largest Book and Network.
+ * Storage, for admins: how long PGNs are kept, the disk each kind of file takes and the
+ * largest Book and Network.
  */
-export function Settings() {
-  const [type, setType] = useState<TestType>("sprt");
+export function Storage() {
   return (
     <div className="grid max-w-3xl gap-4">
-      <PageHeader title="Settings" />
-      <section className="grid gap-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="font-medium">Test defaults</h2>
-          <p className="text-muted-foreground text-sm">
-            Every test starts from these, unless its Engine, Preset or author gives another value.
-            Tests already created keep theirs.
-          </p>
-        </div>
-        <TestTypeToggle value={type} onChange={setType} />
-        <InstanceDefaultsEditor key={type} type={type} />
-      </section>
+      <PageHeader title="Storage" />
       <PgnRetention />
-      <Storage />
-      <SizeCaps />
+      <DiskUsage />
+      <UploadLimits />
     </div>
   );
 }
@@ -131,7 +110,7 @@ function PgnRetention() {
  * The disk each kind of file takes under `/data`, each file counted once, with the orphaned
  * files no live record names.
  */
-function Storage() {
+function DiskUsage() {
   const storage = useGetInstanceStorage().data;
   if (!storage) return null;
   const kinds = [
@@ -143,7 +122,7 @@ function Storage() {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">Storage</h2>
+        <h2 className="font-medium">Disk usage</h2>
         <p className="text-muted-foreground text-sm">
           The disk the instance's files take, each file once however many use it.
         </p>
@@ -174,7 +153,7 @@ function Storage() {
 }
 
 /** The largest a Book's plain text, and a Network as uploaded, may be. */
-function SizeCaps() {
+function UploadLimits() {
   const settings = useGetInstanceSettings().data;
   const mutation = useUpdateSettings();
   if (!settings) return null;
@@ -191,7 +170,7 @@ function SizeCaps() {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">Size caps</h2>
+        <h2 className="font-medium">Upload limits</h2>
         <p className="text-muted-foreground text-sm">
           The largest file of each kind members may add. Files already added stay.
         </p>
@@ -222,42 +201,10 @@ function SizeCaps() {
           )}
         </Field>
         <Button type="submit" variant="outline" disabled={mutation.isPending}>
-          Save size caps
+          Save upload limits
         </Button>
         <FormError error={mutation.error} />
       </form>
     </section>
-  );
-}
-
-function InstanceDefaultsEditor({ type }: { type: TestType }) {
-  const queryClient = useQueryClient();
-  const refresh = usePreviewRefresh();
-  const defaults = useGetInstanceDefaults(type);
-  const books = useBooks();
-  const mutation = useMutation({
-    mutationFn: (values: Overrides) => setInstanceDefaults(type, toLayer("instance", values)),
-    onSuccess: async (saved) => {
-      queryClient.setQueryData(getGetInstanceDefaultsQueryKey(type), saved);
-      await refresh();
-    },
-  });
-  if (!defaults.data) return null;
-  const saved = fromLayer("instance", defaults.data);
-  return (
-    <LayerEditor
-      key={JSON.stringify(saved)}
-      kind="instance"
-      rows={layerRows("instance", type)}
-      saved={saved}
-      own={{ source: "instance", label: "Instance" }}
-      inherited={() => undefined}
-      profiles={[]}
-      books={books}
-      editable
-      onSave={(values) => mutation.mutate(values)}
-      saving={mutation.isPending}
-      error={mutation.error}
-    />
   );
 }

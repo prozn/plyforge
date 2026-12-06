@@ -94,7 +94,7 @@ async function settle() {
 }
 
 async function openPage() {
-  window.history.pushState({}, "", "/engines/books");
+  window.history.pushState({}, "", "/settings/books");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = makeRouter(queryClient);
   await act(async () =>

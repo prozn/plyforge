@@ -17,43 +17,84 @@ async function openMenu(page: Page) {
   await page.getByRole("button", { name: "Menu" }).click();
 }
 
+const picker = (page: Page) => page.getByLabel("Settings section");
+
 test("on a phone the navigation folds into a menu", async ({ page }) => {
   await signIn(page);
-  await expect(page.getByRole("link", { name: "Engines" })).toBeHidden();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeHidden();
 
   await openMenu(page);
-  await page.getByRole("link", { name: "Engines" }).click();
-
-  await expect(page).toHaveURL(/\/engines$/);
-  await expect(page.getByRole("link", { name: "Worker tokens" })).toBeHidden();
-  await openMenu(page);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
+    "Tests",
+    "Workers",
+    "Settings",
+  ]);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("link", { name: "Worker tokens" })).toBeHidden();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeHidden();
   await openMenu(page);
-  await expect(page.getByText("Signed in as ada")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/engines$/);
+  await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+
+  // The Settings sidebar becomes a picker showing the current section.
+  await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
+  await expect(picker(page).locator("option:checked")).toHaveText("Engines");
+  await picker(page).selectOption({ label: "Books" });
+  await expect(page).toHaveURL(/\/settings\/books$/);
+  await expect(picker(page).locator("option:checked")).toHaveText("Books");
+
+  // The username menu stays in the header.
+  await page.getByTestId("signed-in-as").click();
+  await expect(page.getByTestId("user-menu").locator("a, button")).toHaveText([
+    "Account",
+    "Worker tokens",
+    "Sign out",
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("user-menu")).toBeHidden();
 });
 
-// Each page and the list it loads, measured once the list is on the page.
-const PAGES = [
-  { name: "Engines", list: "/api/v1/engines" },
-  { name: "Worker tokens", list: "/api/v1/worker-tokens" },
-  { name: "Tests", list: "/api/v1/tests" },
-];
+/** Opens a page by `open` and waits for the list it loads, then checks it fits. */
+async function expectPageToFit(page: Page, list: string, open: () => Promise<void>) {
+  const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === list);
+  await open();
+  await loaded;
+  await expectToFitTheScreen(page);
+}
 
 test("on a phone every page fits the screen", async ({ page }) => {
   await signIn(page);
-  for (const { name, list } of PAGES) {
+  await expectPageToFit(page, "/api/v1/engines", async () => {
     await openMenu(page);
-    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === list);
-    await page.getByRole("link", { name }).click();
-    await loaded;
-    await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    await expectToFitTheScreen(page);
+    await page.getByRole("link", { name: "Settings" }).click();
+  });
+  for (const [section, list] of [
+    ["Books", "/api/v1/books"],
+    ["Test defaults", "/api/v1/instance/defaults/sprt"],
+    ["Storage", "/api/v1/instance/storage"],
+    ["Users", "/api/v1/users"],
+    ["Audit log", "/api/v1/audit"],
+  ] as const) {
+    await expectPageToFit(page, list, async () => {
+      await picker(page).selectOption({ label: section });
+    });
   }
+  for (const [name, list] of [
+    ["Worker tokens", "/api/v1/worker-tokens"],
+    ["Account", "/api/v1/me/sign-in-methods"],
+  ] as const) {
+    await expectPageToFit(page, list, async () => {
+      await page.getByTestId("signed-in-as").click();
+      await page.getByTestId("user-menu").getByRole("link", { name }).click();
+    });
+  }
+  await expectPageToFit(page, "/api/v1/tests", async () => {
+    await openMenu(page);
+    await page.getByRole("link", { name: "Tests" }).click();
+  });
   await page.getByRole("link", { name: "New test" }).click();
   await expect(page.getByTestId("setting-games")).toBeVisible();
   await expectToFitTheScreen(page);

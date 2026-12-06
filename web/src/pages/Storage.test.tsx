@@ -50,7 +50,7 @@ interface Sent {
 }
 
 /**
- * The instance as the Settings page sees it: storage answers with each of `storages` in
+ * The instance as the Storage page sees it: storage answers with each of `storages` in
  * turn, the last one from then on, or fails when there is none. Returns what the page sent.
  */
 function serve(storages: InstanceStorage[]): Sent[] {
@@ -73,10 +73,6 @@ function serve(storages: InstanceStorage[]): Sent[] {
         if (storage) return Response.json(storage);
         return Response.json({ title: "Server error", status: 500 }, { status: 500 });
       }
-      if (url.pathname.startsWith("/api/v1/instance/defaults/")) return Response.json({});
-      if (url.pathname === "/api/v1/books") {
-        return Response.json({ items: [], total: 0, limit: 200, offset: 0 });
-      }
       return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
     }),
   );
@@ -92,7 +88,7 @@ async function settle() {
 }
 
 async function openPage() {
-  window.history.pushState({}, "", "/settings");
+  window.history.pushState({}, "", "/settings/storage");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = makeRouter(queryClient);
   await act(async () =>
@@ -116,7 +112,7 @@ function typeInto(name: string, value: string) {
   input.value = value;
 }
 
-describe("Settings", () => {
+describe("Storage", () => {
   it("shows each kind's total and flags its orphaned files", async () => {
     serve([
       {
@@ -128,7 +124,7 @@ describe("Settings", () => {
 
     await openPage();
 
-    const storage = section("Storage")?.textContent ?? "";
+    const storage = section("Disk usage")?.textContent ?? "";
     expect(storage).toContain("Books");
     expect(storage).toContain("1.5 KB");
     expect(storage).toContain("2 orphaned files, 2 KB");
@@ -137,7 +133,7 @@ describe("Settings", () => {
     expect(storage.match(/orphaned files?, /g)).toHaveLength(1);
   });
 
-  it("saves both size caps and shows the totals again, which saving may change", async () => {
+  it("saves both upload limits and shows the totals again, which saving may change", async () => {
     const before = { books: NONE, networks: NONE, pgns: { ...NONE, bytes: 2048 } };
     const after = { books: NONE, networks: NONE, pgns: NONE };
     const sent = serve([before, after]);
@@ -145,7 +141,7 @@ describe("Settings", () => {
 
     typeInto("max_book_mb", "100");
     typeInto("max_network_mb", "200");
-    const form = section("Size caps")?.querySelector("form");
+    const form = section("Upload limits")?.querySelector("form");
     await act(async () => form?.requestSubmit());
     await settle();
 
@@ -153,10 +149,10 @@ describe("Settings", () => {
     expect(patches.map((request) => request.body)).toEqual([
       { max_book_mb: 100, max_network_mb: 200 },
     ]);
-    expect(section("Storage")?.textContent).not.toContain("2 KB");
+    expect(section("Disk usage")?.textContent).not.toContain("2 KB");
   });
 
-  it("keeps the size caps when the totals can't be read", async () => {
+  it("keeps the upload limits when the totals can't be read", async () => {
     serve([]);
 
     await openPage();

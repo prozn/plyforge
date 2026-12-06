@@ -52,7 +52,7 @@ import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileField
 import { stateLabel } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
-const route = getRouteApi("/_app/engines/$slug");
+const route = getRouteApi("/_app/settings/engines/$slug");
 
 /**
  * One long page about an Engine: its repository and forks, recent tests, Build profiles,
@@ -68,7 +68,11 @@ export function EnginePage() {
   // An old slug redirects to the Engine under its slug now.
   useEffect(() => {
     if (renamed && engine.data) {
-      void navigate({ to: "/engines/$slug", params: { slug: engine.data.slug }, replace: true });
+      void navigate({
+        to: "/settings/engines/$slug",
+        params: { slug: engine.data.slug },
+        replace: true,
+      });
     }
   }, [renamed, engine.data, navigate]);
 
@@ -89,7 +93,11 @@ function useEngineMutation<T>(engine: Engine, call: (value: T) => Promise<Engine
       queryClient.setQueryData(getGetEngineQueryKey(updated.slug), updated);
       await queryClient.invalidateQueries({ queryKey: getListEnginesQueryKey() });
       if (updated.slug !== engine.slug) {
-        await navigate({ to: "/engines/$slug", params: { slug: updated.slug }, replace: true });
+        await navigate({
+          to: "/settings/engines/$slug",
+          params: { slug: updated.slug },
+          replace: true,
+        });
       }
     },
   });
@@ -106,7 +114,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
 
   return (
     <div className="grid max-w-5xl gap-6">
-      <Link to="/engines" className="text-muted-foreground text-sm hover:underline">
+      <Link to="/settings/engines" className="text-muted-foreground text-sm hover:underline">
         ← Engines
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
