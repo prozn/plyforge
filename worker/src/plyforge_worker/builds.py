@@ -61,6 +61,11 @@ def _binary_name(exe: str) -> str:
     return f"{exe}.exe" if sys.platform == "win32" else exe
 
 
+# Marks where a binary-cache key's Network parts begin. It is neither a make target nor
+# a `NAME=value` variable, so the Network's parts can't pass for either.
+_NETWORK_MARK = "\x01"
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -105,12 +110,12 @@ async def build_engine(
     exe = f"{spec.engine}-{spec.sha[:12]}"
     variables = [*spec.make_variables, *(f"{name}={value}" for name, value in make_vars.items())]
     # A target never holds `=` and a variable always does, so neither can pass for the
-    # other; with no targets the key is as it was before Build profiles had them. The
-    # Network's parts follow a mark that is neither, so they can't pass for targets.
+    # other. A build with no targets and no Network keeps the key it had before Build
+    # profiles had targets.
     key_parts = [spec.build_dir, compiler, *spec.make_targets, *variables]
     if (network := spec.network) is not None:
         variables.append(f"{network.make_variable}={files[network.sha256].resolve()}")
-        key_parts += ["\x01", network.make_variable, network.sha256]
+        key_parts += [_NETWORK_MARK, network.make_variable, network.sha256]
     key = "\0".join(key_parts)
     target = binary_cache_dir(home) / f"{exe}-{_digest(key)}"
     binary = target / spec.build_dir / _binary_name(exe)

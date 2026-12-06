@@ -16,18 +16,23 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.anyio, pytest.mark.native]
 
 # Names the binary as OpenBench expects, and as mudskipper's makefile does: `$(EXE)`,
-# with `.exe` on Windows. It writes a script rather than compiling, so no compiler is
-# needed.
-OPENBENCH_MAKEFILE = """\
+# with `.exe` on Windows. The makefiles below write a script rather than compiling, so
+# no compiler is needed.
+OUT_PREAMBLE = """\
 ifeq ($(OS),Windows_NT)
     OUT := $(EXE).exe
 else
     OUT := $(EXE)
 endif
+"""
 
+OPENBENCH_MAKEFILE = (
+    OUT_PREAMBLE
+    + """
 default:
 \tprintf 'engine\\n' > $(OUT)
 """
+)
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -78,16 +83,13 @@ async def test_the_binary_make_names_for_this_platform_is_built_and_then_reused(
 
 
 # Writes the Network path make was given into the "binary", so the test can see it.
-NETWORK_MAKEFILE = """\
-ifeq ($(OS),Windows_NT)
-    OUT := $(EXE).exe
-else
-    OUT := $(EXE)
-endif
-
+NETWORK_MAKEFILE = (
+    OUT_PREAMBLE
+    + """
 default:
 \tprintf '%s\\n' '$(EVALFILE)' > $(OUT)
 """
+)
 
 
 async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
@@ -128,13 +130,9 @@ async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
 
 # Its default target fails, so only the targets named build. `build` writes the targets
 # make was given, in order, and a make variable into the "binary"; `strip` writes none.
-TARGETS_MAKEFILE = """\
-ifeq ($(OS),Windows_NT)
-    OUT := $(EXE).exe
-else
-    OUT := $(EXE)
-endif
-
+TARGETS_MAKEFILE = (
+    OUT_PREAMBLE
+    + """
 default:
 \tfalse
 
@@ -144,6 +142,7 @@ build:
 strip:
 \t@true
 """
+)
 
 
 async def test_the_profiles_make_targets_are_built_in_order_and_cached_apart(
@@ -173,3 +172,32 @@ async def test_the_profiles_make_targets_are_built_in_order_and_cached_apart(
 
     assert both.read_text() == "build strip 1\n"
     assert one.read_text() == "build 1\n"
+
+
+async def test_targets_that_spell_out_a_network_do_not_share_its_binary(tmp_path: Path) -> None:
+    """The cache key marks where the Network's parts begin: without the mark, targets
+    `EVALFILE <hash>` would give the key of a build with that Network, and be served
+    its binary rather than run make, which has no such targets."""
+    root, sha = _engine_repo(tmp_path / "engine", NETWORK_MAKEFILE)
+    network = tmp_path / "files" / ("a" * 64)
+    network.parent.mkdir()
+    network.write_bytes(b"weights")
+    home = tmp_path / "worker"
+
+    def spec(targets: list[str], network_spec: NetworkSpec | None) -> BuildSpec:
+        return BuildSpec(
+            engine="engine",
+            repo_url=root.as_uri(),
+            ref="main",
+            sha=sha,
+            build_dir=".",
+            make_targets=targets,
+            compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
+            network=network_spec,
+        )
+
+    with_network = spec([], NetworkSpec(sha256=network.name, make_variable="EVALFILE"))
+    await build_engine(with_network, home, "gcc 15.2.0", {}, {network.name: network})
+
+    with pytest.raises(BuildError):
+        await build_engine(spec(["EVALFILE", network.name], None), home, "gcc 15.2.0", {}, {})

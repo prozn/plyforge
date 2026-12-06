@@ -42,3 +42,16 @@ describe("the network make variable", () => {
     expect(profileBody({ ...draft, network: "variable" }).network_make_variable).toBe("EVALFILE");
   });
 });
+
+describe("the make targets", () => {
+  it("are none for a new profile", () => {
+    expect(profileBody(NEW_PROFILE).make_targets).toEqual([]);
+  });
+
+  it("are edited as words and sent in the order typed", () => {
+    const draft = draftOf({ ...PROFILE, make_targets: ["profile-build", "strip"] });
+    expect(draft.make_targets).toBe("profile-build strip");
+    const edited = { ...draft, make_targets: " strip  profile-build strip " };
+    expect(profileBody(edited).make_targets).toEqual(["strip", "profile-build", "strip"]);
+  });
+});

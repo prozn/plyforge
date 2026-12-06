@@ -741,7 +741,8 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     profile or repo change only the tests created after them."""
     await instance.register_stub_engine(stub_engine)
     await instance.client.patch(
-        "/api/v1/engines/stub/profiles/default", json={"make_variables": ["A=1"]}
+        "/api/v1/engines/stub/profiles/default",
+        json={"make_targets": ["build"], "make_variables": ["A=1"]},
     )
     uploaded = await upload_network(instance.client, b"weights")
     assert uploaded.status_code == HTTPStatus.CREATED, uploaded.text
@@ -755,6 +756,7 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
         "/api/v1/engines/stub/profiles/default",
         json={
             "build_dir": ".",
+            "make_targets": ["profile-build"],
             "make_variables": ["A=2"],
             "network_make_variable": None,
             "oses": ["windows"],
@@ -771,6 +773,11 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     async with raw_worker(instance, token, threads=1) as worker:
         batch = await worker.request_batch(bench=False)
     assert batch is not None
-    assert (batch["dev"]["build_dir"], batch["dev"]["make_variables"]) == ("src", ["A=1"])
+    dev = batch["dev"]
+    assert (dev["build_dir"], dev["make_targets"], dev["make_variables"]) == (
+        "src",
+        ["build"],
+        ["A=1"],
+    )
     assert batch["dev"]["network"] == {"sha256": network, "make_variable": "EVALFILE"}
     assert batch["dev"]["repo_url"] == stub_engine.url
