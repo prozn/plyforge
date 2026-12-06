@@ -203,6 +203,11 @@ class PgnStore:
         finally:
             kept.unlink(missing_ok=True)
 
+    async def stored_bytes(self, db: AsyncSession) -> int:
+        """The compressed bytes of the PGNs kept, from their rows: a file has a row exactly
+        while it is kept, and pruning removes both."""
+        return await db.scalar(select(func.coalesce(func.sum(models.PgnFile.bytes), 0))) or 0
+
     def remove_test(self, test_id: int) -> None:
         shutil.rmtree(self.root / str(test_id), ignore_errors=True)
 

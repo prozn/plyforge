@@ -35,6 +35,14 @@ class NetworkStore(FileStore):
         live = exists().where(Network.sha256 == sha256, Network.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
 
+    async def stored_bytes(self, db: AsyncSession) -> int:
+        """The bytes of the files live Networks have here, each file once however many
+        Engines' Networks share it."""
+        rows = await db.execute(
+            select(Network.sha256, Network.size).where(Network.deleted_at.is_(None)).distinct()
+        )
+        return await self.present_bytes([(sha256, size) for sha256, size in rows])
+
 
 @dataclass(frozen=True)
 class StagedNetwork:

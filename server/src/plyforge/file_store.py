@@ -112,6 +112,13 @@ class FileStore:
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
 
+    async def present_bytes(self, files: Iterable[tuple[str, int]]) -> int:
+        """The total size of those of `files`, each a hash and its size, that are here.
+        Pass each hash once."""
+        return await anyio.to_thread.run_sync(
+            lambda: sum(size for sha256, size in files if self.has(sha256))
+        )
+
     def _staging_dir(self) -> Path:
         """The staging directory, created if it is not there yet. Blocking."""
         self.staging.mkdir(parents=True, exist_ok=True)

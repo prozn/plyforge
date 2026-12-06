@@ -2552,6 +2552,30 @@
         "title": "InstanceSettingsUpdate",
         "type": "object"
       },
+      "InstanceStorage": {
+        "description": "The bytes the instance stores under `/data` for each kind of file, each file once.",
+        "properties": {
+          "books": {
+            "title": "Books",
+            "type": "integer"
+          },
+          "networks": {
+            "title": "Networks",
+            "type": "integer"
+          },
+          "pgns": {
+            "title": "Pgns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "books",
+          "networks",
+          "pgns"
+        ],
+        "title": "InstanceStorage",
+        "type": "object"
+      },
       "InstanceTotals": {
         "description": "What the instance's workers are doing now.",
         "properties": {
@@ -8972,6 +8996,48 @@
           }
         },
         "summary": "Update Instance Settings",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/api/v1/instance/storage": {
+      "get": {
+        "description": "How much disk the instance's Books, Networks and PGNs take.",
+        "operationId": "get_instance_storage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceStorage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Instance Storage",
         "tags": [
           "instance"
         ]

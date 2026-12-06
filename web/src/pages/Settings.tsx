@@ -3,10 +3,12 @@ import { type FormEvent, useState } from "react";
 import {
   getGetInstanceDefaultsQueryKey,
   getGetInstanceSettingsQueryKey,
+  getGetInstanceStorageQueryKey,
   setInstanceDefaults,
   updateInstanceSettings,
   useGetInstanceDefaults,
   useGetInstanceSettings,
+  useGetInstanceStorage,
 } from "@/api/generated";
 import type { InstanceSettingsUpdate, TestType } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
@@ -14,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
 import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { Field, PageHeader } from "./Field";
+import { sizeLabel } from "./fileLabels";
 import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
@@ -21,7 +24,8 @@ import { useBooks } from "./useBooks";
 
 /**
  * Instance-wide settings, for admins: the instance's test defaults for each test type,
- * the bottom of every test's defaults stack, and how long PGNs are kept.
+ * the bottom of every test's defaults stack, how long PGNs are kept and the disk each kind of
+ * file takes.
  */
 export function Settings() {
   const [type, setType] = useState<TestType>("sprt");
@@ -40,6 +44,7 @@ export function Settings() {
         <InstanceDefaultsEditor key={type} type={type} />
       </section>
       <PgnRetention />
+      <Storage />
     </div>
   );
 }
@@ -56,7 +61,11 @@ function PgnRetention() {
   const settings = useGetInstanceSettings().data;
   const mutation = useMutation({
     mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
-    onSuccess: (updated) => queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
+      // Saving the rules prunes what they no longer keep.
+      await queryClient.invalidateQueries({ queryKey: getGetInstanceStorageQueryKey() });
+    },
   });
   if (!settings) return null;
 
@@ -106,6 +115,36 @@ function PgnRetention() {
         </Button>
         <FormError error={mutation.error} />
       </form>
+    </section>
+  );
+}
+
+/** The disk each kind of file takes under `/data`, each file counted once. */
+function Storage() {
+  const storage = useGetInstanceStorage().data;
+  if (!storage) return null;
+  const kinds = [
+    { label: "Books", bytes: storage.books, note: "plain text" },
+    { label: "Networks", bytes: storage.networks, note: "as uploaded" },
+    { label: "PGNs", bytes: storage.pgns, note: "compressed" },
+  ];
+  return (
+    <section className="grid gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="font-medium">Storage</h2>
+        <p className="text-muted-foreground text-sm">
+          The disk the instance's files take, each file once however many use it.
+        </p>
+      </div>
+      <dl className="grid max-w-sm grid-cols-[auto_1fr_auto] gap-x-4 gap-y-1 text-sm">
+        {kinds.map(({ label, bytes, note }) => (
+          <div key={label} className="contents">
+            <dt className="font-medium">{label}</dt>
+            <dd className="text-muted-foreground">{note}</dd>
+            <dd className="text-right tabular-nums">{sizeLabel(bytes)}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }

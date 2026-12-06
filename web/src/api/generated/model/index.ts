@@ -1036,6 +1036,15 @@ export interface InstanceSettingsUpdate {
 }
 
 /**
+ * The bytes the instance stores under `/data` for each kind of file, each file once.
+ */
+export interface InstanceStorage {
+  books: number;
+  networks: number;
+  pgns: number;
+}
+
+/**
  * What the instance's workers are doing now.
  */
 export interface InstanceTotals {

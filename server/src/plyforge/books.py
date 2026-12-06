@@ -388,6 +388,12 @@ class BookStore(FileStore):
         live = exists().where(Book.sha256 == sha256, Book.deleted_at.is_(None))
         return bool(await db.scalar(select(live)))
 
+    async def stored_bytes(self, db: AsyncSession) -> int:
+        """The plain bytes of the live Books whose files are here. Each Book has a file of
+        its own, so none is counted twice."""
+        rows = await db.execute(select(Book.sha256, Book.size).where(Book.deleted_at.is_(None)))
+        return await self.present_bytes([(sha256, size) for sha256, size in rows])
+
 
 def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:
     """Check the Book in `raw` and stage its plain text in `store` for the block, as

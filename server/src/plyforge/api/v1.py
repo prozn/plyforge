@@ -23,6 +23,7 @@ from plyforge.api.schemas import (
     InstanceEvent,
     InstanceSettings,
     InstanceSettingsUpdate,
+    InstanceStorage,
     InstanceTotals,
     SignInMethods,
     User,
@@ -162,6 +163,16 @@ async def set_instance_defaults(
         )
     await db.commit()
     return body
+
+
+@router.get("/instance/storage", tags=["instance"])
+async def get_instance_storage(_: AdminUser, db: Db, services: ServicesDep) -> InstanceStorage:
+    """How much disk the instance's Books, Networks and PGNs take."""
+    return InstanceStorage(
+        books=await services.books.stored_bytes(db),
+        networks=await services.networks.stored_bytes(db),
+        pgns=await services.pgns.stored_bytes(db),
+    )
 
 
 @router.get("/instance/totals", tags=["instance"])

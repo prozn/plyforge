@@ -1045,6 +1045,17 @@ class TestWorkers(Model):
     workers: list[TestWorker]
 
 
+class InstanceStorage(Model):
+    """The bytes the instance stores under `/data` for each kind of file, each file once."""
+
+    # The plain text of live Books.
+    books: int
+    # Live Networks' files as they were uploaded.
+    networks: int
+    # The gzip PGNs kept for tests.
+    pgns: int
+
+
 class InstanceTotals(Model):
     """What the instance's workers are doing now."""
 
