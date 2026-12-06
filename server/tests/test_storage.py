@@ -3,7 +3,7 @@
 import gzip
 from datetime import timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 from test_books import EPD, PGN
@@ -32,7 +32,11 @@ async def storage(client: httpx2.AsyncClient) -> dict[str, dict[str, int]]:
     return response.json()
 
 
-async def stored_bytes(client: httpx2.AsyncClient, kind: str) -> int:
+# The kinds of file the instance stores, as the storage totals name them.
+type Kind = Literal["books", "networks", "pgns"]
+
+
+async def stored_bytes(client: httpx2.AsyncClient, kind: Kind) -> int:
     return (await storage(client))[kind]["bytes"]
 
 
