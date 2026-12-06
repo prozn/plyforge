@@ -64,23 +64,29 @@ async def test_a_batch_lists_each_sides_network_and_says_whose_it_is(
 
     assert batch is not None
     assert sorted(batch["files"]) == sorted([NEXT_SHA, MAIN_SHA])
-    assert (batch["dev"]["network"], batch["dev"]["network_make_variable"]) == (
-        NEXT_SHA,
-        "EVALFILE",
-    )
-    assert (batch["base"]["network"], batch["base"]["network_make_variable"]) == (
-        MAIN_SHA,
-        "EVALFILE",
-    )
+    assert batch["dev"]["network"] == {"sha256": NEXT_SHA, "make_variable": "EVALFILE"}
+    assert batch["base"]["network"] == {"sha256": MAIN_SHA, "make_variable": "EVALFILE"}
 
 
-async def test_a_side_with_no_network_lists_none_for_it(
+async def test_a_side_with_no_network_or_whose_profile_sets_none_lists_none_for_it(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """Dev has a Network but its profile sets no variable, as for an engine that bundles
+    its own, so it builds without one; Base has none at all."""
     await instance.register_stub_engine(stub_engine)
     await _networks(instance, Main=MAIN)
+    bundled = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "bundled", "build_dir": "src", "network_make_variable": None},
+    )
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
     await instance.create_test(
-        "stub", dev_ref="patch", base_ref="main", dev_network=MAIN_SHA, base_network=None
+        "stub",
+        dev_ref="patch",
+        base_ref="main",
+        dev_network=MAIN_SHA,
+        dev_profile="bundled",
+        base_network=None,
     )
     token = (await instance.new_worker_token())["token"]
 
@@ -88,8 +94,8 @@ async def test_a_side_with_no_network_lists_none_for_it(
         batch = await worker.request_batch(bench=False)
 
     assert batch is not None
-    assert batch["files"] == [MAIN_SHA]
-    assert batch["base"]["network"] is None
+    assert batch["files"] == []
+    assert (batch["dev"]["network"], batch["base"]["network"]) == (None, None)
 
 
 async def test_a_worker_downloads_a_live_networks_file_but_never_a_deleted_ones(

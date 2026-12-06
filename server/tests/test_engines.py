@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 from stub_engine import StubEngineRepo
+from test_networks import upload as upload_network
 
 from conftest import draft, raw_worker
 
@@ -684,7 +685,10 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     await instance.client.patch(
         "/api/v1/engines/stub/profiles/default", json={"make_args": ["A=1"]}
     )
-    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    uploaded = await upload_network(instance.client, b"weights")
+    assert uploaded.status_code == HTTPStatus.CREATED, uploaded.text
+    network = uploaded.json()["sha256"]
+    await instance.create_test("stub", dev_ref="patch", base_ref="main", dev_network=network)
     moved = stub_engine.path.with_name("moved.git")
     stub_engine.path.rename(moved)
     stub_engine.path.symlink_to(moved)  # the old URL still serves the commits
@@ -710,5 +714,5 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
         batch = await worker.request_batch(bench=False)
     assert batch is not None
     assert (batch["dev"]["build_dir"], batch["dev"]["make_args"]) == ("src", ["A=1"])
-    assert batch["dev"]["network_make_variable"] == "EVALFILE"
+    assert batch["dev"]["network"] == {"sha256": network, "make_variable": "EVALFILE"}
     assert batch["dev"]["repo_url"] == stub_engine.url

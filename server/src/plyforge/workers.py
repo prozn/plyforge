@@ -37,6 +37,7 @@ from plyforge_protocol import (
     Failure,
     FileFailure,
     Hello,
+    NetworkSpec,
     PlayBatch,
     ProblemType,
     Report,
@@ -280,21 +281,31 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
         make_args=list(build.make_args),
         compilers=list(build.compilers),
         cpu_flags=in_list_order(build.cpu_flags),
-        network=test.dev_network_sha256 if dev else test.base_network_sha256,
-        network_make_variable=build.network_make_variable,
+        network=_network_spec(test, side),
     )
+
+
+def _network_spec(test: models.Test, side: models.Side) -> NetworkSpec | None:
+    """The Network one side of a test builds with, as its snapshot names it; None when
+    it has none, or its Build profile sets no variable for one, as for an engine that
+    bundles its own."""
+    dev = side == models.Side.DEV
+    sha256 = test.dev_network_sha256 if dev else test.base_network_sha256
+    variable = BuildSnapshot.stored(
+        test.dev_build if dev else test.base_build
+    ).network_make_variable
+    if sha256 is None or variable is None:
+        return None
+    return NetworkSpec(sha256=sha256, make_variable=variable)
 
 
 def batch_files(test: models.Test) -> list[str]:
     """The SHA-256 of each file a test's snapshot plays with, each once: its Book and
-    each side's Network, those it has."""
+    the Network each side builds with, those it has."""
     book = _book_spec(test)
-    files = [
-        None if book is None else book.sha256,
-        test.dev_network_sha256,
-        test.base_network_sha256,
-    ]
-    return list(dict.fromkeys(sha256 for sha256 in files if sha256 is not None))
+    networks = [_network_spec(test, side) for side in models.Side]
+    files = [book, *networks]
+    return list(dict.fromkeys(file.sha256 for file in files if file is not None))
 
 
 def _book_spec(test: models.Test) -> BookSpec | None:

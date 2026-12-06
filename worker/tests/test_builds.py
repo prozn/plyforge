@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler
+from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler, NetworkSpec
 from plyforge_worker.builds import build_engine
 
 if TYPE_CHECKING:
@@ -116,8 +116,7 @@ async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
             build_dir=".",
             make_args=["EVALFILE=stale.nnue"],
             compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
-            network=network.name,
-            network_make_variable="EVALFILE",
+            network=NetworkSpec(sha256=network.name, make_variable="EVALFILE"),
         )
 
     home = tmp_path / "worker"
