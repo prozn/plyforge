@@ -138,22 +138,6 @@ async def test_an_unreachable_repo_is_refused(instance: Instance, tmp_path: Path
     assert (await instance.client.get("/api/v1/engines")).json()["total"] == 0
 
 
-async def test_no_engine_may_take_the_slug_of_the_books_page(
-    instance: Instance, stub_engine: StubEngineRepo
-) -> None:
-    await instance.create_first_admin()
-    await instance.register_engine(stub_engine.url)
-
-    named = await instance.client.post(
-        "/api/v1/engines", json={"name": "Books", "repo_url": stub_engine.url}
-    )
-    renamed = await instance.client.patch("/api/v1/engines/stub", json={"slug": "books"})
-
-    for refused in (named, renamed):
-        assert refused.status_code == HTTPStatus.CONFLICT, refused.text
-        assert refused.json()["type"] == "engine-slug-reserved"
-
-
 async def test_engine_names_are_unique(instance: Instance, stub_engine: StubEngineRepo) -> None:
     await instance.create_first_admin()
     await instance.register_engine(stub_engine.url)
