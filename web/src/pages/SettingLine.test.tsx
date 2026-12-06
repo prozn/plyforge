@@ -137,6 +137,27 @@ describe("a setting line", () => {
     );
   });
 
+  it("shows no Network for a side whose Build profile sets no network variable", () => {
+    const main = "a".repeat(64);
+    const next = "b".repeat(64);
+    render({
+      row: row("dev.network"),
+      preview: {
+        ...preview,
+        stack: {
+          "dev.network": [
+            { source: "engine", label: "Stub", value: main, applied: false },
+            { source: "override", label: "Override", value: next, applied: false },
+          ],
+        },
+      },
+      overrides: { "dev.network": next },
+      notices: ["Dev's Build profile bundled sets no network make variable."],
+    });
+    expect(button("Dev Network: No Network. Change")).toBeDefined();
+    expect(tag()?.getAttribute("title")).toContain("Override: bbbbbbbbbbbb (doesn't apply)");
+  });
+
   it("shows an Override equal to the default as an Override", () => {
     render({ row: row("tc"), overrides: { tc: "20+0.2" } });
     expect(tag()?.textContent).toBe("Override");

@@ -3,7 +3,9 @@
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from sqlalchemy import text
 from stub_engine import StubEngineRepo
+from test_networks import upload as upload_network
 
 from conftest import draft, raw_worker
 
@@ -12,6 +14,8 @@ TUNE_NPS = 750_000
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
     from conftest import Instance, StartInstance
 
@@ -299,6 +303,65 @@ async def test_an_invalid_network_make_variable_is_refused_with_a_problem(
     for response in (created, edited):
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
         assert response.headers["content-type"] == "application/problem+json"
+
+
+async def test_make_args_may_not_set_the_profiles_own_network_make_variable(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """The worker sets that variable to the Network's path. One case for each request
+    that can bring the two together: creating a profile with both, editing in make
+    arguments that set the variable, and editing in the variable a make argument sets.
+    A profile that sets no variable may pass EVALFILE itself."""
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"make_args": ["NNUE=nn.bin"]}
+    )
+
+    created = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "nnue", "make_args": ["EVALFILE=nn.bin"]},
+    )
+    args_edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"make_args": ["EVALFILE=nn.bin"]}
+    )
+    variable_edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default", json={"network_make_variable": "NNUE"}
+    )
+    bundled = await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "bundled", "make_args": ["EVALFILE=nn.bin"], "network_make_variable": None},
+    )
+
+    for response in (created, args_edited, variable_edited):
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.text
+        assert response.json()["type"] == "network-make-variable-in-make-args"
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
+    engine = (await instance.client.get("/api/v1/engines/stub")).json()
+    [default] = [p for p in engine["build_profiles"] if p["name"] == "default"]
+    assert (default["make_args"], default["network_make_variable"]) == (
+        ["NNUE=nn.bin"],
+        "EVALFILE",
+    )
+
+
+async def test_a_profile_saved_with_the_clash_still_takes_other_edits(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """Profiles saved before make arguments were checked against the variable."""
+    await instance.register_stub_engine(stub_engine)
+    await connection.execute(text("UPDATE build_profiles SET make_args = ARRAY['EVALFILE=nn.bin']"))
+
+    # As the profile form sends it: every field, the clashing two unchanged.
+    edited = await instance.client.patch(
+        "/api/v1/engines/stub/profiles/default",
+        json={
+            "name": "renamed",
+            "make_args": ["EVALFILE=nn.bin"],
+            "network_make_variable": "EVALFILE",
+        },
+    )
+
+    assert edited.status_code == HTTPStatus.OK, edited.text
 
 
 async def test_a_renamed_engine_redirects_from_its_old_slug(
@@ -628,14 +691,22 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
     await instance.client.patch(
         "/api/v1/engines/stub/profiles/default", json={"make_args": ["A=1"]}
     )
-    await instance.create_test("stub", dev_ref="patch", base_ref="main")
+    uploaded = await upload_network(instance.client, b"weights")
+    assert uploaded.status_code == HTTPStatus.CREATED, uploaded.text
+    network = uploaded.json()["sha256"]
+    await instance.create_test("stub", dev_ref="patch", base_ref="main", dev_network=network)
     moved = stub_engine.path.with_name("moved.git")
     stub_engine.path.rename(moved)
     stub_engine.path.symlink_to(moved)  # the old URL still serves the commits
 
     edited = await instance.client.patch(
         "/api/v1/engines/stub/profiles/default",
-        json={"build_dir": ".", "make_args": ["A=2"], "oses": ["windows"]},
+        json={
+            "build_dir": ".",
+            "make_args": ["A=2"],
+            "network_make_variable": None,
+            "oses": ["windows"],
+        },
     )
     repointed = await instance.client.patch(
         "/api/v1/engines/stub", json={"repo_url": moved.as_uri()}
@@ -649,4 +720,5 @@ async def test_a_test_keeps_building_as_it_was_set_up_when_its_engine_changes(
         batch = await worker.request_batch(bench=False)
     assert batch is not None
     assert (batch["dev"]["build_dir"], batch["dev"]["make_args"]) == ("src", ["A=1"])
+    assert batch["dev"]["network"] == {"sha256": network, "make_variable": "EVALFILE"}
     assert batch["dev"]["repo_url"] == stub_engine.url

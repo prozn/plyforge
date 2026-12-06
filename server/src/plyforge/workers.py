@@ -37,6 +37,7 @@ from plyforge_protocol import (
     Failure,
     FileFailure,
     Hello,
+    NetworkSpec,
     PlayBatch,
     ProblemType,
     Report,
@@ -280,12 +281,31 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
         make_args=list(build.make_args),
         compilers=list(build.compilers),
         cpu_flags=in_list_order(build.cpu_flags),
+        network=_network_spec(test, side),
     )
 
 
-def batch_files(book: BookSpec | None) -> list[str]:
-    """The SHA-256 of each file a test's snapshot plays with: its `book`, if it has one."""
-    return [] if book is None else [book.sha256]
+def _network_spec(test: models.Test, side: models.Side) -> NetworkSpec | None:
+    """The Network one side of a test builds with, as its snapshot names it; None when
+    it has none, or its Build profile sets no variable for one, as for an engine that
+    bundles its own."""
+    dev = side == models.Side.DEV
+    sha256 = test.dev_network_sha256 if dev else test.base_network_sha256
+    variable = BuildSnapshot.stored(
+        test.dev_build if dev else test.base_build
+    ).network_make_variable
+    if sha256 is None or variable is None:
+        return None
+    return NetworkSpec(sha256=sha256, make_variable=variable)
+
+
+def batch_files(test: models.Test) -> list[str]:
+    """The SHA-256 of each file a test's snapshot plays with, each once: its Book and
+    the Network each side builds with, those it has."""
+    book = _book_spec(test)
+    networks = [_network_spec(test, side) for side in models.Side]
+    files = [book, *networks]
+    return list(dict.fromkeys(file.sha256 for file in files if file is not None))
 
 
 def _book_spec(test: models.Test) -> BookSpec | None:
@@ -469,7 +489,7 @@ async def _lease(
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),
         base=_build_spec(test.base_engine, models.Side.BASE, test),
         lease_seconds=LEASE.total_seconds(),
-        files=batch_files(book),
+        files=batch_files(test),
         book=book,
         save_pgns=test.save_pgns,
         perturbations=[]
@@ -789,7 +809,7 @@ async def record_failure(
         await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     if isinstance(failure, FileFailure):
-        if failure.file not in batch_files(_book_spec(test)):
+        if failure.file not in batch_files(test):
             raise _invalid("The failed file is not one of the Batch's files.")
         block = models.TestBlock(
             reason=models.BlockReason.FILE_FAILED, file=failure.file, detail=failure.error

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler
+from plyforge_protocol import AcceptedCompiler, BuildSpec, Compiler, NetworkSpec
 from plyforge_worker.builds import build_engine
 
 if TYPE_CHECKING:
@@ -65,7 +65,7 @@ async def test_the_binary_make_names_for_this_platform_is_built_and_then_reused(
     )
     home = tmp_path / "worker"
 
-    binary = await build_engine(spec, home, "gcc 15.2.0", {})
+    binary = await build_engine(spec, home, "gcc 15.2.0", {}, {})
 
     suffix = ".exe" if sys.platform == "win32" else ""
     assert binary.name == f"engine-{sha[:12]}{suffix}"
@@ -74,4 +74,59 @@ async def test_the_binary_make_names_for_this_platform_is_built_and_then_reused(
     # Out of reach, so that only the built binary can answer the second call.
     repo.rename(tmp_path / "gone")
     (home / "repos").rename(tmp_path / "gone-repos")
-    assert await build_engine(spec, home, "gcc 15.2.0", {}) == binary
+    assert await build_engine(spec, home, "gcc 15.2.0", {}, {}) == binary
+
+
+# Writes the Network path make was given into the "binary", so the test can see it.
+NETWORK_MAKEFILE = """\
+ifeq ($(OS),Windows_NT)
+    OUT := $(EXE).exe
+else
+    OUT := $(EXE)
+endif
+
+default:
+\tprintf '%s\\n' '$(EVALFILE)' > $(OUT)
+"""
+
+
+async def test_a_binary_is_built_with_its_network_and_cached_apart_by_its_hash(
+    tmp_path: Path,
+) -> None:
+    """The make arguments also set the variable, as a snapshot taken before the API
+    refused that may: the worker's value comes last, so it wins."""
+    root = tmp_path / "engine"
+    root.mkdir()
+    (root / "Makefile").write_text(NETWORK_MAKEFILE)
+    _git("init", "--quiet", cwd=root)
+    _git("add", ".", cwd=root)
+    _git("commit", "--quiet", "-m", "engine", cwd=root)
+    sha = _git("rev-parse", "HEAD", cwd=root)
+    networks = tmp_path / "files"
+    networks.mkdir()
+    first, second = networks / ("a" * 64), networks / ("b" * 64)
+    files = {path.name: path for path in (first, second)}
+
+    def spec(network: Path) -> BuildSpec:
+        return BuildSpec(
+            engine="engine",
+            repo_url=root.as_uri(),
+            ref="main",
+            sha=sha,
+            build_dir=".",
+            make_args=["EVALFILE=stale.nnue"],
+            compilers=[AcceptedCompiler(compiler=Compiler.GCC)],
+            network=NetworkSpec(sha256=network.name, make_variable="EVALFILE"),
+        )
+
+    home = tmp_path / "worker"
+
+    one = await build_engine(spec(first), home, "gcc 15.2.0", {}, files)
+    two = await build_engine(spec(second), home, "gcc 15.2.0", {}, files)
+    root.rename(tmp_path / "gone")
+    (home / "repos").rename(tmp_path / "gone-repos")
+    again = await build_engine(spec(first), home, "gcc 15.2.0", {}, files)
+
+    assert one.read_text() == f"{first}\n"
+    assert two.read_text() == f"{second}\n"
+    assert again == one

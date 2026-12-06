@@ -5,6 +5,9 @@ An upload arrives in a scratch file, capped as it streams. What the caller makes
 (decompressed, checked, hashed) is staged next to the published files, then published
 for the commit that records it and removed again if that commit fails. Each kind of
 file has its own `FileStore`, with its own root under `/data` and its own `adding` lock.
+
+A kind of file whose records workers may fetch it by says which records are live, so
+`live_file` finds the file a hash names in whichever store holds a live one.
 """
 
 import contextlib
@@ -16,7 +19,16 @@ from typing import IO, TYPE_CHECKING, Protocol
 import anyio
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Generator
+    from collections.abc import (
+        AsyncGenerator,
+        AsyncIterable,
+        Awaitable,
+        Callable,
+        Generator,
+        Iterable,
+    )
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 MB = 1024 * 1024
 # What a compressed file may hold beyond its content: its headers, or the little a
@@ -144,3 +156,24 @@ class FileStore:
                 if not await committed():
                     self.remove(staged.sha256)
             raise
+
+
+class RecordedStore(Protocol):
+    """A store whose files have records, such as Books, that say whether a file is live."""
+
+    def path(self, sha256: str) -> Path: ...
+
+    async def is_live(self, db: AsyncSession, sha256: str) -> bool:
+        """Whether a record that isn't deleted names the file `sha256`."""
+        ...
+
+
+async def live_file(db: AsyncSession, stores: Iterable[RecordedStore], sha256: str) -> Path | None:
+    """The file named `sha256` in the first of `stores` where a live record names it and
+    the file is here; None if there is none. A file whose only records are deleted is
+    never found, should it have stayed behind."""
+    for store in stores:
+        path = store.path(sha256)
+        if await store.is_live(db, sha256) and path.is_file():
+            return path
+    return None

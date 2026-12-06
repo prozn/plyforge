@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ConfigDict, JsonValue
+from sqlalchemy import exists, select
 
 from plyforge.file_store import MB, CappedWriter, FileStore, FileTooLarge
 from plyforge.models import Book, BookFormat, BookState, BookVariant
@@ -27,6 +28,8 @@ from plyforge.models import Book, BookFormat, BookState, BookVariant
 if TYPE_CHECKING:
     from collections.abc import Generator
     from contextlib import AbstractAsyncContextManager
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
@@ -379,6 +382,11 @@ class _Lines:
 class BookStore(FileStore):
     """The Books' plain text, under `/data/books`. A type of its own, so a Network's store
     is never passed for it: both name files by SHA-256, so a mix-up would not fail loudly."""
+
+    async def is_live(self, db: AsyncSession, sha256: str) -> bool:
+        """Whether a Book that isn't deleted has the file `sha256`."""
+        live = exists().where(Book.sha256 == sha256, Book.deleted_at.is_(None))
+        return bool(await db.scalar(select(live)))
 
 
 def stage_book(store: BookStore, raw: Path, cap: int) -> AbstractAsyncContextManager[Intake]:

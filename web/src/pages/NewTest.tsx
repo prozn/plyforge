@@ -34,12 +34,12 @@ import { type LinkedEngine, mayEditEngine, startingEngine } from "./engineSettin
 import { Field, PageHeader } from "./Field";
 import {
   BLANK_SIDES,
-  defaultLayer,
   draftOverrides,
   draftSide,
   type Editing,
   type Edits,
   editorOf,
+  effectiveValue,
   fieldErrors,
   fieldOf,
   grouped,
@@ -334,7 +334,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`));
   // The effective value of a setting as shown, for a clone to compare with its original.
   const effective = (path: SettingPath) =>
-    path in overrides ? overrides[path] : defaultLayer(stackWith(shown, path, overrides))?.value;
+    effectiveValue(stackWith(shown, path, overrides), path, overrides);
   const changedFrom = (path: SettingPath) => {
     if (!clone) return undefined;
     const changed = changedSince(clone.draft.original, path, effective(path));

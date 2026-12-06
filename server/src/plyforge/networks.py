@@ -12,6 +12,8 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from sqlalchemy import exists, select
+
 from plyforge.file_store import FileStore
 from plyforge.models import Network, NetworkState
 
@@ -19,12 +21,19 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
     from pathlib import Path
 
+    from sqlalchemy.ext.asyncio import AsyncSession
+
 _CHUNK = 1 << 20
 
 
 class NetworkStore(FileStore):
     """The Networks' files, under `/data/networks`. A type of its own, so the Books' store
     is never passed for it: both name files by SHA-256, so a mix-up would not fail loudly."""
+
+    async def is_live(self, db: AsyncSession, sha256: str) -> bool:
+        """Whether a Network of any Engine that isn't deleted has the file `sha256`."""
+        live = exists().where(Network.sha256 == sha256, Network.deleted_at.is_(None))
+        return bool(await db.scalar(select(live)))
 
 
 @dataclass(frozen=True)

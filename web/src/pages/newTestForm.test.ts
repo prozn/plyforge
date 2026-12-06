@@ -8,6 +8,7 @@ import {
   draftSide,
   type Editing,
   editorOf,
+  effectiveValue,
   fieldErrors,
   fileNames,
   formatParameters,
@@ -73,6 +74,21 @@ describe("source tags", () => {
     expect(stackTitle("games", [{ ...instance, value: 20000 }, skipped])).toBe(
       "Instance: 20000\nLTC: no maximum (doesn't apply)",
     );
+  });
+});
+
+describe("a setting's effective value", () => {
+  it("is the Override, or else the defaults' value", () => {
+    expect(effectiveValue([instance, engine], "tc", {})).toBe("20+0.2");
+    expect(effectiveValue([instance, engine], "tc", { tc: "1+0.01" })).toBe("1+0.01");
+  });
+
+  it("is none where the preview applies no layer, as for a side that builds without a Network", () => {
+    const unused: SettingLayer[] = [
+      { source: "engine", label: "Stub", value: "a".repeat(64), applied: false },
+      { source: "override", label: "Override", value: "b".repeat(64), applied: false },
+    ];
+    expect(effectiveValue(unused, "dev.network", { "dev.network": "b".repeat(64) })).toBeNull();
   });
 });
 

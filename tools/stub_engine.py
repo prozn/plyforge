@@ -22,6 +22,9 @@ DEFAULT_BENCH = 1234567
 BUILD_ERROR = "stub engine: this commit does not build"
 # What `make` prints for a commit made with `breaks="binary"`, building nothing.
 NO_BINARY = "stub engine: nothing to build here"
+# What `make` prints, failing, for a commit made with `network=...` when the Network it
+# expects doesn't arrive as it should.
+WRONG_NETWORK = "stub engine: not the expected Network"
 
 _GIT_ENV = {
     "GIT_AUTHOR_NAME": "Stub Author",
@@ -91,7 +94,7 @@ class StubEngineRepo:
         )
         return StubEngineRepo(path=path, _work=work)
 
-    def commit(
+    def commit(  # noqa: PLR0913  # one keyword option per way a commit's engine differs
         self,
         *,
         bench: int,
@@ -99,13 +102,19 @@ class StubEngineRepo:
         branch: str = "main",
         bench_line: bool = True,
         breaks: Literal["bench", "build", "binary"] | None = None,
+        network: bytes | Literal["unset"] | None = None,
     ) -> str:
         """Commit a change of bench to `branch` (created from HEAD if new); returns its SHA.
 
         The message ends in a `Bench: N` line unless `bench_line` is False. `breaks`
         breaks the engine: with "bench", its `bench` prints nothing and exits with
         status 1; with "build", compiling it stops at an `#error` naming BUILD_ERROR;
-        with "binary", `make` prints NO_BINARY and succeeds without building anything."""
+        with "binary", `make` prints NO_BINARY and succeeds without building anything.
+
+        `network` makes `make` check `EVALFILE`: given bytes, it must be set on
+        make's command line to a path, from `src/`, whose file holds those bytes; given
+        "unset", it must not be set there at all. Otherwise make fails with
+        WRONG_NETWORK."""
         _git("checkout", "--quiet", "-B", branch, cwd=self._work)
         header = f"#define BENCH {bench}\n"
         if breaks == "bench":
@@ -116,6 +125,12 @@ class StubEngineRepo:
         makefile = (SOURCES / "Makefile").read_text()
         if breaks == "binary":
             makefile = f"$(EXE):\n\t@echo '{NO_BINARY}'\n"
+        expected = self._work / BUILD_DIR / "expected.nnue"
+        expected.unlink(missing_ok=True)
+        if network is not None:
+            makefile = _network_check(network) + makefile
+        if isinstance(network, bytes):
+            expected.write_bytes(network)
         (self._work / BUILD_DIR / "Makefile").write_text(makefile)
         _git("add", "--all", cwd=self._work)
         if bench_line:
@@ -131,6 +146,19 @@ class StubEngineRepo:
 
     def sha(self, ref: str) -> str:
         return _git("rev-parse", f"{ref}^{{commit}}", cwd=self._work)
+
+
+def _network_check(network: bytes | Literal["unset"]) -> str:
+    """Makefile lines, ahead of the rest, that fail unless EVALFILE arrives as
+    `StubEngineRepo.commit` says for `network`."""
+    fail = f"$(error {WRONG_NETWORK}: EVALFILE=$(EVALFILE))"
+    if network == "unset":
+        return f"ifeq ($(origin EVALFILE),command line)\n{fail}\nendif\n"
+    return (
+        f"ifneq ($(origin EVALFILE),command line)\n{fail}\nendif\n"
+        "ifneq ($(shell cmp -s '$(EVALFILE)' expected.nnue && echo same),same)\n"
+        f"{fail}\nendif\n"
+    )
 
 
 if __name__ == "__main__":

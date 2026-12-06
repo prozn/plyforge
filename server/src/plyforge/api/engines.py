@@ -664,7 +664,9 @@ def _apply_settings(
     fields: Iterable[str],
 ) -> None:
     """Copy `fields` of `body` onto `profile` in the forms it stores: compilers as JSON,
-    each CPU flag and operating system once."""
+    each CPU flag and operating system once. Refuses make arguments that set the
+    profile's network make variable, if this changes either."""
+    before = (profile.make_args, profile.network_make_variable)
     for field in fields:
         value = getattr(body, field)
         if field == "compilers":
@@ -672,6 +674,22 @@ def _apply_settings(
         elif field in {"cpu_flags", "oses"}:
             value = list(dict.fromkeys(value))
         setattr(profile, field, value)
+    if (profile.make_args, profile.network_make_variable) != before:
+        _refuse_network_variable_in_make_args(profile)
+
+
+def _refuse_network_variable_in_make_args(profile: models.BuildProfile) -> None:
+    """The worker sets the profile's network make variable to the Network's path, so its
+    make arguments may not set it too. Checked only when a change touches either, so a
+    profile saved before this rule still takes other edits."""
+    variable = profile.network_make_variable
+    if any(argument.partition("=")[0] == variable for argument in profile.make_args):
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "network-make-variable-in-make-args",
+            f"The worker sets {variable} to the Network's path, so make arguments may "
+            "not set it too.",
+        )
 
 
 async def _make_default(

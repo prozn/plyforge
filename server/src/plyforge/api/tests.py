@@ -105,6 +105,7 @@ from plyforge.defaults import (
     books_named,
     resolve,
     spsa_parameter,
+    stored_overrides,
 )
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_priority
@@ -499,6 +500,11 @@ async def _engine_layer(
         name=engine.name,
         defaults={} if row is None else row.settings,
         profiles=engine.profile_names,
+        networkless_profiles=frozenset(
+            profile.name
+            for profile in engine.build_profiles
+            if profile.network_make_variable is None
+        ),
         default_profile=profile_named(engine, None).name,
         networks=networks,
         default_network=default_network,
@@ -732,7 +738,7 @@ async def create_test(
         setting_sources={
             path: resolved.source.value for path, resolved in resolution.settings.items()
         },
-        overrides=SIDED_SETTINGS.dump_python(body.overrides, mode="json"),
+        overrides=stored_overrides(body.overrides, resolution),
         preset=body.preset,
         title=body.title,
         description=body.description,

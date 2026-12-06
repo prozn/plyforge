@@ -7,6 +7,7 @@ import {
   asParameters,
   defaultLayer,
   type Editor,
+  effectiveValue,
   fileNames,
   formatParameters,
   formatValue,
@@ -142,7 +143,10 @@ export function SettingLine({
   const networkNames = fileNames(networks);
   const format = (shownValue: JsonValue | OverrideValue | null | undefined) =>
     formatValue(row.path, shownValue, names, networkNames);
-  const shown = preview === undefined && !overridden ? "…" : format(value);
+  const shown =
+    preview === undefined && !overridden
+      ? "…"
+      : format(effectiveValue(layers, row.path, overrides));
   const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
   return (
     <div
