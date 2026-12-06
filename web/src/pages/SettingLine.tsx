@@ -1,13 +1,13 @@
 import { type KeyboardEvent, type ReactNode, useState } from "react";
-import type { Book, JsonValue, TestPreview } from "@/api/generated/model";
+import type { Book, JsonValue, Network, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import {
   asParameters,
-  bookNames,
   defaultLayer,
   type Editor,
+  fileNames,
   formatParameters,
   formatValue,
   type Overrides,
@@ -21,8 +21,8 @@ import {
   stackWith,
 } from "./newTestForm";
 
-// The Book picker's value for no Book: never a hash.
-const NO_BOOK = "none";
+// The Book and Network pickers' value for none: never a hash.
+const NO_FILE = "none";
 // A switch's values, as its choices.
 const SWITCH_CHOICES = [
   { value: "on", label: "On" },
@@ -106,6 +106,7 @@ export function SettingLine({
   overrides,
   profiles,
   books,
+  networks,
   editing,
   errors,
   notices,
@@ -121,6 +122,8 @@ export function SettingLine({
   overrides: Overrides;
   profiles: string[];
   books: readonly Book[];
+  // The Networks of the side's Engine, for a side's Network.
+  networks: readonly Network[];
   editing: boolean;
   errors: string[];
   notices: string[];
@@ -135,8 +138,11 @@ export function SettingLine({
   const below = defaultLayer(layers);
   const value = overridden ? overrides[row.path] : below?.value;
   const tag = sourceTag(layers, overridden);
-  const names = bookNames(books);
-  const shown = preview === undefined && !overridden ? "…" : formatValue(row.path, value, names);
+  const names = fileNames(books);
+  const networkNames = fileNames(networks);
+  const format = (shownValue: JsonValue | OverrideValue | null | undefined) =>
+    formatValue(row.path, shownValue, names, networkNames);
+  const shown = preview === undefined && !overridden ? "…" : format(value);
   const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
   return (
     <div
@@ -155,6 +161,7 @@ export function SettingLine({
             initial={value}
             profiles={profiles}
             books={books}
+            networks={networks}
             onDone={onDone}
           />
         ) : (
@@ -173,17 +180,17 @@ export function SettingLine({
                 {sameAsDefault ? (
                   "(same as default)"
                 ) : (
-                  <span className="line-through">{formatValue(row.path, below.value, names)}</span>
+                  <span className="line-through">{format(below.value)}</span>
                 )}
               </span>
             )}
             {changed && (
               <span
                 className="ml-2 font-sans text-xs text-rose-600"
-                title={`Test #${changed.test} had ${formatValue(row.path, changed.was, names)}`}
+                title={`Test #${changed.test} had ${format(changed.was)}`}
                 data-testid="clone-changed"
               >
-                #{changed.test}: {formatValue(row.path, changed.was, names)}
+                #{changed.test}: {format(changed.was)}
               </span>
             )}
             <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
@@ -194,7 +201,9 @@ export function SettingLine({
         <span className="flex items-center gap-1">
           <SourceTag
             source={tag.source}
-            title={layers.length > 0 ? stackTitle(row.path, layers, names) : undefined}
+            title={
+              layers.length > 0 ? stackTitle(row.path, layers, names, networkNames) : undefined
+            }
           >
             {tag.text}
           </SourceTag>
@@ -223,7 +232,8 @@ export function SettingLine({
  * A setting's editor. Text and numbers finish on Enter or on leaving the field, if
  * anything was typed; Escape leaves the setting as it was. Picking a choice finishes at
  * once, even the default's own value, and so does an explicit none's button. A Book is
- * picked from the live ones, or none.
+ * picked from the live ones, or none, and a side's Network from its Engine's live ones,
+ * or none.
  */
 export function SettingEditor({
   editor,
@@ -231,6 +241,7 @@ export function SettingEditor({
   initial,
   profiles,
   books,
+  networks = [],
   onDone,
 }: {
   editor: Editor;
@@ -238,6 +249,7 @@ export function SettingEditor({
   initial: unknown;
   profiles: string[];
   books: readonly Book[];
+  networks?: readonly Network[];
   onDone: (value: OverrideValue | undefined) => void;
 }) {
   if (editor.kind === "parameters") {
@@ -250,9 +262,20 @@ export function SettingEditor({
       initial={initial}
       profiles={profiles}
       books={books}
+      networks={networks}
       onDone={onDone}
     />
   );
+}
+
+/** The choices of a picked setting: none, then each live file by name. */
+function fileChoices(none: string, files: readonly (Book | Network)[]) {
+  return [
+    { value: NO_FILE, label: none },
+    ...files
+      .filter((file) => file.state === "live")
+      .map((file) => ({ value: file.sha256, label: file.name })),
+  ];
 }
 
 function ValueEditor({
@@ -261,6 +284,7 @@ function ValueEditor({
   initial,
   profiles,
   books,
+  networks,
   onDone,
 }: {
   editor: Exclude<Editor, { kind: "parameters" }>;
@@ -268,6 +292,7 @@ function ValueEditor({
   initial: unknown;
   profiles: string[];
   books: readonly Book[];
+  networks: readonly Network[];
   onDone: (value: OverrideValue | undefined) => void;
 }) {
   const start = typeof initial === "string" || typeof initial === "number" ? String(initial) : "";
@@ -287,8 +312,10 @@ function ValueEditor({
     editor.kind === "choice" ||
     editor.kind === "switch" ||
     editor.kind === "profile" ||
-    editor.kind === "book"
+    editor.kind === "book" ||
+    editor.kind === "network"
   ) {
+    const picksFile = editor.kind === "book" || editor.kind === "network";
     const choices =
       editor.kind === "choice"
         ? editor.choices
@@ -296,12 +323,9 @@ function ValueEditor({
           ? SWITCH_CHOICES
           : editor.kind === "profile"
             ? profiles.map((name) => ({ value: name, label: name }))
-            : [
-                { value: NO_BOOK, label: "No Book" },
-                ...books
-                  .filter((book) => book.state === "live")
-                  .map((book) => ({ value: book.sha256, label: book.name })),
-              ];
+            : editor.kind === "book"
+              ? fileChoices("No Book", books)
+              : fileChoices("No Network", networks);
     return (
       <NativeSelect
         aria-label={label}
@@ -310,7 +334,7 @@ function ValueEditor({
         onChange={(event) => {
           const value = event.target.value;
           if (editor.kind === "switch") onDone(value === "on");
-          else onDone(editor.kind === "book" && value === NO_BOOK ? null : value);
+          else onDone(picksFile && value === NO_FILE ? null : value);
         }}
         onBlur={() => onDone(undefined)}
         className="h-7 font-mono text-[13px]"

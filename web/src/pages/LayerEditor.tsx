@@ -2,11 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getPreviewTestMutationKey } from "@/api/generated";
-import type { Book, Source } from "@/api/generated/model";
+import type { Book, Network, Source } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
-import { bookNames, formatValue, type Overrides, type SettingPath } from "./newTestForm";
+import { fileNames, formatValue, type Overrides, type SettingPath } from "./newTestForm";
 import { Messages, SettingEditor, SettingLabel, SourceTag } from "./SettingLine";
 
 /** A save's problems beside the settings they name, and the rest apart. */
@@ -43,6 +43,7 @@ export function LayerEditor({
   inherited,
   profiles,
   books,
+  networks = [],
   editable,
   onSave,
   saving,
@@ -56,6 +57,8 @@ export function LayerEditor({
   inherited: (path: SettingPath) => Inherited | undefined;
   profiles: string[];
   books: readonly Book[];
+  // A Preset's Engine's Networks, for the Network it may name.
+  networks?: readonly Network[];
   editable: boolean;
   onSave: (values: Overrides) => void;
   saving: boolean;
@@ -67,7 +70,10 @@ export function LayerEditor({
   // The instance's defaults give every setting of their type.
   const clearable = kind !== "instance";
   const problems = layerErrors(kind, error);
-  const names = bookNames(books);
+  const names = fileNames(books);
+  const networkNames = fileNames(networks);
+  const format = (path: SettingPath, value: Overrides[SettingPath]) =>
+    formatValue(path, value, names, networkNames);
   return (
     <div className="grid gap-2">
       <div className="rounded-lg border py-1" data-testid={`layer-${kind}`}>
@@ -76,7 +82,7 @@ export function LayerEditor({
           const below = inherited(row.path);
           const value = given ? values[row.path] : below?.value;
           const tag = given ? own : below;
-          const shown = value === undefined ? "–" : formatValue(row.path, value, names);
+          const shown = value === undefined ? "–" : format(row.path, value);
           return (
             <div
               key={row.path}
@@ -92,6 +98,7 @@ export function LayerEditor({
                     initial={value}
                     profiles={profiles}
                     books={books}
+                    networks={networks}
                     onDone={(edited) => {
                       if (edited !== undefined) setValues({ ...values, [row.path]: edited });
                       setEditing(null);
@@ -118,7 +125,7 @@ export function LayerEditor({
                       source={tag.source}
                       title={
                         given && below
-                          ? `${below.label}: ${formatValue(row.path, below.value, names)}\n${own.label}: ${shown}`
+                          ? `${below.label}: ${format(row.path, below.value)}\n${own.label}: ${shown}`
                           : undefined
                       }
                     >

@@ -8,6 +8,7 @@ import {
   gamesLabel,
   mayRetry,
   maySetPriority,
+  networkLabel,
   pgnsLabel,
   showsProgress,
   stateLabel,
@@ -156,6 +157,12 @@ describe("a test's Book", () => {
     );
     expect(bookLabel({ ...epd, format: "pgn" })).toBe("UHO 2024 (PGN, every move)");
     expect(bookLabel(null)).toBe("None");
+  });
+});
+
+describe("networkLabel", () => {
+  it("names a side's Network with the start of its hash", () => {
+    expect(networkLabel({ name: "nn-1", sha256: "ab".repeat(32) })).toBe("nn-1 (abababababab)");
   });
 });
 

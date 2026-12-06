@@ -20,6 +20,7 @@ import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
 import { useBooks } from "./useBooks";
+import { useNetworks } from "./useNetworks";
 
 function defaultProfile(engine: Engine): string {
   return engine.build_profiles.find((profile) => profile.is_default)?.name ?? "";
@@ -166,6 +167,7 @@ function PresetItem({
   );
   const remove = usePresetMutation(() => deletePreset(engine.slug, preset.name));
   const books = useBooks();
+  const networks = useNetworks(engine.slug);
   const saved = fromLayer("preset", preset.settings);
   return (
     <details className="group rounded-lg border" data-testid={`preset-${preset.name}`}>
@@ -215,6 +217,7 @@ function PresetItem({
           inherited={() => undefined}
           profiles={profileNames(engine)}
           books={books}
+          networks={networks}
           editable={editable}
           onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
           saving={update.isPending}

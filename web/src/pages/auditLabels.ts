@@ -131,6 +131,7 @@ const SETTING_LABELS: Record<string, string> = {
   scale_method: "scale method",
   syzygy: "Syzygy tables",
   book: "Book",
+  network: "Network",
   save_pgns: "Save PGNs",
   threads: "threads",
   profile: "Build profile",
@@ -171,7 +172,10 @@ function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
   // A Book or Network by its short hash: the log keeps no name, which may change.
-  if ((key === "book" || key === "default_network") && typeof value === "string") {
+  if (
+    (key === "book" || key === "network" || key === "default_network") &&
+    typeof value === "string"
+  ) {
     return shortHash(value);
   }
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");

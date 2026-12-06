@@ -2,12 +2,14 @@ import type {
   Test,
   TestAction,
   TestBook,
+  TestNetwork,
   TestPgns,
   TestState,
   TestType,
   User,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
+import { shortHash } from "./fileLabels";
 
 export const TEST_TYPE_LABELS: Record<TestType, string> = {
   fixed_games: "Fixed-games",
@@ -147,6 +149,11 @@ export function bookLabel(book: TestBook | null): string {
     details.push(book.plies === null ? "every move" : `${book.plies} plies`);
   if (book.variant === "frc") details.push("FRC");
   return `${book.name} (${details.join(", ")})`;
+}
+
+/** A side's Network: its name and the start of its hash. */
+export function networkLabel(network: TestNetwork): string {
+  return `${network.name} (${shortHash(network.sha256)})`;
 }
 
 const MB = 1024 * 1024;

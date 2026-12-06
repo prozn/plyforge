@@ -29,7 +29,7 @@ from pydantic import (
 )
 
 from plyforge import spsa
-from plyforge.models import BookState, ScaleMethod, Side, TestType
+from plyforge.models import BookState, NetworkState, ScaleMethod, Side, TestType
 from plyforge.problems import ValidationIssue
 from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDicts' annotations at runtime
 from plyforge.time_control import checked_time_control
@@ -56,8 +56,12 @@ Hash = Annotated[int, Field(ge=1, le=65_536)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 # Relative: a test with throughput 200 gets twice the threads of one with 100.
 Throughput = Annotated[int, Field(ge=1, le=10_000)]
+# A file in the instance's store, by its SHA-256.
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # A Book, by the SHA-256 of its plain text.
-BookHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+BookHash = Sha256
+# A Network of a side's Engine, by the SHA-256 of its file.
+NetworkHash = Sha256
 # Elo bounds beyond this are no test anyone would run, and the LLR maths can't place
 # such extreme hypotheses in every model.
 ELO_BOUND_LIMIT = 200
@@ -174,6 +178,9 @@ class SideSettings(TypedDict, total=False):
 
     # A Build profile of the side's Engine, by name; its default one if no layer names one.
     profile: ProfileName
+    # A Network of the side's Engine, by hash; null for none. Its default one, or none,
+    # if no layer names one. Never in an Engine's defaults, which have its default.
+    network: NetworkHash | None
     threads: Threads
     hash: Hash
 
@@ -273,7 +280,8 @@ class Setting:
     types: frozenset[TestType]
     # Its name in messages.
     label: str
-    # Whether the instance's defaults give it. A Build profile belongs to an Engine.
+    # Whether the instance's defaults give it. A Build profile and a Network belong to
+    # an Engine.
     in_instance: bool = True
 
 
@@ -299,6 +307,7 @@ SETTINGS = (
     Setting("priority", Scope.TEST, ALL_TYPES, "Priority"),
     Setting("throughput", Scope.TEST, ALL_TYPES, "Throughput"),
     Setting("profile", Scope.SIDE, ALL_TYPES, "Build profile", in_instance=False),
+    Setting("network", Scope.SIDE, ALL_TYPES, "Network", in_instance=False),
     Setting("threads", Scope.SIDE, ALL_TYPES, "Threads"),
     Setting("hash", Scope.SIDE, ALL_TYPES, "Hash"),
 )
@@ -341,6 +350,22 @@ type RawLayer = Mapping[str, JsonValue]
 
 
 @dataclass(frozen=True)
+class BookRef:
+    """A Book a layer names, as the resolver needs it."""
+
+    name: str
+    state: BookState
+
+
+@dataclass(frozen=True)
+class NetworkRef:
+    """A Network of a side's Engine, as the resolver needs it."""
+
+    name: str
+    state: NetworkState
+
+
+@dataclass(frozen=True)
 class EngineLayer:
     """One side's Engine, as the resolver needs it."""
 
@@ -349,6 +374,9 @@ class EngineLayer:
     defaults: RawLayer
     profiles: frozenset[str]
     default_profile: str
+    # Its Networks by hash, deleted ones too, and its default one's hash, if it has one.
+    networks: Mapping[str, NetworkRef]
+    default_network: str | None
 
 
 @dataclass(frozen=True)
@@ -356,14 +384,6 @@ class PresetLayer:
     name: str
     # A `PresetSettings`.
     settings: RawLayer
-
-
-@dataclass(frozen=True)
-class BookRef:
-    """A Book a layer names, as the resolver needs it."""
-
-    name: str
-    state: BookState
 
 
 @dataclass(frozen=True)
@@ -388,8 +408,8 @@ class StackEntry:
     # The instance, the Engine's name, the Preset's name or the test.
     label: str
     value: JsonValue
-    # False for a Preset's Build profile that the side's Engine doesn't have, which
-    # that side passes over.
+    # False for a Preset's Build profile or Network that the side's Engine doesn't
+    # have, which that side passes over.
     applied: bool = True
 
 
@@ -408,7 +428,7 @@ class Resolution:
     # Any invalid value, located at `settings` and the setting's path.
     errors: list[ValidationIssue]
     # What resolved otherwise than the layers say, without stopping the test: a
-    # Preset's Build profile that a side's Engine doesn't have.
+    # Preset's Build profile or Network that a side's Engine doesn't have.
     notices: list[ValidationIssue]
 
 
@@ -455,6 +475,8 @@ def _layers(
         engine_values = {
             "profile": engine.default_profile,
             **_side_values(engine.defaults, side),
+            # Its default Network, chosen among its Networks, never in its defaults.
+            "network": engine.default_network,
         }
         override_values = _side_values(overrides, side)
     layers: list[tuple[Source, str, RawLayer]] = [
@@ -467,14 +489,34 @@ def _layers(
     return layers
 
 
-def _applies(entry: StackEntry, setting: Setting, engine: EngineLayer) -> bool:
-    """Whether a side takes the entry's value. A Build profile belongs to one Engine, so
-    a Preset's applies only to the sides whose Engine has a profile of that name."""
-    return not (
-        setting.name == "profile"
-        and entry.source == Source.PRESET
-        and entry.value not in engine.profiles
-    )
+def _skipped(
+    entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side
+) -> tuple[str, str] | None:
+    """Why a side passes over the entry's value, and the notice's type, or None if it
+    takes it. A Build profile
+    and a Network belong to one Engine, and a Preset's per-side values apply to both
+    sides, so a Preset's applies only to the sides whose Engine has it. A Preset's null
+    Network, for none, applies to both."""
+    if entry.source != Source.PRESET:
+        return None
+    name = _side_label(side)
+    if setting.name == "profile" and entry.value not in engine.profiles:
+        return (
+            f"{name}'s Engine {engine.name} has no Build profile called {entry.value}, "
+            f"so {entry.label}'s doesn't apply to {name}.",
+            "preset_profile_skipped",
+        )
+    if (
+        setting.name == "network"
+        and isinstance(entry.value, str)
+        and entry.value not in engine.networks
+    ):
+        return (
+            f"{name}'s Engine {engine.name} has no Network {entry.value[:12]}, "
+            f"so {entry.label}'s doesn't apply to {name}.",
+            "preset_network_skipped",
+        )
+    return None
 
 
 def resolve(
@@ -508,17 +550,9 @@ def resolve(
             if side is not None:
                 engine = loaded.engine(side)
                 for index, entry in enumerate(stack):
-                    if not _applies(entry, setting, engine):
+                    if (skipped := _skipped(entry, setting, engine, side)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
-                        notices.append(
-                            _issue(
-                                loc,
-                                f"{_side_label(side)}'s Engine {engine.name} has no Build "
-                                f"profile called {entry.value}, so {entry.label}'s doesn't "
-                                f"apply to {_side_label(side)}.",
-                                "preset_profile_skipped",
-                            )
-                        )
+                        notices.append(_issue(loc, *skipped))
             applied = [entry for entry in stack if entry.applied]
             if not applied:
                 errors.append(_issue(loc, f"No default gives the {setting.label}.", "missing"))
@@ -543,6 +577,11 @@ def resolve(
                     )
             if setting.name == "book" and not found:
                 found += book_issues(winner.value, loaded.books, loc, f"{winner.label}: ")
+            if setting.name == "network" and side is not None and not found:
+                engine = loaded.engine(side)
+                found += network_issues(
+                    winner.value, engine.networks, engine.name, loc, f"{winner.label}: "
+                )
             if found:
                 errors += found
                 invalid.add(path)
@@ -579,6 +618,36 @@ def book_issues(
                 "Add it again to restore it, or choose another Book."
             )
             return [_issue(loc, prefix + msg, "book_missing")]
+
+
+def network_issues(
+    value: JsonValue,
+    networks: Mapping[str, NetworkRef],
+    engine: str,
+    loc: tuple[str | int, ...],
+    prefix: str = "",
+) -> list[ValidationIssue]:
+    """What is wrong with a side's Network: one its Engine (`engine`, by name) doesn't
+    have, deleted, or whose file went missing, which no worker could build with. Null,
+    for no Network, is always fine."""
+    if not isinstance(value, str):
+        return []
+    network = networks.get(value)
+    if network is None:
+        msg = f"{engine} has no Network {value[:12]}."
+        return [_issue(loc, prefix + msg, "network_not_found")]
+    match network.state:
+        case NetworkState.LIVE:
+            return []
+        case NetworkState.DELETED:
+            msg = f"The Network {network.name} was deleted. Choose another Network."
+            return [_issue(loc, prefix + msg, "network_deleted")]
+        case NetworkState.MISSING:
+            msg = (
+                f"The Network {network.name} has no file on the instance. "
+                "Upload it again to restore it, or choose another Network."
+            )
+            return [_issue(loc, prefix + msg, "network_missing")]
 
 
 def resolved_issues(
@@ -707,13 +776,23 @@ def engine_issues(
     test_type: TestType, defaults: SidedSettings, profiles: frozenset[str]
 ) -> list[ValidationIssue]:
     """What is wrong with an Engine's defaults for `test_type`: settings of other
-    types, and Build profiles it doesn't have."""
+    types, Build profiles it doesn't have, and a Network, which its default Network
+    gives."""
     at = ("body",)
     issues = _not_applicable(test_type, defaults, at)
     for side in SIDES:
-        profile = defaults.get(side, {}).get("profile")
+        values = defaults.get(side, {})
+        profile = values.get("profile")
         if profile is not None and profile not in profiles:
             issues.append(_profile_missing((*at, side.value, "profile"), profile))
+        if "network" in values:
+            issues.append(
+                _issue(
+                    (*at, side.value, "network"),
+                    "An Engine's defaults can't name a Network: choose its default Network.",
+                    "not_applicable",
+                )
+            )
     return issues
 
 
@@ -731,14 +810,18 @@ def _profile_missing(loc: tuple[str | int, ...], name: str) -> ValidationIssue:
     return _issue(loc, f"There is no Build profile called {name}.", "profile_not_found")
 
 
-def preset_from_overrides(overrides: SidedSettings) -> PresetSettings:
-    """A test's Overrides as a Preset of Dev's Engine: its test-wide values and one value
-    of each per-side setting, for both sides. A Preset can't hold separate Dev and Base
-    values, so where both sides give one, Dev's is kept; where only Base gives one,
-    Base's is."""
+def preset_from_overrides(overrides: SidedSettings, networks: Collection[str]) -> PresetSettings:
+    """A test's Overrides as a Preset of Dev's Engine, which has the Networks with the
+    hashes `networks`: its test-wide values and one value of each per-side setting, for
+    both sides. A Preset can't hold separate Dev and Base values, so where both sides
+    give one, Dev's is kept; where only Base gives one, Base's is, but for a Network
+    Dev's Engine doesn't have, which belongs to Base's."""
     given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    base = dict(_side_values(given, Side.BASE))
+    if isinstance(network := base.get("network"), str) and network not in networks:
+        del base["network"]
     return PRESET_SETTINGS.validate_python(
-        {**_test_values(given), **_side_values(given, Side.BASE), **_side_values(given, Side.DEV)}
+        {**_test_values(given), **base, **_side_values(given, Side.DEV)}
     )
 
 

@@ -21,7 +21,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from plyforge import models, pace, spsa, stats, tuning
+from plyforge import models, network_lifecycle, pace, spsa, stats, tuning
 from plyforge.api.audit import entries_page
 from plyforge.api.books import book_refs, books_by_sha256
 from plyforge.api.deps import (
@@ -72,6 +72,7 @@ from plyforge.api.schemas import (
     TestFilters,
     TestFiltersQuery,
     TestHistory,
+    TestNetwork,
     TestPage,
     TestPgns,
     TestPreview,
@@ -326,6 +327,8 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         book=None
         if test.book is None
         else TestBook.model_validate(BookSnapshot.stored(test.book), from_attributes=True),
+        dev_network=_network_view(test.dev_network),
+        base_network=_network_view(test.base_network),
         save_pgns=test.save_pgns,
         pgns=pgns,
         priority=test.priority,
@@ -357,6 +360,10 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         created_at=test.created_at,
         finished_at=test.finished_at,
     )
+
+
+def _network_view(network: models.Network | None) -> TestNetwork | None:
+    return None if network is None else TestNetwork(sha256=network.sha256, name=network.name)
 
 
 def point_of(point: models.ResultsPoint) -> ResultsPoint:
@@ -481,13 +488,20 @@ class _Draft:
     resolution: Resolution
 
 
-def _engine_layer(engine: models.Engine, test_type: models.TestType) -> EngineLayer:
+async def _engine_layer(
+    db: AsyncSession, services: Services, engine: models.Engine, test_type: models.TestType
+) -> EngineLayer:
     row = engine.defaults_for(test_type)
+    networks, default_network = await network_lifecycle.network_refs(
+        db, services.networks, engine.id
+    )
     return EngineLayer(
         name=engine.name,
         defaults={} if row is None else row.settings,
         profiles=engine.profile_names,
         default_profile=profile_named(engine, None).name,
+        networks=networks,
+        default_network=default_network,
     )
 
 
@@ -514,8 +528,8 @@ async def _resolution(
                 [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
-    dev = _engine_layer(dev_engine, draft.type)
-    base = _engine_layer(base_engine, draft.type)
+    dev = await _engine_layer(db, services, dev_engine, draft.type)
+    base = await _engine_layer(db, services, base_engine, draft.type)
     named = books_named(
         instance.settings,
         dev.defaults,
@@ -660,6 +674,16 @@ async def create_test(
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
+    for side, engine, network in (
+        (models.Side.DEV, draft.dev_engine, settings.dev.network),
+        (models.Side.BASE, draft.base_engine, settings.base.network),
+    ):
+        # As for the Book: checked again, and held until the test commits.
+        loc = ("settings", side.value, "network")
+        if issues := await network_lifecycle.live_network_issues(
+            db, services.networks, engine, network, loc
+        ):
+            raise Invalid(issues)
     sprt = body.type == models.TestType.SPRT
     test = models.Test(
         type=body.type,
@@ -690,6 +714,8 @@ async def create_test(
         base_hash=settings.base.hash,
         syzygy=settings.syzygy,
         book=book,
+        dev_network_sha256=settings.dev.network,
+        base_network_sha256=settings.base.network,
         save_pgns=settings.save_pgns,
         priority=settings.priority,
         throughput=settings.throughput,
@@ -778,9 +804,12 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
     settings.update(
         {
             "dev.profile": test.dev_profile_name,
+            # Every test created before Networks played without one.
+            "dev.network": test.dev_network_sha256,
             "dev.threads": test.dev_threads,
             "dev.hash": test.dev_hash,
             "base.profile": test.base_profile_name,
+            "base.network": test.base_network_sha256,
             "base.threads": test.base_threads,
             "base.hash": test.base_hash,
         }

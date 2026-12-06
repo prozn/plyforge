@@ -1,7 +1,5 @@
 import { ApiProblem } from "@/api/fetcher";
 import {
-  type Book,
-  type BookState,
   type DraftSide,
   EloModel,
   type JsonValue,
@@ -15,7 +13,7 @@ import {
   type TestType,
 } from "@/api/generated/model";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
-import { shortHash } from "./fileLabels";
+import { type FileState, shortHash } from "./fileLabels";
 
 /**
  * The New test form's settings: each one the defaults stack resolves, by its path in
@@ -32,7 +30,8 @@ type Choice = { value: string; label: string };
 
 /**
  * How a setting is edited: free text, a number, one of a few values, on or off, a
- * side's Build profile, a live Book or none, a number that may also be explicitly none
+ * side's Build profile, a live Book or none, a live Network of the side's Engine or
+ * none, a number that may also be explicitly none
  * (`null`), as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
  */
 export type Editor =
@@ -42,6 +41,7 @@ export type Editor =
   | { kind: "switch" }
   | { kind: "profile" }
   | { kind: "book" }
+  | { kind: "network" }
   | { kind: "nullable"; none: string }
   | { kind: "parameters" };
 
@@ -68,6 +68,8 @@ const ELO_MODEL_LABELS: Record<EloModel, string> = {
   logistic: "Logistic Elo",
 };
 
+// Each side's settings. `inEngine` is false for one an Engine's defaults never give: its
+// default Network is chosen among its Networks.
 export const SIDE_SETTINGS = [
   {
     key: "profile",
@@ -75,9 +77,32 @@ export const SIDE_SETTINGS = [
     label: "Build profile",
     editor: "profile",
     inInstance: false,
+    inEngine: true,
   },
-  { key: "threads", sharedLabel: "Threads", label: "threads", editor: "number", inInstance: true },
-  { key: "hash", sharedLabel: "Hash", label: "Hash", editor: "number", inInstance: true },
+  {
+    key: "network",
+    sharedLabel: "Network",
+    label: "Network",
+    editor: "network",
+    inInstance: false,
+    inEngine: false,
+  },
+  {
+    key: "threads",
+    sharedLabel: "Threads",
+    label: "threads",
+    editor: "number",
+    inInstance: true,
+    inEngine: true,
+  },
+  {
+    key: "hash",
+    sharedLabel: "Hash",
+    label: "Hash",
+    editor: "number",
+    inInstance: true,
+    inEngine: true,
+  },
 ] as const;
 
 export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
@@ -275,11 +300,11 @@ export function withoutOverride(edits: Edits, path: SettingPath, type: TestType)
 }
 
 /**
- * What changing one side's Engine does to the Overrides: the side's Build profile
- * belongs to its old Engine, so its Override goes. The others stay.
+ * What changing one side's Engine does to the Overrides: the side's Build profile and
+ * Network belong to its old Engine, so their Overrides go. The others stay.
  */
 export function withEngineChanged(edits: Edits, side: Side): Edits {
-  const { [`${side}.profile` as const]: _, ...rest } = edits;
+  const { [`${side}.profile` as const]: _, [`${side}.network` as const]: __, ...rest } = edits;
   return rest;
 }
 
@@ -320,6 +345,9 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
     if (setting.editor === "profile") {
       const value = stringAt(overrides, path);
       if (value !== undefined) values[setting.key] = value;
+    } else if (setting.editor === "network") {
+      const value = overrides[path];
+      if (typeof value === "string" || value === null) values[setting.key] = value;
     } else {
       const value = numberAt(overrides, path);
       if (value !== undefined) values[setting.key] = value;
@@ -334,6 +362,36 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
  */
 export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
   return sidedSettings(overridesOf(edits, type));
+}
+
+/**
+ * What saving Overrides as a Preset of Dev's Engine, which has the Networks with the
+ * hashes `devNetworks`, does otherwise than the author may expect. A Preset holds one
+ * value of each per-side setting, so Dev's wins where the sides differ; Base's alone
+ * stands for both, but for a Network Dev's Engine doesn't have.
+ */
+export function presetNotes(overrides: Overrides, devNetworks: ReadonlySet<string>): string[] {
+  const notes: string[] = [];
+  const differ = SIDE_SETTINGS.some(
+    ({ key }) =>
+      `dev.${key}` in overrides &&
+      `base.${key}` in overrides &&
+      !sameValue(overrides[`dev.${key}`], overrides[`base.${key}`]),
+  );
+  if (differ) {
+    notes.push(
+      "A Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved.",
+    );
+  }
+  const baseNetwork = overrides["base.network"];
+  if (
+    !("dev.network" in overrides) &&
+    typeof baseNetwork === "string" &&
+    !devNetworks.has(baseNetwork)
+  ) {
+    notes.push("Base's Network isn't one of Dev's Engine's, so the Preset leaves it out.");
+  }
+  return notes;
 }
 
 /** Values by path as a layer's settings: test-wide ones, and each side's. */
@@ -379,42 +437,58 @@ export function sidedSettings(given: Overrides): SidedSettings {
   return sent;
 }
 
-/** What the form shows of a Book a setting names. */
-export type BookName = Pick<Book, "sha256" | "name" | "state">;
-
-/** Books by hash, for showing the ones settings name. */
-export type BookNames = ReadonlyMap<string, BookName>;
-
-export const NO_BOOKS: BookNames = new Map();
-
-export function bookNames(books: readonly BookName[]): BookNames {
-  return new Map(books.map((book) => [book.sha256, book]));
+/** What the form shows of a Book or Network a setting names. */
+export interface FileName {
+  sha256: string;
+  name: string;
+  state: FileState;
 }
 
-const BOOK_STATE_MARKS: Record<BookState, string> = {
+/** Books, or one Engine's Networks, by hash, for showing the ones settings name. */
+export type FileNames = ReadonlyMap<string, FileName>;
+
+export const NO_FILES: FileNames = new Map();
+
+export function fileNames(files: readonly FileName[]): FileNames {
+  return new Map(files.map((file) => [file.sha256, file]));
+}
+
+const FILE_STATE_MARKS: Record<FileState, string> = {
   live: "",
   deleted: " (Deleted)",
   missing: " (File missing)",
 };
 
 /**
- * A Book by name, marked when tests may not choose it: deleted, or its file missing.
- * By its short hash if it isn't listed.
+ * A Book or Network by name, marked when tests may not choose it: deleted, or its file
+ * missing. By its short hash if it isn't listed.
  */
-function bookNameOf(sha256: string, books: BookNames): string {
-  const book = books.get(sha256);
-  if (book === undefined) return shortHash(sha256);
-  return book.name + BOOK_STATE_MARKS[book.state];
+function fileNameOf(sha256: string, files: FileNames): string {
+  const file = files.get(sha256);
+  if (file === undefined) return shortHash(sha256);
+  return file.name + FILE_STATE_MARKS[file.state];
 }
 
-/** A setting's value as the settings list shows it. */
+/** Whether a setting is a side's Network. */
+export function isNetworkPath(path: SettingPath): path is "dev.network" | "base.network" {
+  return path === "dev.network" || path === "base.network";
+}
+
+/**
+ * A setting's value as the settings list shows it, naming a Book from `books` and a
+ * side's Network from `networks`, its Engine's.
+ */
 export function formatValue(
   path: SettingPath,
   value: JsonValue | null | undefined,
-  books: BookNames = NO_BOOKS,
+  books: FileNames = NO_FILES,
+  networks: FileNames = NO_FILES,
 ): string {
   if (value === undefined) return "–";
-  if (path === "book") return typeof value === "string" ? bookNameOf(value, books) : "No Book";
+  if (path === "book") return typeof value === "string" ? fileNameOf(value, books) : "No Book";
+  if (isNetworkPath(path)) {
+    return typeof value === "string" ? fileNameOf(value, networks) : "No Network";
+  }
   const parameters = path === "parameters" ? asParameters(value) : undefined;
   if (parameters) return parameters.map((p) => p.name).join(", ");
   const row = SETTING_ROWS.find((r) => r.path === path);
@@ -550,11 +624,12 @@ export function sourceTag(
 export function stackTitle(
   path: SettingPath,
   layers: readonly SettingLayer[],
-  books: BookNames = NO_BOOKS,
+  books: FileNames = NO_FILES,
+  networks: FileNames = NO_FILES,
 ): string {
   return layers
     .map((layer) => {
-      const value = formatValue(path, layer.value, books);
+      const value = formatValue(path, layer.value, books, networks);
       return `${layer.label}: ${value}${layer.applied ? "" : " (doesn't apply)"}`;
     })
     .join("\n");

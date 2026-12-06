@@ -1,14 +1,12 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import {
   getListNetworksQueryKey,
   getUploadNetworkUrl,
-  listNetworks,
   setDefaultNetwork,
   useListNetworks,
 } from "@/api/generated";
 import type { Engine, Network } from "@/api/generated/model";
-import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 import { uploadFile } from "@/api/upload";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,9 +24,10 @@ import { Badge } from "./Badge";
 import { Field } from "./Field";
 import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
+import { useNetworksQuery } from "./useNetworks";
 
 const PAGE_SIZE = 50;
-const NONE: readonly Network[] = [];
+const NO_NETWORKS: readonly Network[] = [];
 
 /** What the form says once an upload is saved: a file the Engine already has keeps its
  * Network, which is live again if it was deleted or missing. */
@@ -107,25 +106,14 @@ export function Networks({ engine, editable }: { engine: Engine; editable: boole
   );
 }
 
-/** The Engine's Networks that aren't deleted, read a page at a time. */
-function listAllNetworks(slug: string, signal?: AbortSignal): Promise<Network[]> {
-  return readAll((offset) =>
-    listNetworks(slug, { deleted: false, limit: API_PAGE_LIMIT, offset }, { signal }),
-  );
-}
-
 /**
  * The Engine's default Network, chosen from its live ones, or none. A default whose file
  * went missing stays shown as chosen, but can't be chosen again until it is uploaded.
  */
 function DefaultNetworkPicker({ engine }: { engine: Engine }) {
   const queryClient = useQueryClient();
-  // Under the list's key, so whatever refreshes the table refreshes these.
-  const all = useQuery({
-    queryKey: [...getListNetworksQueryKey(engine.slug), "all"],
-    queryFn: ({ signal }) => listAllNetworks(engine.slug, signal),
-  });
-  const networks = all.data ?? NONE;
+  const all = useNetworksQuery(engine.slug);
+  const networks = all.data ?? NO_NETWORKS;
   const current = networks.find((network) => network.is_default);
   const choices = networks.filter((network) => network.state === "live" || network.is_default);
   const choose = useMutation({

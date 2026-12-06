@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from plyforge import models
 from plyforge.audit import of_engine, of_network
+from plyforge.defaults import NetworkRef, network_issues
 from plyforge.networks import network_state
 
 if TYPE_CHECKING:
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from plyforge.audit import Auditor
     from plyforge.db import Database
     from plyforge.networks import NetworkStore, StagedNetwork
+    from plyforge.problems import ValidationIssue
 
 
 async def network_of(db: AsyncSession, engine_id: int, sha256: str) -> models.Network | None:
@@ -31,6 +33,52 @@ async def network_of(db: AsyncSession, engine_id: int, sha256: str) -> models.Ne
             models.Network.engine_id == engine_id, models.Network.sha256 == sha256
         )
     )
+
+
+async def network_refs(
+    db: AsyncSession, store: NetworkStore, engine_id: int
+) -> tuple[dict[str, NetworkRef], str | None]:
+    """The Engine's Networks by hash, deleted ones too, as the defaults resolver needs
+    them, and its default one's hash, if it has one."""
+    networks = list(
+        await db.scalars(select(models.Network).where(models.Network.engine_id == engine_id))
+    )
+    refs = {n.sha256: NetworkRef(n.name, network_state(store, n)) for n in networks}
+    default = next((n.sha256 for n in networks if n.is_default), None)
+    return refs, default
+
+
+async def live_network_issues(
+    db: AsyncSession,
+    store: NetworkStore,
+    engine: models.Engine,
+    sha256: str | None,
+    loc: tuple[str | int, ...],
+) -> list[ValidationIssue]:
+    """What is wrong with naming the Network `sha256` of the Engine in a change about to
+    commit, such as a new test or a Preset: it must be a live one, or None. It is read
+    afresh and held until the change commits, so it is never deleted between being
+    checked here and being named."""
+    if sha256 is None:
+        return []
+    # The Engine's row first, as a change of its default locks it before its Networks
+    # (`lock_engine`): holding the Network and then needing the Engine's row, as the
+    # new test's foreign key does, would deadlock with one.
+    await db.execute(
+        select(models.Engine.id)
+        .where(models.Engine.id == engine.id)
+        .with_for_update(key_share=True)
+    )
+    network = await db.scalar(
+        select(models.Network)
+        .where(models.Network.engine_id == engine.id, models.Network.sha256 == sha256)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    found = (
+        {} if network is None else {sha256: NetworkRef(network.name, network_state(store, network))}
+    )
+    return network_issues(sha256, found, engine.name, loc)
 
 
 async def committed(database: Database, engine_id: int, sha256: str) -> bool:

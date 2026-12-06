@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from pydantic import JsonValue
 from sqlalchemy import exists, func, or_, select
 
-from plyforge import models
+from plyforge import models, network_lifecycle
 from plyforge.api.books import layer_book_issues
 from plyforge.api.deps import (
     ENGINES_PREFIX,
@@ -932,10 +932,19 @@ async def _checked_preset_settings(  # noqa: PLR0913  # the Preset and what chec
     before: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
     """A Preset's settings as stored, once its Build profile is the Engine's, its Book
-    is live and anyone but an approver keeps the priority it had (`before`)."""
+    is live, its Network is a live one of the Engine's and anyone but an approver keeps
+    the priority it had (`before`)."""
     stored: dict[str, JsonValue] = PRESET_SETTINGS.dump_python(settings, mode="json")
     issues = preset_issues(settings, engine.profile_names, ("body", field))
     issues += await layer_book_issues(db, services.books, stored, ("body", field))
+    network = stored.get("network")
+    issues += await network_lifecycle.live_network_issues(
+        db,
+        services.networks,
+        engine,
+        network if isinstance(network, str) else None,
+        ("body", field, "network"),
+    )
     if issues:
         raise Invalid(issues)
     _check_priority_kept(user, before, stored)
@@ -952,7 +961,8 @@ async def create_preset(
     await _lock(db, engine)
     _check_preset_name_free(engine, body.name)
     if body.overrides is not None:
-        settings, field = preset_from_overrides(body.overrides), "overrides"
+        networks, _ = await network_lifecycle.network_refs(db, services.networks, engine.id)
+        settings, field = preset_from_overrides(body.overrides, networks), "overrides"
     else:
         settings, field = body.settings or PresetSettings(), "settings"
     stored = await _checked_preset_settings(

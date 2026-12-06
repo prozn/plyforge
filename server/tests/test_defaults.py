@@ -156,8 +156,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "save_pgns": False,
         "priority": 0,
         "throughput": 100,
-        "dev": {"ref": "patch", "profile": "default", "threads": 8, "hash": 64},
-        "base": {"ref": "main", "profile": "default", "threads": 1, "hash": 128},
+        "dev": {"ref": "patch", "profile": "default", "network": None, "threads": 8, "hash": 64},
+        "base": {"ref": "main", "profile": "default", "network": None, "threads": 1, "hash": 128},
         # Dev's Build profile's, which falls back to its Engine's.
         "reference_nps": 1_000_000,
     }
@@ -181,6 +181,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         # doesn't reach Other.
         "dev.profile": "engine",
         "base.profile": "engine",
+        "dev.network": "engine",
+        "base.network": "engine",
         # The Preset's threads apply to both sides, over each Engine's.
         "dev.threads": "preset",
         "base.threads": "override",

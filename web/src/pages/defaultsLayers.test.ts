@@ -63,6 +63,18 @@ describe("layer rows", () => {
     expect(paths(layerRows("preset", "fixed_games"))).not.toContain("base.threads");
   });
 
+  it("let a Preset name one Network, but neither the instance nor an Engine's defaults", () => {
+    const paths = (rows: { path: string }[]) => rows.map((row) => row.path);
+    const network = layerRows("preset", "sprt").find((row) => row.path === "dev.network");
+    expect(network?.label).toBe("Network");
+    expect(paths(layerRows("preset", "sprt"))).not.toContain("base.network");
+    expect(paths(layerRows("instance", "sprt"))).not.toContain("dev.network");
+    expect(paths(layerRows("engine", "sprt")).filter((p) => p.endsWith(".network"))).toEqual([]);
+    const sha = "a".repeat(64);
+    expect(toLayer("preset", fromLayer("preset", { network: sha }))).toEqual({ network: sha });
+    expect(toLayer("preset", fromLayer("preset", { network: null }))).toEqual({ network: null });
+  });
+
   it("name a shared per-side setting without a side", () => {
     const threads = layerRows("instance", "sprt").find((row) => row.path === "dev.threads");
     expect(threads?.label).toBe("Threads");

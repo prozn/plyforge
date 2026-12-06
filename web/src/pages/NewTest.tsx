@@ -14,6 +14,7 @@ import {
 } from "@/api/generated";
 import type {
   Engine,
+  Network,
   TestClone,
   TestCreate,
   TestDraft,
@@ -42,15 +43,16 @@ import {
   fieldErrors,
   fieldOf,
   grouped,
+  isNetworkPath,
   labelOf,
   type Overrides,
   overridesOf,
+  presetNotes,
   recall,
   referenceNpsNote,
   remember,
   type SettingPath,
   type SettingRow,
-  SIDE_SETTINGS,
   type Side,
   type SideInputs,
   type Sides,
@@ -64,6 +66,7 @@ import {
 import { Messages, SettingLine } from "./SettingLine";
 import { TestTypeToggle } from "./TestTypeToggle";
 import { useBooks } from "./useBooks";
+import { useNetworks } from "./useNetworks";
 
 const route = getRouteApi("/_app/tests/new");
 
@@ -164,6 +167,8 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     lookup,
   );
   const baseEngine = pickable.find((e) => e.slug === sides.base.engine) ?? devEngine;
+  const devNetworks = useNetworks(devEngine?.slug);
+  const baseNetworks = useNetworks(baseEngine?.slug);
   // A remembered Engine that has gone needs no word: the form starts on another. A
   // clone says what it had to change.
   const [replaced, setReplaced] = useState<string[]>([]);
@@ -255,18 +260,10 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   });
 
   function saveAsPreset(engine: Engine, overrides: Overrides) {
-    // A Preset holds one value of each per-side setting, for both sides.
-    const hasConflict = SIDE_SETTINGS.some(
-      ({ key: name }) =>
-        `dev.${name}` in overrides &&
-        `base.${name}` in overrides &&
-        overrides[`dev.${name}`] !== overrides[`base.${name}`],
-    );
+    const notes = presetNotes(overrides, new Set(devNetworks.map((n) => n.sha256)));
     const name = window.prompt(
       `Save these Overrides as a Preset of ${engine.name}, named:` +
-        (hasConflict
-          ? "\n\nA Preset holds one value of each per-side setting, for both sides. Dev and Base differ here, so Dev's is saved."
-          : ""),
+        notes.map((note) => `\n\n${note}`).join(""),
     );
     if (name?.trim()) savePreset.mutate({ engine: engine.slug, name: name.trim() });
   }
@@ -362,6 +359,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
       overrides={overrides}
       profiles={profilesFor(row.path, devEngine, baseEngine)}
       books={books}
+      networks={networksFor(row.path, devNetworks, baseNetworks)}
       editing={editing?.path === row.path}
       errors={problems.fields[row.path] ?? []}
       notices={notices[row.path] ?? []}
@@ -585,6 +583,16 @@ function profilesFor(
 ): string[] {
   const engine = path === "dev.profile" ? dev : path === "base.profile" ? base : undefined;
   return engine?.build_profiles.map((profile) => profile.name) ?? [];
+}
+
+/** The Networks a side's Network setting may name: those of the side's Engine. */
+function networksFor(
+  path: SettingPath,
+  dev: readonly Network[],
+  base: readonly Network[],
+): readonly Network[] {
+  if (!isNetworkPath(path)) return [];
+  return path === "dev.network" ? dev : base;
 }
 
 function noticesByField(notices: TestPreview["notices"]): Record<string, string[]> {

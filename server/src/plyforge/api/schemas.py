@@ -845,6 +845,14 @@ class TestBook(Model):
     plies: int | None
 
 
+class TestNetwork(Model):
+    """A side's Network, by the hash the test was created with. Its name is the
+    Network's own, from its Engine."""
+
+    sha256: str
+    name: str
+
+
 class TestPgns(Model):
     """What is kept of a test's games: those its workers uploaded so far, which download
     as one gzip file, or that retention deleted them."""
@@ -883,6 +891,10 @@ class Test(Model):
     syzygy: int | None
     # The Book its games open from, as it was at creation; None for none.
     book: TestBook | None
+    # Each side's Network, from its own Engine; None for none, as for every test created
+    # before Networks.
+    dev_network: TestNetwork | None
+    base_network: TestNetwork | None
     # Whether its workers upload their games; `pgns` says what is kept of them.
     save_pgns: bool
     pgns: TestPgns
@@ -1099,6 +1111,8 @@ InstanceEvent = Annotated[TestUpdated | TestDeleted | WorkerUpdated, Field(discr
 
 class SideValues(Model):
     profile: str
+    # A Network of the side's Engine, by hash; None for none.
+    network: str | None
     threads: int
     hash: Hash
 
