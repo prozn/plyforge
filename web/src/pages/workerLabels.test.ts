@@ -3,6 +3,7 @@ import type { Block, TestWorker } from "@/api/generated/model";
 import {
   coreUseLabel,
   cpuListLabel,
+  disabledLabel,
   npsLabel,
   problemLabel,
   workerStatusLabel,
@@ -20,6 +21,7 @@ function worker(overrides: Partial<TestWorker>): TestWorker {
     pairs: 0,
     status: "idle",
     block: null,
+    disabled: null,
     last_report_at: null,
     ...overrides,
   };
@@ -220,5 +222,17 @@ describe("cpuListLabel", () => {
     expect(cpuListLabel([0, 2, 4, 5, 6, 12])).toBe("0,2,4-6,12");
     expect(cpuListLabel([3, 2, 1])).toBe("3,2,1");
     expect(cpuListLabel([7])).toBe("7");
+  });
+});
+
+describe("disabledLabel", () => {
+  it("says who disabled the worker and why", () => {
+    const disabled = {
+      reason: "flaky RAM",
+      by: "ada",
+      level: "approver" as const,
+      since: "2026-12-07T10:00:00Z",
+    };
+    expect(disabledLabel(disabled)).toBe("Disabled by ada: flaky RAM");
   });
 });

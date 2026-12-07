@@ -851,6 +851,15 @@ class ApiToken(Base):
     revoked_at: Mapped[datetime | None]
 
 
+class DisableLevel(enum.StrEnum):
+    """Who disabled a worker, and so who may re-enable it."""
+
+    # Its owner, who may re-enable it.
+    OWNER = "owner"
+    # An approver, whom only an approver may overrule.
+    APPROVER = "approver"
+
+
 class Worker(Base):
     """A machine, identified by the UUID it created on its first run."""
 
@@ -867,6 +876,15 @@ class Worker(Base):
     # Dev's and Base's. None until it benches, and again when a restart changes its
     # slots.
     slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
+
+    # Set while it is disabled: it gets no work until the level that disabled it
+    # re-enables it. All four are set together, or none.
+    disabled_at: Mapped[datetime | None]
+    disabled_reason: Mapped[str | None] = mapped_column(String(500))
+    disabled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    disabled_level: Mapped[DisableLevel | None] = mapped_column(
+        _enum(DisableLevel, "disable_level")
+    )
 
     # The Engines an admin pinned it to, whose tests alone it plays; empty for any.
     pinned_engines: Mapped[list[Engine]] = relationship(
@@ -1132,6 +1150,8 @@ class AuditAction(enum.StrEnum):
     API_TOKEN_REVOKED = "api_token.revoked"  # noqa: S105  # an action, not a secret
     WORKER_REGISTERED = "worker.registered"
     WORKER_PINS_CHANGED = "worker.pins_changed"
+    WORKER_DISABLED = "worker.disabled"
+    WORKER_ENABLED = "worker.enabled"
     BOOK_CREATED = "book.created"
     # Its file was removed; its row stays so old tests still show what they used.
     BOOK_DELETED = "book.deleted"

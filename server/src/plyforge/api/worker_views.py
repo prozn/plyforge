@@ -9,7 +9,7 @@ from http import HTTPStatus
 from sqlalchemy import Select, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import aliased, lazyload
 
 from plyforge import models, pace
 from plyforge.api.contribution import GAMES, contribution_by, cpu_hours
@@ -23,6 +23,7 @@ from plyforge.api.schemas import (
     WorkerBlock,
     WorkerCoreClass,
     WorkerDetail,
+    WorkerDisabled,
     WorkerFilters,
     WorkerPage,
     WorkerProblem,
@@ -33,7 +34,7 @@ from plyforge.api.schemas import (
     WorkerTotals,
     WorkerUpdated,
 )
-from plyforge.permissions import may_retry_block, may_retry_worker
+from plyforge.permissions import disable_level, may_enable, may_retry_block, may_retry_worker
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import SERVER_VERSION, SlotBench, inactive_since, slot_bench
@@ -47,18 +48,42 @@ CONTRIBUTION_DAYS = 14
 
 @dataclass(frozen=True)
 class _Listed:
-    """A worker with the member and worker token it connects with."""
+    """A worker with the member and worker token it connects with, and the member who
+    disabled it, if it is disabled."""
 
     worker: models.Worker
     owner: str
     token: models.WorkerToken
+    disabled_by: str | None
 
 
-def _listed() -> Select[models.Worker, str, models.WorkerToken]:
-    return (
+def with_disabler[*Ts](query: Select[*Ts]) -> Select[*Ts, str | None]:
+    """`query` of workers with the username of whoever disabled each, or None."""
+    disabler = aliased(models.User)
+    return query.add_columns(disabler.username).outerjoin(
+        disabler, disabler.id == models.Worker.disabled_by_id
+    )
+
+
+def _listed() -> Select[models.Worker, str, models.WorkerToken, str | None]:
+    return with_disabler(
         select(models.Worker, models.User.username, models.WorkerToken)
         .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
         .join(models.User, models.User.id == models.WorkerToken.user_id)
+    )
+
+
+def disabled_view(worker: models.Worker, by: str | None) -> WorkerDisabled | None:
+    """Why the worker is disabled, given who disabled it; None while it is enabled."""
+    if (
+        worker.disabled_at is None
+        or worker.disabled_reason is None
+        or worker.disabled_level is None
+        or by is None
+    ):
+        return None
+    return WorkerDisabled(
+        reason=worker.disabled_reason, by=by, level=worker.disabled_level, since=worker.disabled_at
     )
 
 
@@ -211,6 +236,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
             activity.nps_factors.get(worker.id),
             activity.max_nps_factor,
         ),
+        disabled=disabled_view(worker, listed.disabled_by),
     )
 
 
@@ -231,7 +257,7 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
     rows = await db.execute(
         _listed().where(models.Worker.last_seen_at > await inactive_since(db, now))
     )
-    connected = [worker for worker, _, _ in rows]
+    connected = [worker for worker, *_ in rows]
     activity = await _activity(db, [worker.id for worker in connected], now)
     return WorkerTotals(
         connected=len(connected),
@@ -251,10 +277,13 @@ async def section_page(
     query = _listed()
     if filters.mine:
         query = query.where(models.WorkerToken.user_id == user.id)
+    if filters.section == WorkerSection.DISABLED:
+        return await _disabled_page(db, query, filters, now, since)
+    query = query.where(models.Worker.disabled_at.is_(None))
     if filters.section == WorkerSection.ACTIVE:
         # Few enough to sort whole: whether each is playing comes from its Batches.
         rows = await db.execute(query.where(models.Worker.last_seen_at > since))
-        listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
+        listed = [_Listed(*row) for row in rows]
         active = await _rows(db, listed, now, active=True)
         active.sort(key=_active_order)
         page = active[filters.offset : filters.offset + filters.limit]
@@ -266,9 +295,35 @@ async def section_page(
         .limit(filters.limit)
         .offset(filters.offset)
     )
-    listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
+    listed = [_Listed(*row) for row in rows]
     return WorkerPage(
         items=await _rows(db, listed, now, active=False),
+        total=total or 0,
+        limit=filters.limit,
+        offset=filters.offset,
+    )
+
+
+async def _disabled_page(
+    db: AsyncSession,
+    query: Select[models.Worker, str, models.WorkerToken, str | None],
+    filters: WorkerFilters,
+    now: datetime,
+    since: datetime,
+) -> WorkerPage:
+    """One page of the Disabled section: every disabled worker, seen lately or not, by
+    name."""
+    query = query.where(models.Worker.disabled_at.is_not(None))
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = await db.execute(
+        query.order_by(func.lower(models.Worker.name), models.Worker.id)
+        .limit(filters.limit)
+        .offset(filters.offset)
+    )
+    listed = [_Listed(*row) for row in rows]
+    activity = await _activity(db, [entry.worker.id for entry in listed], now)
+    return WorkerPage(
+        items=[_row(e, activity, active=e.worker.last_seen_at > since) for e in listed],
         total=total or 0,
         limit=filters.limit,
         offset=filters.offset,
@@ -284,7 +339,7 @@ async def member_workers(db: AsyncSession, user_id: int, now: datetime) -> list[
         .where(models.WorkerToken.user_id == user_id)
         .order_by(models.Worker.last_seen_at.desc(), models.Worker.id)
     )
-    listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
+    listed = [_Listed(*row) for row in rows]
     active = await _rows(db, [e for e in listed if e.worker.last_seen_at > since], now, active=True)
     active.sort(key=_active_order)
     offline = [e for e in listed if e.worker.last_seen_at <= since]
@@ -408,10 +463,11 @@ async def detail(
     found = (await db.execute(_listed().where(models.Worker.id == worker_id))).one_or_none()
     if found is None:
         raise worker_not_found(worker_id)
-    worker, owner, token = found
+    listed = _Listed(*found)
+    worker, token = listed.worker, listed.token
     since = await inactive_since(db, now)
     activity = await _activity(db, [worker.id], now)
-    row = _row(_Listed(worker, owner, token), activity, active=worker.last_seen_at > since)
+    row = _row(listed, activity, active=worker.last_seen_at > since)
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await blocked_tests(db, worker.id)
     tests = await _worker_tests(db, {test.id for _, test in blocked})
@@ -445,6 +501,9 @@ async def detail(
             for block, test in blocked
         ],
         may_retry_all=may_retry_all,
+        may_disable=disable_level(user, token.user_id, worker.disabled_level) is not None,
+        may_enable=worker.disabled_level is not None
+        and may_enable(user, token.user_id, worker.disabled_level),
         contribution=await _contribution(db, worker.id, now),
         batches=await _recent_batches(db, worker.id, now),
     )

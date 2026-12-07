@@ -435,6 +435,7 @@ describe("followTest", () => {
             pairs,
             status: "playing",
             block: null,
+            disabled: null,
             last_report_at: "2026-01-01T12:00:00Z",
           },
         ],

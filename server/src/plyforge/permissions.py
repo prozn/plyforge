@@ -1,6 +1,6 @@
 """Who may do what. Roles stack: an admin is an approver, and an approver a member."""
 
-from plyforge.models import Book, Engine, Role, Test, User
+from plyforge.models import Book, DisableLevel, Engine, Role, Test, User
 
 _RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
 
@@ -42,6 +42,32 @@ def may_retry_block(user: User, owner_id: int, test: Test) -> bool:
     """Retry a worker's Block on one test: whoever may retry all its Blocks, or whoever
     may retry the test's."""
     return may_retry_worker(user, owner_id) or may_retry(user, test)
+
+
+def disable_level(
+    user: User, owner_id: int, current: DisableLevel | None = None
+) -> DisableLevel | None:
+    """The level at which the user may disable a worker now disabled at `current`: an
+    approver's, or its owner's. None when they may not: they are neither, or it is
+    already disabled at their level or above. An approver acts as one even on their own
+    worker, and may disable at their level a worker its owner disabled, so the owner
+    can't undo it."""
+    level = None
+    if has_role(user, Role.APPROVER):
+        level = DisableLevel.APPROVER
+    elif user.id == owner_id:
+        level = DisableLevel.OWNER
+    if level is None or current in {level, DisableLevel.APPROVER}:
+        return None
+    return level
+
+
+def may_enable(user: User, owner_id: int, disabled_at: DisableLevel) -> bool:
+    """Re-enable a disabled worker: only the level that disabled it. Its owner may undo
+    their own disable, an approver may undo an approver's, and neither the other's."""
+    if disabled_at == DisableLevel.OWNER:
+        return user.id == owner_id
+    return has_role(user, Role.APPROVER)
 
 
 def may_edit_engine(user: User, engine: Engine) -> bool:

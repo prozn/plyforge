@@ -38,6 +38,8 @@ class Requirement(enum.StrEnum):
     MEMORY = "memory"
     SYZYGY = "syzygy"
     PINS = "pins"
+    # Disabled on the instance: it gets no work at all.
+    DISABLED = "disabled"
 
 
 @dataclass(frozen=True)

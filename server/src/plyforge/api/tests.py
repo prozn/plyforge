@@ -85,7 +85,7 @@ from plyforge.api.schemas import (
     TestWorkerStatus,
     VerdictFilter,
 )
-from plyforge.api.worker_views import block_of, publish_worker
+from plyforge.api.worker_views import block_of, disabled_view, publish_worker, with_disabler
 from plyforge.audit import Auditor, history_of, of_test, test_creation_details
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
@@ -1290,14 +1290,16 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
     blocks = {block.worker_id: block for block in test.blocks}
     ids = {batch.worker_id for batch in test.batches} | blocks.keys()
     rows = await db.execute(
-        select(models.Worker, models.User.username)
-        .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
-        .join(models.User, models.User.id == models.WorkerToken.user_id)
-        .where(models.Worker.id.in_(ids))
+        with_disabler(
+            select(models.Worker, models.User.username)
+            .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
+            .join(models.User, models.User.id == models.WorkerToken.user_id)
+            .where(models.Worker.id.in_(ids))
+        )
     )
     playing = {batch.worker_id for batch in pace.playing(test.batches, now)}
     workers: list[TestWorker] = []
-    for worker, owner in rows:
+    for worker, owner, disabled_by in rows:
         batches = [batch for batch in test.batches if batch.worker_id == worker.id]
         benched = [batch for batch in batches if batch.nps_factor is not None]
         latest = max(benched, key=lambda b: b.id, default=None)
@@ -1323,6 +1325,7 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 pairs=sum(pace.finished_pairs(batch) for batch in batches),
                 status=status,
                 block=None if block is None else block_of(block),
+                disabled=disabled_view(worker, disabled_by),
                 last_report_at=max(reports, default=None),
             )
         )

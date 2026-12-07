@@ -194,7 +194,7 @@ async def test_a_file_failure_blocks_the_worker_from_that_test_only(
         reissued = await working.request_batch(bench=False)
 
     assert response.status_code == HTTPStatus.OK, response.text
-    assert response.json() == {"action": "stop", "nps_factor": None}
+    assert response.json() == {"action": "stop", "nps_factor": None, "disabled": None}
     # Blocked from the Book's test, the worker is given the other test instead.
     assert again is not None
     assert again["test_id"] == other["id"]

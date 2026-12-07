@@ -34,6 +34,7 @@ from plyforge_protocol import (
     BuildSpec,
     Capabilities,
     Compiled,
+    Disabled,
     Failure,
     FileFailure,
     Hello,
@@ -69,6 +70,8 @@ MAX_TIME_FORFEIT_SHARE = 0.05
 MIN_TIME_FORFEIT_GAMES = 50
 # How long an idle worker waits before asking for work again, before jitter.
 IDLE_RETRY_SECONDS = 30.0
+# How long a disabled worker waits before asking again, before jitter.
+DISABLED_RETRY_SECONDS = 300.0
 # A slot that benched more than this share below the worker's fastest is slow, and a
 # worker with a slow slot has uneven speed.
 UNEVEN_SPEED = 0.15
@@ -382,6 +385,14 @@ async def _threads_playing(
     return threads
 
 
+async def disabled_notice(db: AsyncSession, worker: models.Worker) -> Disabled | None:
+    """Who disabled the worker and why, as the worker is told; None while it is enabled."""
+    if worker.disabled_by_id is None or worker.disabled_reason is None:
+        return None
+    by = await db.get_one(models.User, worker.disabled_by_id)
+    return Disabled(by=by.username, reason=worker.disabled_reason)
+
+
 async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
     """Lease the worker the lowest free pairs of the test the fairness rule picks among
     those with free pairs, leaving out the tests it is Blocked from and those it can't
@@ -390,7 +401,15 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
 
     Offers take turns, so each ranks the tests with every earlier offer's lease in
     place. Reports don't wait for offers; an offer waits for a report's lock on a test
-    rather than skip it, so a busy test never loses a worker to a lower priority."""
+    rather than skip it, so a busy test never loses a worker to a lower priority.
+
+    A disabled worker gets no Batch, and is told to ask again in about 5 minutes."""
+    if (disabled := await disabled_notice(db, worker)) is not None:
+        worker.last_seen_at = services.clock.now()
+        await db.commit()
+        return BatchOffer(
+            retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
+        )
     await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
     now = services.clock.now()
     worker.last_seen_at = now
@@ -736,6 +755,7 @@ async def record_bench(
     A failed bench, one that doesn't match a side's expected bench, or a speed too slow
     for the instance's NPS factor limit Blocks the worker from this test only. The
     Batch's lease then ends at once, so its pairs go back to the test for other workers.
+    A disabled worker is told to stop, and its Batch's lease ends too.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     # Whatever the bench says, the worker built both engines to run it.
@@ -746,6 +766,9 @@ async def record_bench(
         await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
         return StopBatch()
     _record_compilers(batch, report)
+    if (disabled := await disabled_notice(db, worker)) is not None:
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
+        return StopBatch(disabled=disabled)
     if isinstance(report, BenchFailure):
         failed = models.TestBlock(
             reason=models.BlockReason.BENCH_FAILED,
@@ -864,7 +887,8 @@ async def record_report(
     test for when it resumes. A worker whose time forfeits now pass
     MAX_TIME_FORFEIT_SHARE of at least MIN_TIME_FORFEIT_GAMES games on the test is told
     to stop too: its results count, but it is Blocked from the test and the Batch's
-    unfinished pairs go back to it at once.
+    unfinished pairs go back to it at once. A disabled worker is told to stop as for a
+    pause: the report counts, and the Batch's lease ends.
 
     In an SPSA test, each Perturbation the report finishes for the first time is applied
     once, in the same transaction that stores the report, and only whole Perturbations
@@ -905,17 +929,23 @@ async def record_report(
             _finish_if_done(test, point, now)
             if test.state == models.TestState.FINISHED:
                 _record_end(db, test, point, now)
-    stop = test.state not in models.OPEN_STATES
+    disabled = await disabled_notice(db, worker)
+    stop = test.state not in models.OPEN_STATES or disabled is not None
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
         await _block(db, worker, batch, block, now)
         stop = True
-    elif test.state == models.TestState.PAUSED:
-        # The unfinished pairs go back at once, for when the test resumes.
+    elif test.state == models.TestState.PAUSED or disabled is not None:
+        # The unfinished pairs go back at once: for when the test resumes, or to other
+        # workers.
         await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
     else:
         if stop:
             # Closed: the worker stops, though its lease runs on for its last report.
             _mark_ended(batch, now, models.BatchEnd.STOPPED)
         await db.commit()
-    return ReportReply(action="stop" if stop else "continue", lease_seconds=LEASE.total_seconds())
+    return ReportReply(
+        action="stop" if stop else "continue",
+        lease_seconds=LEASE.total_seconds(),
+        disabled=disabled,
+    )

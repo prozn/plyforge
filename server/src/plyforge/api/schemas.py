@@ -38,6 +38,7 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    DisableLevel,
     NetworkState,
     Role,
     ScaleMethod,
@@ -979,6 +980,27 @@ class TestPage(Page[Test]):
     pass
 
 
+# Why a worker is disabled, as whoever disables it gives it.
+DisableReason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
+
+
+class DisableWorker(Model):
+    reason: DisableReason
+
+
+class WorkerDisabled(Model):
+    """Why a worker gets no work: who disabled it, when and why. Only `level` may
+    re-enable it: its owner, or an approver."""
+
+    reason: str
+    # The member who disabled it.
+    by: str
+    level: DisableLevel
+    since: datetime
+
+
 class TestWorkerStatus(enum.StrEnum):
     """Playing a Batch of the test now, idle on it, or Blocked from it."""
 
@@ -1041,6 +1063,8 @@ class TestWorker(Model):
     pairs: int
     status: TestWorkerStatus
     block: Block | None
+    # Set while it is disabled on the instance.
+    disabled: WorkerDisabled | None
     last_report_at: datetime | None
 
 
@@ -1498,9 +1522,11 @@ class WorkerState(enum.StrEnum):
 
 
 class WorkerSection(enum.StrEnum):
-    """The Workers table's sections: Playing and Idle workers, or Offline ones."""
+    """The Workers table's sections: Playing and Idle workers, Disabled ones, whether
+    seen lately or not, or Offline ones."""
 
     ACTIVE = "active"
+    DISABLED = "disabled"
     OFFLINE = "offline"
 
 
@@ -1519,8 +1545,8 @@ class WorkerProblem(enum.StrEnum):
 
 class WorkerFilters(Paging):
     """One page of a section of the Workers table: Playing workers first, then Idle, each
-    by name; Offline workers most recently seen first. `mine` keeps the signed-in
-    member's own."""
+    by name; Disabled workers by name; Offline workers most recently seen first.
+    `mine` keeps the signed-in member's own."""
 
     section: WorkerSection = WorkerSection.ACTIVE
     mine: bool = False
@@ -1584,6 +1610,8 @@ class WorkerRow(Model):
     # The tests it is Blocked from.
     block_count: int
     problems: list[WorkerProblem]
+    # Set while it is disabled: it gets no work.
+    disabled: WorkerDisabled | None
 
 
 class WorkerPage(Page[WorkerRow]):
@@ -1761,6 +1789,10 @@ class WorkerDetail(WorkerRow):
     blocks: list[WorkerBlock]
     # Whether the signed-in member may retry every Block at once.
     may_retry_all: bool
+    # Whether the signed-in member may disable it, or disable it at a higher level than
+    # it is, and whether they may re-enable it.
+    may_disable: bool
+    may_enable: bool
     contribution: Contribution
     # Its 8 newest Batches, newest first.
     batches: list[WorkerBatch]
