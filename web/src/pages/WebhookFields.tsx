@@ -105,7 +105,7 @@ export function WebhookFields({
         label="Format"
         hint={
           draft.format === "json"
-            ? "Full snapshots, signed per Standard Webhooks with the webhook's secret."
+            ? "Redacted snapshots, signed per Standard Webhooks with the webhook's secret."
             : "A title, the result line and a link. Unsigned: the URL is the secret."
         }
       >

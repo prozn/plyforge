@@ -918,6 +918,168 @@ export interface EngineCreate {
   repo_url: string;
 }
 
+/**
+ * The instance's defaults for one test type, at the bottom of the stack. They give
+ * every setting of the type; per-side defaults apply to both sides.
+ */
+export interface InstanceDefaults {
+  a_ratio?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  book?: string | null;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
+  /** @maximum 500000 */
+  iterations?: number;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  save_pgns?: boolean;
+  scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * Settings each side of a test has its own value of.
+ */
+export interface SideSettings {
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
+  network?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+}
+
+/**
+ * An Engine's defaults for one test type, or a test's Overrides: test-wide
+ * settings, and each side's own. An Engine's `dev` values apply when it plays Dev,
+ * its `base` values when it plays Base, and its test-wide ones when it plays Dev.
+ */
+export interface SidedSettings {
+  a_ratio?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  base?: SideSettings;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  book?: string | null;
+  dev?: SideSettings;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /** @maximum 500000 */
+  iterations?: number;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  save_pgns?: boolean;
+  scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * An Engine's defaults and the instance test values it inherits.
+ */
+export interface EngineDefaultsView {
+  inherited: InstanceDefaults;
+  settings: SidedSettings;
+}
+
 export interface EnginePage {
   items: Engine[];
   limit: number;
@@ -994,75 +1156,6 @@ export interface ValidationError {
 
 export interface HTTPValidationError {
   detail?: ValidationError[];
-}
-
-/**
- * The instance's defaults for one test type, at the bottom of the stack. They give
- * every setting of the type; per-side defaults apply to both sides.
- */
-export interface InstanceDefaults {
-  a_ratio?: number;
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  alpha?: number;
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  beta?: number;
-  book?: string | null;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo0?: number;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo1?: number;
-  elo_model?: EloModel;
-  games?: number | null;
-  /**
-   * @minimum 1
-   * @maximum 65536
-   */
-  hash?: number;
-  /** @maximum 500000 */
-  iterations?: number;
-  pairs_per_perturbation?: number | null;
-  /**
-   * @minItems 1
-   * @maxItems 256
-   */
-  parameters?: SpsaParameter[];
-  /**
-   * @minimum -1000
-   * @maximum 1000
-   */
-  priority?: number;
-  save_pgns?: boolean;
-  scale_method?: ScaleMethod;
-  spsa_alpha?: number;
-  spsa_gamma?: number;
-  syzygy?: number | null;
-  /**
-   * @maxLength 64
-   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
-   */
-  tc?: string;
-  /**
-   * @minimum 1
-   * @maximum 1024
-   */
-  threads?: number;
-  /**
-   * @minimum 1
-   * @maximum 10000
-   */
-  throughput?: number;
 }
 
 export interface InstanceSettings {
@@ -1348,91 +1441,6 @@ export interface PasswordResetRequest {
 }
 
 /**
- * Settings each side of a test has its own value of.
- */
-export interface SideSettings {
-  /**
-   * @minimum 1
-   * @maximum 65536
-   */
-  hash?: number;
-  network?: string | null;
-  /**
-   * @minLength 1
-   * @maxLength 64
-   * @pattern ^[\w.-]+$
-   */
-  profile?: string;
-  /**
-   * @minimum 1
-   * @maximum 1024
-   */
-  threads?: number;
-}
-
-/**
- * An Engine's defaults for one test type, or a test's Overrides: test-wide
- * settings, and each side's own. An Engine's `dev` values apply when it plays Dev,
- * its `base` values when it plays Base, and its test-wide ones when it plays Dev.
- */
-export interface SidedSettings {
-  a_ratio?: number;
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  alpha?: number;
-  base?: SideSettings;
-  /**
-   * @minimum 0.001
-   * @exclusiveMaximum 0.5
-   */
-  beta?: number;
-  book?: string | null;
-  dev?: SideSettings;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo0?: number;
-  /**
-   * @minimum -200
-   * @maximum 200
-   */
-  elo1?: number;
-  elo_model?: EloModel;
-  games?: number | null;
-  /** @maximum 500000 */
-  iterations?: number;
-  pairs_per_perturbation?: number | null;
-  /**
-   * @minItems 1
-   * @maxItems 256
-   */
-  parameters?: SpsaParameter[];
-  /**
-   * @minimum -1000
-   * @maximum 1000
-   */
-  priority?: number;
-  save_pgns?: boolean;
-  scale_method?: ScaleMethod;
-  spsa_alpha?: number;
-  spsa_gamma?: number;
-  syzygy?: number | null;
-  /**
-   * @maxLength 64
-   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
-   */
-  tc?: string;
-  /**
-   * @minimum 1
-   * @maximum 10000
-   */
-  throughput?: number;
-}
-
-/**
  * A Preset to add, from its settings or from a test draft's Overrides. Overrides
  * give their test-wide values and Dev's per-side ones: a Preset applies its per-side
  * values to both sides, so it can't hold Base's own.
@@ -1466,7 +1474,7 @@ export interface ProblemDetail {
   type?: string;
 }
 
-export interface PublicView {
+export interface PublicViewAvailability {
   open_registration: boolean;
 }
 

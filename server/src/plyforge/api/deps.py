@@ -140,17 +140,29 @@ def sign_in_required() -> Problem:
     return Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
 
 
+async def admits_public_read(
+    request: Request, db: AsyncSession, *, opening_stream: bool = False
+) -> bool:
+    """Share the middleware's admission decision with REST dependencies."""
+    if request.method != "GET":
+        return False
+    if not opening_stream and getattr(request.state, "public_read_admitted", False) is True:
+        return True
+    # Register streams under a shared row lock so closing the Public view also
+    # ends streams registered while the setting is being changed.
+    lock = {"read": True} if opening_stream else None
+    admitted = (await db.get_one(InstanceSettings, 1, with_for_update=lock)).public_view
+    request.state.public_read_admitted = admitted
+    return admitted
+
+
 async def _view_member(
     request: Request, db: AsyncSession, caller: Caller | None, *, opening_stream: bool = False
 ) -> User | None:
     if caller is not None and caller.user.status == UserStatus.ACTIVE:
         return caller.user
-    if request.method == "GET":
-        # A stream registers before releasing the shared row lock, so closing the
-        # Public view also ends streams being opened at the same time.
-        lock = {"read": True} if opening_stream else None
-        if (await db.get_one(InstanceSettings, 1, with_for_update=lock)).public_view:
-            return None
+    if await admits_public_read(request, db, opening_stream=opening_stream):
+        return None
     if caller is not None:
         return _approved(caller.user)
     raise sign_in_required()

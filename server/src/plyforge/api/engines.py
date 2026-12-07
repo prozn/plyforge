@@ -35,6 +35,7 @@ from plyforge.api.schemas import (
     CredentialSet,
     Engine,
     EngineCreate,
+    EngineDefaultsView,
     EngineFiltersQuery,
     EnginePage,
     EngineTests,
@@ -51,6 +52,7 @@ from plyforge.api.schemas import (
 from plyforge.audit import CREDENTIAL_SET, of_engine
 from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.defaults import (
+    INSTANCE_DEFAULTS,
     PRESET_SETTINGS,
     SIDED_SETTINGS,
     TYPE_LABELS,
@@ -870,8 +872,24 @@ async def get_engine_defaults(
     """The Engine's test defaults for a test type. Its test-wide values apply to tests
     with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
     passes the instance's default through."""
+    return _engine_defaults(engine, test_type)
+
+
+def _engine_defaults(engine: models.Engine, test_type: models.TestType) -> SidedSettings:
     row = engine.defaults_for(test_type)
     return SIDED_SETTINGS.validate_python({} if row is None else row.settings)
+
+
+@router.get("/{slug}/defaults/{test_type}/view")
+async def get_engine_defaults_view(
+    test_type: models.TestType, engine: PathEngine, db: Db
+) -> EngineDefaultsView:
+    """The defaults shown on this Engine's page, including inherited test defaults."""
+    instance = await db.get_one(models.InstanceDefaults, test_type)
+    return EngineDefaultsView(
+        settings=_engine_defaults(engine, test_type),
+        inherited=INSTANCE_DEFAULTS.validate_python(instance.settings),
+    )
 
 
 @router.put("/{slug}/defaults/{test_type}")

@@ -45,6 +45,7 @@ export type Connect = (url: string) => EventSourceLike;
 const connectEventSource: Connect = (url) => new EventSource(url);
 const EVENT_SOURCE_CLOSED = 2;
 const POLL_MS = 30_000;
+const POLLS_PER_RECONNECT = 4;
 
 /**
  * Whether a payload is a `test.updated` event. The server builds every event from
@@ -102,7 +103,8 @@ function isInstanceEvent(value: unknown): value is InstanceEvent {
 /**
  * Follows the stream at `url` until the returned function is called, handing on
  * the payloads `isEvent` accepts. The browser reconnects on its own and runs `refresh`
- * on every (re)connect, or every 30 seconds if the server rejects the stream.
+ * on every (re)connect. If the server refuses the stream, refresh every 30 seconds
+ * while periodically attempting to reopen it.
  */
 export function subscribe<T extends { type: string }>(
   url: string,
@@ -113,26 +115,43 @@ export function subscribe<T extends { type: string }>(
   },
   connect: Connect = connectEventSource,
 ): () => void {
-  const source = connect(url);
   let polling: ReturnType<typeof setInterval> | undefined;
-  source.onopen = () => handlers.refresh?.();
-  source.onerror = () => {
-    // A rejected connection (including the Public view's 429) is terminal.
-    // EventSource reconnects on its own after a temporary disconnect.
-    if (source.readyState !== EVENT_SOURCE_CLOSED || polling !== undefined || !handlers.refresh)
-      return;
-    source.close();
-    polling = setInterval(handlers.refresh, POLL_MS);
-  };
-  source.onmessage = (message) => {
-    let payload: unknown;
-    try {
-      payload = JSON.parse(message.data);
-    } catch {
-      return;
-    }
-    if (handlers.isEvent(payload)) handlers.onEvent(payload);
-  };
+  let source = open();
+
+  function open(): EventSourceLike {
+    const stream = connect(url);
+    stream.onopen = () => {
+      clearInterval(polling);
+      polling = undefined;
+      handlers.refresh?.();
+    };
+    stream.onerror = () => {
+      // EventSource reconnects on its own after a temporary disconnect.
+      if (stream.readyState !== EVENT_SOURCE_CLOSED || polling !== undefined || !handlers.refresh)
+        return;
+      stream.close();
+      let polls = 0;
+      polling = setInterval(() => {
+        handlers.refresh?.();
+        polls += 1;
+        if (polls === POLLS_PER_RECONNECT) {
+          polls = 0;
+          if (source.readyState === EVENT_SOURCE_CLOSED) source = open();
+        }
+      }, POLL_MS);
+    };
+    stream.onmessage = (message) => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      if (handlers.isEvent(payload)) handlers.onEvent(payload);
+    };
+    return stream;
+  }
+
   return () => {
     clearInterval(polling);
     source.close();

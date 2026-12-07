@@ -226,8 +226,10 @@ async def test_a_blocked_worker_is_sent_as_a_test_problem(
 async def test_workers_disabled_enabled_and_gone_offline_are_sent(
     instance: Instance,
 ) -> None:
-    """Offline is sent once a worker goes unseen past the inactive threshold, and again
-    only after it is seen once more."""
+    """While Public view is off, worker events still redact worker identity.
+
+    Offline is sent after the inactive threshold, once per period of inactivity.
+    """
     await instance.create_first_admin()
     token = (await instance.new_worker_token())["token"]
     hook = await create_webhook(
@@ -248,6 +250,8 @@ async def test_workers_disabled_enabled_and_gone_offline_are_sent(
         await worker.restart()
         instance.clock.advance(timedelta(minutes=6))
         await instance.deliver_webhooks()
+    settings = await instance.client.get("/api/v1/instance/settings")
+    assert settings.json()["public_view"] is False
     offline, again = instance.webhooks.requests[2:]
 
     sent = [r.json() for r in instance.webhooks.requests]
@@ -259,6 +263,11 @@ async def test_workers_disabled_enabled_and_gone_offline_are_sent(
     ]
     assert (sent[0]["data"]["by"], sent[0]["data"]["reason"]) == ("ada", "noisy fans")
     assert offline.json()["data"]["worker"]["state"] == "offline"
+    assert all(
+        e["data"]["worker"]["name"] == f"ada · {worker_id[:8]}"
+        and e["data"]["worker"]["token_label"] is None
+        for e in sent
+    )
     assert offline.json()["data"]["url"] == f"http://plyforge.test/workers/{worker_id}"
     assert again.json()["id"] != offline.json()["id"]
     assert [d["type"] for d in await deliveries(instance, hook["id"])] == [

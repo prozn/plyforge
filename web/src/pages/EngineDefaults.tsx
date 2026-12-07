@@ -1,18 +1,22 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createPreset,
   deletePreset,
-  getGetEngineDefaultsQueryKey,
+  getGetEngineDefaultsViewQueryKey,
   getGetEngineQueryKey,
   getListEnginesQueryKey,
   setEngineDefaults,
   updatePreset,
-  useGetEngineDefaults,
-  useGetInstanceDefaults,
+  useGetEngineDefaultsView,
 } from "@/api/generated";
-import type { Engine, Preset, PresetUpdate, TestType } from "@/api/generated/model";
+import type {
+  Engine,
+  EngineDefaultsView,
+  Preset,
+  PresetUpdate,
+  TestType,
+} from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
@@ -60,20 +64,22 @@ function EngineDefaultsEditor({
 }) {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
-  const defaults = useGetEngineDefaults(engine.slug, type);
-  const { me } = getRouteApi("/_app").useRouteContext();
-  const instance = useGetInstanceDefaults(type, { query: { enabled: me !== null } });
+  const defaults = useGetEngineDefaultsView(engine.slug, type);
   const books = useBooks();
   const mutation = useMutation({
     mutationFn: (values: Overrides) =>
       setEngineDefaults(engine.slug, type, toLayer("engine", values)),
     onSuccess: async (saved) => {
-      queryClient.setQueryData(getGetEngineDefaultsQueryKey(engine.slug, type), saved);
+      queryClient.setQueryData<EngineDefaultsView>(
+        getGetEngineDefaultsViewQueryKey(engine.slug, type),
+        (view) => view && { ...view, settings: saved },
+      );
       await refresh();
     },
   });
   if (!defaults.data) return null;
-  const saved = fromLayer("engine", defaults.data);
+  const { settings, inherited } = defaults.data;
+  const saved = fromLayer("engine", settings);
   const profile = defaultProfile(engine);
   return (
     <LayerEditor
@@ -82,7 +88,7 @@ function EngineDefaultsEditor({
       rows={layerRows("engine", type)}
       saved={saved}
       own={{ source: "engine", label: engine.name }}
-      inherited={(path) => engineInherited(path, instance.data, profile)}
+      inherited={(path) => engineInherited(path, inherited, profile)}
       profiles={profileNames(engine)}
       books={books}
       editable={editable}

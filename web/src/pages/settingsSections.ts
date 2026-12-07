@@ -27,11 +27,14 @@ export function settingsSectionsFor(role: Role): SettingsSection[] {
   return Object.values(SETTINGS_SECTIONS).filter((entry) => atLeast(role, entry.role));
 }
 
-export const PUBLIC_ENGINES_PATH = "/engines";
+export const PUBLIC_ENGINES_PATH = SETTINGS_SECTIONS.engines.path;
+export const PUBLIC_BOOKS_PATH = SETTINGS_SECTIONS.books.path;
+
+export function enginesPath(member: boolean) {
+  return member ? SETTINGS_SECTIONS.engines.to : PUBLIC_ENGINES_PATH;
+}
 
 /** The Engine page in Settings for members, and its standalone Public view URL. */
 export function engineDetailsPath(member: boolean) {
-  return member
-    ? (`${SETTINGS_SECTIONS.engines.to}/$slug` as const)
-    : (`${PUBLIC_ENGINES_PATH}/$slug` as const);
+  return `${enginesPath(member)}/$slug` as const;
 }

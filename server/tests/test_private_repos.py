@@ -354,7 +354,6 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
         batch = await worker.request_batch(bench=False)
         assert batch is not None
         playing = (await visitor.get("/api/v1/workers")).json()["items"][0]
-        assert playing["current_test"]["dev_ref"] == sha[:8]
         async with (
             instance.events("/api/v1/events", browser=visitor) as fleet,
             instance.events(f"{path}/events", browser=visitor) as one,
@@ -371,6 +370,7 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
             member_test = (await member.next_event())["test"]
             assert member_test["dev"]["sha"] == sha
             assert snapshot["dev"]["ref"] == snapshot["dev"]["sha"] == sha[:8]
+            assert playing["current_test"]["dev_ref"] == snapshot["dev"]["ref"]
             assert snapshot["base"]["ref"] == "main"
             assert snapshot["base"]["sha"] == member_test["base"]["sha"][:8]
             assert not snapshot["actions"]

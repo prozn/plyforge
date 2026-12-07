@@ -28,7 +28,7 @@ import type {
   InstanceStorage,
   InstanceTotals,
   ProblemDetail,
-  PublicView,
+  PublicViewAvailability,
   TestType,
   ValidationProblemDetail,
 } from "../model/index";
@@ -340,8 +340,8 @@ export const getGetPublicViewUrl = () => {
  */
 export const getPublicView = async (
   options?: Parameters<typeof apiFetch>[1],
-): Promise<PublicView> => {
-  return apiFetch<PublicView>(getGetPublicViewUrl(), {
+): Promise<PublicViewAvailability> => {
+  return apiFetch<PublicViewAvailability>(getGetPublicViewUrl(), {
     ...options,
     method: "GET",
   });

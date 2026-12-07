@@ -39,6 +39,9 @@ test("visitors and pending accounts browse the Public view without member contro
     await visitor.getByRole("link", { name: "Stub" }).click();
     await expect(visitor).toHaveURL(/\/engines\/stub$/);
     await expect(visitor.getByRole("heading", { name: "Networks" })).toBeVisible();
+    const throughput = visitor.getByTestId("layer-setting-throughput");
+    await expect(throughput.getByTestId("source-tag")).toHaveText("Instance");
+    await expect(throughput.getByText("100", { exact: true })).toBeVisible();
     await expect(visitor.getByRole("link", { name: "New test" })).toHaveCount(0);
     await visitor.getByRole("link", { name: "Books" }).click();
     await expect(visitor.getByRole("heading", { name: "Books" })).toBeVisible();

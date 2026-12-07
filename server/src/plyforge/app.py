@@ -26,7 +26,7 @@ from plyforge.api import (
     worker_tokens,
     workers,
 )
-from plyforge.api.access import ApiAccessMiddleware
+from plyforge.api.access import ApiAccessMiddleware, install_api_docs
 from plyforge.books import BookStore
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
@@ -232,7 +232,7 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(webhooks.router)
     app.include_router(worker.router)
     app.webhooks.include_router(webhook_events.schemas)
-    v1.install_api_docs(app)
+    install_api_docs(app)
     spa.install(app, web_dir)
     return app
 

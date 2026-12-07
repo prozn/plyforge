@@ -2,11 +2,8 @@
 
 from collections.abc import AsyncIterable
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
-from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import JsonValue
 from sqlalchemy import func, select
@@ -29,7 +26,7 @@ from plyforge.api.schemas import (
     InstanceSettingsUpdate,
     InstanceStorage,
     InstanceTotals,
-    PublicView,
+    PublicViewAvailability,
     SignInMethods,
     StoredFiles,
     User,
@@ -41,9 +38,6 @@ from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
 from plyforge.workers import inactive_since
-
-if TYPE_CHECKING:
-    from fastapi import FastAPI
 
 GAMES_PER_PAIR = 2
 
@@ -73,16 +67,16 @@ def _instance_settings(settings: models.InstanceSettings, config: Settings) -> I
 
 
 @router.get("/me/sign-in-methods", tags=["users"])
-async def get_sign_in_methods(user: CurrentUser) -> SignInMethods:
+async def get_sign_in_methods(user: SignedInUser) -> SignInMethods:
     """How the signed-in account signs in: with a password, with GitHub, or both."""
     return SignInMethods(password=user.password_hash is not None, github=user.github_login)
 
 
 @router.get("/instance/public-view", tags=["instance"])
-async def get_public_view(_: Viewer, db: Db) -> PublicView:
+async def get_public_view(_: Viewer, db: Db) -> PublicViewAvailability:
     """Registration availability for visitors admitted to the Public view."""
     settings = await db.get_one(models.InstanceSettings, 1)
-    return PublicView(open_registration=settings.open_registration)
+    return PublicViewAvailability(open_registration=settings.open_registration)
 
 
 @router.get("/instance/settings", tags=["instance"])
@@ -260,15 +254,3 @@ async def stream_events(events: InstanceEvents) -> AsyncIterable[InstanceEvent]:
     replayed."""
     async for event in events:
         yield event
-
-
-def install_api_docs(app: FastAPI) -> None:
-    schema_url = "/api/v1/openapi.json"
-
-    @app.get(schema_url, include_in_schema=False)
-    async def openapi(_: Viewer) -> JSONResponse:
-        return JSONResponse(app.openapi())
-
-    @app.get("/api/docs", include_in_schema=False)
-    async def docs(_: Viewer) -> HTMLResponse:
-        return get_swagger_ui_html(openapi_url=schema_url, title="Plyforge API")

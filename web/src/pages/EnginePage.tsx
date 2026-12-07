@@ -49,7 +49,7 @@ import {
 import { Field } from "./Field";
 import { Networks } from "./Networks";
 import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
-import { engineDetailsPath } from "./settingsSections";
+import { engineDetailsPath, enginesPath } from "./settingsSections";
 import { stateLabel } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
@@ -115,10 +115,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
 
   return (
     <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
-      <Link
-        to={me ? "/settings/engines" : "/engines"}
-        className="text-muted-foreground text-sm hover:underline"
-      >
+      <Link to={enginesPath(me !== null)} className="text-muted-foreground text-sm hover:underline">
         ← Engines
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">

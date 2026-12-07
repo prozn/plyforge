@@ -5,6 +5,7 @@ import { useGetPublicView } from "@/api/generated";
 import type { User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PUBLIC_BOOKS_PATH, PUBLIC_ENGINES_PATH } from "./settingsSections";
 import { useSignOut } from "./useSignOut";
 
 const route = getRouteApi("/_app");
@@ -122,7 +123,11 @@ function NavLinks({ onNavigate, className }: { onNavigate?: () => void; classNam
   const { me } = route.useRouteContext();
   const links = me
     ? [...NAV, { to: "/settings", label: "Settings" } as const]
-    : ([...NAV, { to: "/engines", label: "Engines" }, { to: "/books", label: "Books" }] as const);
+    : ([
+        ...NAV,
+        { to: PUBLIC_ENGINES_PATH, label: "Engines" },
+        { to: PUBLIC_BOOKS_PATH, label: "Books" },
+      ] as const);
   return links.map(({ to, label }) => (
     <Link
       key={to}

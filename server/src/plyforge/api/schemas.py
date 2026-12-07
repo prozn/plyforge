@@ -1,7 +1,6 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
 import enum
-import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
@@ -14,14 +13,17 @@ from pydantic import (
     HttpUrl,
     JsonValue,
     PositiveInt,
+    PrivateAttr,
     StringConstraints,
     model_validator,
     with_config,
 )
 
+from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
     Hash,
+    InstanceDefaults,
     PresetSettings,
     Priority,
     ProfileName,
@@ -244,7 +246,7 @@ class SignInMethods(Model):
     github: str | None
 
 
-class PublicView(Model):
+class PublicViewAvailability(Model):
     open_registration: bool
 
 
@@ -518,6 +520,13 @@ class EnginePage(Page[Engine]):
     pass
 
 
+class EngineDefaultsView(Model):
+    """An Engine's defaults and the instance test values it inherits."""
+
+    settings: SidedSettings
+    inherited: InstanceDefaults
+
+
 BookName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 # How many plies of each PGN game to play from the Book.
 BookPlies = Annotated[int, Field(ge=1, le=1000)]
@@ -737,15 +746,6 @@ class Revision(Model):
         return self.model_copy(
             update={"ref": short_commit_ref(self.ref, self.sha), "sha": self.sha[:8]}
         )
-
-
-def short_commit_ref(ref: str, sha: str) -> str:
-    """Shorten a Revision entered as a commit hash, keeping named refs as entered."""
-    branch = re.split(r"[~^:]|@\{", ref, maxsplit=1)[0]
-    short = sha[:8]
-    if not branch or (len(branch) > len(short) and re.fullmatch(r"[a-fA-F0-9]+", branch)):
-        return short
-    return branch
 
 
 class ResolvedRevision(Model):
@@ -1088,10 +1088,6 @@ class BuildLog(Model):
     # The last 64 KB of the build's output.
     log: str
     since: datetime
-
-
-def public_worker_name(owner: str, worker_id: uuid.UUID) -> str:
-    return f"{owner} · {str(worker_id)[:8]}"
 
 
 class TestWorker(Model):
@@ -1624,6 +1620,18 @@ class WorkerTest(Model):
     # Dev's Engine and Revision.
     engine: str
     dev_ref: str
+    _private_commit: str | None = PrivateAttr(default=None)
+
+    def set_private_commit(self, sha: str) -> None:
+        """Keep the pinned commit available for redaction without exposing it on the wire."""
+        self._private_commit = sha
+
+    def public_view(self) -> WorkerTest:
+        if self._private_commit is None:
+            return self
+        return self.model_copy(
+            update={"dev_ref": short_commit_ref(self.dev_ref, self._private_commit)}
+        )
 
 
 class WorkerCoreClass(Model):
@@ -1678,6 +1686,9 @@ class WorkerRow(Model):
                 "name": public_worker_name(self.owner, self.id),
                 "token_label": None,
                 "token_revoked": None,
+                "current_test": None
+                if self.current_test is None
+                else self.current_test.public_view(),
             }
         )
 
@@ -1713,7 +1724,12 @@ class WorkerBlock(Model):
 
     def public_view(self) -> WorkerBlock:
         return self.model_copy(
-            update={"block": self.block.public_view(), "build_log": False, "may_retry": False}
+            update={
+                "test": self.test.public_view(),
+                "block": self.block.public_view(),
+                "build_log": False,
+                "may_retry": False,
+            }
         )
 
 
@@ -1877,6 +1893,10 @@ class WorkerDetail(WorkerRow):
             .model_copy(
                 update={
                     "blocks": [block.public_view() for block in self.blocks],
+                    "batches": [
+                        batch.model_copy(update={"test": batch.test.public_view()})
+                        for batch in self.batches
+                    ],
                     "may_retry_all": False,
                     "may_disable": False,
                     "may_enable": False,

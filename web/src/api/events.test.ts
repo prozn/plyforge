@@ -46,6 +46,7 @@ class FakeEventSource implements EventSourceLike {
   }
 
   open() {
+    this.readyState = 1;
     this.onopen?.(new Event("open"));
   }
 
@@ -273,6 +274,33 @@ describe("subscribe", () => {
       snapshot.stop();
       vi.useRealTimers();
       client.clear();
+    }
+  });
+
+  it("resumes live updates when a later attempt opens a stream", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const events: TestUpdated[] = [];
+    const unsubscribe = subscribe(
+      "/api/v1/events",
+      { isEvent: isTestUpdated, refresh, onEvent: (event) => events.push(event) },
+      connect,
+    );
+    try {
+      const first = source();
+      first.refuse();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(refresh).toHaveBeenCalledTimes(4);
+      expect(source()).not.toBe(first);
+
+      source().open();
+      source().send(updated(makeTest()));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(events).toEqual([updated(makeTest())]);
+      expect(refresh).toHaveBeenCalledTimes(5);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
     }
   });
 

@@ -63,7 +63,7 @@ async def test_an_unlinked_github_sign_in_registers_a_pending_account(
         "status": "pending",
     }
     methods = await browser.get("/api/v1/me/sign-in-methods")
-    assert methods.status_code == HTTPStatus.FORBIDDEN
+    assert methods.json() == {"password": False, "github": "octocat"}
 
 
 async def test_a_linked_github_account_signs_in(instance: Instance) -> None:

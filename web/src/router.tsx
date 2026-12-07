@@ -29,7 +29,11 @@ import { SettingsLayout } from "@/pages/SettingsLayout";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { Storage } from "@/pages/Storage";
-import { PUBLIC_ENGINES_PATH, SETTINGS_SECTIONS } from "@/pages/settingsSections";
+import {
+  PUBLIC_BOOKS_PATH,
+  PUBLIC_ENGINES_PATH,
+  SETTINGS_SECTIONS,
+} from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
 import { UserPage } from "@/pages/UserPage";
@@ -168,7 +172,7 @@ const publicEngineRoute = createRoute({
 
 const publicBooksRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/books",
+  path: PUBLIC_BOOKS_PATH,
   component: Books,
 });
 

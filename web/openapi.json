@@ -2004,6 +2004,23 @@
         "title": "EngineCreate",
         "type": "object"
       },
+      "EngineDefaultsView": {
+        "description": "An Engine's defaults and the instance test values it inherits.",
+        "properties": {
+          "inherited": {
+            "$ref": "#/components/schemas/InstanceDefaults"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SidedSettings"
+          }
+        },
+        "required": [
+          "settings",
+          "inherited"
+        ],
+        "title": "EngineDefaultsView",
+        "type": "object"
+      },
       "EnginePage": {
         "properties": {
           "items": {
@@ -3776,7 +3793,7 @@
         "title": "ProblemDetail",
         "type": "object"
       },
-      "PublicView": {
+      "PublicViewAvailability": {
         "properties": {
           "open_registration": {
             "title": "Open Registration",
@@ -3786,7 +3803,7 @@
         "required": [
           "open_registration"
         ],
-        "title": "PublicView",
+        "title": "PublicViewAvailability",
         "type": "object"
       },
       "RegisterRequest": {
@@ -9326,6 +9343,67 @@
         ]
       }
     },
+    "/api/v1/engines/{slug}/defaults/{test_type}/view": {
+      "get": {
+        "description": "The defaults shown on this Engine's page, including inherited test defaults.",
+        "operationId": "get_engine_defaults_view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDefaultsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Engine Defaults View",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
     "/api/v1/engines/{slug}/fork": {
       "delete": {
         "description": "Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo.",
@@ -10600,7 +10678,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicView"
+                  "$ref": "#/components/schemas/PublicViewAvailability"
                 }
               }
             },

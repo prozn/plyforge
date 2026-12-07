@@ -9,7 +9,7 @@ from test_books import upload as upload_book
 from test_networks import WEIGHTS
 from test_networks import upload as upload_network
 
-from conftest import PASSWORD
+from conftest import PASSWORD, edit_instance_defaults
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER
 
 if TYPE_CHECKING:
@@ -24,17 +24,7 @@ async def test_an_admin_can_open_and_close_the_public_view(instance: Instance) -
     await instance.create_first_admin()
     visitor = await instance.browser()
 
-    for path in (
-        "/tests/",
-        "/tests/not-an-id/events",
-        "/openapi.json",
-        "/nothing-here",
-        "/engines/no-such-engine",
-    ):
-        assert (await visitor.get(f"/api/v1{path}")).status_code == HTTPStatus.UNAUTHORIZED
-    assert (
-        await visitor.post("/api/v1/tests", content=b"{")
-    ).status_code == HTTPStatus.UNAUTHORIZED
+    assert (await visitor.get("/api/v1/tests")).status_code == HTTPStatus.UNAUTHORIZED
     settings = await instance.client.get("/api/v1/instance/settings")
     assert settings.json()["public_view"] is False
     assert settings.json()["allow_search_engines"] is False
@@ -42,6 +32,33 @@ async def test_an_admin_can_open_and_close_the_public_view(instance: Instance) -
     settings = await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
     assert settings.json()["public_view"] is True
     assert (await visitor.get("/api/v1/tests")).json()["items"] == []
+    await instance.client.patch("/api/v1/instance/settings", json={"public_view": False})
+    assert (await visitor.get("/api/v1/tests")).status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_a_closed_instance_denies_anonymous_requests_before_routing(
+    instance: Instance,
+) -> None:
+    """Schema, redirects and invalid requests all get the same 401."""
+    for path in (
+        "/api/v1/tests/",
+        "/api/v1/tests/not-an-id/events",
+        "/api/v1/openapi.json",
+        "/api/docs",
+        "/api/v1/nothing-here",
+        "/api/v1/engines/no-such-engine",
+    ):
+        assert (await instance.client.get(path)).status_code == HTTPStatus.UNAUTHORIZED
+    assert (
+        await instance.client.post("/api/v1/tests", content=b"{")
+    ).status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_public_view_keeps_member_reads_and_writes_private(instance: Instance) -> None:
+    """Public access admits only the GETs that have a public response."""
+    await instance.create_first_admin()
+    await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
+    visitor = await instance.browser()
     for path in (
         "/instance/settings",
         "/instance/defaults/fixed_games",
@@ -53,12 +70,10 @@ async def test_an_admin_can_open_and_close_the_public_view(instance: Instance) -
         "/engines/missing/revision?ref=main",
     ):
         assert (await visitor.get(f"/api/v1{path}")).status_code == HTTPStatus.UNAUTHORIZED
+    assert (await visitor.head("/api/v1/tests")).status_code == HTTPStatus.UNAUTHORIZED
     request = visitor.build_request("POST", "/api/v1/tests", json={})
     del request.headers["X-Plyforge-CSRF"]
     assert (await visitor.send(request)).status_code == HTTPStatus.UNAUTHORIZED
-
-    await instance.client.patch("/api/v1/instance/settings", json={"public_view": False})
-    assert (await visitor.get("/api/v1/tests")).status_code == HTTPStatus.UNAUTHORIZED
 
 
 async def test_pending_accounts_see_the_same_public_view(instance: Instance) -> None:
@@ -75,7 +90,9 @@ async def test_pending_accounts_see_the_same_public_view(instance: Instance) -> 
         await visitor.get("/api/v1/users")
     ).json()
     assert (await pending.get("/api/v1/me")).json()["status"] == "pending"
-    assert (await pending.get("/api/v1/me/sign-in-methods")).status_code == HTTPStatus.FORBIDDEN
+    methods = await pending.get("/api/v1/me/sign-in-methods")
+    assert methods.status_code == HTTPStatus.OK
+    assert methods.json() == {"password": True, "github": None}
     assert (await pending.post("/api/v1/tests", json={})).status_code == HTTPStatus.FORBIDDEN
 
 
@@ -87,9 +104,10 @@ async def test_public_streams_share_the_cap_and_release_slots(
     visitor = await instance.browser()
     instance_path = "/api/v1/events"
     test_path = f"/api/v1/tests/{test_id}/events"
+    expected_limit = 200
 
     async with AsyncExitStack() as open_streams:
-        for _ in range(199):
+        for _ in range(expected_limit - 1):
             stream = await open_streams.enter_async_context(
                 instance.events(instance_path, browser=visitor)
             )
@@ -158,3 +176,25 @@ async def test_file_metadata_is_public_but_file_delivery_stays_worker_only(
             f"/worker/files/{sha256}", headers={PROTOCOL_VERSION_HEADER: str(PROTOCOL_VERSION)}
         )
         assert download.status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_engine_defaults_include_values_inherited_from_the_instance(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    throughput = 175
+    settings = await edit_instance_defaults(instance.client, "fixed_games", throughput=throughput)
+    assert settings.status_code == HTTPStatus.OK
+    path = "/api/v1/engines/stub/defaults/fixed_games"
+    engine_settings = await instance.client.put(path, json={"tc": "15+0.1"})
+    assert engine_settings.status_code == HTTPStatus.OK
+    await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
+    visitor = await instance.browser()
+
+    view = await visitor.get(f"{path}/view")
+    assert view.status_code == HTTPStatus.OK
+    assert view.json()["settings"] == {"tc": "15+0.1"}
+    assert view.json()["inherited"]["throughput"] == throughput
+    assert (await visitor.get("/api/v1/instance/defaults/fixed_games")).status_code == (
+        HTTPStatus.UNAUTHORIZED
+    )

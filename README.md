@@ -21,6 +21,13 @@ each worker. It is early in development. The road to v1 is tracked in
 in both explain the settings. To work on plyforge, or to run a local instance and
 worker for manual testing, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+## Webhook payloads
+
+New webhook events use Public view redaction even on closed instances. Worker names
+appear as owner plus short ID, worker token labels are null, private revisions use
+short hashes, and test action lists are empty. Redelivery sends the snapshot saved
+when the event was queued, including events queued before this change.
+
 ## Credits
 
 plyforge builds on the work of these open-source projects:

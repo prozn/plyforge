@@ -2,15 +2,17 @@
 
 from typing import TYPE_CHECKING
 
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 
-from plyforge.api.deps import API_PREFIX, get_services, sign_in_required
+from plyforge.api.deps import API_PREFIX, Viewer, admits_public_read, get_services, sign_in_required
 from plyforge.auth import COOKIE
-from plyforge.models import InstanceSettings
 from plyforge.problems import problem_response
 
 if TYPE_CHECKING:
+    from fastapi import FastAPI
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
@@ -35,7 +37,7 @@ class ApiAccessMiddleware:
         if (
             not request.cookies.get(COOKIE)
             and scheme.lower() != "bearer"
-            and (request.method != "GET" or not await _public_view_is_open(request))
+            and not await _admit_anonymous_request(request)
         ):
             # Routing and parsing can reject a request before dependencies run.
             problem = sign_in_required()
@@ -44,6 +46,18 @@ class ApiAccessMiddleware:
         await self.app(scope, receive, private_response)
 
 
-async def _public_view_is_open(request: Request) -> bool:
+async def _admit_anonymous_request(request: Request) -> bool:
     async with get_services(request).database.session() as db:
-        return (await db.get_one(InstanceSettings, 1)).public_view
+        return await admits_public_read(request, db)
+
+
+def install_api_docs(app: FastAPI) -> None:
+    schema_url = "/api/v1/openapi.json"
+
+    @app.get(schema_url, include_in_schema=False)
+    async def openapi(_: Viewer) -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/api/docs", include_in_schema=False)
+    async def docs(_: Viewer) -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url=schema_url, title="Plyforge API")

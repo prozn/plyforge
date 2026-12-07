@@ -112,7 +112,7 @@ def _test_name(test: Test) -> str:
 
 
 def _test_rendered(
-    occurrence: Occurrence, test: Test, url: str, worker: str | None
+    occurrence: Occurrence, test: Test, url: str, worker_label: str | None
 ) -> tuple[BaseModel, Message]:
     """A test's event: its envelope's data, and its chat message."""
     details = occurrence.details
@@ -144,7 +144,7 @@ def _test_rendered(
             title = f"{name} resumed by {by}"
         case _:
             reason = BlockReason(str(details["reason"]))
-            worker = worker or "Worker"
+            worker = worker_label or "Worker"
             data = TestProblemData(
                 test=test, url=url, problem="worker_blocked", worker=worker, reason=reason
             )
