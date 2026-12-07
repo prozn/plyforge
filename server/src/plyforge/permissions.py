@@ -10,6 +10,11 @@ def has_role(user: User, role: Role) -> bool:
     return _RANK[user.role] >= _RANK[role]
 
 
+def may_revoke_token(user: User, owner_id: int) -> bool:
+    """Revoke a worker or API token: its owner, or an admin."""
+    return user.id == owner_id or has_role(user, Role.ADMIN)
+
+
 def may_set_priority(user: User) -> bool:
     """Priority is the approvers'; a member's tests keep the default."""
     return has_role(user, Role.APPROVER)

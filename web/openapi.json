@@ -5569,7 +5569,7 @@
         "type": "object"
       },
       "TokenContribution": {
-        "description": "What a member's workers connecting with one worker token contributed. The user\npage shows a token by its label only.",
+        "description": "What a member's workers connecting with one worker token contributed. The user\npage shows a token by its label and totals only.",
         "properties": {
           "cpu_hours": {
             "title": "Cpu Hours",
@@ -5579,13 +5579,13 @@
             "title": "Games",
             "type": "integer"
           },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
           "label": {
             "title": "Label",
             "type": "string"
-          },
-          "revoked": {
-            "title": "Revoked",
-            "type": "boolean"
           },
           "workers": {
             "title": "Workers",
@@ -5593,8 +5593,8 @@
           }
         },
         "required": [
+          "id",
           "label",
-          "revoked",
           "workers",
           "games",
           "cpu_hours"

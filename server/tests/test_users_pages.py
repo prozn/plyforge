@@ -92,6 +92,29 @@ async def test_the_leaderboard_ranks_members_by_games_over_30_days(
     assert bob_later["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
 
 
+async def test_games_over_30_days_outrank_games_all_time(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_stub_test(stub_engine, 2000)
+    bob = await instance.join("bob")
+    carol = await instance.join("carol")
+    carols = await new_token(carol, "laptop")
+    await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    # In two steps, using the admin's session between them so it renews.
+    instance.clock.advance(timedelta(days=20))
+    await leaderboard(instance)
+    instance.clock.advance(timedelta(days=11))
+    await play(instance, carols, "3", 1)
+
+    board = await leaderboard(instance)
+
+    assert [(u["username"], u["games_30d"], u["games"]) for u in board["items"]] == [
+        ("carol", 2, 2),
+        ("bob", 0, 6),
+        ("ada", 0, 0),
+    ]
+
+
 async def test_deactivated_members_show_only_when_asked_and_pending_ones_never(
     instance: Instance,
 ) -> None:
@@ -136,18 +159,20 @@ async def test_a_user_page_shows_contribution_per_token_workers_and_owned_engine
 
     bobs = await user_page(instance, "BOB")
     adas = await user_page(instance, "ada")
+    listed = (await bob.get("/api/v1/worker-tokens")).json()["items"]
+    ids = {token["label"]: token["id"] for token in listed}
 
     assert (bobs["username"], bobs["role"], bobs["games"]) == ("bob", "member", 6)
     # Revoked tokens that never connected a worker are left out.
     assert bobs["tokens"] == [
         {
+            "id": ids["home lab"],
             "label": "home lab",
-            "revoked": False,
             "workers": 1,
             "games": 6,
             "cpu_hours": pytest.approx(slots * 3 / 60),
         },
-        {"label": "laptop", "revoked": False, "workers": 0, "games": 0, "cpu_hours": 0.0},
+        {"id": ids["laptop"], "label": "laptop", "workers": 0, "games": 0, "cpu_hours": 0.0},
     ]
     assert [(w["owner"], w["token_label"], w["state"]) for w in bobs["workers"]] == [
         ("bob", "home lab", "playing")
@@ -158,6 +183,7 @@ async def test_a_user_page_shows_contribution_per_token_workers_and_owned_engine
 
 
 async def test_unknown_and_pending_accounts_have_no_user_page(instance: Instance) -> None:
+    """One case for both: the same lookup leaves out accounts awaiting approval."""
     await instance.create_first_admin()
     await instance.open_registration()
     browser = await instance.browser()

@@ -1872,13 +1872,13 @@ export interface TestWorkers {
 
 /**
  * What a member's workers connecting with one worker token contributed. The user
- * page shows a token by its label only.
+ * page shows a token by its label and totals only.
  */
 export interface TokenContribution {
   cpu_hours: number;
   games: number;
+  id: number;
   label: string;
-  revoked: boolean;
   workers: number;
 }
 

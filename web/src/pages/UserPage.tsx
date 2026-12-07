@@ -105,12 +105,12 @@ function Totals({ user }: { user: UserProfile }) {
   );
 }
 
-function None({ children }: { children: string }) {
+function EmptyState({ children }: { children: string }) {
   return <p className="text-muted-foreground text-sm">{children}</p>;
 }
 
 function Tokens({ user }: { user: UserProfile }) {
-  if (user.tokens.length === 0) return <None>No worker tokens.</None>;
+  if (user.tokens.length === 0) return <EmptyState>No worker tokens.</EmptyState>;
   const number = "px-2 py-1 text-right tabular-nums";
   return (
     <div className="overflow-x-auto">
@@ -125,11 +125,8 @@ function Tokens({ user }: { user: UserProfile }) {
         </thead>
         <tbody>
           {user.tokens.map((token) => (
-            <tr key={token.label} className="border-t">
-              <td className="px-2 py-1">
-                {token.label}
-                {token.revoked && <span className="text-muted-foreground"> (revoked)</span>}
-              </td>
+            <tr key={token.id} className="border-t">
+              <td className="px-2 py-1">{token.label}</td>
               <td className={number}>{count(token.workers)}</td>
               <td className={number}>{count(token.games)}</td>
               <td className={number}>{count(Math.round(token.cpu_hours))}</td>
@@ -142,7 +139,7 @@ function Tokens({ user }: { user: UserProfile }) {
 }
 
 function Workers({ user }: { user: UserProfile }) {
-  if (user.workers.length === 0) return <None>No worker has connected yet.</None>;
+  if (user.workers.length === 0) return <EmptyState>No worker has connected yet.</EmptyState>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[40rem] text-sm">
@@ -195,9 +192,12 @@ function Workers({ user }: { user: UserProfile }) {
 }
 
 function RecentTests({ username }: { username: string }) {
-  const tests = useListTests({ author: username, limit: RECENT_TESTS }).data;
+  const tests = useListTests(
+    { author: username, limit: RECENT_TESTS },
+    { query: { refetchInterval: 60_000 } },
+  ).data;
   if (!tests) return null;
-  if (tests.items.length === 0) return <None>No tests yet.</None>;
+  if (tests.items.length === 0) return <EmptyState>No tests yet.</EmptyState>;
   return (
     <ul className="divide-y text-sm">
       {tests.items.map((test) => (
@@ -217,7 +217,7 @@ function RecentTests({ username }: { username: string }) {
 }
 
 function Engines({ user }: { user: UserProfile }) {
-  if (user.owned_engines.length === 0) return <None>Owns no Engines.</None>;
+  if (user.owned_engines.length === 0) return <EmptyState>Owns no Engines.</EmptyState>;
   return (
     <ul className="divide-y text-sm">
       {user.owned_engines.map((engine) => (

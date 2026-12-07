@@ -1,8 +1,7 @@
 """The Leaderboard and user pages as the API shows them: each member's contribution,
 built from their workers' Batches, and what they made."""
 
-from datetime import datetime, timedelta
-from decimal import Decimal
+from datetime import datetime
 from http import HTTPStatus
 
 from sqlalchemy import ColumnElement, Select, func, select
@@ -11,6 +10,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from plyforge import models
 from plyforge.accounts import named
+from plyforge.api.contribution import contribution_by, cpu_hours
 from plyforge.api.schemas import (
     LeaderboardFilters,
     LeaderboardPage,
@@ -23,51 +23,16 @@ from plyforge.api.worker_views import member_workers
 from plyforge.problems import Problem
 from plyforge.workers import inactive_since
 
-_SECONDS_PER_HOUR = 3600
-
-
-def _contribution(key: InstrumentedAttribute[int], now: datetime) -> Select:
-    """Games and CPU time of reported Batches, grouped by `key`: a column of the
-    Batch's worker token, such as its member or its own ID."""
-    games = models.Batch.wins + models.Batch.losses + models.Batch.draws
-    threads = models.Batch.concurrency * func.greatest(
-        models.Test.dev_threads, models.Test.base_threads
-    )
-    seconds = func.extract("epoch", models.Batch.reported_at - models.Batch.created_at)
-    return (
-        select(
-            key.label("key"),
-            func.sum(games).label("games"),
-            func.sum(games)
-            .filter(models.Batch.reported_at > now - timedelta(days=7))
-            .label("games_7d"),
-            func.sum(games)
-            .filter(models.Batch.reported_at > now - timedelta(days=30))
-            .label("games_30d"),
-            func.sum(threads * seconds).label("cpu_seconds"),
-        )
-        .select_from(models.Batch)
-        .join(models.Worker, models.Worker.id == models.Batch.worker_id)
-        .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
-        .join(models.Test, models.Test.id == models.Batch.test_id)
-        .where(models.Batch.reported_at.is_not(None))
-        .group_by(key)
-    )
-
 
 def _count_by(key: InstrumentedAttribute[int], *conditions: ColumnElement[bool]) -> Select:
     return select(key.label("key"), func.count().label("count")).where(*conditions).group_by(key)
-
-
-def _hours(seconds: Decimal | float | None) -> float:
-    return float(seconds or 0) / _SECONDS_PER_HOUR
 
 
 async def _rows(
     db: AsyncSession, now: datetime, *conditions: ColumnElement[bool], limit: int, offset: int
 ) -> list[LeaderboardRow]:
     """Members matching `conditions` with their contribution, in Leaderboard order."""
-    games = _contribution(models.WorkerToken.user_id, now).subquery()
+    games = contribution_by(models.WorkerToken.user_id, now).subquery()
     active = _count_by(
         models.WorkerToken.user_id,
         models.Worker.token_id == models.WorkerToken.id,
@@ -111,7 +76,7 @@ async def _rows(
             games=int(all_time),
             games_7d=int(last_7d),
             games_30d=int(last_30d),
-            cpu_hours=_hours(cpu_seconds),
+            cpu_hours=cpu_hours(cpu_seconds),
             tests=test_count,
             engines=engine_count,
             joined_at=user.created_at,
@@ -161,7 +126,7 @@ async def _tokens(db: AsyncSession, user_id: int, now: datetime) -> list[TokenCo
     totals = {
         key: (int(games), cpu_seconds)
         for key, games, _, _, cpu_seconds in await db.execute(
-            _contribution(models.WorkerToken.id, now).where(theirs)
+            contribution_by(models.WorkerToken.id, now).where(theirs)
         )
     }
     workers: dict[int, int] = dict(
@@ -176,16 +141,17 @@ async def _tokens(db: AsyncSession, user_id: int, now: datetime) -> list[TokenCo
     tokens = await db.scalars(select(models.WorkerToken).where(theirs))
     entries = []
     for token in tokens:
+        # A revoked token's games still count, but one that never connected is noise.
         if token.revoked_at is not None and token.id not in workers:
             continue
         games, cpu_seconds = totals.get(token.id, (0, 0))
         entries.append(
             TokenContribution(
+                id=token.id,
                 label=token.label,
-                revoked=token.revoked_at is not None,
                 workers=workers.get(token.id, 0),
                 games=games,
-                cpu_hours=_hours(cpu_seconds),
+                cpu_hours=cpu_hours(cpu_seconds),
             )
         )
     entries.sort(key=lambda t: (-t.games, t.label.lower()))

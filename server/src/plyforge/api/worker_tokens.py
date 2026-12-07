@@ -15,7 +15,7 @@ from plyforge.api.schemas import (
     WorkerTokenPage,
 )
 from plyforge.audit import of_worker_token
-from plyforge.permissions import has_role
+from plyforge.permissions import may_revoke_token
 from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import new_worker_token, worker_token_hash
 
@@ -74,11 +74,10 @@ async def revoke_worker_token(
     """Revoke a worker token, so every worker connecting with it is refused from its next
     call. Its owner or an admin may. Its workers stay listed."""
     token = await db.get(models.WorkerToken, token_id, with_for_update=True)
-    mine = token is not None and token.user_id == auditor.actor.id
     if (
         token is None
         or token.revoked_at is not None
-        or not (mine or has_role(auditor.actor, models.Role.ADMIN))
+        or not may_revoke_token(auditor.actor, token.user_id)
     ):
         raise Problem(
             HTTPStatus.NOT_FOUND,

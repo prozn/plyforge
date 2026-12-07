@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
 import {
   createWorkerToken,
   getListWorkerTokensQueryKey,
@@ -20,12 +20,18 @@ import {
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
 import { formatTime } from "./tokenLabels";
 
+const PAGE = 50;
 /** The member's worker tokens. A new token's secret is shown once, with the command to use
  * it. Revoking one disconnects every worker using it. */
 export function WorkerTokens() {
-  const tokens = useListWorkerTokens();
+  const [offset, setOffset] = useState(0);
+  const tokens = useListWorkerTokens(
+    { limit: PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  );
   const queryClient = useQueryClient();
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: getListWorkerTokensQueryKey() });
@@ -99,6 +105,7 @@ export function WorkerTokens() {
               </TableBody>
             </Table>
           )}
+          <Pager page={tokens.data} size={PAGE} onOffset={setOffset} />
         </section>
         <Card>
           <CardHeader>

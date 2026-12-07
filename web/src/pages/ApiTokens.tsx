@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
 import {
   createApiToken,
   getListApiTokensQueryKey,
@@ -21,12 +21,18 @@ import {
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
 import { expiresInDays, formatTime, SCOPE_LABELS, scopeOf } from "./tokenLabels";
 
+const PAGE = 50;
 /** The member's API tokens, for scripts that use the instance as them. A new token's
  * secret is shown once. */
 export function ApiTokens() {
-  const tokens = useListApiTokens({ limit: 200 });
+  const [offset, setOffset] = useState(0);
+  const tokens = useListApiTokens(
+    { limit: PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  );
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: getListApiTokensQueryKey() });
   const create = useMutation({
@@ -127,6 +133,7 @@ export function ApiTokens() {
               </TableBody>
             </Table>
           )}
+          <Pager page={tokens.data} size={PAGE} onOffset={setOffset} />
         </section>
         <Card>
           <CardHeader>

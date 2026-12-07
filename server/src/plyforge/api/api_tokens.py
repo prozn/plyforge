@@ -18,7 +18,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.api_tokens import api_token_hash, new_api_token
 from plyforge.audit import of_api_token
-from plyforge.permissions import has_role
+from plyforge.permissions import has_role, may_revoke_token
 from plyforge.problems import RESPONSES, Problem
 
 router = APIRouter(prefix="/api/v1/api-tokens", tags=["users"], responses=RESPONSES)
@@ -89,11 +89,10 @@ async def revoke_api_token(
     """Revoke an API token, so it stops working at once and the event streams open with
     it end. Its owner or an admin may."""
     token = await db.get(models.ApiToken, token_id, with_for_update=True)
-    mine = token is not None and token.user_id == auditor.actor.id
     if (
         token is None
         or token.revoked_at is not None
-        or not (mine or has_role(auditor.actor, models.Role.ADMIN))
+        or not may_revoke_token(auditor.actor, token.user_id)
     ):
         raise Problem(
             HTTPStatus.NOT_FOUND, "api-token-not-found", f"There is no API token {token_id}."

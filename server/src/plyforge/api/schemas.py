@@ -1694,10 +1694,10 @@ LeaderboardFiltersQuery = Annotated[LeaderboardFilters, Query()]
 
 class TokenContribution(Model):
     """What a member's workers connecting with one worker token contributed. The user
-    page shows a token by its label only."""
+    page shows a token by its label and totals only."""
 
+    id: int
     label: str
-    revoked: bool
     # Every worker that connected with it, offline ones included.
     workers: int
     games: int
@@ -1714,7 +1714,7 @@ class UserProfile(LeaderboardRow):
     """A user page: their Leaderboard row, contribution per worker token, their workers
     and the Engines they own."""
 
-    # Their tokens still in use, and revoked ones that connected workers; most games first.
+    # Their tokens not revoked, and revoked ones that connected workers; most games first.
     tokens: list[TokenContribution]
     # Active workers first, as the Workers table sorts them, then the others by when they
     # were last seen.
