@@ -253,7 +253,8 @@ const HEADINGS = [
 
 /** A Pager under a section of the table, once the section doesn't fit on one page. */
 function PagerRow(props: ComponentProps<typeof Pager>) {
-  if (props.page && props.page.total <= props.size) return null;
+  // Kept while past the last page, so the Pager can go back to one the section still has.
+  if (props.page && props.page.total <= props.size && props.page.offset === 0) return null;
   return (
     <tbody>
       <tr>
@@ -418,7 +419,13 @@ export function DisabledBadge({
       )}
       data-testid="worker-disabled"
     >
-      {full ? label : "Disabled"}
+      {full ? (
+        label
+      ) : (
+        <>
+          Disabled<span className="sr-only">{` by ${disabled.by}: ${disabled.reason}`}</span>
+        </>
+      )}
     </span>
   );
 }

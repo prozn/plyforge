@@ -11,15 +11,19 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
+from fake_fastchess import Staging
+from report_hook import FinishedPairsHook
 from stub_engine import DEFAULT_BENCH
 
-from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
+from conftest import PATCH_BENCH, drawn_pairs, race, raw_worker, setup_test
+from plyforge.db import Database
 
 if TYPE_CHECKING:
     import httpx2
     from stub_engine import StubEngineRepo
 
-    from conftest import Instance, RawWorker, StartWorker
+    from conftest import Instance, RawWorker, StartInstance, StartWorker
 
 THREADS = 4
 # A disabled worker asks again about every 5 minutes, give or take its jitter.
@@ -113,17 +117,55 @@ async def test_a_re_enabled_worker_resumes_work_with_the_pairs_its_batch_gave_ba
         worker_id = await _worker_id(instance)
         await _disable(instance.client, worker_id)
         await worker.report(batch["id"], **drawn_pairs("0-11", 12))
-        # Nothing re-enables it by itself, however long it waits.
-        instance.clock.advance(timedelta(days=7))
-        still = await _offer(worker)
+        # Well within the Batch's lease, had the disable not ended it.
         enabled = await _enable(instance.client, worker_id)
         again = await worker.request_batch()
 
-    assert still["disabled"] is not None
     assert enabled.status_code == HTTPStatus.OK, enabled.text
     assert enabled.json()["disabled"] is None
     assert again is not None
     assert again["pair_start"] == 12  # noqa: PLR2004  # the first pair not reported
+
+
+async def test_nothing_re_enables_a_worker_by_itself(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    _, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, THREADS) as worker:
+        await _disable(instance.client, await _worker_id(instance))
+        instance.clock.advance(timedelta(days=7))
+        await worker.restart()
+        offer = await _offer(worker)
+
+    assert offer["batch"] is None
+    assert offer["disabled"] == {"by": "ada", "reason": "flaky RAM"}
+
+
+async def test_a_real_worker_disabled_mid_batch_stops_fastchess_keeping_reported_pairs(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=8)
+    hook = FinishedPairsHook(instance.transport)
+    # Game 3 finishes pair 0, then fastchess plays on far longer than the test waits.
+    staging = Staging(pause_after=3, pause_seconds=60.0)
+
+    async with start_worker(token, threads=1, transport=hook, staging=staging) as worker:
+        # Long enough to disable it between two reports: the test harness serves one
+        # request at a time on its shared database connection.
+        worker.report_interval = 1.0
+        worker_id = await _worker_id(instance)
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(worker.work_once)
+                await hook.reported.wait()
+                assert (await _disable(instance.client, worker_id)).is_success
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "running"
+    # Pair 0, which the worker reported before it was told to stop: Dev won both games.
+    assert test["results"]["pentanomial"] == [0, 0, 0, 0, 1]
+    assert "disabled by ada: flaky RAM" in instance.caplog.text
 
 
 async def _members_worker(instance: Instance) -> tuple[httpx2.AsyncClient, str]:
@@ -133,6 +175,16 @@ async def _members_worker(instance: Instance) -> tuple[httpx2.AsyncClient, str]:
     async with raw_worker(instance, token, THREADS):
         pass
     return bob, await _worker_id(instance)
+
+
+async def _own_worker(instance: Instance) -> str:
+    """The ID of a worker that connected with the first admin's token, once she signed
+    in."""
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, THREADS):
+        pass
+    return await _worker_id(instance)
 
 
 async def test_an_owner_disables_and_re_enables_their_own_worker(instance: Instance) -> None:
@@ -152,37 +204,48 @@ async def test_an_owner_disables_and_re_enables_their_own_worker(instance: Insta
     assert enabled.json()["disabled"] is None
 
 
-async def test_a_member_may_not_disable_or_re_enable_someone_elses_worker(
-    instance: Instance,
-) -> None:
+async def test_a_member_may_not_disable_someone_elses_worker(instance: Instance) -> None:
     await instance.create_first_admin()
-    bob, worker_id = await _members_worker(instance)
+    _, worker_id = await _members_worker(instance)
     carol = await instance.join("carol")
 
     refused = await _disable(carol, worker_id)
-    await _disable(bob, worker_id)
-    not_carols = await _enable(carol, worker_id)
 
     assert refused.status_code == HTTPStatus.FORBIDDEN
     assert refused.json()["type"] == "disable-forbidden"
-    assert not_carols.status_code == HTTPStatus.FORBIDDEN
-    assert not_carols.json()["type"] == "enable-forbidden"
 
 
-async def test_disabling_twice_or_enabling_an_enabled_worker_is_a_conflict(
-    instance: Instance,
-) -> None:
+async def test_a_member_may_not_re_enable_someone_elses_worker(instance: Instance) -> None:
     await instance.create_first_admin()
     bob, worker_id = await _members_worker(instance)
-
-    not_disabled = await _enable(bob, worker_id)
+    carol = await instance.join("carol")
     await _disable(bob, worker_id)
-    twice = await _disable(bob, worker_id)
 
-    assert not_disabled.status_code == HTTPStatus.CONFLICT
-    assert not_disabled.json()["type"] == "worker-not-disabled"
+    refused = await _enable(carol, worker_id)
+
+    assert refused.status_code == HTTPStatus.FORBIDDEN
+    assert refused.json()["type"] == "enable-forbidden"
+
+
+async def test_disabling_a_disabled_worker_at_the_same_level_is_a_conflict(
+    instance: Instance,
+) -> None:
+    worker_id = await _own_worker(instance)
+    await _disable(instance.client, worker_id)
+
+    twice = await _disable(instance.client, worker_id)
+
     assert twice.status_code == HTTPStatus.CONFLICT
     assert twice.json()["type"] == "worker-already-disabled"
+
+
+async def test_enabling_a_worker_that_isnt_disabled_is_a_conflict(instance: Instance) -> None:
+    worker_id = await _own_worker(instance)
+
+    response = await _enable(instance.client, worker_id)
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["type"] == "worker-not-disabled"
 
 
 async def test_only_an_approver_re_enables_a_worker_an_approver_disabled(
@@ -220,8 +283,7 @@ async def test_an_approver_may_not_undo_an_owners_disable(instance: Instance) ->
 
 
 async def test_a_reason_is_required(instance: Instance) -> None:
-    await instance.create_first_admin()
-    _, worker_id = await _members_worker(instance)
+    worker_id = await _own_worker(instance)
 
     response = await _disable(instance.client, worker_id, "   ")
 
@@ -229,8 +291,7 @@ async def test_a_reason_is_required(instance: Instance) -> None:
 
 
 async def test_disabling_and_enabling_are_audit_logged(instance: Instance) -> None:
-    await instance.create_first_admin()
-    _, worker_id = await _members_worker(instance)
+    worker_id = await _own_worker(instance)
 
     await _disable(instance.client, worker_id)
     await _enable(instance.client, worker_id)
@@ -284,10 +345,30 @@ async def test_disabled_workers_have_a_section_of_their_own_and_show_why(
     assert shown["disabled"]["reason"] == "flaky RAM"
 
 
+async def test_disabling_and_enabling_tell_the_streams_of_the_workers_pages_and_its_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=200)
+
+    async with raw_worker(instance, token, THREADS) as worker:
+        assert await worker.request_batch() is not None
+        worker_id = await _worker_id(instance)
+        async with instance.events("/api/v1/events") as stream:
+            await _disable(instance.client, worker_id)
+            disabled = [await stream.next_event() for _ in range(2)]
+            await _enable(instance.client, worker_id)
+            enabled = [await stream.next_event() for _ in range(2)]
+
+    for events in (disabled, enabled):
+        assert {"type": "worker.updated", "worker_id": worker_id} in events
+        assert [e["test"]["id"] for e in events if e["type"] == "test.updated"] == [test_id]
+
+
 async def test_the_test_form_doesnt_count_a_disabled_worker(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await setup_test(instance, stub_engine, games=200)
+    await instance.register_stub_engine(stub_engine)
+    token = (await instance.new_worker_token())["token"]
 
     async with raw_worker(instance, token, THREADS):
         await _disable(instance.client, await _worker_id(instance))
@@ -314,3 +395,72 @@ async def test_a_disabled_worker_polls_every_5_minutes_saying_who_disabled_it_an
     assert wait is not None
     assert POLL_SECONDS[0] <= wait <= POLL_SECONDS[1]
     assert "disabled by ada: flaky RAM" in instance.caplog.text
+
+
+# Holding a row or lock pauses whichever request first needs it, so the other runs
+# while it waits.
+WORKER_ROW = "SELECT 1 FROM workers FOR UPDATE"
+BATCH_ROW = "SELECT 1 FROM batches FOR UPDATE"
+OFFER_TURN = "SELECT pg_advisory_xact_lock(5262425)"  # the lock offers take turns under
+
+
+async def test_an_owners_disable_queued_behind_an_approvers_finds_it_disabled(
+    start_instance: StartInstance, own_database: str
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await instance.create_first_admin()
+        bob, worker_id = await _members_worker(instance)
+
+        approvers, owners = await race(
+            own_database,
+            WORKER_ROW,
+            lambda: _disable(instance.client, worker_id, "flaky RAM"),
+            lambda: _disable(bob, worker_id, "taking it home"),
+        )
+        page = (await instance.client.get(f"/api/v1/workers/{worker_id}")).json()
+
+    assert approvers.status_code == HTTPStatus.OK, approvers.text
+    assert owners.status_code == HTTPStatus.CONFLICT, owners.text
+    assert page["disabled"]["level"] == "approver"
+
+
+async def test_a_batch_request_waiting_its_turn_sees_a_disable_made_meanwhile(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        _, token = await setup_test(instance, stub_engine, games=200)
+        async with raw_worker(instance, token, THREADS) as worker:
+            worker_id = await _worker_id(instance)
+
+            offer, disabled = await race(
+                own_database,
+                OFFER_TURN,
+                lambda: worker.client.post("/worker/batch"),
+                lambda: _disable(instance.client, worker_id),
+            )
+
+    assert disabled.status_code == HTTPStatus.OK, disabled.text
+    assert offer.json()["batch"] is None
+    assert offer.json()["disabled"] == {"by": "ada", "reason": "flaky RAM"}
+
+
+async def test_a_report_waiting_on_its_batch_sees_a_disable_made_meanwhile(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        _, token = await setup_test(instance, stub_engine, games=200)
+        async with raw_worker(instance, token, THREADS) as worker:
+            batch = await worker.request_batch()
+            assert batch is not None
+            worker_id = await _worker_id(instance)
+
+            reply, disabled = await race(
+                own_database,
+                BATCH_ROW,
+                lambda: worker.report(batch["id"], **drawn_pairs("0-1", 2)),
+                lambda: _disable(instance.client, worker_id),
+            )
+
+    assert disabled.status_code == HTTPStatus.OK, disabled.text
+    assert reply.json()["action"] == "stop"
+    assert reply.json()["disabled"] == {"by": "ada", "reason": "flaky RAM"}

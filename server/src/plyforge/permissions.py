@@ -62,10 +62,10 @@ def disable_level(
     return level
 
 
-def may_enable(user: User, owner_id: int, disabled_at: DisableLevel) -> bool:
+def may_enable(user: User, owner_id: int, level: DisableLevel) -> bool:
     """Re-enable a disabled worker: only the level that disabled it. Its owner may undo
     their own disable, an approver may undo an approver's, and neither the other's."""
-    if disabled_at == DisableLevel.OWNER:
+    if level == DisableLevel.OWNER:
         return user.id == owner_id
     return has_role(user, Role.APPROVER)
 

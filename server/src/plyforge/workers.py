@@ -404,15 +404,16 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     rather than skip it, so a busy test never loses a worker to a lower priority.
 
     A disabled worker gets no Batch, and is told to ask again in about 5 minutes."""
+    await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
+    # Read again once offers take turns: it may have been disabled while this waited.
+    await db.refresh(worker)
+    now = services.clock.now()
+    worker.last_seen_at = now
     if (disabled := await disabled_notice(db, worker)) is not None:
-        worker.last_seen_at = services.clock.now()
         await db.commit()
         return BatchOffer(
             retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
         )
-    await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
-    now = services.clock.now()
-    worker.last_seen_at = now
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
     pins = pins_of(worker)
@@ -630,7 +631,8 @@ async def workers_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
     """The worker's Batch and its test, both locked, and now, whether or not its lease
-    is live."""
+    is live. The worker is read again once they are locked, so a disable that committed
+    while this waited is seen."""
     batch = await db.get(models.Batch, batch_id, with_for_update=True)
     if batch is None or batch.worker_id != worker.id:
         raise Problem(
@@ -639,6 +641,7 @@ async def workers_batch(
     # Offers hold the test's lock while they decide which leases ran out, so read the
     # clock only once holding it: a lease an offer already reissued stays expired.
     test = await db.get_one(models.Test, batch.test_id, with_for_update=True)
+    await db.refresh(worker)
     now = services.clock.now()
     worker.last_seen_at = now
     return batch, test, now

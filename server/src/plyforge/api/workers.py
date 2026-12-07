@@ -137,8 +137,9 @@ async def list_workers(
     return await section_page(db, user, filters, services.clock.now())
 
 
-async def _find_worker(db: Db, worker_id: uuid.UUID) -> models.Worker:
-    worker = await db.get(models.Worker, worker_id)
+async def _find_worker(db: Db, worker_id: uuid.UUID, *, lock: bool = False) -> models.Worker:
+    """The worker, locked if `lock`, so changes to it take turns."""
+    worker = await db.get(models.Worker, worker_id, with_for_update=lock, populate_existing=lock)
     if worker is None:
         raise worker_not_found(worker_id)
     return worker
@@ -269,7 +270,7 @@ async def disable_worker(
     re-enabled, and stops its Batch at its next report, keeping the pairs it reported.
     Its results are untouched. Approvers disable any worker, at their level, even one its
     owner disabled; its owner, their own. Returns the worker page."""
-    worker = await _find_worker(db, worker_id)
+    worker = await _find_worker(db, worker_id, lock=True)
     owner_id = await _owner_id(db, worker)
     if disable_level(auditor.actor, owner_id) is None:
         raise Problem(
@@ -305,7 +306,7 @@ async def enable_worker(
     """Re-enable a disabled worker, so it may be given work again at its next request.
     Only the level that disabled it may: its owner, or an approver. Returns the worker
     page."""
-    worker = await _find_worker(db, worker_id)
+    worker = await _find_worker(db, worker_id, lock=True)
     level = worker.disabled_level
     if level is None:
         raise Problem(
