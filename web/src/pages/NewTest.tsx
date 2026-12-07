@@ -463,7 +463,9 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
                 ))}
               </div>
               {presetNames.length === 0 && (
-                <p className="text-muted-foreground text-xs">{devEngine.name} has no Presets.</p>
+                <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                  {devEngine.name} has no Presets.
+                </p>
               )}
               <Messages errors={problems.fields.preset} />
               {mayEditEngine(devEngine, me) && Object.keys(overrides).length > 0 && (

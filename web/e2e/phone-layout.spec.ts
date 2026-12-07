@@ -115,6 +115,8 @@ test("on a phone every page fits the screen", async ({ page }) => {
     await page.getByRole("link", { name: "Tests" }).click();
   });
   await page.getByRole("link", { name: "New test" }).click();
+  await page.getByLabel("Dev Engine").selectOption({ label: LONG_NAME });
+  await expect(page.getByText(`${LONG_NAME} has no Presets.`)).toBeVisible();
   await expect(page.getByTestId("setting-games")).toBeVisible();
   await expectToFitTheScreen(page);
 });
