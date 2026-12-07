@@ -234,8 +234,6 @@ async def reset_password(
             "reset-link-invalid",
             "This password-reset link is no longer valid. Ask an admin for a new one.",
         )
-    user.password_hash = await services.passwords.hash(body.password)
-    await db.delete(reset)
     audit.record(
         db,
         services.clock.now(),
@@ -243,10 +241,7 @@ async def reset_password(
         audit.of_user(user),
         actor=user,
     )
-    await end_all_sessions(db, services, user.id)
-    await start_session(db, services, user, response)
-    await db.commit()
-    return User.model_validate(user)
+    return await _set_password(db, services, user, body.password, response)
 
 
 @router.post("/password")
@@ -261,8 +256,6 @@ async def change_password(
     link an admin made for it stops working, every session of the account ends, and this
     browser is signed in afresh."""
     user = auditor.actor
-    # Two changes at once queue up, so the second checks the password the first set.
-    await db.refresh(user, with_for_update=True)
     if user.password_hash is None:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -274,9 +267,17 @@ async def change_password(
         raise Problem(
             HTTPStatus.FORBIDDEN, "current-password-wrong", "Your current password is wrong."
         )
-    user.password_hash = await services.passwords.hash(body.new_password)
-    await db.execute(delete(models.PasswordReset).where(models.PasswordReset.user_id == user.id))
     auditor.record(models.AuditAction.USER_PASSWORD_CHANGED, audit.of_user(user))
+    return await _set_password(db, services, user, body.new_password, response)
+
+
+async def _set_password(
+    db: Db, services: ServicesDep, user: models.User, password: str, response: Response
+) -> User:
+    """Give the account a new password and commit. Its password-reset links stop working,
+    every session of the account ends, and this browser is signed in afresh."""
+    user.password_hash = await services.passwords.hash(password)
+    await db.execute(delete(models.PasswordReset).where(models.PasswordReset.user_id == user.id))
     await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()

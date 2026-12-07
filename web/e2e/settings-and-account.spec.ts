@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { admin, signIn } from "./admin";
+import { admin, signIn, submitSignIn } from "./admin";
 import { CSRF } from "./fixtures";
 
 const { username } = admin;
@@ -119,14 +119,7 @@ test("a member changes their password from Account, signing out other browsers",
   expect(joined.ok()).toBe(true);
   const other = await browser.newContext();
   const elsewhere = await other.newPage();
-  const signInAs = async (target: typeof page, password: string) => {
-    await target.goto("/sign-in");
-    await target.getByLabel("Username").fill("linus");
-    await target.getByLabel("Password").fill(password);
-    await target.getByRole("button", { name: "Sign in" }).click();
-  };
-  await signInAs(elsewhere, "linus-old-password");
-  await expect(elsewhere.getByTestId("signed-in-as")).toHaveText("linus");
+  await signIn(elsewhere, { username: "linus", password: "linus-old-password" });
 
   const own = await member.newPage();
   await own.goto("/account");
@@ -154,10 +147,9 @@ test("a member changes their password from Account, signing out other browsers",
 
   await elsewhere.goto("/");
   await expect(elsewhere).toHaveURL(/\/sign-in/);
-  await signInAs(elsewhere, "linus-old-password");
+  await submitSignIn(elsewhere, { username: "linus", password: "linus-old-password" });
   await expect(elsewhere.getByRole("alert")).toBeVisible();
-  await signInAs(elsewhere, "linus-new-password");
-  await expect(elsewhere.getByTestId("signed-in-as")).toHaveText("linus");
+  await signIn(elsewhere, { username: "linus", password: "linus-new-password" });
   await other.close();
   await member.close();
 });

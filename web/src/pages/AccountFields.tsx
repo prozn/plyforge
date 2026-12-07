@@ -26,9 +26,11 @@ export function UsernameField({ defaultValue }: { defaultValue?: string }) {
 export function NewPasswordFields({
   autoFocus = false,
   label = "Password",
+  confirmLabel = "Confirm password",
 }: {
   autoFocus?: boolean;
   label?: string;
+  confirmLabel?: string;
 }) {
   const passwordId = useId();
   const confirmId = useId();
@@ -47,7 +49,7 @@ export function NewPasswordFields({
         />
       </div>
       <div className="grid gap-2">
-        <Label htmlFor={confirmId}>Confirm {label.toLowerCase()}</Label>
+        <Label htmlFor={confirmId}>{confirmLabel}</Label>
         <Input
           id={confirmId}
           name="confirm"

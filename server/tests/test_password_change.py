@@ -18,13 +18,19 @@ async def _sign_in(instance: Instance, password: str) -> httpx2.Response:
     return await browser.post("/auth/sign-in", json={"username": "bob", "password": password})
 
 
+async def _change(
+    browser: httpx2.AsyncClient, current: str = PASSWORD, new: str = NEW_PASSWORD
+) -> httpx2.Response:
+    return await browser.post(
+        "/auth/password", json={"current_password": current, "new_password": new}
+    )
+
+
 async def test_changing_the_password_signs_in_with_the_new_one_only(instance: Instance) -> None:
     await instance.create_first_admin()
     bob = await instance.join("bob")
 
-    changed = await bob.post(
-        "/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
-    )
+    changed = await _change(bob)
 
     assert changed.status_code == HTTPStatus.OK, changed.text
     assert changed.json()["username"] == "bob"
@@ -36,9 +42,7 @@ async def test_a_wrong_current_password_changes_nothing(instance: Instance) -> N
     await instance.create_first_admin()
     bob = await instance.join("bob")
 
-    refused = await bob.post(
-        "/auth/password", json={"current_password": "not my password", "new_password": NEW_PASSWORD}
-    )
+    refused = await _change(bob, current="not my password")
 
     assert refused.status_code == HTTPStatus.FORBIDDEN
     assert refused.json()["type"] == "current-password-wrong"
@@ -55,9 +59,7 @@ async def test_changing_the_password_ends_every_session_and_starts_a_fresh_one(
     await phone.post("/auth/sign-in", json={"username": "bob", "password": PASSWORD})
     old_cookie = bob.cookies["plyforge_session"]
 
-    await bob.post(
-        "/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
-    )
+    await _change(bob)
 
     assert bob.cookies["plyforge_session"] != old_cookie
     assert (await bob.get("/api/v1/me")).status_code == HTTPStatus.OK
@@ -73,9 +75,7 @@ async def test_changing_the_password_voids_an_outstanding_reset_link(instance: I
     made = await instance.client.post("/api/v1/users/bob/password-reset")
     token = httpx2.URL(made.json()["link"]).params["token"]
 
-    await bob.post(
-        "/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
-    )
+    await _change(bob)
     reset = await (await instance.browser()).post(
         "/auth/password-reset", json={"token": token, "password": "the admin's choice"}
     )
@@ -92,9 +92,7 @@ async def test_an_account_without_a_password_is_sent_to_an_admin(instance: Insta
     await instance.github_sign_in(octo, "octocat", invite=token)
     await octo.post("/auth/register", json={"username": "octo", "github": True, "invite": token})
 
-    refused = await octo.post(
-        "/auth/password", json={"current_password": "", "new_password": NEW_PASSWORD}
-    )
+    refused = await _change(octo, current="")
 
     assert refused.status_code == HTTPStatus.CONFLICT
     assert refused.json()["type"] == "password-not-set"
@@ -103,14 +101,14 @@ async def test_an_account_without_a_password_is_sent_to_an_admin(instance: Insta
 
 
 async def test_a_too_short_new_password_changes_nothing(instance: Instance) -> None:
+    """Validation comes before every write: the password, the sessions and any reset
+    link are all as they were."""
     await instance.create_first_admin()
     bob = await instance.join("bob")
     made = await instance.client.post("/api/v1/users/bob/password-reset")
     token = httpx2.URL(made.json()["link"]).params["token"]
 
-    refused = await bob.post(
-        "/auth/password", json={"current_password": PASSWORD, "new_password": "short"}
-    )
+    refused = await _change(bob, new="short")
 
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert (await bob.get("/api/v1/me")).status_code == HTTPStatus.OK
@@ -149,9 +147,7 @@ async def test_an_account_awaiting_approval_cant_change_its_password(instance: I
     bob = await instance.browser()
     await bob.post("/auth/register", json={"username": "bob", "password": PASSWORD})
 
-    refused = await bob.post(
-        "/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
-    )
+    refused = await _change(bob)
 
     assert refused.status_code == HTTPStatus.FORBIDDEN
     assert refused.json()["type"] == "awaiting-approval"

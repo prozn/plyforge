@@ -63,7 +63,7 @@ function SignInMethods() {
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4 text-sm">
-        <PasswordMethod set={methods.password} />
+        <PasswordMethod hasPassword={methods.password} />
         <div className="flex items-center gap-4">
           <div>
             <p className="font-medium">GitHub</p>
@@ -105,7 +105,7 @@ function SignInMethods() {
 
 /** The account's password: changing it when one is set. Without one, only an admin's
  * password-reset link sets it. */
-function PasswordMethod({ set }: { set: boolean }) {
+function PasswordMethod({ hasPassword }: { hasPassword: boolean }) {
   const [open, setOpen] = useState(false);
   const [changed, setChanged] = useState(false);
   const [mismatch, setMismatch] = useState<Error | null>(null);
@@ -138,10 +138,10 @@ function PasswordMethod({ set }: { set: boolean }) {
         <div>
           <p className="font-medium">Password</p>
           <p className="text-muted-foreground">
-            {set ? "Set" : "Not set. Ask an admin for a password-reset link to set one."}
+            {hasPassword ? "Set" : "Not set. Ask an admin for a password-reset link to set one."}
           </p>
         </div>
-        {set && !open && (
+        {hasPassword && !open && (
           <Button
             variant="outline"
             size="sm"
@@ -171,7 +171,7 @@ function PasswordMethod({ set }: { set: boolean }) {
               autoFocus
             />
           </div>
-          <NewPasswordFields label="New password" />
+          <NewPasswordFields label="New password" confirmLabel="Confirm new password" />
           <FormError
             error={mismatch ?? change.error}
             labels={{ current_password: "Current password", new_password: "New password" }}
