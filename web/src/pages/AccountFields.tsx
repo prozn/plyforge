@@ -23,13 +23,21 @@ export function UsernameField({ defaultValue }: { defaultValue?: string }) {
 }
 
 /** A new password, typed twice. Read it with `newPassword`. */
-export function NewPasswordFields({ autoFocus = false }: { autoFocus?: boolean }) {
+export function NewPasswordFields({
+  autoFocus = false,
+  label = "Password",
+  confirmLabel = "Confirm password",
+}: {
+  autoFocus?: boolean;
+  label?: string;
+  confirmLabel?: string;
+}) {
   const passwordId = useId();
   const confirmId = useId();
   return (
     <>
       <div className="grid gap-2">
-        <Label htmlFor={passwordId}>Password</Label>
+        <Label htmlFor={passwordId}>{label}</Label>
         <Input
           id={passwordId}
           name="password"
@@ -41,7 +49,7 @@ export function NewPasswordFields({ autoFocus = false }: { autoFocus?: boolean }
         />
       </div>
       <div className="grid gap-2">
-        <Label htmlFor={confirmId}>Confirm password</Label>
+        <Label htmlFor={confirmId}>{confirmLabel}</Label>
         <Input
           id={confirmId}
           name="confirm"

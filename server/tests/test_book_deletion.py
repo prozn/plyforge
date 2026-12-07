@@ -3,25 +3,21 @@ plain text again, which restores the same Book."""
 
 import gzip
 import hashlib
-from contextlib import asynccontextmanager
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from unittest.mock import ANY
 
-import anyio
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from test_books import EPD, PGN, upload
 
-from conftest import draft, edit_instance_defaults, raw_worker
+from conftest import draft, edit_instance_defaults, race, raw_worker
 from plyforge.db import Database
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
-
     import httpx2
     from stub_engine import StubEngineRepo
 
@@ -315,58 +311,6 @@ async def test_deleting_a_deleted_book_changes_nothing(instance: Instance) -> No
     assert again.json() == first
     log = (await instance.client.get("/api/v1/audit")).json()["items"]
     assert [entry["action"] for entry in log].count("book.deleted") == 1
-
-
-@asynccontextmanager
-async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
-    """A transaction elsewhere that holds the row lock `lock` takes for the block, which
-    pauses a request that needs that row at that point."""
-    engine = create_async_engine(url, poolclass=NullPool)
-    try:
-        async with engine.connect() as connection, connection.begin():
-            await connection.execute(text(lock))
-            yield
-    finally:
-        await engine.dispose()
-
-
-async def _until(url: str, done: Callable[[], bool], waiting: int) -> None:
-    """Until `done` holds or `waiting` connections wait on a lock, for up to 10 seconds."""
-    engine = create_async_engine(url, poolclass=NullPool)
-    query = text(
-        "SELECT count(*) FROM pg_stat_activity "
-        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    )
-    try:
-        with anyio.fail_after(10):
-            while not done():
-                async with engine.connect() as connection:
-                    if (await connection.scalar(query) or 0) >= waiting:
-                        return
-                await anyio.sleep(0.02)
-    finally:
-        await engine.dispose()
-
-
-async def race(
-    url: str,
-    lock: str,
-    paused: Callable[[], Awaitable[httpx2.Response]],
-    meanwhile: Callable[[], Awaitable[httpx2.Response]],
-) -> tuple[httpx2.Response, httpx2.Response]:
-    """Start `paused`, a request that `lock`, held elsewhere, pauses partway; then start
-    `meanwhile`, and let both finish once it has finished or waits too."""
-    responses: dict[str, httpx2.Response] = {}
-
-    async def run(name: str, request: Callable[[], Awaitable[httpx2.Response]]) -> None:
-        responses[name] = await request()
-
-    async with anyio.create_task_group() as tasks, _holding(url, lock):
-        tasks.start_soon(run, "paused", paused)
-        await _until(url, lambda: "paused" in responses, waiting=1)
-        tasks.start_soon(run, "meanwhile", meanwhile)
-        await _until(url, lambda: "meanwhile" in responses, waiting=2)
-    return responses["paused"], responses["meanwhile"]
 
 
 async def _default_isolation(url: str, level: str) -> None:

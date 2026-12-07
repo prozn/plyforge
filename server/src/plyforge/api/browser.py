@@ -11,15 +11,16 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
 from pydantic import JsonValue
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from plyforge import audit, models
-from plyforge.accounts import named, usable_invite, usable_reset, username_taken
-from plyforge.api.deps import Db, ServicesDep, SignedInUser
+from plyforge.accounts import lock_account, named, usable_invite, usable_reset, username_taken
+from plyforge.api.deps import Db, ServicesDep, SessionAuditor, SignedInUser
 from plyforge.api.github import github_disabled, identity_missing
 from plyforge.api.schemas import (
     InvitePreview,
+    PasswordChange,
     PasswordResetRequest,
     RegisterRequest,
     Registration,
@@ -76,7 +77,10 @@ async def complete_setup(
 
 @router.post("/sign-in")
 async def sign_in(body: SignInRequest, response: Response, db: Db, services: ServicesDep) -> User:
-    user = await db.scalar(select(models.User).where(named(body.username)))
+    # A shared lock, so a sign-in that overlaps a password change checks the new one.
+    user = await db.scalar(
+        select(models.User).where(named(body.username)).with_for_update(read=True)
+    )
     password_hash = user.password_hash if user else None
     if not await services.passwords.verify(password_hash, body.password) or user is None:
         raise Problem(HTTPStatus.UNAUTHORIZED, "invalid-credentials", "Wrong username or password.")
@@ -225,16 +229,18 @@ async def reset_password(
 ) -> User:
     """Set a new password with an admin's one-time link. Every other session of the
     account ends, and this browser is signed in."""
-    reset = await usable_reset(db, services, body.token)
-    user = None if reset is None else await db.get(models.User, reset.user_id)
+    found = await usable_reset(db, services, body.token)
+    user = None if found is None else await db.get(models.User, found.user_id)
+    if user is not None:
+        await lock_account(db, user)
+    # Under the account's lock, the link is still there unless a change used it up.
+    reset = None if user is None else await usable_reset(db, services, body.token, lock=True)
     if reset is None or user is None or user.status == UserStatus.DEACTIVATED:
         raise Problem(
             HTTPStatus.NOT_FOUND,
             "reset-link-invalid",
             "This password-reset link is no longer valid. Ask an admin for a new one.",
         )
-    user.password_hash = await services.passwords.hash(body.password)
-    await db.delete(reset)
     audit.record(
         db,
         services.clock.now(),
@@ -242,6 +248,56 @@ async def reset_password(
         audit.of_user(user),
         actor=user,
     )
+    return await _set_password(db, services, user, body.password, response)
+
+
+@router.post("/password")
+async def change_password(
+    body: PasswordChange,
+    auditor: SessionAuditor,
+    response: Response,
+    db: Db,
+    services: ServicesDep,
+) -> User:
+    """Change the signed-in account's password, given its current one. Any password-reset
+    link an admin made for it stops working, every session of the account ends, and this
+    browser is signed in afresh."""
+    user = auditor.actor
+    # A change, a reset or deactivation that went first leaves this one checking what it
+    # committed.
+    await lock_account(db, user)
+    if user.status != UserStatus.ACTIVE:
+        raise Problem(
+            HTTPStatus.FORBIDDEN, "account-deactivated", "An admin has deactivated this account."
+        )
+    if user.password_hash is None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "password-not-set",
+            "This account has no password to change. Ask an admin for a password-reset "
+            "link to set one.",
+        )
+    if not await services.passwords.verify(user.password_hash, body.current_password):
+        raise Problem(
+            HTTPStatus.FORBIDDEN, "current-password-wrong", "Your current password is wrong."
+        )
+    if body.new_password == body.current_password:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            "password-unchanged",
+            "Choose a new password that differs from your current one.",
+        )
+    auditor.record(models.AuditAction.USER_PASSWORD_CHANGED, audit.of_user(user))
+    return await _set_password(db, services, user, body.new_password, response)
+
+
+async def _set_password(
+    db: Db, services: ServicesDep, user: models.User, password: str, response: Response
+) -> User:
+    """Give the account a new password and commit. Its password-reset links stop working,
+    every session of the account ends, and this browser is signed in afresh."""
+    user.password_hash = await services.passwords.hash(password)
+    await db.execute(delete(models.PasswordReset).where(models.PasswordReset.user_id == user.id))
     await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()

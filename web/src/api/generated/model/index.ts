@@ -119,6 +119,7 @@ export const AuditAction = {
   userreactivated: "user.reactivated",
   userpassword_reset_created: "user.password_reset_created",
   userpassword_reset_used: "user.password_reset_used",
+  userpassword_changed: "user.password_changed",
   usergithub_linked: "user.github_linked",
   usergithub_unlinked: "user.github_unlinked",
   invitecreated: "invite.created",
@@ -1185,6 +1186,15 @@ export interface OwnerAdd {
    * @pattern ^[A-Za-z0-9][A-Za-z0-9_-]*$
    */
   username: string;
+}
+
+export interface PasswordChange {
+  current_password: string;
+  /**
+   * @minLength 8
+   * @maxLength 1024
+   */
+  new_password: string;
 }
 
 export interface PasswordResetRequest {

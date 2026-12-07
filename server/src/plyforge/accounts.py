@@ -48,16 +48,24 @@ async def usable_invite(
     return await db.scalar(query)
 
 
-async def usable_reset(db: AsyncSession, services: Services, token: str) -> PasswordReset | None:
-    """The password reset the token names, locked, if it hasn't expired."""
-    return await db.scalar(
-        select(PasswordReset)
-        .where(
-            PasswordReset.token_hash == token_hash(services, token),
-            PasswordReset.expires_at > services.clock.now(),
-        )
-        .with_for_update()
+async def usable_reset(
+    db: AsyncSession, services: Services, token: str, *, lock: bool = False
+) -> PasswordReset | None:
+    """The password reset the token names, if it hasn't expired."""
+    query = select(PasswordReset).where(
+        PasswordReset.token_hash == token_hash(services, token),
+        PasswordReset.expires_at > services.clock.now(),
     )
+    if lock:
+        query = query.with_for_update()
+    return await db.scalar(query)
+
+
+async def lock_account(db: AsyncSession, user: User) -> None:
+    """Lock the account's row and reload it. Whatever sets its password, makes or uses
+    its reset links, or deactivates it takes this lock before any reset link's, so they
+    queue up instead of deadlocking, and each checks what the one before committed."""
+    await db.refresh(user, with_for_update=True)
 
 
 def named(username: str) -> ColumnElement[bool]:

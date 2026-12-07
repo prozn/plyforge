@@ -25,6 +25,7 @@ import type {
   GitHubAuthorization,
   GitHubIdentity,
   InvitePreview,
+  PasswordChange,
   PasswordResetRequest,
   ProblemDetail,
   RegisterRequest,
@@ -480,6 +481,99 @@ export function usePreviewInvite<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getChangePasswordUrl = () => {
+  return `/auth/password`;
+};
+
+/**
+ * Change the signed-in account's password, given its current one. Any password-reset
+ * link an admin made for it stops working, every session of the account ends, and this
+ * browser is signed in afresh.
+ * @summary Change Password
+ */
+export const changePassword = async (
+  passwordChange: PasswordChange,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<User> => {
+  return apiFetch<User>(getChangePasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(passwordChange),
+  });
+};
+
+export const getChangePasswordMutationKey = () => ["changePassword"] as const;
+
+export const getChangePasswordMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof changePassword>>,
+    TError,
+    ChangePasswordMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof changePassword>>,
+  TError,
+  ChangePasswordMutationVariables,
+  TContext
+> => {
+  const mutationKey = getChangePasswordMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof changePassword>>,
+    ChangePasswordMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return changePassword(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ChangePasswordMutationResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>;
+export type ChangePasswordMutationBody = PasswordChange;
+export type ChangePasswordMutationError = ValidationProblemDetail | ProblemDetail;
+export type ChangePasswordMutationVariables = { data: PasswordChange };
+
+/**
+ * Change the signed-in account's password, given its current one. Any password-reset
+ * link an admin made for it stops working, every session of the account ends, and this
+ * browser is signed in afresh.
+ * @summary Change Password
+ */
+export const useChangePassword = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof changePassword>>,
+      TError,
+      ChangePasswordMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof changePassword>>,
+  TError,
+  ChangePasswordMutationVariables,
+  TContext
+> => {
+  return useMutation(getChangePasswordMutationOptions(options), queryClient);
+};
 export const getResetPasswordUrl = () => {
   return `/auth/password-reset`;
 };
