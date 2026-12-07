@@ -137,7 +137,7 @@ async def say_hello(
     worker.token_id = token.id
     worker.version = hello.version
     worker.capabilities = hello.capabilities.model_dump(mode="json")
-    worker.last_seen_at = now
+    _seen(worker, now)
     if new:
         audit.record(
             db,
@@ -241,6 +241,27 @@ def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_mi
     played = pace.worker_pace(test, worker_id, slots)
     # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
     return max(1, math.floor(batch_minutes * 60 * played.pairs / (played.seconds * slots)))
+
+
+def _seen(worker: models.Worker, now: datetime) -> None:
+    """Note that the worker called now, so it is online again if it had gone offline."""
+    worker.last_seen_at = now
+    worker.offline_announced = False
+
+
+async def announce_offline(db: AsyncSession, services: Services) -> None:
+    """Tell webhooks of each worker that has gone unseen past the instance's inactive
+    threshold since it was last seen, once."""
+    since = await inactive_since(db, services.clock.now())
+    gone = await db.scalars(
+        select(models.Worker)
+        .where(models.Worker.last_seen_at <= since, ~models.Worker.offline_announced)
+        .with_for_update(skip_locked=True)
+    )
+    for worker in gone.all():
+        worker.offline_announced = True
+        await services.webhooks.emit(db, models.WebhookEventType.WORKER_OFFLINE, worker=worker)
+    await db.commit()
 
 
 async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> int:
@@ -408,7 +429,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     # Read again once offers take turns: it may have been disabled while this waited.
     await db.refresh(worker)
     now = services.clock.now()
-    worker.last_seen_at = now
+    _seen(worker, now)
     if (disabled := await disabled_notice(db, worker)) is not None:
         await db.commit()
         return BatchOffer(
@@ -643,7 +664,7 @@ async def workers_batch(
     test = await db.get_one(models.Test, batch.test_id, with_for_update=True)
     await db.refresh(worker)
     now = services.clock.now()
-    worker.last_seen_at = now
+    _seen(worker, now)
     return batch, test, now
 
 
@@ -707,11 +728,13 @@ def _bench_mismatch(
     )
 
 
-async def _block(
+async def _block(  # noqa: PLR0913  # the services, then what the Block is of
     db: AsyncSession,
+    services: Services,
     worker: models.Worker,
     batch: models.Batch,
     block: models.TestBlock,
+    *,
     now: datetime,
 ) -> None:
     """Block the Batch's worker from its test, noting it in the test's History, and end
@@ -726,6 +749,13 @@ async def _block(
         models.AuditAction.TEST_WORKER_BLOCKED,
         test,
         {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
+    )
+    await services.webhooks.emit(
+        db,
+        models.WebhookEventType.TEST_PROBLEM,
+        test=test,
+        worker=worker,
+        details={"problem": "worker_blocked", "worker": worker.name, "reason": block.reason},
     )
     await _end_lease(db, batch, now, models.BatchEnd.BLOCKED)
 
@@ -778,7 +808,7 @@ async def record_bench(
             side=models.Side(report.failed),
             detail=report.error,
         )
-        await _block(db, worker, batch, failed, now)
+        await _block(db, services, worker, batch, failed, now=now)
         return StopBatch()
     if not len(report.dev.nodes) == len(report.base.nodes) == batch.concurrency:
         raise Problem(
@@ -803,7 +833,7 @@ async def record_bench(
     if block is None and plays_on_time(test.tc) and factor > settings.max_nps_factor:
         block = models.TestBlock(reason=models.BlockReason.TOO_SLOW, nps_factor=factor)
     if block is not None:
-        await _block(db, worker, batch, block, now)
+        await _block(db, services, worker, batch, block, now=now)
         return StopBatch(nps_factor=factor)
     batch.lease_expires_at = now + LEASE
     _playing(test)
@@ -849,7 +879,7 @@ async def record_failure(
             detail=failure.error,
             log=failure.log,
         )
-    await _block(db, worker, batch, block, now)
+    await _block(db, services, worker, batch, block, now=now)
     return StopBatch()
 
 
@@ -871,6 +901,14 @@ def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBloc
     return models.TestBlock(
         reason=models.BlockReason.TIME_LOSSES, time_forfeits=forfeits, games=games
     )
+
+
+async def _announce_start(
+    db: AsyncSession, services: Services, test: models.Test, pairs_before: int
+) -> None:
+    """Tell webhooks the test started, if its first pairs were just reported."""
+    if pairs_before == 0 and sum(test.reported_pentanomial) > 0:
+        await services.webhooks.emit(db, models.WebhookEventType.TEST_STARTED, test=test)
 
 
 async def record_report(
@@ -924,6 +962,7 @@ async def record_report(
         raise _invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
     _playing(test)
+    await _announce_start(db, services, test, pairs_before)
     # A frozen verdict leaves later pairs out; a manual finish or cancel doesn't.
     if test.verdict is None and sum(test.pentanomial) > pairs_before:
         point = results_point(test, now)
@@ -932,11 +971,12 @@ async def record_report(
             _finish_if_done(test, point, now)
             if test.state == models.TestState.FINISHED:
                 _record_end(db, test, point, now)
+                await services.webhooks.emit(db, models.WebhookEventType.TEST_FINISHED, test=test)
     disabled = await disabled_notice(db, worker)
     stop = test.state not in models.OPEN_STATES or disabled is not None
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
-        await _block(db, worker, batch, block, now)
+        await _block(db, services, worker, batch, block, now=now)
         stop = True
     elif test.state == models.TestState.PAUSED or disabled is not None:
         # The unfinished pairs go back at once: for when the test resumes, or to other

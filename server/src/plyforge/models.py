@@ -876,6 +876,9 @@ class Worker(Base):
     # Dev's and Base's. None until it benches, and again when a restart changes its
     # slots.
     slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
+    # Whether webhooks were told it went offline since it was last seen. Every call it
+    # makes clears it.
+    offline_announced: Mapped[bool] = mapped_column(default=False)
 
     # Set while it is disabled: it gets no work until the level that disabled it
     # re-enables it. All four are set together, or none.
@@ -1165,6 +1168,13 @@ class AuditAction(enum.StrEnum):
     # Its file came back by an upload of the same file, after it went missing or after
     # someone deleted it.
     NETWORK_RESTORED = "network.restored"
+    WEBHOOK_CREATED = "webhook.created"
+    WEBHOOK_EDITED = "webhook.edited"
+    WEBHOOK_DELETED = "webhook.deleted"
+    WEBHOOK_SECRET_REGENERATED = "webhook.secret_regenerated"  # noqa: S105  # an action, not a secret
+    # Its deliveries had only failed for WEBHOOK_FAILING_LIMIT, so the instance turned
+    # it off.
+    WEBHOOK_AUTO_DISABLED = "webhook.auto_disabled"
 
 
 class AuditSubject(enum.StrEnum):
@@ -1180,6 +1190,7 @@ class AuditSubject(enum.StrEnum):
     WORKER = "worker"
     BOOK = "book"
     NETWORK = "network"
+    WEBHOOK = "webhook"
 
 
 def _text_enum(cls: type[enum.StrEnum]) -> Enum:
@@ -1229,3 +1240,125 @@ class AuditEntry(Base):
     in_log: Mapped[bool]
 
     actor: Mapped[User | None] = relationship(lazy="selectin")
+
+
+class WebhookEventType(enum.StrEnum):
+    """What a webhook may be told of. Stored as text, so a new type needs no migration."""
+
+    TEST_CREATED = "test.created"
+    # Its first pair was reported.
+    TEST_STARTED = "test.started"
+    # It ended by itself: by its verdict or at its last pair.
+    TEST_FINISHED = "test.finished"
+    # Someone ended it: finished it by hand or cancelled it.
+    TEST_STOPPED = "test.stopped"
+    TEST_PAUSED = "test.paused"
+    TEST_RESUMED = "test.resumed"
+    # A worker was Blocked from it, which may show its "Build failing" badge.
+    TEST_PROBLEM = "test.problem"
+    WORKER_DISABLED = "worker.disabled"
+    WORKER_ENABLED = "worker.enabled"
+    # Not seen past the instance's inactive threshold.
+    WORKER_OFFLINE = "worker.offline"
+    # Sent only by Send test event, to one webhook.
+    WEBHOOK_TEST = "webhook.test"
+
+
+# The types a webhook may subscribe to: all but the test event.
+SUBSCRIBABLE_EVENTS = tuple(t for t in WebhookEventType if t != WebhookEventType.WEBHOOK_TEST)
+# What a new webhook is told of unless it says otherwise.
+DEFAULT_EVENTS = tuple(t for t in SUBSCRIBABLE_EVENTS if t.value.startswith("test."))
+
+
+class WebhookFormat(enum.StrEnum):
+    """How a webhook's deliveries are shaped: the signed envelope, or a chat message."""
+
+    JSON = "json"
+    DISCORD = "discord"
+    SLACK = "slack"
+
+
+class DeliveryState(enum.StrEnum):
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+    # Out of attempts, or given up because its webhook was turned off or deleted.
+    FAILED = "failed"
+
+
+class Webhook(Base):
+    """An admin's instance-wide webhook: where events go, which ones and in what form."""
+
+    __tablename__ = "webhooks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    url: Mapped[str] = mapped_column(String(2048))
+    format: Mapped[WebhookFormat] = mapped_column(_text_enum(WebhookFormat))
+    # `whsec_` and the base64 of the signing key. Kept as is: signing needs it.
+    secret: Mapped[str] = mapped_column(String(100))
+    event_types: Mapped[list[str]] = mapped_column(JSONB)
+    # Filters on `test.*` events, empty for any: the Engines (by ID) either side of the
+    # test uses, and the test types.
+    engine_ids: Mapped[list[int]] = mapped_column(JSONB)
+    test_types: Mapped[list[str]] = mapped_column(JSONB)
+    enabled: Mapped[bool]
+    # When its deliveries started failing with no success since; None while they succeed.
+    failing_since: Mapped[datetime | None]
+    # Set when the instance turned it off for failing, until an admin turns it back on.
+    auto_disabled_at: Mapped[datetime | None]
+    created_at: Mapped[datetime]
+
+
+class WebhookEvent(Base):
+    """Something that happened, queued for the webhooks it matched. Its payload is
+    rendered once, at its first delivery attempt, so every webhook and every attempt send
+    the same snapshot."""
+
+    __tablename__ = "webhook_events"
+
+    # The message ID receivers deduplicate by, across retries and redeliveries.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    type: Mapped[WebhookEventType] = mapped_column(_text_enum(WebhookEventType))
+    at: Mapped[datetime]
+    # What it is about, with no foreign key: a test may be deleted before it is sent.
+    test_id: Mapped[int | None]
+    worker_id: Mapped[uuid.UUID | None]
+    # What only the moment knew, such as who stopped a test.
+    details: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    # The envelope's `data`, and the title, result line and link of a chat message.
+    data: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    message: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+
+
+class WebhookDelivery(Base):
+    """One event's delivery to one webhook, retried until it succeeds or runs out of
+    attempts. Kept for DELIVERY_LOG_DAYS."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        Index(
+            "ix_webhook_deliveries_due",
+            "next_attempt_at",
+            postgresql_where=text("state = 'pending'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    webhook_id: Mapped[int] = mapped_column(
+        ForeignKey("webhooks.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("webhook_events.id", ondelete="CASCADE"), index=True
+    )
+    state: Mapped[DeliveryState] = mapped_column(_text_enum(DeliveryState))
+    # Asked for by an admin, by Send test event or Redeliver: sent even to a webhook
+    # that is turned off.
+    manual: Mapped[bool]
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    # When to try next, while pending.
+    next_attempt_at: Mapped[datetime | None]
+    # Each attempt: `at`, `status_code` (None when no response came) and `snippet`, the
+    # start of the response body or what went wrong.
+    attempts: Mapped[list[dict[str, JsonValue]]] = mapped_column(JSONB)
+
+    event: Mapped[WebhookEvent] = relationship(lazy="joined")

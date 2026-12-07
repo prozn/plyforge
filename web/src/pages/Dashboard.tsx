@@ -117,23 +117,38 @@ function Totals() {
         ["Tests running", String(totals.tests_running)],
       ]
     : [];
+  const failing = totals?.webhooks_auto_disabled ?? 0;
   return (
-    <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
-      {tiles.map(([label, value, workers]) => (
-        <div key={label} className="rounded-lg border px-3 py-2">
-          <dt className="text-muted-foreground text-xs">
-            {workers ? (
-              <Link to="/workers" className="underline-offset-4 hover:underline">
-                {label}
-              </Link>
-            ) : (
-              label
-            )}
-          </dt>
-          <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      {failing > 0 && (
+        <p
+          className="mb-3 rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-700"
+          role="alert"
+        >
+          {failing === 1 ? "A webhook was" : `${failing} webhooks were`} turned off after a day of
+          failed deliveries.{" "}
+          <Link to="/settings/webhooks" className="font-medium underline underline-offset-4">
+            Check webhooks
+          </Link>
+        </p>
+      )}
+      <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
+        {tiles.map(([label, value, workers]) => (
+          <div key={label} className="rounded-lg border px-3 py-2">
+            <dt className="text-muted-foreground text-xs">
+              {workers ? (
+                <Link to="/workers" className="underline-offset-4 hover:underline">
+                  {label}
+                </Link>
+              ) : (
+                label
+              )}
+            </dt>
+            <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 

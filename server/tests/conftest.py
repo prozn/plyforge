@@ -32,6 +32,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 from stub_engine import DEFAULT_BENCH, StubEngineRepo
+from webhook_receiver import WebhookReceiver
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,6 +47,7 @@ from plyforge.app import bind_instance, build_app, instance_services
 from plyforge.db import Database, run_migrations
 from plyforge.draws import SystemDraws
 from plyforge.security import Passwords
+from plyforge.services import Services
 from plyforge.settings import Settings
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from plyforge_worker.builds import binary_cache_dir
@@ -166,12 +168,15 @@ async def edit_instance_defaults(
 class FakeClock:
     def __init__(self) -> None:
         self._now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        # Called after each advance, as timers fire when real time passes.
+        self.on_advance: Callable[[], None] = lambda: None
 
     def now(self) -> datetime:
         return self._now
 
     def advance(self, delta: timedelta) -> None:
         self._now += delta
+        self.on_advance()
 
 
 class FakeDraws:
@@ -212,6 +217,16 @@ class Instance:
     github: FakeGitHub
     # The instance's `/data`.
     data_dir: Path
+    # Where its webhooks are delivered, whatever their URL.
+    webhooks: WebhookReceiver
+
+    @property
+    def database(self) -> Database:
+        """The instance's database. Read through it, not a `Database` of your own, so
+        reads take turns with the instance's requests and background tasks."""
+        services = self.app.state.services
+        assert isinstance(services, Services)
+        return services.database
 
     @property
     def books_dir(self) -> Path:
@@ -581,6 +596,7 @@ def start_instance(
     caplog.set_level(logging.INFO, logger="plyforge")
     clock = FakeClock()
     draws = FakeDraws()
+    receiver = WebhookReceiver()
     running = False
 
     @asynccontextmanager
@@ -605,7 +621,10 @@ def start_instance(
             draws=draws,
             passwords=CHEAP_PASSWORDS,
             github_transport=github.transport,
+            webhook_transport=receiver.transport,
         )
+        # Moving time on makes the instance look for webhook deliveries that are due.
+        clock.on_advance = services.webhooks.wake
         nonlocal running
         assert not running, "Instances share the session's app, so run one at a time"
         app = shared_app()
@@ -629,6 +648,7 @@ def start_instance(
                     stack=stack,
                     github=github,
                     data_dir=settings.data_dir,
+                    webhooks=receiver,
                 )
         finally:
             running = False

@@ -698,7 +698,8 @@ export const getGetInstanceTotalsUrl = () => {
 };
 
 /**
- * What the workers are doing now, for the dashboard's totals.
+ * What the workers are doing now, for the dashboard's totals, and for admins how
+ * many webhooks were turned off for failing.
  * @summary Get Instance Totals
  */
 export const getInstanceTotals = async (
@@ -741,7 +742,8 @@ export type GetInstanceTotalsQueryResult = NonNullable<
 export type GetInstanceTotalsQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
- * What the workers are doing now, for the dashboard's totals.
+ * What the workers are doing now, for the dashboard's totals, and for admins how
+ * many webhooks were turned off for failing.
  * @summary Get Instance Totals
  */
 export function useGetInstanceTotals<
@@ -763,7 +765,8 @@ export function useGetInstanceTotals<
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * What the workers are doing now, for the dashboard's totals.
+ * What the workers are doing now, for the dashboard's totals, and for admins how
+ * many webhooks were turned off for failing.
  * @summary Get Instance Totals
  */
 export function useGetInstanceTotals<
@@ -785,7 +788,8 @@ export function useGetInstanceTotals<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * What the workers are doing now, for the dashboard's totals.
+ * What the workers are doing now, for the dashboard's totals, and for admins how
+ * many webhooks were turned off for failing.
  * @summary Get Instance Totals
  */
 export function useGetInstanceTotals<
@@ -799,7 +803,8 @@ export function useGetInstanceTotals<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * What the workers are doing now, for the dashboard's totals.
+ * What the workers are doing now, for the dashboard's totals, and for admins how
+ * many webhooks were turned off for failing.
  * @summary Get Instance Totals
  */
 export function useGetInstanceTotals<

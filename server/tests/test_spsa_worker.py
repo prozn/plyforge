@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -76,7 +75,6 @@ class SpsaTest:
 
     instance: Instance
     stub_engine: StubEngineRepo
-    connection: AsyncConnection
     id: int = 0
     token: str = field(default="", repr=False)
 
@@ -94,7 +92,7 @@ class SpsaTest:
         self.token = (await self.instance.new_worker_token())["token"]
 
     async def progress(self) -> tuning.Progress:
-        return await progress(self.connection, self.id)
+        return await progress(self.instance, self.id)
 
     async def from_api(self) -> dict:
         """The test as the API shows it."""
@@ -102,10 +100,8 @@ class SpsaTest:
 
 
 @pytest.fixture
-def spsa_test(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
-) -> SpsaTest:
-    return SpsaTest(instance, stub_engine, connection)
+def spsa_test(instance: Instance, stub_engine: StubEngineRepo) -> SpsaTest:
+    return SpsaTest(instance, stub_engine)
 
 
 def engine_options(args: list[str]) -> list[list[str]]:

@@ -456,6 +456,17 @@ async def blocked_tests(
     return [(block, test) for block, test in rows]
 
 
+async def worker_row(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> WorkerRow | None:
+    """The worker's row of the Workers table, if it exists."""
+    found = (await db.execute(_listed().where(models.Worker.id == worker_id))).one_or_none()
+    if found is None:
+        return None
+    listed = _Listed(*found)
+    since = await inactive_since(db, now)
+    activity = await _activity(db, [worker_id], now)
+    return _row(listed, activity, active=listed.worker.last_seen_at > since)
+
+
 async def detail(
     db: AsyncSession, user: models.User, worker_id: uuid.UUID, now: datetime
 ) -> WorkerDetail:

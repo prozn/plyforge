@@ -71,6 +71,11 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "network.created": "Network added",
   "network.deleted": "Network deleted",
   "network.restored": "Network restored",
+  "webhook.created": "Webhook created",
+  "webhook.edited": "Webhook edited",
+  "webhook.deleted": "Webhook deleted",
+  "webhook.secret_regenerated": "Webhook secret regenerated",
+  "webhook.auto_disabled": "Webhook auto-disabled",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -84,6 +89,7 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   worker: "Workers",
   book: "Books",
   network: "Networks",
+  webhook: "Webhooks",
 };
 
 const BLOCK_REASONS: Record<BlockReason, string> = {
@@ -276,6 +282,29 @@ function fileState(change: unknown): string {
   return `${label(change.from)} → ${label(change.to)}`;
 }
 
+// A webhook's settings, as they read mid-sentence.
+const WEBHOOK_SETTING_LABELS: Record<string, string> = {
+  name: "name",
+  url: "URL",
+  format: "format",
+  event_types: "events",
+  engines: "Engine filter",
+  test_types: "test-type filter",
+  enabled: "on",
+};
+
+/** What a webhook edit changed: `Name chat → alerts, Engine filter any → stub`. */
+function webhookChanges(details: Record<string, unknown>): string {
+  const parts = Object.entries(details).map(([key, value]) => {
+    const name = WEBHOOK_SETTING_LABELS[key] ?? key;
+    if (!isRecord(value)) return `${name} ${text(value)}`;
+    const shown = (v: unknown) =>
+      Array.isArray(v) ? (v.length > 0 ? v.map(text).join(", ") : "any") : text(v);
+    return `${name} ${shown(value.from)} → ${shown(value.to)}`;
+  });
+  return capitalised(parts.join(", "));
+}
+
 function pins(value: unknown): string {
   return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
 }
@@ -319,6 +348,14 @@ export function entryDetail(entry: AuditEntry): string {
       return `“${text(details.reason)}”, ${details.level === "owner" ? "as its owner" : "as an approver"}`;
     case "engine.created":
       return text(details.repo_url);
+    case "webhook.created":
+      return `${text(details.format) === "json" ? "Generic JSON" : capitalised(text(details.format))} to ${text(details.url)}`;
+    case "webhook.edited":
+      return webhookChanges(details);
+    case "webhook.deleted":
+      return text(details.url);
+    case "webhook.auto_disabled":
+      return `Failing since ${text(details.failing_since).slice(0, 16).replace("T", " ")}`;
     case "engine.edited":
     case "engine.default_network_set":
     case "engine.fork_set":

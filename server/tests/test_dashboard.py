@@ -238,6 +238,7 @@ async def test_the_totals_count_the_workers_playing_and_their_pace(
         # Two slots at 10+0.1, a pair each 64 seconds at the nominal pace.
         "games_per_minute": pytest.approx(3.75),
         "tests_running": 1,
+        "webhooks_auto_disabled": 0,
     }
 
 

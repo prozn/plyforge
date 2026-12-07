@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     JsonValue,
     PositiveInt,
     StringConstraints,
@@ -38,6 +39,7 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    DeliveryState,
     DisableLevel,
     NetworkState,
     Role,
@@ -49,6 +51,8 @@ from plyforge.models import (
     TokenScope,
     UserStatus,
     Verdict,
+    WebhookEventType,
+    WebhookFormat,
 )
 from plyforge.stats import EloModel
 from plyforge_protocol import (
@@ -1106,6 +1110,8 @@ class InstanceTotals(Model):
     # At the pace behind each test's ETA (ADR 0004).
     games_per_minute: float
     tests_running: int
+    # Admins only, None for others: webhooks the instance turned off for failing.
+    webhooks_auto_disabled: int | None
 
 
 class Interval(Model):
@@ -1796,3 +1802,238 @@ class WorkerDetail(WorkerRow):
     contribution: Contribution
     # Its 8 newest Batches, newest first.
     batches: list[WorkerBatch]
+
+
+WebhookName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+WebhookUrl = Annotated[HttpUrl, Field(max_length=2048)]
+
+
+def _subscribable(types: list[WebhookEventType] | None) -> list[WebhookEventType] | None:
+    if types is not None and WebhookEventType.WEBHOOK_TEST in types:
+        raise ValueError("webhook.test is sent only by Send test event")
+    return None if types is None else list(dict.fromkeys(types))
+
+
+class Webhook(Model):
+    """An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
+    events only; empty means any."""
+
+    id: int
+    name: str
+    url: str
+    format: WebhookFormat
+    event_types: list[WebhookEventType]
+    # By slug.
+    engines: list[str]
+    test_types: list[TestType]
+    enabled: bool
+    # Set when the instance turned it off after FAILING_LIMIT of only failed
+    # deliveries, until an admin turns it back on.
+    auto_disabled_at: datetime | None
+    created_at: datetime
+
+
+class NewWebhook(Webhook):
+    # Its signing secret, shown once: Generic JSON deliveries are signed with it.
+    secret: str
+
+
+class WebhookSecret(Model):
+    """A webhook's new signing secret, shown once. The old one stops working at once."""
+
+    secret: str
+
+
+class WebhookPage(Page[Webhook]):
+    pass
+
+
+class WebhookCreate(Model):
+    name: WebhookName
+    url: WebhookUrl
+    format: WebhookFormat = WebhookFormat.JSON
+    # Every `test.*` event if not given.
+    event_types: list[WebhookEventType] | None = None
+    engines: list[Slug] = []
+    test_types: list[TestType] = []
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _check_types(self) -> Self:
+        self.event_types = _subscribable(self.event_types)
+        return self
+
+
+class WebhookUpdate(Model):
+    """What to change; what is left out stays. Turning an auto-disabled webhook back on
+    clears its badge."""
+
+    name: WebhookName | None = None
+    url: WebhookUrl | None = None
+    format: WebhookFormat | None = None
+    event_types: list[WebhookEventType] | None = None
+    engines: list[Slug] | None = None
+    test_types: list[TestType] | None = None
+    enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _check_types(self) -> Self:
+        self.event_types = _subscribable(self.event_types)
+        return self
+
+
+class WebhookAttempt(Model):
+    at: datetime
+    # None when no response came: it timed out or couldn't connect.
+    status_code: int | None
+    # The start of the response body, or what went wrong.
+    snippet: str
+
+
+class WebhookDelivery(Model):
+    """One event's delivery to a webhook, newest first in its delivery log."""
+
+    id: int
+    event_id: uuid.UUID
+    type: WebhookEventType
+    state: DeliveryState
+    created_at: datetime
+    # When it is tried next, while pending.
+    next_attempt_at: datetime | None
+    # The latest attempt's response code and snippet.
+    status_code: int | None
+    snippet: str | None
+    attempts: list[WebhookAttempt]
+
+
+class WebhookDeliveryPage(Page[WebhookDelivery]):
+    pass
+
+
+# The payloads webhooks deliver. Generic JSON webhooks get an envelope per event type;
+# each envelope's `data` holds full API-model snapshots, as they were when the event was
+# first sent, and the UI page's `url`.
+
+
+class TestEventData(Model):
+    test: Test
+    # The test's page.
+    url: str
+
+
+class TestFinishedData(TestEventData):
+    # Its result as people read it: the verdict and LLR, or the Elo.
+    result: str
+
+
+class TestControlData(TestEventData):
+    # Who paused, resumed or stopped it.
+    by: str
+
+
+class TestStoppedData(TestControlData):
+    # How it was stopped: finished by hand or cancelled.
+    action: Literal["finish", "cancel"]
+
+
+class TestProblemData(TestEventData):
+    """A worker was Blocked from the test. `test.build_failing` says whether the test now
+    shows "Build failing"."""
+
+    problem: Literal["worker_blocked"]
+    worker: str
+    reason: BlockReason
+
+
+class WorkerEventData(Model):
+    worker: WorkerRow
+    # The worker's page.
+    url: str
+
+
+class WorkerDisabledData(WorkerEventData):
+    by: str
+    reason: str
+
+
+class WorkerEnabledData(WorkerEventData):
+    by: str
+
+
+class WebhookTestData(Model):
+    # The webhook's name, and the page of its settings.
+    webhook: str
+    url: str
+
+
+class _Envelope(Model):
+    # The message ID, the same in every attempt and redelivery: deduplicate by it.
+    id: uuid.UUID
+    # When the event happened.
+    timestamp: datetime
+    instance_url: str
+
+
+class TestCreatedEnvelope(_Envelope):
+    type: Literal["test.created"]
+    data: TestEventData
+
+
+class TestStartedEnvelope(_Envelope):
+    """Its first pair was reported."""
+
+    type: Literal["test.started"]
+    data: TestEventData
+
+
+class TestFinishedEnvelope(_Envelope):
+    """It ended by itself: by its verdict or at its last pair."""
+
+    type: Literal["test.finished"]
+    data: TestFinishedData
+
+
+class TestStoppedEnvelope(_Envelope):
+    """Someone finished it by hand or cancelled it."""
+
+    type: Literal["test.stopped"]
+    data: TestStoppedData
+
+
+class TestPausedEnvelope(_Envelope):
+    type: Literal["test.paused"]
+    data: TestControlData
+
+
+class TestResumedEnvelope(_Envelope):
+    type: Literal["test.resumed"]
+    data: TestControlData
+
+
+class TestProblemEnvelope(_Envelope):
+    type: Literal["test.problem"]
+    data: TestProblemData
+
+
+class WorkerDisabledEnvelope(_Envelope):
+    type: Literal["worker.disabled"]
+    data: WorkerDisabledData
+
+
+class WorkerEnabledEnvelope(_Envelope):
+    type: Literal["worker.enabled"]
+    data: WorkerEnabledData
+
+
+class WorkerOfflineEnvelope(_Envelope):
+    """Not seen past the instance's inactive threshold."""
+
+    type: Literal["worker.offline"]
+    data: WorkerEventData
+
+
+class WebhookTestEnvelope(_Envelope):
+    """Sent by Send test event."""
+
+    type: Literal["webhook.test"]
+    data: WebhookTestData

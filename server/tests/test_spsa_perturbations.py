@@ -13,13 +13,11 @@ import pytest
 
 from conftest import raw_worker, setup_test, spsa_draft
 from plyforge import spsa, tuning
-from plyforge.db import Database
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     import httpx2
-    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance
@@ -78,8 +76,10 @@ async def start_spsa_test(
     return test_id, token
 
 
-async def progress(connection: AsyncConnection, test_id: int) -> tuning.Progress:
-    async with Database(connection).session() as db:
+async def progress(instance: Instance, test_id: int) -> tuning.Progress:
+    """Read on the instance's own database, taking turns with its requests and its
+    background tasks."""
+    async with instance.database.session() as db:
         return await tuning.progress(db, test_id)
 
 
@@ -199,7 +199,7 @@ async def test_a_set_pairs_per_perturbation_sizes_the_perturbations_and_a_gap_sh
 
 
 async def test_a_finished_perturbation_is_applied_once_at_its_issued_k(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
     schedule = spsa.Schedule.derive(PARAMETERS, spsa.Settings(iterations=1000))
@@ -218,7 +218,7 @@ async def test_a_finished_perturbation_is_applied_once_at_its_issued_k(
 
     assert [r.status_code for r in replies] == [HTTPStatus.OK] * 2, replies[0].text
     assert empty.status_code == HTTPStatus.OK, empty.text
-    state = await progress(connection, test_id)
+    state = await progress(instance, test_id)
     expected = schedule.update((100.0, 1.0), k=1, signs=signs_of(first), wins=6, losses=0)
     assert (state.iterations, len(state.samples)) == (4, 1)
     assert state.theta == pytest.approx(expected)
@@ -229,7 +229,7 @@ async def test_a_finished_perturbation_is_applied_once_at_its_issued_k(
 
 
 async def test_a_perturbation_reported_with_other_signs_is_refused_and_not_applied(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
@@ -243,12 +243,12 @@ async def test_a_perturbation_reported_with_other_signs_is_refused_and_not_appli
 
     assert reply.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, reply.text
     assert reply.json()["type"] == "report-invalid"
-    state = await progress(connection, test_id)
+    state = await progress(instance, test_id)
     assert (state.theta, state.iterations, state.samples) == ((100.0, 1.0), 0, ())
 
 
 async def test_reports_that_disagree_with_their_perturbations_are_refused(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
@@ -284,7 +284,7 @@ async def test_reports_that_disagree_with_their_perturbations_are_refused(
     assert {name: r.json()["type"] for name, r in replies.items()} == dict.fromkeys(
         bad, "report-invalid"
     )
-    assert (await progress(connection, test_id)).iterations == 2 * first["pair_count"]
+    assert (await progress(instance, test_id)).iterations == 2 * first["pair_count"]
 
 
 async def test_a_report_on_a_batch_with_no_perturbations_may_not_list_any(
@@ -308,7 +308,7 @@ async def test_a_report_on_a_batch_with_no_perturbations_may_not_list_any(
 
 
 async def test_concurrent_perturbations_apply_at_the_k_they_were_issued_with(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
     schedule = spsa.Schedule.derive(PARAMETERS, spsa.Settings(iterations=1000))
@@ -330,7 +330,7 @@ async def test_concurrent_perturbations_apply_at_the_k_they_were_issued_with(
     first = schedule.update((100.0, 1.0), k=1, signs=signs_of(pa), wins=4, losses=0)
     # Issued before the first applied, so still at k = 1, not 5.
     both = schedule.update(first, k=1, signs=signs_of(pb), wins=0, losses=2)
-    state = await progress(connection, test_id)
+    state = await progress(instance, test_id)
     assert (state.iterations, len(state.samples)) == (8, 2)
     assert state.theta == pytest.approx(both)
     assert [s.iteration for s in state.samples] == [4, 8]
@@ -342,7 +342,7 @@ async def test_concurrent_perturbations_apply_at_the_k_they_were_issued_with(
 
 
 async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_perturbation(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(
         instance, stub_engine, iterations=1000, pairs_per_perturbation=4
@@ -367,7 +367,7 @@ async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_pert
     assert late.json()["type"] == "lease-expired", late.text
     results = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["results"]
     assert (results["games"], results["pentanomial"]) == (8, [0, 0, 3, 0, 1])
-    assert (await progress(connection, test_id)).iterations == first["pair_count"]
+    assert (await progress(instance, test_id)).iterations == first["pair_count"]
     assert reissued is not None
     again = reissued["perturbations"][0]
     assert (again["pair_start"], again["pair_count"]) == (4, 4)
@@ -380,7 +380,7 @@ async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_pert
 
 
 async def test_a_gap_left_by_an_expired_lease_goes_out_as_a_shortened_perturbation(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
@@ -398,11 +398,11 @@ async def test_a_gap_left_by_an_expired_lease_goes_out_as_a_shortened_perturbati
     # The bigger worker's Perturbations are 8 pairs, but only pairs 4-7 are free there.
     assert gap is not None
     assert [(p["pair_start"], p["pair_count"]) for p in gap["perturbations"]] == [(4, 4)]
-    assert (await progress(connection, test_id)).iterations == first["pair_count"] * 2
+    assert (await progress(instance, test_id)).iterations == first["pair_count"] * 2
 
 
 async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(
         instance, stub_engine, iterations=30, pairs_per_perturbation=8
@@ -428,7 +428,7 @@ async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
     assert (test["results"]["games"], sum(test["results"]["pentanomial"])) == (60, 30)
-    state = await progress(connection, test_id)
+    state = await progress(instance, test_id)
     assert (state.iterations, state.samples[-1].iteration) == (30, 30)
     assert [(s.iteration, s.games) for s in state.samples] == [
         (6, 12),
@@ -439,7 +439,7 @@ async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(
 
 
 async def test_an_older_report_arriving_late_changes_nothing(
-    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
@@ -452,12 +452,12 @@ async def test_an_older_report_arriving_late_changes_nothing(
             (first, played(first, won_pairs=1)), (second, played(second, lost_pairs=2))
         )
         replies = [await worker.report(batch["id"], **body) for body in (older, newer)]
-        before = await progress(connection, test_id)
+        before = await progress(instance, test_id)
         late = await worker.report(batch["id"], **older)
 
     assert [r.status_code for r in replies] == [HTTPStatus.OK] * 2, replies[0].text
     assert late.status_code == HTTPStatus.OK, late.text
-    assert await progress(connection, test_id) == before
+    assert await progress(instance, test_id) == before
     assert [s.iteration for s in before.samples] == [4, 8]
     results = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["results"]
     assert (results["games"], results["pentanomial"]) == (16, [2, 0, 5, 0, 1])

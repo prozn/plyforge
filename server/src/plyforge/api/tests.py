@@ -759,6 +759,7 @@ async def create_test(
         details=details,
         always_log=test.priority != DEFAULT_PRIORITY,
     )
+    await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, test=test)
     await db.commit()
     await publish_test(db, services, test.id)
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
@@ -980,13 +981,21 @@ async def list_tests(
     )
 
 
-async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test:
+async def test_view(db: AsyncSession, services: Services, test_id: int) -> Test | None:
+    """The test as the API shows it, if it exists."""
     rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
     row = rows.unique().one_or_none()
     if row is None:
-        raise test_not_found(test_id)
+        return None
     test, author = row
     return view_of(test, author, services.clock.now(), await llr_trends(db, [test]))
+
+
+async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test:
+    view = await test_view(db, services, test_id)
+    if view is None:
+        raise test_not_found(test_id)
+    return view
 
 
 @router.get("/{test_id}")
@@ -1103,6 +1112,14 @@ _AUDITED = {
     models.TestAction.FINISH: AuditAction.TEST_FINISHED,
     models.TestAction.CANCEL: AuditAction.TEST_CANCELLED,
 }
+# The webhook event each action sends. Someone finishing or cancelling a test stops it;
+# `test.finished` is for a test that ends by itself.
+_WEBHOOK_EVENTS = {
+    models.TestAction.PAUSE: models.WebhookEventType.TEST_PAUSED,
+    models.TestAction.RESUME: models.WebhookEventType.TEST_RESUMED,
+    models.TestAction.FINISH: models.WebhookEventType.TEST_STOPPED,
+    models.TestAction.CANCEL: models.WebhookEventType.TEST_STOPPED,
+}
 
 
 def _audit_edit(auditor: Auditor, test: models.Test, priority: int, throughput: int) -> None:
@@ -1142,6 +1159,12 @@ async def _controlled(
         _audit_edit(auditor, test, priority, throughput)
     else:
         auditor.test_change(_AUDITED[action], test)
+        await services.webhooks.emit(
+            db,
+            _WEBHOOK_EVENTS[action],
+            test=test,
+            details={"by": auditor.actor.username, "action": action.value},
+        )
     await db.commit()
     await publish_test(db, services, test_id)
 

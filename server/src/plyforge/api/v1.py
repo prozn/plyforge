@@ -178,8 +178,9 @@ async def get_instance_storage(_: AdminUser, db: Db, services: ServicesDep) -> I
 
 
 @router.get("/instance/totals", tags=["instance"])
-async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> InstanceTotals:
-    """What the workers are doing now, for the dashboard's totals."""
+async def get_instance_totals(user: CurrentUser, db: Db, services: ServicesDep) -> InstanceTotals:
+    """What the workers are doing now, for the dashboard's totals, and for admins how
+    many webhooks were turned off for failing."""
     now = services.clock.now()
     connected = await db.scalar(
         select(func.count())
@@ -211,6 +212,13 @@ async def get_instance_totals(_: CurrentUser, db: Db, services: ServicesDep) -> 
         threads_busy=sum(batch.concurrency * test.game_threads for batch, test in playing),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
         tests_running=running or 0,
+        webhooks_auto_disabled=await db.scalar(
+            select(func.count())
+            .select_from(models.Webhook)
+            .where(models.Webhook.auto_disabled_at.is_not(None))
+        )
+        if user.role == models.Role.ADMIN
+        else None,
     )
 
 

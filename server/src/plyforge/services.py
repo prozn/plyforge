@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from plyforge.pgns import PgnStore
     from plyforge.security import Passwords
     from plyforge.settings import Settings
+    from plyforge.webhooks import Webhooks
 
 
 @dataclass
@@ -32,6 +33,8 @@ class Services:
     networks: NetworkStore
     pgns: PgnStore
     passwords: Passwords
+    # The outbox of webhook events, and their delivery.
+    webhooks: Webhooks
     # Live updates for the event streams.
     events: Broker[InstanceEvent] = field(default_factory=Broker)
     # Set once the first-start bootstrap has run.

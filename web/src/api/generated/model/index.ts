@@ -138,6 +138,11 @@ export const AuditAction = {
   networkcreated: "network.created",
   networkdeleted: "network.deleted",
   networkrestored: "network.restored",
+  webhookcreated: "webhook.created",
+  webhookedited: "webhook.edited",
+  webhookdeleted: "webhook.deleted",
+  webhooksecret_regenerated: "webhook.secret_regenerated",
+  webhookauto_disabled: "webhook.auto_disabled",
 } as const;
 
 export interface JsonValue {}
@@ -160,6 +165,7 @@ export const AuditSubject = {
   worker: "worker",
   book: "book",
   network: "network",
+  webhook: "webhook",
 } as const;
 
 /**
@@ -556,6 +562,14 @@ export interface DefaultNetwork {
 export interface DefaultNetworkChoice {
   sha256: string | null;
 }
+
+export type DeliveryState = (typeof DeliveryState)[keyof typeof DeliveryState];
+
+export const DeliveryState = {
+  pending: "pending",
+  succeeded: "succeeded",
+  failed: "failed",
+} as const;
 
 /**
  * The Dev side of a test to create, whose Revision it needs.
@@ -966,6 +980,20 @@ export interface GitHubIdentity {
   login: string;
 }
 
+export type ValidationErrorCtx = { [key: string]: unknown };
+
+export interface ValidationError {
+  ctx?: ValidationErrorCtx;
+  input?: unknown;
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
+export interface HTTPValidationError {
+  detail?: ValidationError[];
+}
+
 /**
  * The instance's defaults for one test type, at the bottom of the stack. They give
  * every setting of the type; per-side defaults apply to both sides.
@@ -1083,6 +1111,7 @@ export interface InstanceTotals {
   games_per_minute: number;
   tests_running: number;
   threads_busy: number;
+  webhooks_auto_disabled: number | null;
   workers_connected: number;
   workers_playing: number;
 }
@@ -1212,6 +1241,50 @@ export interface NewInvite {
 export interface NewPasswordReset {
   expires_at: string;
   link: string;
+}
+
+/**
+ * What a webhook may be told of. Stored as text, so a new type needs no migration.
+ */
+export type WebhookEventType = (typeof WebhookEventType)[keyof typeof WebhookEventType];
+
+export const WebhookEventType = {
+  testcreated: "test.created",
+  teststarted: "test.started",
+  testfinished: "test.finished",
+  teststopped: "test.stopped",
+  testpaused: "test.paused",
+  testresumed: "test.resumed",
+  testproblem: "test.problem",
+  workerdisabled: "worker.disabled",
+  workerenabled: "worker.enabled",
+  workeroffline: "worker.offline",
+  webhooktest: "webhook.test",
+} as const;
+
+/**
+ * How a webhook's deliveries are shaped: the signed envelope, or a chat message.
+ */
+export type WebhookFormat = (typeof WebhookFormat)[keyof typeof WebhookFormat];
+
+export const WebhookFormat = {
+  json: "json",
+  discord: "discord",
+  slack: "slack",
+} as const;
+
+export interface NewWebhook {
+  auto_disabled_at: string | null;
+  created_at: string;
+  enabled: boolean;
+  engines: string[];
+  event_types: WebhookEventType[];
+  format: WebhookFormat;
+  id: number;
+  name: string;
+  secret: string;
+  test_types: TestType[];
+  url: string;
 }
 
 /**
@@ -1761,6 +1834,12 @@ export interface TestClone {
   type: TestType;
 }
 
+export interface TestControlData {
+  by: string;
+  test: Test;
+  url: string;
+}
+
 /**
  * A test to create: a draft with its Dev Revision, which comes from the author's
  * fork if they saved one that has it, and the author's own words, which no layer
@@ -1778,6 +1857,19 @@ export interface TestCreate {
   /** @maxLength 120 */
   title?: string;
   type?: TestType;
+}
+
+export interface TestEventData {
+  test: Test;
+  url: string;
+}
+
+export interface TestCreatedEnvelope {
+  data: TestEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.created";
 }
 
 /**
@@ -1803,6 +1895,23 @@ export interface TestDraft {
   type?: TestType;
 }
 
+export interface TestFinishedData {
+  result: string;
+  test: Test;
+  url: string;
+}
+
+/**
+ * It ended by itself: by its verdict or at its last pair.
+ */
+export interface TestFinishedEnvelope {
+  data: TestFinishedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.finished";
+}
+
 /**
  * How the results grew, oldest first: a point each time finished pairs were added,
  * and for an SPSA test a sample each time a Perturbation was accepted.
@@ -1819,6 +1928,14 @@ export interface TestPage {
   total: number;
 }
 
+export interface TestPausedEnvelope {
+  data: TestControlData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.paused";
+}
+
 export type TestPreviewSources = { [key: string]: Source };
 
 export type TestPreviewStack = { [key: string]: SettingLayer[] };
@@ -1833,6 +1950,71 @@ export interface TestPreview {
   settings: EffectiveSettings;
   sources: TestPreviewSources;
   stack: TestPreviewStack;
+}
+
+/**
+ * A worker was Blocked from the test. `test.build_failing` says whether the test now
+ * shows "Build failing".
+ */
+export interface TestProblemData {
+  problem: "worker_blocked";
+  reason: BlockReason;
+  test: Test;
+  url: string;
+  worker: string;
+}
+
+export interface TestProblemEnvelope {
+  data: TestProblemData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.problem";
+}
+
+export interface TestResumedEnvelope {
+  data: TestControlData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.resumed";
+}
+
+/**
+ * Its first pair was reported.
+ */
+export interface TestStartedEnvelope {
+  data: TestEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.started";
+}
+
+export type TestStoppedDataAction =
+  (typeof TestStoppedDataAction)[keyof typeof TestStoppedDataAction];
+
+export const TestStoppedDataAction = {
+  finish: "finish",
+  cancel: "cancel",
+} as const;
+
+export interface TestStoppedData {
+  action: TestStoppedDataAction;
+  by: string;
+  test: Test;
+  url: string;
+}
+
+/**
+ * Someone finished it by hand or cancelled it.
+ */
+export interface TestStoppedEnvelope {
+  data: TestStoppedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "test.stopped";
 }
 
 /**
@@ -2057,6 +2239,118 @@ export const VerdictFilter = {
   none: "none",
 } as const;
 
+/**
+ * An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
+ * events only; empty means any.
+ */
+export interface Webhook {
+  auto_disabled_at: string | null;
+  created_at: string;
+  enabled: boolean;
+  engines: string[];
+  event_types: WebhookEventType[];
+  format: WebhookFormat;
+  id: number;
+  name: string;
+  test_types: TestType[];
+  url: string;
+}
+
+export interface WebhookAttempt {
+  at: string;
+  snippet: string;
+  status_code: number | null;
+}
+
+export interface WebhookCreate {
+  enabled?: boolean;
+  /**
+   * @items.minLength 1
+   * @items.maxLength 64
+   * @items.pattern ^[a-z0-9]+(-[a-z0-9]+)*$
+   */
+  engines?: string[];
+  event_types?: WebhookEventType[] | null;
+  format?: WebhookFormat;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  name: string;
+  test_types?: TestType[];
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+}
+
+/**
+ * One event's delivery to a webhook, newest first in its delivery log.
+ */
+export interface WebhookDelivery {
+  attempts: WebhookAttempt[];
+  created_at: string;
+  event_id: string;
+  id: number;
+  next_attempt_at: string | null;
+  snippet: string | null;
+  state: DeliveryState;
+  status_code: number | null;
+  type: WebhookEventType;
+}
+
+export interface WebhookDeliveryPage {
+  items: WebhookDelivery[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface WebhookPage {
+  items: Webhook[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+/**
+ * A webhook's new signing secret, shown once. The old one stops working at once.
+ */
+export interface WebhookSecret {
+  secret: string;
+}
+
+export interface WebhookTestData {
+  url: string;
+  webhook: string;
+}
+
+/**
+ * Sent by Send test event.
+ */
+export interface WebhookTestEnvelope {
+  data: WebhookTestData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "webhook.test";
+}
+
+/**
+ * What to change; what is left out stays. Turning an auto-disabled webhook back on
+ * clears its badge.
+ */
+export interface WebhookUpdate {
+  enabled?: boolean | null;
+  engines?: string[] | null;
+  event_types?: WebhookEventType[] | null;
+  format?: WebhookFormat | null;
+  name?: string | null;
+  test_types?: TestType[] | null;
+  url?: string | null;
+}
+
 export type WorkerBatchStatus = (typeof WorkerBatchStatus)[keyof typeof WorkerBatchStatus];
 
 export const WorkerBatchStatus = {
@@ -2131,6 +2425,51 @@ export interface WorkerDetail {
   tools: WorkerDetailTools;
   topology_known: boolean;
   version: string;
+}
+
+export interface WorkerDisabledData {
+  by: string;
+  reason: string;
+  url: string;
+  worker: WorkerRow;
+}
+
+export interface WorkerDisabledEnvelope {
+  data: WorkerDisabledData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "worker.disabled";
+}
+
+export interface WorkerEnabledData {
+  by: string;
+  url: string;
+  worker: WorkerRow;
+}
+
+export interface WorkerEnabledEnvelope {
+  data: WorkerEnabledData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "worker.enabled";
+}
+
+export interface WorkerEventData {
+  url: string;
+  worker: WorkerRow;
+}
+
+/**
+ * Not seen past the instance's inactive threshold.
+ */
+export interface WorkerOfflineEnvelope {
+  data: WorkerEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "worker.offline";
 }
 
 export interface WorkerPage {
@@ -2345,6 +2684,26 @@ export type ListUsersParams = {
   /** @minimum 0 */
   offset?: number;
   status?: UserStatus[];
+};
+
+export type ListWebhooksParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type ListWebhookDeliveriesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListWorkerTokensParams = {

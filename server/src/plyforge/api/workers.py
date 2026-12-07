@@ -294,6 +294,12 @@ async def disable_worker(
         of_worker(worker),
         details={"reason": body.reason, "level": level},
     )
+    await services.webhooks.emit(
+        db,
+        models.WebhookEventType.WORKER_DISABLED,
+        worker=worker,
+        details={"by": auditor.actor.username, "reason": body.reason},
+    )
     await db.commit()
     await _publish_disable(db, services, worker)
     return await detail(db, auditor.actor, worker.id, services.clock.now())
@@ -327,6 +333,12 @@ async def enable_worker(
     )
     worker.disabled_at = worker.disabled_reason = None
     worker.disabled_by_id = worker.disabled_level = None
+    await services.webhooks.emit(
+        db,
+        models.WebhookEventType.WORKER_ENABLED,
+        worker=worker,
+        details={"by": auditor.actor.username},
+    )
     await db.commit()
     await _publish_disable(db, services, worker)
     return await detail(db, auditor.actor, worker.id, services.clock.now())
