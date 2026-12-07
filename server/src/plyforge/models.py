@@ -1121,6 +1121,7 @@ class AuditAction(enum.StrEnum):
     USER_REACTIVATED = "user.reactivated"
     USER_PASSWORD_RESET_CREATED = "user.password_reset_created"  # noqa: S105  # an action, not a secret
     USER_PASSWORD_RESET_USED = "user.password_reset_used"  # noqa: S105  # an action, not a secret
+    USER_PASSWORD_CHANGED = "user.password_changed"  # noqa: S105  # an action, not a secret
     USER_GITHUB_LINKED = "user.github_linked"
     USER_GITHUB_UNLINKED = "user.github_unlinked"
     INVITE_CREATED = "invite.created"

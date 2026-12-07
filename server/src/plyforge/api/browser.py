@@ -11,15 +11,16 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, Request, Response
 from pydantic import JsonValue
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from plyforge import audit, models
 from plyforge.accounts import named, usable_invite, usable_reset, username_taken
-from plyforge.api.deps import Db, ServicesDep, SignedInUser
+from plyforge.api.deps import Db, ServicesDep, SessionAuditor, SignedInUser
 from plyforge.api.github import github_disabled, identity_missing
 from plyforge.api.schemas import (
     InvitePreview,
+    PasswordChange,
     PasswordResetRequest,
     RegisterRequest,
     Registration,
@@ -242,6 +243,40 @@ async def reset_password(
         audit.of_user(user),
         actor=user,
     )
+    await end_all_sessions(db, services, user.id)
+    await start_session(db, services, user, response)
+    await db.commit()
+    return User.model_validate(user)
+
+
+@router.post("/password")
+async def change_password(
+    body: PasswordChange,
+    auditor: SessionAuditor,
+    response: Response,
+    db: Db,
+    services: ServicesDep,
+) -> User:
+    """Change the signed-in account's password, given its current one. Any password-reset
+    link an admin made for it stops working, every session of the account ends, and this
+    browser is signed in afresh."""
+    user = auditor.actor
+    # Two changes at once queue up, so the second checks the password the first set.
+    await db.refresh(user, with_for_update=True)
+    if user.password_hash is None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "password-not-set",
+            "This account has no password to change. Ask an admin for a password-reset "
+            "link to set one.",
+        )
+    if not await services.passwords.verify(user.password_hash, body.current_password):
+        raise Problem(
+            HTTPStatus.FORBIDDEN, "current-password-wrong", "Your current password is wrong."
+        )
+    user.password_hash = await services.passwords.hash(body.new_password)
+    await db.execute(delete(models.PasswordReset).where(models.PasswordReset.user_id == user.id))
+    auditor.record(models.AuditAction.USER_PASSWORD_CHANGED, audit.of_user(user))
     await end_all_sessions(db, services, user.id)
     await start_session(db, services, user, response)
     await db.commit()

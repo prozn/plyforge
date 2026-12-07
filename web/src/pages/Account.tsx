@@ -1,15 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useId } from "react";
+import { type FormEvent, useId, useState } from "react";
 import {
+  changePassword,
+  getGetMeQueryKey,
   getGetSignInMethodsQueryKey,
   linkGithub,
   unlinkGithub,
   useGetRegistration,
   useGetSignInMethods,
 } from "@/api/generated";
+import type { PasswordChange } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NewPasswordFields, newPassword } from "./AccountFields";
 import { FormError } from "./AuthCard";
 import { PageHeader } from "./Field";
 import { GitHubError } from "./GitHubButton";
@@ -57,14 +63,7 @@ function SignInMethods() {
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4 text-sm">
-        <div className="flex items-center gap-4">
-          <div>
-            <p className="font-medium">Password</p>
-            <p className="text-muted-foreground">
-              {methods.password ? "Set" : "Not set. An admin can make you a password-reset link."}
-            </p>
-          </div>
-        </div>
+        <PasswordMethod set={methods.password} />
         <div className="flex items-center gap-4">
           <div>
             <p className="font-medium">GitHub</p>
@@ -101,6 +100,93 @@ function SignInMethods() {
         <FormError error={unlink.error ?? link.error} />
       </CardContent>
     </Card>
+  );
+}
+
+/** The account's password: changing it when one is set. Without one, only an admin's
+ * password-reset link sets it. */
+function PasswordMethod({ set }: { set: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [mismatch, setMismatch] = useState<Error | null>(null);
+  const currentId = useId();
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    mutationFn: (body: PasswordChange) => changePassword(body),
+    onSuccess: (me) => {
+      queryClient.setQueryData(getGetMeQueryKey(), me);
+      setOpen(false);
+      setChanged(true);
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = newPassword(form);
+    if (password instanceof Error) {
+      setMismatch(password);
+      return;
+    }
+    setMismatch(null);
+    change.mutate({ current_password: String(form.get("current")), new_password: password });
+  }
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex items-center gap-4">
+        <div>
+          <p className="font-medium">Password</p>
+          <p className="text-muted-foreground">
+            {set ? "Set" : "Not set. Ask an admin for a password-reset link to set one."}
+          </p>
+        </div>
+        {set && !open && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto"
+            onClick={() => {
+              setOpen(true);
+              setChanged(false);
+              setMismatch(null);
+              change.reset();
+            }}
+          >
+            Change password
+          </Button>
+        )}
+      </div>
+      {changed && <p role="status">Password changed. Every other browser is signed out.</p>}
+      {open && (
+        <form onSubmit={submit} className="grid gap-4" aria-label="Change password">
+          <div className="grid gap-2">
+            <Label htmlFor={currentId}>Current password</Label>
+            <Input
+              id={currentId}
+              name="current"
+              type="password"
+              autoComplete="current-password"
+              required
+              autoFocus
+            />
+          </div>
+          <NewPasswordFields label="New password" />
+          <FormError
+            error={mismatch ?? change.error}
+            labels={{ current_password: "Current password", new_password: "New password" }}
+          />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={change.isPending}>
+              Change password
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -488,6 +488,21 @@ async def test_using_a_password_reset_link_is_logged(instance: Instance) -> None
     assert "a new password" not in str(entry)
 
 
+async def test_changing_a_password_is_logged(instance: Instance) -> None:
+    await instance.create_first_admin()
+    bob = await instance.join("bob")
+
+    changed = await bob.post(
+        "/auth/password", json={"current_password": PASSWORD, "new_password": "a new password"}
+    )
+
+    assert changed.status_code == HTTPStatus.OK, changed.text
+    [entry] = (await _log(instance.client, action="user.password_changed"))["items"]
+    assert _subjects([entry]) == [("user.password_changed", "bob", "bob")]
+    assert PASSWORD not in str(entry)
+    assert "a new password" not in str(entry)
+
+
 async def test_linking_and_unlinking_github_is_logged(instance: Instance) -> None:
     await instance.create_first_admin()
     await instance.enable_github()

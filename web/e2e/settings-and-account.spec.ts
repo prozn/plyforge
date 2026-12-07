@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { admin, signIn } from "./admin";
+import { CSRF } from "./fixtures";
 
 const { username } = admin;
 
@@ -98,4 +99,65 @@ test("signing out everywhere ends every browser's session after a confirmation",
   await stillSignedIn.reload();
   await expect(stillSignedIn.getByTestId("signed-in-as")).toHaveText(username);
   await kept.close();
+});
+
+test("a member changes their password from Account, signing out other browsers", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const invite = await page.request.post("/api/v1/invites", {
+    headers: CSRF,
+    data: { role: "member" },
+  });
+  const token = new URL((await invite.json()).link).searchParams.get("invite");
+  const member = await browser.newContext();
+  const joined = await member.request.post("/auth/register", {
+    headers: CSRF,
+    data: { username: "linus", password: "linus-old-password", invite: token },
+  });
+  expect(joined.ok()).toBe(true);
+  const other = await browser.newContext();
+  const elsewhere = await other.newPage();
+  const signInAs = async (target: typeof page, password: string) => {
+    await target.goto("/sign-in");
+    await target.getByLabel("Username").fill("linus");
+    await target.getByLabel("Password").fill(password);
+    await target.getByRole("button", { name: "Sign in" }).click();
+  };
+  await signInAs(elsewhere, "linus-old-password");
+  await expect(elsewhere.getByTestId("signed-in-as")).toHaveText("linus");
+
+  const own = await member.newPage();
+  await own.goto("/account");
+  await own.getByRole("button", { name: "Change password" }).click();
+  const form = own.getByRole("form", { name: "Change password" });
+
+  // A wrong current password and a mismatched confirmation are both reported.
+  await form.getByLabel("Current password").fill("not-the-password");
+  await form.getByLabel("New password", { exact: true }).fill("linus-new-password");
+  await form.getByLabel("Confirm new password").fill("linus-new-password");
+  await form.getByRole("button", { name: "Change password" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Your current password is wrong.");
+  await form.getByLabel("Current password").fill("linus-old-password");
+  await form.getByLabel("Confirm new password").fill("something-else");
+  await form.getByRole("button", { name: "Change password" }).click();
+  await expect(form.getByRole("alert")).toHaveText("The passwords don't match.");
+
+  await form.getByLabel("Confirm new password").fill("linus-new-password");
+  await form.getByRole("button", { name: "Change password" }).click();
+  await expect(own.getByRole("status")).toHaveText(
+    "Password changed. Every other browser is signed out.",
+  );
+  await own.reload();
+  await expect(own.getByTestId("signed-in-as")).toHaveText("linus");
+
+  await elsewhere.goto("/");
+  await expect(elsewhere).toHaveURL(/\/sign-in/);
+  await signInAs(elsewhere, "linus-old-password");
+  await expect(elsewhere.getByRole("alert")).toBeVisible();
+  await signInAs(elsewhere, "linus-new-password");
+  await expect(elsewhere.getByTestId("signed-in-as")).toHaveText("linus");
+  await other.close();
+  await member.close();
 });

@@ -52,6 +52,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "user.reactivated": "Account reactivated",
   "user.password_reset_created": "Password-reset link made",
   "user.password_reset_used": "Password reset",
+  "user.password_changed": "Password changed",
   "user.github_linked": "GitHub linked",
   "user.github_unlinked": "GitHub unlinked",
   "invite.created": "Invite created",

@@ -155,6 +155,11 @@ class PasswordResetRequest(Model):
     password: NewPassword
 
 
+class PasswordChange(Model):
+    current_password: str
+    new_password: NewPassword
+
+
 class InviteCreate(Model):
     role: Role = Role.MEMBER
     expires_in_days: Annotated[int, Field(ge=1, le=365)] = 7
