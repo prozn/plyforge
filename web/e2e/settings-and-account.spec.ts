@@ -137,6 +137,14 @@ test("a member changes their password from Account, signing out other browsers",
   await form.getByRole("button", { name: "Change password" }).click();
   await expect(form.getByRole("alert")).toHaveText("The passwords don't match.");
 
+  // Four emoji pass the browser's length check, which counts UTF-16 code units, but not
+  // the server's, which counts characters.
+  await form.getByLabel("New password", { exact: true }).fill("🔑🔑🔑🔑");
+  await form.getByLabel("Confirm new password").fill("🔑🔑🔑🔑");
+  await form.getByRole("button", { name: "Change password" }).click();
+  await expect(form.getByRole("alert")).toContainText("New password:");
+
+  await form.getByLabel("New password", { exact: true }).fill("linus-new-password");
   await form.getByLabel("Confirm new password").fill("linus-new-password");
   await form.getByRole("button", { name: "Change password" }).click();
   await expect(own.getByRole("status")).toHaveText(

@@ -8,10 +8,9 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
-from test_book_deletion import race
 from test_networks import networks_path, upload
 
-from conftest import draft, raw_worker
+from conftest import draft, race, raw_worker
 from plyforge.db import Database
 
 if TYPE_CHECKING:
