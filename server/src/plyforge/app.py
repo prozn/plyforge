@@ -39,7 +39,7 @@ from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
 from plyforge.webhooks import POLL_SECONDS, Webhooks
-from plyforge.workers import announce_offline, extend_leases_after_downtime
+from plyforge.workers import extend_leases_after_downtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -47,11 +47,8 @@ if TYPE_CHECKING:
 
     from fastapi.routing import APIRoute
     from httpx2 import AsyncBaseTransport
-    from sqlalchemy.ext.asyncio import AsyncSession
 
-    from plyforge.models import WebhookEvent
     from plyforge.settings import Settings
-    from plyforge.webhooks import Rendered
 
 logger = logging.getLogger(__name__)
 
@@ -97,10 +94,12 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
     passwords: Passwords | None = None,
     github_transport: AsyncBaseTransport | None = None,
     webhook_transport: AsyncBaseTransport | None = None,
+    webhook_poll_seconds: float | None = POLL_SECONDS,
 ) -> Services:
     """An Instance's Services. Nothing touches the database until the app starts.
     GitHub is reached over `github_transport` and webhooks over `webhook_transport`, the
-    network by default, and SPSA tests
+    network by default, delivered every `webhook_poll_seconds` (None leaves each pass to
+    `webhook_events.deliver`), and SPSA tests
     draw their signs from `draws`, the operating system's randomness by default."""
     clock = clock or SystemClock()
     return Services(
@@ -114,7 +113,9 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         networks=NetworkStore(settings.data_dir / "networks"),
         pgns=PgnStore(settings.data_dir / "pgns"),
         passwords=passwords or Passwords(),
-        webhooks=Webhooks(clock, settings.public_url, webhook_transport),
+        webhooks=Webhooks(
+            clock, settings.public_url, webhook_transport, poll_seconds=webhook_poll_seconds
+        ),
     )
 
 
@@ -175,26 +176,19 @@ async def _prune_pgns_regularly(services: Services) -> None:
 
 
 async def _run_webhooks(services: Services) -> None:
-    """Deliver webhook events as they are committed, retry failed deliveries when due,
-    announce workers that went offline and prune the delivery log."""
-
-    async def render(db: AsyncSession, event: WebhookEvent) -> Rendered | None:
-        return await webhook_events.render(db, services, event)
-
+    """Every POLL_SECONDS, deliver the webhook events that are due."""
+    poll = services.webhooks.poll_seconds
+    if poll is None:
+        return
     while True:
+        await anyio.sleep(poll)
         # Shielded, so shutting down lets the deliveries in flight finish and record
         # their attempts, rather than sending them again after the restart.
         with anyio.CancelScope(shield=True):
             try:
-                async with services.database.session() as db:
-                    await announce_offline(db, services)
-                await services.webhooks.deliver_due(services.database, render)
-                async with services.database.session() as db:
-                    await services.webhooks.prune(db)
+                await webhook_events.deliver(services)
             except Exception:
                 logger.exception("Delivering webhooks failed; retrying later")
-        with anyio.move_on_after(POLL_SECONDS):
-            await services.webhooks.woken()
 
 
 def build_app(web_dir: Path | None = None) -> FastAPI:

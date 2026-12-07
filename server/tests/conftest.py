@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 from sse_client import EventStream, event_stream
 
+from plyforge.api import webhook_events
 from plyforge.app import bind_instance, build_app, instance_services
 from plyforge.db import Database, run_migrations
 from plyforge.draws import SystemDraws
@@ -168,15 +169,12 @@ async def edit_instance_defaults(
 class FakeClock:
     def __init__(self) -> None:
         self._now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
-        # Called after each advance, as timers fire when real time passes.
-        self.on_advance: Callable[[], None] = lambda: None
 
     def now(self) -> datetime:
         return self._now
 
     def advance(self, delta: timedelta) -> None:
         self._now += delta
-        self.on_advance()
 
 
 class FakeDraws:
@@ -227,6 +225,13 @@ class Instance:
         services = self.app.state.services
         assert isinstance(services, Services)
         return services.database
+
+    async def deliver_webhooks(self) -> None:
+        """Run one pass of the background task that delivers webhooks, as it runs every
+        few seconds on a real instance. It has delivered what was due once this returns."""
+        services = self.app.state.services
+        assert isinstance(services, Services)
+        await webhook_events.deliver(services)
 
     @property
     def books_dir(self) -> Path:
@@ -622,9 +627,9 @@ def start_instance(
             passwords=CHEAP_PASSWORDS,
             github_transport=github.transport,
             webhook_transport=receiver.transport,
+            # Tests deliver with `Instance.deliver_webhooks`, so nothing races them.
+            webhook_poll_seconds=None,
         )
-        # Moving time on makes the instance look for webhook deliveries that are due.
-        clock.on_advance = services.webhooks.wake
         nonlocal running
         assert not running, "Instances share the session's app, so run one at a time"
         app = shared_app()

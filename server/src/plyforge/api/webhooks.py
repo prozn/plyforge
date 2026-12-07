@@ -1,4 +1,7 @@
-"""Webhooks: where admins send the instance's events, and each one's delivery log."""
+"""Webhooks: where admins send the instance's events, and each one's delivery log.
+
+Only an admin signed in by session may see or change them, never with an API token: a
+Discord or Slack URL is itself a secret, and a signing secret is shown on creation."""
 
 import uuid
 from dataclasses import asdict
@@ -9,7 +12,7 @@ from pydantic import JsonValue
 from sqlalchemy import func, select
 
 from plyforge import models
-from plyforge.api.deps import AdminAuditor, AdminUser, Db, ServicesDep
+from plyforge.api.deps import AdminSessionAuditor, Db, ServicesDep
 from plyforge.api.schemas import (
     NewWebhook,
     PagingQuery,
@@ -80,7 +83,7 @@ async def _view(db: Db, webhook: models.Webhook) -> Webhook:
 
 
 @router.get("")
-async def list_webhooks(_: AdminUser, db: Db, paging: PagingQuery) -> WebhookPage:
+async def list_webhooks(_: AdminSessionAuditor, db: Db, paging: PagingQuery) -> WebhookPage:
     """Every webhook, oldest first."""
     total = await db.scalar(select(func.count()).select_from(models.Webhook)) or 0
     webhooks = await db.scalars(
@@ -96,7 +99,7 @@ async def list_webhooks(_: AdminUser, db: Db, paging: PagingQuery) -> WebhookPag
 
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_webhook(
-    body: WebhookCreate, db: Db, services: ServicesDep, auditor: AdminAuditor
+    body: WebhookCreate, db: Db, services: ServicesDep, auditor: AdminSessionAuditor
 ) -> NewWebhook:
     """Create a webhook. Its signing secret is in this reply only."""
     event_types = body.event_types if body.event_types is not None else models.DEFAULT_EVENTS
@@ -123,13 +126,13 @@ async def create_webhook(
 
 
 @router.get("/{webhook_id}")
-async def get_webhook(webhook_id: int, _: AdminUser, db: Db) -> Webhook:
+async def get_webhook(webhook_id: int, _: AdminSessionAuditor, db: Db) -> Webhook:
     return await _view(db, await _find(db, webhook_id))
 
 
 @router.patch("/{webhook_id}")
 async def update_webhook(
-    webhook_id: int, body: WebhookUpdate, db: Db, auditor: AdminAuditor
+    webhook_id: int, body: WebhookUpdate, db: Db, auditor: AdminSessionAuditor
 ) -> Webhook:
     """Change a webhook. Turning it back on clears its Auto-disabled badge."""
     webhook = await _find(db, webhook_id, lock=True)
@@ -164,7 +167,7 @@ async def update_webhook(
 
 
 @router.delete("/{webhook_id}", status_code=HTTPStatus.NO_CONTENT)
-async def delete_webhook(webhook_id: int, db: Db, auditor: AdminAuditor) -> None:
+async def delete_webhook(webhook_id: int, db: Db, auditor: AdminSessionAuditor) -> None:
     """Delete a webhook with its delivery log. Deliveries still pending are dropped."""
     webhook = await _find(db, webhook_id, lock=True)
     auditor.record(
@@ -176,7 +179,7 @@ async def delete_webhook(webhook_id: int, db: Db, auditor: AdminAuditor) -> None
 
 @router.post("/{webhook_id}/secret")
 async def regenerate_webhook_secret(
-    webhook_id: int, db: Db, auditor: AdminAuditor
+    webhook_id: int, db: Db, auditor: AdminSessionAuditor
 ) -> WebhookSecret:
     """Replace a webhook's signing secret. The new one is in this reply only; deliveries
     are signed with it from now on, retries included."""
@@ -205,7 +208,7 @@ def _delivery_view(delivery: models.WebhookDelivery) -> WebhookDelivery:
 
 @router.post("/{webhook_id}/test", status_code=HTTPStatus.CREATED)
 async def send_webhook_test_event(
-    webhook_id: int, _: AdminUser, db: Db, services: ServicesDep
+    webhook_id: int, _: AdminSessionAuditor, db: Db, services: ServicesDep
 ) -> WebhookDelivery:
     """Send a `webhook.test` event to the webhook, whether it is on or off; returns its
     delivery, which the delivery log then follows."""
@@ -226,7 +229,7 @@ async def send_webhook_test_event(
 
 @router.get("/{webhook_id}/deliveries")
 async def list_webhook_deliveries(
-    webhook_id: int, _: AdminUser, db: Db, paging: PagingQuery
+    webhook_id: int, _: AdminSessionAuditor, db: Db, paging: PagingQuery
 ) -> WebhookDeliveryPage:
     """The webhook's delivery log: its deliveries of the last 14 days, newest first."""
     await _find(db, webhook_id)
@@ -249,7 +252,7 @@ async def list_webhook_deliveries(
 
 @router.post("/{webhook_id}/deliveries/{delivery_id}/redeliver", status_code=HTTPStatus.CREATED)
 async def redeliver_webhook_delivery(
-    webhook_id: int, delivery_id: int, _: AdminUser, db: Db, services: ServicesDep
+    webhook_id: int, delivery_id: int, _: AdminSessionAuditor, db: Db, services: ServicesDep
 ) -> WebhookDelivery:
     """Send a delivery's event to its webhook again, with the same message ID and payload,
     as a new delivery with fresh attempts."""

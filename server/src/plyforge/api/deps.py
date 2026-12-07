@@ -204,6 +204,16 @@ async def get_admin_auditor(
 AdminAuditor = Annotated[Auditor, Depends(get_admin_auditor)]
 
 
+async def get_admin_session_auditor(auditor: AdminAuditor, caller: CurrentCaller) -> Auditor:
+    """Records the changes of an admin signed in by session, refusing API tokens and
+    everyone else."""
+    require_session(caller)
+    return auditor
+
+
+AdminSessionAuditor = Annotated[Auditor, Depends(get_admin_session_auditor)]
+
+
 async def get_stream_credential(
     request: Request, response: Response, services: ServicesDep
 ) -> bytes | None:

@@ -2,10 +2,10 @@
 
 A change that matters to webhooks calls `Webhooks.emit` in its own transaction, which
 queues one delivery per matching webhook, so events are kept exactly when the change
-is, and no request waits on a receiver. Once the transaction commits, the background
-task wakes and delivers what is due. Each event's payload is rendered once, at its first
-attempt, by a `Render` the API supplies, so every webhook and every retry send the same
-snapshot.
+is, and no request waits on a receiver. The background task looks for due deliveries
+every POLL_SECONDS: webhooks need not be instant. Each event's payload is rendered once,
+at its first attempt, by a `Render` the API supplies, so every webhook and every retry
+send the same snapshot.
 
 Generic JSON deliveries are signed per Standard Webhooks
 (https://www.standardwebhooks.com/); Discord and Slack ones are not, since their URL is
@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 import httpx2
-from sqlalchemy import delete, event, exists, select
+from sqlalchemy import delete, exists, select
 
 from plyforge import audit
 from plyforge.models import (
@@ -46,7 +46,6 @@ from plyforge.models import (
 if TYPE_CHECKING:
     from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy.orm import Session
 
     from plyforge.clock import Clock
     from plyforge.db import Database
@@ -74,9 +73,8 @@ FAILING_LIMIT = timedelta(hours=24)
 DELIVERY_LOG = timedelta(days=14)
 # How much of a response body the delivery log keeps.
 SNIPPET_LENGTH = 500
-# How often the background task looks for due deliveries and offline workers when
-# nothing wakes it sooner.
-POLL_SECONDS = 15.0
+# How often the background task looks for due deliveries and offline workers.
+POLL_SECONDS = 10.0
 # How many deliveries are attempted at once.
 CONCURRENCY = 8
 # How many due deliveries one pass picks up.
@@ -149,34 +147,18 @@ class Webhooks:
     """Queues events for the webhooks they match, and delivers them."""
 
     def __init__(
-        self, clock: Clock, instance_url: str, transport: httpx2.AsyncBaseTransport | None = None
+        self,
+        clock: Clock,
+        instance_url: str,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        poll_seconds: float | None = POLL_SECONDS,
     ) -> None:
         self._clock = clock
         self._instance_url = instance_url
         self._transport = transport
-        # Made on first use, inside the event loop.
-        self._wake: anyio.Event | None = None
-
-    def wake(self) -> None:
-        """Look for due deliveries now: new events were committed, or time moved on."""
-        if self._wake is not None:
-            self._wake.set()
-
-    async def woken(self) -> None:
-        """Wait until woken. Bound it with a cancel scope to look again after a while."""
-        if self._wake is None:
-            self._wake = anyio.Event()
-        try:
-            await self._wake.wait()
-        finally:
-            self._wake = anyio.Event()
-
-    def _wake_after_commit(self, db: AsyncSession) -> None:
-        def woken(_session: Session) -> None:
-            self.wake()
-
-        if not event.contains(db.sync_session, "after_commit", woken):
-            event.listen(db.sync_session, "after_commit", woken, once=True)
+        # How often the background task delivers; None for never, when something else
+        # runs each pass, as tests do.
+        self.poll_seconds = poll_seconds
 
     async def emit(
         self,
@@ -216,7 +198,6 @@ class Webhooks:
         db.add(queued)
         deliveries = [self._delivery(webhook.id, queued, manual=manual) for webhook in webhooks]
         db.add_all(deliveries)
-        self._wake_after_commit(db)
         return deliveries
 
     def redeliver(self, db: AsyncSession, delivery: WebhookDelivery) -> WebhookDelivery:
@@ -224,7 +205,6 @@ class Webhooks:
         the webhook is turned off."""
         again = self._delivery(delivery.webhook_id, delivery.event, manual=True)
         db.add(again)
-        self._wake_after_commit(db)
         return again
 
     def _delivery(

@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import anyio
 import httpx2
 import pytest
 from webhook_receiver import verify
@@ -14,15 +13,10 @@ from webhook_receiver import verify
 from conftest import Instance, StartInstance, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from stub_engine import StubEngineRepo
 
 # Marked here, not only by conftest, so anyio keeps the parametrized cases.
 pytestmark = pytest.mark.anyio
-
-# Generous next to the in-process delivery, which takes milliseconds.
-DELIVERY_SECONDS = 5
 
 
 async def create_webhook(instance: Instance, **body: object) -> dict:
@@ -42,8 +36,8 @@ async def test_a_new_test_is_sent_signed_with_its_snapshot(
 
     test = await instance.create_test("stub", dev_ref="patch", base_ref="main")
 
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
     assert received.url == "https://hooks.example/in"
     assert verify(hook["secret"], received)
     envelope = received.json()
@@ -61,22 +55,10 @@ async def deliveries(instance: Instance, hook_id: int) -> list[dict]:
     return response.json()["items"]
 
 
-async def logged(
-    instance: Instance, hook_id: int, done: Callable[[list[dict]], bool]
-) -> list[dict]:
-    """The webhook's delivery log, newest first, once `done` holds of it. The instance
-    records an attempt just after the receiver answers it, so this looks until then."""
-    with anyio.fail_after(DELIVERY_SECONDS):
-        while not done(log := await deliveries(instance, hook_id)):  # noqa: ASYNC110  # see below
-            # The log has no event to wait on, and the attempt commits just after the
-            # receiver answers it.
-            await anyio.sleep(0.01)  # see above
-    return log
-
-
-def attempts(count: int) -> Callable[[list[dict]], bool]:
-    """Done once the newest delivery has `count` attempts."""
-    return lambda log: bool(log) and len(log[0]["attempts"]) == count
+async def delivered(instance: Instance, hook_id: int) -> list[dict]:
+    """The webhook's delivery log, newest first, after a pass of the background task."""
+    await instance.deliver_webhooks()
+    return await deliveries(instance, hook_id)
 
 
 async def test_filters_choose_which_webhooks_hear_of_a_test(
@@ -96,8 +78,8 @@ async def test_filters_choose_which_webhooks_hear_of_a_test(
 
     await instance.create_test("stub", dev_ref="patch", base_ref="main")
 
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
     assert received.json()["type"] == "test.created"
     assert [
         len(await deliveries(instance, h["id"]))
@@ -146,8 +128,8 @@ async def test_chat_formats_send_a_title_result_line_and_link_unsigned(
 
     test = await instance.create_test("stub", dev_ref="patch", base_ref="main")
 
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
     assert received.json() == json.loads(json.dumps(expected).replace("{id}", str(test["id"])))
     assert "webhook-signature" not in received.headers
 
@@ -165,12 +147,13 @@ async def test_a_test_s_life_is_sent_as_it_happens(
         batch = await worker.request_batch()
         assert batch is not None
         await worker.report(batch["id"], **drawn_pairs("0", 1))
+        await instance.deliver_webhooks()
         await instance.client.post(f"/api/v1/tests/{test_id}/pause")
+        await instance.deliver_webhooks()
         await instance.client.post(f"/api/v1/tests/{test_id}/resume")
+        await instance.deliver_webhooks()
         await worker.report(batch["id"], **drawn_pairs("0-1", 2))
-
-        with anyio.fail_after(DELIVERY_SECONDS):
-            await instance.webhooks.request_after(3)
+        await instance.deliver_webhooks()
     sent = [r.json() for r in instance.webhooks.requests]
     assert [e["type"] for e in sent] == [
         "test.started",
@@ -191,8 +174,8 @@ async def test_someone_stopping_a_test_is_sent_with_who_and_how(
 
     await instance.client.post(f"/api/v1/tests/{test_id}/cancel")
 
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
     data = received.json()["data"]
     assert (data["by"], data["action"], data["test"]["state"]) == ("ada", "cancel", "cancelled")
 
@@ -210,8 +193,8 @@ async def test_a_blocked_worker_is_sent_as_a_test_problem(
             json={"failed": "dev", "error": "make exited with 2", "log": "error"},
         )
 
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
     assert received.json() == {
         "text": f"<http://plyforge.test/tests/{test_id}|Test {test_id} (stub): patch vs main: "
         "box-1 Blocked (build failed)>\nBuild failing · No games yet"
@@ -233,15 +216,17 @@ async def test_workers_disabled_enabled_and_gone_offline_are_sent(
         await instance.client.post(
             f"/api/v1/workers/{worker_id}/disable", json={"reason": "noisy fans"}
         )
+        await instance.deliver_webhooks()
         await instance.client.post(f"/api/v1/workers/{worker_id}/enable")
+        await instance.deliver_webhooks()
         instance.clock.advance(timedelta(minutes=6))
-        with anyio.fail_after(DELIVERY_SECONDS):
-            offline = await instance.webhooks.request_after(2)
-        instance.clock.advance(timedelta(minutes=1))  # a sweep that finds nothing new
+        await instance.deliver_webhooks()
+        instance.clock.advance(timedelta(minutes=1))
+        await instance.deliver_webhooks()  # a pass that finds nothing new
         await worker.restart()
         instance.clock.advance(timedelta(minutes=6))
-        with anyio.fail_after(DELIVERY_SECONDS):
-            again = await instance.webhooks.request_after(3)
+        await instance.deliver_webhooks()
+    offline, again = instance.webhooks.requests[2:]
 
     sent = [r.json() for r in instance.webhooks.requests]
     assert [e["type"] for e in sent] == [
@@ -270,9 +255,11 @@ async def test_a_failed_delivery_is_retried_after_a_backoff_with_the_same_id(
     instance.webhooks.failing(1)
 
     sent = await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    [failed] = await logged(instance, hook["id"], attempts(1))
-    instance.clock.advance(timedelta(minutes=1))
-    [delivered] = await logged(instance, hook["id"], attempts(2))
+    [failed] = await delivered(instance, hook["id"])
+    instance.clock.advance(timedelta(seconds=59))
+    [waiting] = await delivered(instance, hook["id"])
+    instance.clock.advance(timedelta(seconds=1))
+    [succeeded] = await delivered(instance, hook["id"])
 
     first, second = instance.webhooks.requests
     assert sent.status_code == HTTPStatus.CREATED, sent.text
@@ -282,7 +269,8 @@ async def test_a_failed_delivery_is_retried_after_a_backoff_with_the_same_id(
         "receiver broke",
     )
     assert failed["next_attempt_at"] == "2026-01-01T12:01:00Z"
-    assert (delivered["state"], delivered["status_code"]) == ("succeeded", 204)
+    assert waiting["attempts"] == failed["attempts"]  # not due yet
+    assert (succeeded["state"], succeeded["status_code"]) == ("succeeded", 204)
     assert first.headers["webhook-id"] == second.headers["webhook-id"]
     assert verify(hook["secret"], second)
 
@@ -295,7 +283,7 @@ async def test_retry_after_puts_off_the_next_attempt(instance: Instance) -> None
     )
 
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    [throttled] = await logged(instance, hook["id"], attempts(1))
+    [throttled] = await delivered(instance, hook["id"])
 
     assert throttled["status_code"] == HTTPStatus.TOO_MANY_REQUESTS
     assert throttled["next_attempt_at"] == "2026-01-01T12:10:00Z"
@@ -309,12 +297,12 @@ async def test_a_delivery_gives_up_after_six_attempts_over_about_an_hour(
     instance.webhooks.down = True
 
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    for tries, wait in enumerate((1, 4, 10, 15, 30), start=1):
-        await logged(instance, hook["id"], attempts(tries))
+    for wait in (1, 4, 10, 15, 30):
+        await instance.deliver_webhooks()
         instance.clock.advance(timedelta(minutes=wait))
-    [failed] = await logged(instance, hook["id"], attempts(6))
+    [failed] = await delivered(instance, hook["id"])
 
-    assert failed["state"] == "failed"
+    assert (failed["state"], len(failed["attempts"])) == ("failed", 6)
     assert failed["next_attempt_at"] is None
     assert failed["status_code"] is None
     assert failed["snippet"].startswith("Couldn't send")
@@ -328,19 +316,17 @@ async def test_a_webhook_failing_for_a_day_is_auto_disabled_until_turned_on(
     member = await instance.join("bob")
     instance.webhooks.down = True
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    await logged(instance, hook["id"], attempts(1))
+    await instance.deliver_webhooks()
 
     instance.clock.advance(timedelta(hours=24))
-    await logged(instance, hook["id"], attempts(2))
+    await instance.deliver_webhooks()
     after = (await instance.client.get(f"/api/v1/webhooks/{hook['id']}")).json()
     totals = (await instance.client.get("/api/v1/instance/totals")).json()
     member_totals = (await member.get("/api/v1/instance/totals")).json()
     log = (await instance.client.get("/api/v1/audit", params={"subject_type": "webhook"})).json()
     instance.webhooks.down = False
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    [tested, _] = await logged(
-        instance, hook["id"], lambda log: [d["state"] for d in log] == ["succeeded", "pending"]
-    )
+    [tested, _] = await delivered(instance, hook["id"])
     turned_on = await instance.client.patch(
         f"/api/v1/webhooks/{hook['id']}", json={"enabled": True}
     )
@@ -357,45 +343,46 @@ async def test_a_webhook_failing_for_a_day_is_auto_disabled_until_turned_on(
 async def test_pending_deliveries_survive_a_restart(
     start_instance: StartInstance, stub_engine: StubEngineRepo
 ) -> None:
+    """A delivery queued but never attempted, and one waiting for its retry, are both
+    sent by the restarted instance."""
     async with start_instance() as instance:
         await instance.register_stub_engine(stub_engine)
         cookie = instance.client.cookies["plyforge_session"]
         hook = await create_webhook(instance)
         instance.webhooks.failing(1)
         await instance.create_test("stub", dev_ref="patch", base_ref="main")
-        with anyio.fail_after(DELIVERY_SECONDS):
-            first = await instance.webhooks.request_after(0)
+        await instance.deliver_webhooks()
+        await instance.create_test("stub", dev_ref="patch", base_ref="main")
 
     async with start_instance() as instance:
         instance.client.cookies["plyforge_session"] = cookie
         instance.clock.advance(timedelta(minutes=1))
-        with anyio.fail_after(DELIVERY_SECONDS):
-            second = await instance.webhooks.request_after(1)
-        [delivery] = await logged(instance, hook["id"], lambda log: log[0]["state"] == "succeeded")
+        log = await delivered(instance, hook["id"])
 
-    assert second.headers["webhook-id"] == first.headers["webhook-id"]
-    assert delivery["type"] == "test.created"
+    first, *retried = instance.webhooks.requests
+    assert [(d["state"], len(d["attempts"])) for d in log] == [("succeeded", 1), ("succeeded", 2)]
+    assert first.headers["webhook-id"] in [r.headers["webhook-id"] for r in retried]
 
 
 async def test_redeliver_sends_the_same_message_again(instance: Instance) -> None:
     await instance.create_first_admin()
     hook = await create_webhook(instance)
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    [delivered] = await logged(instance, hook["id"], attempts(1))
+    [first_delivery] = await delivered(instance, hook["id"])
 
     again = await instance.client.post(
-        f"/api/v1/webhooks/{hook['id']}/deliveries/{delivered['id']}/redeliver"
+        f"/api/v1/webhooks/{hook['id']}/deliveries/{first_delivery['id']}/redeliver"
     )
-    log = await logged(
-        instance, hook["id"], lambda log: [len(d["attempts"]) for d in log] == [1, 1]
-    )
+    log = await delivered(instance, hook["id"])
 
     first, second = instance.webhooks.requests
     assert again.status_code == HTTPStatus.CREATED, again.text
     assert first.json()["type"] == "webhook.test"
     assert first.json()["data"]["webhook"] == "chat"
     assert second.body == first.body
-    assert [d["event_id"] for d in log] == [delivered["event_id"]] * 2
+    assert [(d["event_id"], d["state"]) for d in log] == [
+        (first_delivery["event_id"], "succeeded")
+    ] * 2
 
 
 async def test_a_regenerated_secret_signs_from_then_on(instance: Instance) -> None:
@@ -404,8 +391,8 @@ async def test_a_regenerated_secret_signs_from_then_on(instance: Instance) -> No
 
     regenerated = await instance.client.post(f"/api/v1/webhooks/{hook['id']}/secret")
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    with anyio.fail_after(DELIVERY_SECONDS):
-        received = await instance.webhooks.request_after(0)
+    await instance.deliver_webhooks()
+    received = instance.webhooks.requests[0]
 
     secret = regenerated.json()["secret"]
     assert secret != hook["secret"]
@@ -417,11 +404,12 @@ async def test_the_delivery_log_keeps_14_days(instance: Instance) -> None:
     await instance.create_first_admin()
     hook = await create_webhook(instance)
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    await logged(instance, hook["id"], attempts(1))
+    kept = await delivered(instance, hook["id"])
 
     instance.clock.advance(timedelta(days=14, minutes=1))
 
-    assert await logged(instance, hook["id"], lambda log: not log) == []
+    assert len(kept) == 1
+    assert await delivered(instance, hook["id"]) == []
 
 
 async def test_only_admins_manage_webhooks_and_each_change_is_audited(
@@ -511,3 +499,27 @@ async def test_missing_webhooks_and_deliveries_are_not_found(instance: Instance)
         HTTPStatus.NOT_FOUND,
         "webhook-delivery-not-found",
     )
+
+
+async def test_api_tokens_may_not_see_or_change_webhooks(instance: Instance) -> None:
+    """Even an admin's write token: a chat URL is itself a secret."""
+    await instance.create_first_admin()
+    hook = await create_webhook(instance)
+    token = await instance.client.post("/api/v1/api-tokens", json={"label": "ci", "scope": "write"})
+    script = await instance.stack.enter_async_context(
+        httpx2.AsyncClient(
+            transport=instance.transport,
+            base_url=instance.url,
+            headers={"Authorization": f"Bearer {token.json()['token']}"},
+        )
+    )
+
+    listed = await script.get("/api/v1/webhooks")
+    created = await script.post(
+        "/api/v1/webhooks", json={"name": "x", "url": "https://hooks.example/in"}
+    )
+    secret = await script.post(f"/api/v1/webhooks/{hook['id']}/secret")
+
+    assert [(r.status_code, r.json()["type"]) for r in (listed, created, secret)] == [
+        (HTTPStatus.FORBIDDEN, "session-required")
+    ] * 3

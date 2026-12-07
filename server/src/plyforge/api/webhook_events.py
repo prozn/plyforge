@@ -31,6 +31,7 @@ from plyforge.api.tests import test_view
 from plyforge.api.worker_views import worker_row
 from plyforge.models import BlockReason, TestType, WebhookEventType
 from plyforge.webhooks import Message, Rendered
+from plyforge.workers import announce_offline
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -179,6 +180,20 @@ async def render(db: AsyncSession, services: Services, event: WebhookEvent) -> R
             return None
         return _worker_rendered(event, worker, f"{base}/workers/{worker.id}")
     return None
+
+
+async def deliver(services: Services) -> None:
+    """One pass of the background task: announce workers that went offline, attempt
+    every delivery that is due, and prune the delivery log."""
+
+    async def rendered(db: AsyncSession, event: WebhookEvent) -> Rendered | None:
+        return await render(db, services, event)
+
+    async with services.database.session() as db:
+        await announce_offline(db, services)
+    await services.webhooks.deliver_due(services.database, rendered)
+    async with services.database.session() as db:
+        await services.webhooks.prune(db)
 
 
 def test_event(services: Services, webhook: Webhook) -> Rendered:

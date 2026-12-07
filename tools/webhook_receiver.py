@@ -3,8 +3,7 @@
 `WebhookReceiver.transport` stands in for the network: the instance's webhook client
 sends through it, and every request it gets is kept in `requests`, in order. By default
 it answers 204; `answer` queues responses to give first, one per request, such as a 500
-or a 429 with `Retry-After`, and `down` makes it refuse to connect. `request_after(n)`
-waits until more than `n` requests have come.
+or a 429 with `Retry-After`, and `down` makes it refuse to connect.
 """
 
 import base64
@@ -14,7 +13,6 @@ import json
 from dataclasses import dataclass, field
 from http import HTTPStatus
 
-import anyio
 import httpx2
 
 
@@ -35,7 +33,6 @@ class WebhookReceiver:
     answers: list[httpx2.Response] = field(default_factory=list)
     # Refuse every connection while set.
     down: bool = False
-    _arrived: anyio.Event | None = None
 
     @property
     def transport(self) -> httpx2.AsyncBaseTransport:
@@ -48,21 +45,10 @@ class WebhookReceiver:
         """Answer the next `count` requests with `status`."""
         self.answer(*(httpx2.Response(status, text="receiver broke") for _ in range(count)))
 
-    async def request_after(self, count: int) -> Received:
-        """Wait until more than `count` requests have come; returns the next one."""
-        while len(self.requests) <= count:
-            if self._arrived is None:
-                self._arrived = anyio.Event()
-            await self._arrived.wait()
-        return self.requests[count]
-
     async def _handle(self, request: httpx2.Request) -> httpx2.Response:
         if self.down:
             raise httpx2.ConnectError("connection refused", request=request)
         self.requests.append(Received(str(request.url), request.headers, await request.aread()))
-        if self._arrived is not None:
-            self._arrived.set()
-            self._arrived = None
         if self.answers:
             return self.answers.pop(0)
         return httpx2.Response(HTTPStatus.NO_CONTENT)
