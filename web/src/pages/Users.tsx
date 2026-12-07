@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { type FormEvent, useId } from "react";
 import {
   createInvite,
@@ -81,7 +81,8 @@ function RoleSelect({
   );
 }
 
-/** Users, for admins: who joins, their roles and access, and how people sign in. */
+/** Users, for admins: who joins, their roles and access, and how people sign in. Each
+ * member's contribution is on their user page, linked from the Leaderboard. */
 export function Users() {
   return (
     <>
@@ -202,7 +203,13 @@ function Accounts() {
             return (
               <TableRow key={user.username}>
                 <TableCell className="font-medium">
-                  {user.username}
+                  <Link
+                    to="/users/$username"
+                    params={{ username: user.username }}
+                    className="underline-offset-4 hover:underline"
+                  >
+                    {user.username}
+                  </Link>
                   {user.username === me.username && (
                     <span className="text-muted-foreground"> (you)</span>
                   )}

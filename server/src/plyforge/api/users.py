@@ -16,7 +16,15 @@ from plyforge.accounts import (
     public_link,
 )
 from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep
-from plyforge.api.schemas import NewPasswordReset, User, UserFiltersQuery, UserPage, UserUpdate
+from plyforge.api.schemas import (
+    NewPasswordReset,
+    User,
+    UserFiltersQuery,
+    UserPage,
+    UserProfile,
+    UserUpdate,
+)
+from plyforge.api.user_views import profile
 from plyforge.audit import Auditor, of_user
 from plyforge.permissions import has_role
 from plyforge.problems import RESPONSES, Problem
@@ -45,6 +53,13 @@ async def list_users(user: CurrentUser, db: Db, filters: UserFiltersQuery) -> Us
         limit=filters.limit,
         offset=filters.offset,
     )
+
+
+@router.get("/{username}")
+async def get_user(username: str, _: CurrentUser, db: Db, services: ServicesDep) -> UserProfile:
+    """A member's user page: their contribution, per worker token too, their workers and
+    the Engines they own. Accounts awaiting approval have none."""
+    return await profile(db, username, services.clock.now())
 
 
 async def _find_user(db: Db, username: str) -> models.User:

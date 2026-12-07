@@ -67,6 +67,10 @@ _Avoid_: Superuser, owner (of the instance)
 A member allowed to edit a given engine; whoever registers an engine owns it and may add co-owners.
 _Avoid_: Maintainer, author
 
+**Leaderboard**:
+The page ranking every member by the games their workers finished over the last 30 days, beside their CPU-hours, tests and Engines; each member's row opens their user page.
+_Avoid_: Users list, contributors page
+
 **Invite**:
 A single-use link from an admin that lets one person join with a chosen role, without waiting for approval.
 _Avoid_: Invitation code, referral

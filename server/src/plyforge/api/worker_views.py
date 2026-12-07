@@ -269,6 +269,22 @@ async def section_page(
     )
 
 
+async def member_workers(db: AsyncSession, user_id: int, now: datetime) -> list[WorkerRow]:
+    """Every worker connecting with a member's worker tokens: active ones first, as the
+    Workers table sorts them, then the others, most recently seen first."""
+    since = await inactive_since(db, now)
+    rows = await db.execute(
+        _listed()
+        .where(models.WorkerToken.user_id == user_id)
+        .order_by(models.Worker.last_seen_at.desc(), models.Worker.id)
+    )
+    listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
+    active = await _rows(db, [e for e in listed if e.worker.last_seen_at > since], now, active=True)
+    active.sort(key=lambda w: (w.state != WorkerState.PLAYING, w.name.lower(), str(w.id)))
+    offline = [e for e in listed if e.worker.last_seen_at <= since]
+    return active + await _rows(db, offline, now, active=False)
+
+
 def worker_not_found(worker_id: uuid.UUID) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "worker-not-found", f"There is no worker {worker_id}.")
 

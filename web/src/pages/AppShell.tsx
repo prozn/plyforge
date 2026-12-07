@@ -9,6 +9,7 @@ const route = getRouteApi("/_app");
 const NAV = [
   { to: "/", label: "Tests" },
   { to: "/workers", label: "Workers" },
+  { to: "/leaderboard", label: "Leaderboard" },
   { to: "/settings", label: "Settings" },
 ] as const;
 
@@ -98,7 +99,8 @@ function NavLinks({ onNavigate, className }: { onNavigate?: () => void; classNam
   ));
 }
 
-/** The signed-in account's name, opening its personal actions: Account first, Sign out last. */
+/** The signed-in account's name, opening its personal actions: Account first, then its
+ * tokens, Sign out last. */
 function UserMenu() {
   const { me } = route.useRouteContext();
   const signOut = useSignOut();
@@ -144,6 +146,9 @@ function UserMenu() {
           </Link>
           <Link to="/worker-tokens" onClick={close} className={item}>
             Worker tokens
+          </Link>
+          <Link to="/api-tokens" onClick={close} className={item}>
+            API tokens
           </Link>
           <button
             type="button"

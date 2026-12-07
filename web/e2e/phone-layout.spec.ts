@@ -27,6 +27,7 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
     "Tests",
     "Workers",
+    "Leaderboard",
     "Settings",
   ]);
   await page.keyboard.press("Escape");
@@ -54,6 +55,7 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await expect(page.getByTestId("user-menu").locator("a, button")).toHaveText([
     "Account",
     "Worker tokens",
+    "API tokens",
     "Sign out",
   ]);
   await page.keyboard.press("Escape");

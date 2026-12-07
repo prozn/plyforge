@@ -15,6 +15,7 @@ from plyforge.api import (
     github,
     health,
     invites,
+    leaderboard,
     networks,
     tests,
     users,
@@ -182,6 +183,7 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(v1.router)
     app.include_router(audit.router)
     app.include_router(users.router)
+    app.include_router(leaderboard.router)
     app.include_router(invites.router)
     app.include_router(engines.router)
     app.include_router(books.router)

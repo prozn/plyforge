@@ -1655,6 +1655,73 @@ class Contribution(Model):
     games_per_day: list[int]
 
 
+class LeaderboardRow(Model):
+    """A member's contribution: the games their workers finished, by the time of each
+    Batch's latest report, and what they made."""
+
+    username: str
+    role: Role
+    status: UserStatus
+    # Their workers seen within the instance's inactive threshold.
+    active_workers: int
+    games: int
+    games_7d: int
+    games_30d: int
+    # As a worker's: each Batch's games at once, times the threads one takes, times the
+    # time from handing it out to its latest report.
+    cpu_hours: float
+    # The tests they wrote and the Engines they own, archived ones included.
+    tests: int
+    engines: int
+    joined_at: datetime
+
+
+class LeaderboardPage(Page[LeaderboardRow]):
+    # The deactivated members, whether or not the page lists them.
+    deactivated: int
+
+
+class LeaderboardFilters(Paging):
+    """One page of the Leaderboard, by games over the last 30 days, then all time, then
+    username. Members awaiting approval never show; deactivated ones only with
+    `deactivated`."""
+
+    deactivated: bool = False
+
+
+LeaderboardFiltersQuery = Annotated[LeaderboardFilters, Query()]
+
+
+class TokenContribution(Model):
+    """What a member's workers connecting with one worker token contributed. The user
+    page shows a token by its label only."""
+
+    label: str
+    revoked: bool
+    # Every worker that connected with it, offline ones included.
+    workers: int
+    games: int
+    cpu_hours: float
+
+
+class OwnedEngine(Model):
+    slug: str
+    name: str
+    archived: bool
+
+
+class UserProfile(LeaderboardRow):
+    """A user page: their Leaderboard row, contribution per worker token, their workers
+    and the Engines they own."""
+
+    # Their tokens still in use, and revoked ones that connected workers; most games first.
+    tokens: list[TokenContribution]
+    # Active workers first, as the Workers table sorts them, then the others by when they
+    # were last seen.
+    workers: list[WorkerRow]
+    owned_engines: list[OwnedEngine]
+
+
 class SlotSpeed(Model):
     """One game slot's latest bench: the mean of Dev's and Base's nodes per second."""
 

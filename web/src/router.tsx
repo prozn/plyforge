@@ -11,6 +11,7 @@ import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions } from "@/api/generated";
 import type { Role } from "@/api/generated/model";
 import { Account } from "@/pages/Account";
+import { ApiTokens } from "@/pages/ApiTokens";
 import { AppShell } from "@/pages/AppShell";
 import { AuditLog } from "@/pages/AuditLog";
 import { AwaitingApproval } from "@/pages/AwaitingApproval";
@@ -20,6 +21,7 @@ import { Dashboard } from "@/pages/Dashboard";
 import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
 import { githubErrorParam } from "@/pages/githubSignIn";
+import { Leaderboard } from "@/pages/Leaderboard";
 import { NewTest } from "@/pages/NewTest";
 import { Register } from "@/pages/Register";
 import { ResetPassword } from "@/pages/ResetPassword";
@@ -30,6 +32,7 @@ import { Storage } from "@/pages/Storage";
 import { SETTINGS_SECTIONS } from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
+import { UserPage } from "@/pages/UserPage";
 import { Users } from "@/pages/Users";
 import { atLeast } from "@/pages/userLabels";
 import { WorkerPage } from "@/pages/WorkerPage";
@@ -172,6 +175,18 @@ const workerRoute = createRoute({
   component: WorkerPage,
 });
 
+const leaderboardRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/leaderboard",
+  component: Leaderboard,
+});
+
+const userRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/users/$username",
+  component: UserPage,
+});
+
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/account",
@@ -185,6 +200,12 @@ const workerTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/worker-tokens",
   component: WorkerTokens,
+});
+
+const apiTokensRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/api-tokens",
+  component: ApiTokens,
 });
 
 function cloneParam(value: unknown): number | undefined {
@@ -261,7 +282,10 @@ const routeTree = rootRoute.addChildren([
     buildLogRoute,
     workersRoute,
     workerRoute,
+    leaderboardRoute,
+    userRoute,
     workerTokensRoute,
+    apiTokensRoute,
     accountRoute,
   ]),
   awaitingApprovalRoute,

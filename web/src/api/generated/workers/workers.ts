@@ -326,6 +326,97 @@ export const useCreateWorkerToken = <
 > => {
   return useMutation(getCreateWorkerTokenMutationOptions(options), queryClient);
 };
+export const getRevokeWorkerTokenUrl = (tokenId: number) => {
+  return `/api/v1/worker-tokens/${tokenId}`;
+};
+
+/**
+ * Revoke a worker token, so every worker connecting with it is refused from its next
+ * call. Its owner or an admin may. Its workers stay listed.
+ * @summary Revoke Worker Token
+ */
+export const revokeWorkerToken = async (
+  tokenId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getRevokeWorkerTokenUrl(tokenId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getRevokeWorkerTokenMutationKey = () => ["revokeWorkerToken"] as const;
+
+export const getRevokeWorkerTokenMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeWorkerToken>>,
+    TError,
+    RevokeWorkerTokenMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revokeWorkerToken>>,
+  TError,
+  RevokeWorkerTokenMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRevokeWorkerTokenMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeWorkerToken>>,
+    RevokeWorkerTokenMutationVariables
+  > = (props) => {
+    const { tokenId } = props ?? {};
+
+    return revokeWorkerToken(tokenId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RevokeWorkerTokenMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revokeWorkerToken>>
+>;
+
+export type RevokeWorkerTokenMutationError = ValidationProblemDetail | ProblemDetail;
+export type RevokeWorkerTokenMutationVariables = { tokenId: number };
+
+/**
+ * Revoke a worker token, so every worker connecting with it is refused from its next
+ * call. Its owner or an admin may. Its workers stay listed.
+ * @summary Revoke Worker Token
+ */
+export const useRevokeWorkerToken = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof revokeWorkerToken>>,
+      TError,
+      RevokeWorkerTokenMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof revokeWorkerToken>>,
+  TError,
+  RevokeWorkerTokenMutationVariables,
+  TContext
+> => {
+  return useMutation(getRevokeWorkerTokenMutationOptions(options), queryClient);
+};
 export const getListWorkersUrl = (params?: ListWorkersParams) => {
   const normalizedParams = new URLSearchParams();
 

@@ -26,8 +26,10 @@ import type {
   ApiTokenPage,
   InviteCreate,
   InvitePage,
+  LeaderboardPage,
   ListApiTokensParams,
   ListInvitesParams,
+  ListLeaderboardParams,
   ListUsersParams,
   NewApiToken,
   NewInvite,
@@ -36,6 +38,7 @@ import type {
   SignInMethods,
   User,
   UserPage,
+  UserProfile,
   UserUpdate,
   ValidationProblemDetail,
 } from "../model/index";
@@ -745,6 +748,157 @@ export const useRevokeInvite = <
 > => {
   return useMutation(getRevokeInviteMutationOptions(options), queryClient);
 };
+export const getListLeaderboardUrl = (params?: ListLeaderboardParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/leaderboard?${stringifiedParams}`
+    : `/api/v1/leaderboard`;
+};
+
+/**
+ * Members by the games their workers finished over the last 30 days, with what
+ * they made. Deactivated members only with `deactivated`.
+ * @summary List Leaderboard
+ */
+export const listLeaderboard = async (
+  params?: ListLeaderboardParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<LeaderboardPage> => {
+  return apiFetch<LeaderboardPage>(getListLeaderboardUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListLeaderboardQueryKey = (params?: ListLeaderboardParams) => {
+  return [`/api/v1/leaderboard`, ...(params ? [params] : [])] as const;
+};
+
+export const getListLeaderboardQueryOptions = <
+  TData = Awaited<ReturnType<typeof listLeaderboard>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListLeaderboardParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listLeaderboard>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListLeaderboardQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listLeaderboard>>> = ({ signal }) =>
+    listLeaderboard(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listLeaderboard>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ListLeaderboardQueryResult = NonNullable<Awaited<ReturnType<typeof listLeaderboard>>>;
+export type ListLeaderboardQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * Members by the games their workers finished over the last 30 days, with what
+ * they made. Deactivated members only with `deactivated`.
+ * @summary List Leaderboard
+ */
+export function useListLeaderboard<
+  TData = Awaited<ReturnType<typeof listLeaderboard>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params: undefined | ListLeaderboardParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listLeaderboard>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listLeaderboard>>,
+          TError,
+          Awaited<ReturnType<typeof listLeaderboard>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Members by the games their workers finished over the last 30 days, with what
+ * they made. Deactivated members only with `deactivated`.
+ * @summary List Leaderboard
+ */
+export function useListLeaderboard<
+  TData = Awaited<ReturnType<typeof listLeaderboard>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListLeaderboardParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listLeaderboard>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listLeaderboard>>,
+          TError,
+          Awaited<ReturnType<typeof listLeaderboard>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Members by the games their workers finished over the last 30 days, with what
+ * they made. Deactivated members only with `deactivated`.
+ * @summary List Leaderboard
+ */
+export function useListLeaderboard<
+  TData = Awaited<ReturnType<typeof listLeaderboard>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListLeaderboardParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listLeaderboard>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Members by the games their workers finished over the last 30 days, with what
+ * they made. Deactivated members only with `deactivated`.
+ * @summary List Leaderboard
+ */
+export function useListLeaderboard<
+  TData = Awaited<ReturnType<typeof listLeaderboard>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListLeaderboardParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listLeaderboard>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListLeaderboardQueryOptions(params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getGetMeUrl = () => {
   return `/api/v1/me`;
 };
@@ -1221,6 +1375,148 @@ export const useRejectUser = <TError = ValidationProblemDetail | ProblemDetail, 
 > => {
   return useMutation(getRejectUserMutationOptions(options), queryClient);
 };
+export const getGetUserUrl = (username: string) => {
+  return `/api/v1/users/${username}`;
+};
+
+/**
+ * A member's user page: their contribution, per worker token too, their workers and
+ * the Engines they own. Accounts awaiting approval have none.
+ * @summary Get User
+ */
+export const getUser = async (
+  username: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<UserProfile> => {
+  return apiFetch<UserProfile>(getGetUserUrl(username), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetUserQueryKey = (username: string) => {
+  return [`/api/v1/users/${username}`] as const;
+};
+
+export const getGetUserQueryOptions = <
+  TData = Awaited<ReturnType<typeof getUser>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  username: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetUserQueryKey(username);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getUser>>> = ({ signal }) =>
+    getUser(username, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: username !== null && username !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetUserQueryResult = NonNullable<Awaited<ReturnType<typeof getUser>>>;
+export type GetUserQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * A member's user page: their contribution, per worker token too, their workers and
+ * the Engines they own. Accounts awaiting approval have none.
+ * @summary Get User
+ */
+export function useGetUser<
+  TData = Awaited<ReturnType<typeof getUser>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  username: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUser>>,
+          TError,
+          Awaited<ReturnType<typeof getUser>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A member's user page: their contribution, per worker token too, their workers and
+ * the Engines they own. Accounts awaiting approval have none.
+ * @summary Get User
+ */
+export function useGetUser<
+  TData = Awaited<ReturnType<typeof getUser>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  username: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUser>>,
+          TError,
+          Awaited<ReturnType<typeof getUser>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A member's user page: their contribution, per worker token too, their workers and
+ * the Engines they own. Accounts awaiting approval have none.
+ * @summary Get User
+ */
+export function useGetUser<
+  TData = Awaited<ReturnType<typeof getUser>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  username: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * A member's user page: their contribution, per worker token too, their workers and
+ * the Engines they own. Accounts awaiting approval have none.
+ * @summary Get User
+ */
+export function useGetUser<
+  TData = Awaited<ReturnType<typeof getUser>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  username: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetUserQueryOptions(username, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getUpdateUserUrl = (username: string) => {
   return `/api/v1/users/${username}`;
 };

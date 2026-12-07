@@ -1127,6 +1127,7 @@ class AuditAction(enum.StrEnum):
     INVITE_CREATED = "invite.created"
     INVITE_REVOKED = "invite.revoked"
     WORKER_TOKEN_CREATED = "worker_token.created"  # noqa: S105  # an action, not a secret
+    WORKER_TOKEN_REVOKED = "worker_token.revoked"  # noqa: S105  # an action, not a secret
     API_TOKEN_CREATED = "api_token.created"  # noqa: S105  # an action, not a secret
     API_TOKEN_REVOKED = "api_token.revoked"  # noqa: S105  # an action, not a secret
     WORKER_REGISTERED = "worker.registered"

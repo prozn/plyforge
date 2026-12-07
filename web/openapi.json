@@ -198,6 +198,7 @@
           "invite.created",
           "invite.revoked",
           "worker_token.created",
+          "worker_token.revoked",
           "api_token.created",
           "api_token.revoked",
           "worker.registered",
@@ -2735,6 +2736,105 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LeaderboardPage": {
+        "properties": {
+          "deactivated": {
+            "title": "Deactivated",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "deactivated"
+        ],
+        "title": "LeaderboardPage",
+        "type": "object"
+      },
+      "LeaderboardRow": {
+        "description": "A member's contribution: the games their workers finished, by the time of each\nBatch's latest report, and what they made.",
+        "properties": {
+          "active_workers": {
+            "title": "Active Workers",
+            "type": "integer"
+          },
+          "cpu_hours": {
+            "title": "Cpu Hours",
+            "type": "number"
+          },
+          "engines": {
+            "title": "Engines",
+            "type": "integer"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "games_30d": {
+            "title": "Games 30D",
+            "type": "integer"
+          },
+          "games_7d": {
+            "title": "Games 7D",
+            "type": "integer"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "title": "Joined At",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "tests": {
+            "title": "Tests",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "role",
+          "status",
+          "active_workers",
+          "games",
+          "games_7d",
+          "games_30d",
+          "cpu_hours",
+          "tests",
+          "engines",
+          "joined_at"
+        ],
+        "title": "LeaderboardRow",
+        "type": "object"
+      },
       "Network": {
         "description": "An Engine's weights file, identified by the SHA-256 of the file as uploaded.",
         "properties": {
@@ -3109,6 +3209,29 @@
         ],
         "title": "OperatingSystem",
         "type": "string"
+      },
+      "OwnedEngine": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "archived"
+        ],
+        "title": "OwnedEngine",
+        "type": "object"
       },
       "OwnerAdd": {
         "properties": {
@@ -5445,6 +5568,40 @@
         "title": "TestWorkers",
         "type": "object"
       },
+      "TokenContribution": {
+        "description": "What a member's workers connecting with one worker token contributed. The user\npage shows a token by its label only.",
+        "properties": {
+          "cpu_hours": {
+            "title": "Cpu Hours",
+            "type": "number"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "workers": {
+            "title": "Workers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "revoked",
+          "workers",
+          "games",
+          "cpu_hours"
+        ],
+        "title": "TokenContribution",
+        "type": "object"
+      },
       "TokenScope": {
         "description": "What an API token may do: GET only, or all its member's current role allows.",
         "enum": [
@@ -5521,6 +5678,93 @@
           "offset"
         ],
         "title": "UserPage",
+        "type": "object"
+      },
+      "UserProfile": {
+        "description": "A user page: their Leaderboard row, contribution per worker token, their workers\nand the Engines they own.",
+        "properties": {
+          "active_workers": {
+            "title": "Active Workers",
+            "type": "integer"
+          },
+          "cpu_hours": {
+            "title": "Cpu Hours",
+            "type": "number"
+          },
+          "engines": {
+            "title": "Engines",
+            "type": "integer"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "games_30d": {
+            "title": "Games 30D",
+            "type": "integer"
+          },
+          "games_7d": {
+            "title": "Games 7D",
+            "type": "integer"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "title": "Joined At",
+            "type": "string"
+          },
+          "owned_engines": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedEngine"
+            },
+            "title": "Owned Engines",
+            "type": "array"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "tests": {
+            "title": "Tests",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/TokenContribution"
+            },
+            "title": "Tokens",
+            "type": "array"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerRow"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "username",
+          "role",
+          "status",
+          "active_workers",
+          "games",
+          "games_7d",
+          "games_30d",
+          "cpu_hours",
+          "tests",
+          "engines",
+          "joined_at",
+          "tokens",
+          "workers",
+          "owned_engines"
+        ],
+        "title": "UserProfile",
         "type": "object"
       },
       "UserStatus": {
@@ -9290,6 +9534,83 @@
         ]
       }
     },
+    "/api/v1/leaderboard": {
+      "get": {
+        "description": "Members by the games their workers finished over the last 30 days, with what\nthey made. Deactivated members only with `deactivated`.",
+        "operationId": "list_leaderboard",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deactivated",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Deactivated",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Leaderboard",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "description": "The signed-in account, which may be awaiting approval.",
@@ -10596,6 +10917,57 @@
           "users"
         ]
       },
+      "get": {
+        "description": "A member's user page: their contribution, per worker token too, their workers and\nthe Engines they own. Accounts awaiting approval have none.",
+        "operationId": "get_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get User",
+        "tags": [
+          "users"
+        ]
+      },
       "patch": {
         "description": "Change an account's role, approve it, deactivate it or reactivate it. Admins only;\nthe instance always keeps at least one active admin.",
         "operationId": "update_user",
@@ -10823,6 +11195,52 @@
           }
         },
         "summary": "Create Worker Token",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/worker-tokens/{token_id}": {
+      "delete": {
+        "description": "Revoke a worker token, so every worker connecting with it is refused from its next\ncall. Its owner or an admin may. Its workers stay listed.",
+        "operationId": "revoke_worker_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Revoke Worker Token",
         "tags": [
           "workers"
         ]
