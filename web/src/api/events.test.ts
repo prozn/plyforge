@@ -37,6 +37,8 @@ class FakeEventSource implements EventSourceLike {
   static last: FakeEventSource | undefined;
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((message: MessageEvent<string>) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  readyState = 0;
   closed = false;
 
   constructor(readonly url: string) {
@@ -45,6 +47,11 @@ class FakeEventSource implements EventSourceLike {
 
   open() {
     this.onopen?.(new Event("open"));
+  }
+
+  refuse() {
+    this.readyState = 2;
+    this.onerror?.(new Event("error"));
   }
 
   send(payload: unknown) {
@@ -231,7 +238,7 @@ describe("subscribe", () => {
     let opened = 0;
     subscribe(
       "/api/v1/events",
-      { isEvent: isTestUpdated, onOpen: () => opened++, onEvent: () => {} },
+      { isEvent: isTestUpdated, refresh: () => opened++, onEvent: () => {} },
       connect,
     );
 
@@ -239,6 +246,34 @@ describe("subscribe", () => {
     source().open(); // the browser reconnected
 
     expect(opened).toBe(2);
+  });
+
+  it("polls the REST snapshot every 30 seconds when the server refuses a stream", async () => {
+    const client = new QueryClient();
+    const snapshot = await answeringServer(client, getGetTestQueryKey(7), [
+      makeTest({ workers: 0 }),
+      makeTest({ workers: 1 }),
+      makeTest({ workers: 2 }),
+    ]);
+    vi.useFakeTimers();
+    const unfollow = followTest(client, 7, connect);
+    try {
+      source().refuse();
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(snapshot.data()?.workers).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(snapshot.data()?.workers).toBe(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(snapshot.data()?.workers).toBe(2);
+      unfollow();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(snapshot.fetches()).toBe(3);
+    } finally {
+      unfollow();
+      snapshot.stop();
+      vi.useRealTimers();
+      client.clear();
+    }
   });
 
   it("skips a message that isn't an event it was asked for", () => {

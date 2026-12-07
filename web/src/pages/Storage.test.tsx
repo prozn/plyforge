@@ -31,6 +31,8 @@ const ADMIN: User = { username: "ada", role: "admin", status: "active" };
 
 const SETTINGS: InstanceSettings = {
   open_registration: false,
+  public_view: false,
+  allow_search_engines: false,
   github_sign_in: false,
   github_client_id: null,
   github_client_secret_set: false,

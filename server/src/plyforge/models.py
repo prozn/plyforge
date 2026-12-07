@@ -97,6 +97,8 @@ class InstanceSettings(Base):
     # Whether people may register without an Invite. Their accounts wait, pending, for
     # an admin's approval.
     open_registration: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    public_view: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    allow_search_engines: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Whether people may join and sign in with GitHub, through the OAuth app below.
     github_sign_in: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     github_client_id: Mapped[str | None] = mapped_column(String(255))

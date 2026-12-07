@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   createPreset,
@@ -60,7 +61,8 @@ function EngineDefaultsEditor({
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
   const defaults = useGetEngineDefaults(engine.slug, type);
-  const instance = useGetInstanceDefaults(type);
+  const { me } = getRouteApi("/_app").useRouteContext();
+  const instance = useGetInstanceDefaults(type, { query: { enabled: me !== null } });
   const books = useBooks();
   const mutation = useMutation({
     mutationFn: (values: Overrides) =>

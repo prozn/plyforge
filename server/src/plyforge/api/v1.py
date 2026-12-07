@@ -2,8 +2,11 @@
 
 from collections.abc import AsyncIterable
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import JsonValue
 from sqlalchemy import func, select
@@ -18,6 +21,7 @@ from plyforge.api.deps import (
     InstanceEvents,
     ServicesDep,
     SignedInUser,
+    Viewer,
 )
 from plyforge.api.schemas import (
     InstanceEvent,
@@ -25,6 +29,7 @@ from plyforge.api.schemas import (
     InstanceSettingsUpdate,
     InstanceStorage,
     InstanceTotals,
+    PublicView,
     SignInMethods,
     StoredFiles,
     User,
@@ -36,6 +41,9 @@ from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
 from plyforge.workers import inactive_since
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 GAMES_PER_PAIR = 2
 
@@ -50,6 +58,8 @@ async def get_me(user: SignedInUser) -> User:
 
 def _instance_settings(settings: models.InstanceSettings, config: Settings) -> InstanceSettings:
     return InstanceSettings(
+        public_view=settings.public_view,
+        allow_search_engines=settings.allow_search_engines,
         open_registration=settings.open_registration,
         github_sign_in=settings.github_sign_in,
         github_client_id=settings.github_client_id,
@@ -63,9 +73,16 @@ def _instance_settings(settings: models.InstanceSettings, config: Settings) -> I
 
 
 @router.get("/me/sign-in-methods", tags=["users"])
-async def get_sign_in_methods(user: SignedInUser) -> SignInMethods:
+async def get_sign_in_methods(user: CurrentUser) -> SignInMethods:
     """How the signed-in account signs in: with a password, with GitHub, or both."""
     return SignInMethods(password=user.password_hash is not None, github=user.github_login)
+
+
+@router.get("/instance/public-view", tags=["instance"])
+async def get_public_view(_: Viewer, db: Db) -> PublicView:
+    """Registration availability for visitors admitted to the Public view."""
+    settings = await db.get_one(models.InstanceSettings, 1)
+    return PublicView(open_registration=settings.open_registration)
 
 
 @router.get("/instance/settings", tags=["instance"])
@@ -73,6 +90,29 @@ async def get_instance_settings(_: AdminUser, db: Db, services: ServicesDep) -> 
     """The instance-wide switches. Admins only."""
     settings = await db.get_one(models.InstanceSettings, 1)
     return _instance_settings(settings, services.settings)
+
+
+def _update_access_settings(
+    settings: models.InstanceSettings, body: InstanceSettingsUpdate
+) -> None:
+    if body.public_view is not None:
+        settings.public_view = body.public_view
+    if body.allow_search_engines is not None:
+        settings.allow_search_engines = body.allow_search_engines
+    if body.open_registration is not None:
+        settings.open_registration = body.open_registration
+    if body.github_client_id is not None:
+        settings.github_client_id = body.github_client_id
+    if body.github_client_secret is not None:
+        settings.github_client_secret = body.github_client_secret
+    if body.github_sign_in is not None:
+        settings.github_sign_in = body.github_sign_in
+    if settings.github_sign_in and OAuthApp.of(settings) is None:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            "github-app-missing",
+            "GitHub sign-in needs the client ID and secret of an OAuth app at GitHub.",
+        )
 
 
 @router.patch("/instance/settings", tags=["instance"])
@@ -83,14 +123,7 @@ async def update_instance_settings(
     change, and that the GitHub client secret was set, never its value."""
     settings = await db.get_one(models.InstanceSettings, 1, with_for_update=True)
     before = _instance_settings(settings, services.settings)
-    if body.open_registration is not None:
-        settings.open_registration = body.open_registration
-    if body.github_client_id is not None:
-        settings.github_client_id = body.github_client_id
-    if body.github_client_secret is not None:
-        settings.github_client_secret = body.github_client_secret
-    if body.github_sign_in is not None:
-        settings.github_sign_in = body.github_sign_in
+    _update_access_settings(settings, body)
     if body.max_book_mb is not None:
         settings.max_book_mb = body.max_book_mb
     if body.max_network_mb is not None:
@@ -99,16 +132,12 @@ async def update_instance_settings(
         settings.pgn_retention_days = body.pgn_retention_days
     if "pgn_max_mb" in body.model_fields_set:
         settings.pgn_max_mb = body.pgn_max_mb
-    if settings.github_sign_in and OAuthApp.of(settings) is None:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            "github-app-missing",
-            "GitHub sign-in needs the client ID and secret of an OAuth app at GitHub.",
-        )
     after = _instance_settings(settings, services.settings)
     details: dict[str, JsonValue] = {
         name: {"from": was, "to": now}
         for name, was, now in [
+            ("public_view", before.public_view, after.public_view),
+            ("allow_search_engines", before.allow_search_engines, after.allow_search_engines),
             ("open_registration", before.open_registration, after.open_registration),
             ("github_sign_in", before.github_sign_in, after.github_sign_in),
             ("github_client_id", before.github_client_id, after.github_client_id),
@@ -124,6 +153,8 @@ async def update_instance_settings(
     if details:
         auditor.record(models.AuditAction.INSTANCE_SETTINGS_CHANGED, INSTANCE, details=details)
     await db.commit()
+    if before.public_view and not after.public_view:
+        services.events.end_public_streams()
     await prune_pgns(db, services)
     return after
 
@@ -178,7 +209,7 @@ async def get_instance_storage(_: AdminUser, db: Db, services: ServicesDep) -> I
 
 
 @router.get("/instance/totals", tags=["instance"])
-async def get_instance_totals(user: CurrentUser, db: Db, services: ServicesDep) -> InstanceTotals:
+async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> InstanceTotals:
     """What the workers are doing now, for the dashboard's totals, and for admins how
     many webhooks were turned off for failing."""
     now = services.clock.now()
@@ -217,7 +248,7 @@ async def get_instance_totals(user: CurrentUser, db: Db, services: ServicesDep) 
             .select_from(models.Webhook)
             .where(models.Webhook.auto_disabled_at.is_not(None))
         )
-        if user.role == models.Role.ADMIN
+        if user is not None and user.role == models.Role.ADMIN
         else None,
     )
 
@@ -229,3 +260,15 @@ async def stream_events(events: InstanceEvents) -> AsyncIterable[InstanceEvent]:
     replayed."""
     async for event in events:
         yield event
+
+
+def install_api_docs(app: FastAPI) -> None:
+    schema_url = "/api/v1/openapi.json"
+
+    @app.get(schema_url, include_in_schema=False)
+    async def openapi(_: Viewer) -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/api/docs", include_in_schema=False)
+    async def docs(_: Viewer) -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url=schema_url, title="Plyforge API")

@@ -159,13 +159,13 @@ export function networkLabel(network: TestNetwork): string {
 const MB = 1024 * 1024;
 
 /**
- * What the test page shows of its PGNs: the download, with its games and size, once any
+ * What the test page shows of its PGNs: the games and size, once any
  * game is in; or that retention deleted them. Nothing before the first game.
  */
-export function pgnsLabel(pgns: TestPgns): { download: string } | { note: string } | null {
+export function pgnsLabel(pgns: TestPgns): { summary: string } | { note: string } | null {
   if (pgns.deleted) return { note: "PGNs deleted" };
   if (pgns.games === 0) return null;
   return {
-    download: `Download PGNs (${count(pgns.games)} games, ${(pgns.bytes / MB).toFixed(1)} MB)`,
+    summary: `PGNs (${count(pgns.games)} games, ${(pgns.bytes / MB).toFixed(1)} MB)`,
   };
 }

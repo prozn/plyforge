@@ -26,3 +26,12 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[keyof typeof SETTINGS_S
 export function settingsSectionsFor(role: Role): SettingsSection[] {
   return Object.values(SETTINGS_SECTIONS).filter((entry) => atLeast(role, entry.role));
 }
+
+export const PUBLIC_ENGINES_PATH = "/engines";
+
+/** The Engine page in Settings for members, and its standalone Public view URL. */
+export function engineDetailsPath(member: boolean) {
+  return member
+    ? (`${SETTINGS_SECTIONS.engines.to}/$slug` as const)
+    : (`${PUBLIC_ENGINES_PATH}/$slug` as const);
+}

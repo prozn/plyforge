@@ -56,7 +56,9 @@ export function WorkerPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{worker.name}</h1>
-          <span className="text-muted-foreground font-mono text-sm">{worker.id}</span>
+          <span className="text-muted-foreground font-mono text-sm">
+            {worker.token_label === null ? worker.id.slice(0, 8) : worker.id}
+          </span>
           <WorkerStateBadge state={worker.state} />
           <ProblemBadges worker={worker} />
         </div>
@@ -67,7 +69,10 @@ export function WorkerPage() {
       </div>
       {worker.disabled && <DisabledBanner worker={worker} disabled={worker.disabled} />}
       <p className="text-muted-foreground text-sm">
-        {worker.owner} · token “{worker.token_label}”{worker.token_revoked && " (revoked)"} ·{" "}
+        {worker.owner}
+        {worker.token_label !== null &&
+          ` · token “${worker.token_label}”${worker.token_revoked ? " (revoked)" : ""}`}
+        {" · "}
         {worker.cpu ?? "Unknown CPU"}
         {coreUse && ` · ${coreUse}`} ·{" "}
         {worker.current_test ? (

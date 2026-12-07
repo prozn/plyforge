@@ -61,6 +61,7 @@ async def test_signed_out_requests_get_a_401_problem(instance: Instance) -> None
 
 
 async def test_unknown_routes_get_a_404_problem(instance: Instance) -> None:
+    await instance.create_first_admin()
     response = await instance.client.get("/api/v1/nothing-here")
 
     assert response.status_code == HTTPStatus.NOT_FOUND
@@ -111,6 +112,7 @@ async def test_health_check_answers_without_signing_in(instance: Instance) -> No
 
 
 async def test_the_schema_and_docs_are_served(instance: Instance) -> None:
+    await instance.create_first_admin()
     schema = await instance.client.get("/api/v1/openapi.json")
     docs = await instance.client.get("/api/docs")
 

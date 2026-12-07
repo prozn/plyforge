@@ -24,6 +24,7 @@ from plyforge.api.deps import (
     PathEngine,
     ServicesDep,
     SessionAuditor,
+    Viewer,
     require_session,
 )
 from plyforge.api.schemas import (
@@ -378,7 +379,7 @@ async def _check_slug_free(db: Db, slug: str, engine: models.Engine | None = Non
 
 
 @router.get("")
-async def list_engines(_: CurrentUser, db: Db, filters: EngineFiltersQuery) -> EnginePage:
+async def list_engines(viewer: Viewer, db: Db, filters: EngineFiltersQuery) -> EnginePage:
     """Engines by name. The test form lists only those not archived."""
     conditions = []
     if filters.archived is not None:
@@ -395,8 +396,9 @@ async def list_engines(_: CurrentUser, db: Db, filters: EngineFiltersQuery) -> E
         )
     )
     counts = await _test_counts(db, [e.id for e in engines])
+    items = [_view(e, counts.get(e.id, NO_TESTS)) for e in engines]
     return EnginePage(
-        items=[_view(e, counts.get(e.id, NO_TESTS)) for e in engines],
+        items=[engine.public_view() for engine in items] if viewer is None else items,
         total=total or 0,
         limit=filters.limit,
         offset=filters.offset,
@@ -404,8 +406,9 @@ async def list_engines(_: CurrentUser, db: Db, filters: EngineFiltersQuery) -> E
 
 
 @router.get("/{slug}")
-async def get_engine(engine: PathEngine, _: CurrentUser, db: Db) -> Engine:
-    return await engine_view(db, engine)
+async def get_engine(viewer: Viewer, engine: PathEngine, db: Db) -> Engine:
+    view = await engine_view(db, engine)
+    return view.public_view() if viewer is None else view
 
 
 @router.patch("/{slug}")
@@ -862,7 +865,7 @@ def _check_priority_kept(
 
 @router.get("/{slug}/defaults/{test_type}")
 async def get_engine_defaults(
-    engine: PathEngine, test_type: models.TestType, _: CurrentUser
+    test_type: models.TestType, _: Viewer, engine: PathEngine
 ) -> SidedSettings:
     """The Engine's test defaults for a test type. Its test-wide values apply to tests
     with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
@@ -1039,9 +1042,9 @@ async def delete_preset(engine: PathEngine, name: str, db: Db, auditor: CurrentA
 
 @router.get("/{slug}/revision")
 async def resolve_revision(
+    user: CurrentUser,
     engine: PathEngine,
     query: RevisionQueryParams,
-    user: CurrentUser,
     db: Db,
     services: ServicesDep,
 ) -> ResolvedRevision:

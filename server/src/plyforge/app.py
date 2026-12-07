@@ -26,6 +26,7 @@ from plyforge.api import (
     worker_tokens,
     workers,
 )
+from plyforge.api.access import ApiAccessMiddleware
 from plyforge.books import BookStore
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
@@ -203,13 +204,14 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     app = FastAPI(
         title="Plyforge",
         version=_version(),
-        openapi_url="/api/v1/openapi.json",
-        docs_url="/api/docs",
+        openapi_url=None,
+        docs_url=None,
         redoc_url=None,
         generate_unique_id_function=_operation_id,
         lifespan=_lifespan,
     )
     app.add_middleware(CsrfMiddleware)
+    app.add_middleware(ApiAccessMiddleware)
     problems.install(app)
 
     app.include_router(health.router)
@@ -230,8 +232,8 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(webhooks.router)
     app.include_router(worker.router)
     app.webhooks.include_router(webhook_events.schemas)
-    if web_dir is not None:
-        spa.install(app, web_dir)
+    v1.install_api_docs(app)
+    spa.install(app, web_dir)
     return app
 
 

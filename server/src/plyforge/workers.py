@@ -759,7 +759,7 @@ async def _block(  # noqa: PLR0913  # the services, then what the Block is of
         models.WebhookEventType.TEST_PROBLEM,
         test=test,
         worker=worker,
-        details={"problem": "worker_blocked", "worker": worker.name, "reason": block.reason},
+        details={"reason": block.reason},
     )
     await _end_lease(db, batch, now, models.BatchEnd.BLOCKED)
 

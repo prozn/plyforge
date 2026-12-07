@@ -108,6 +108,8 @@ const SETTING_LABELS: Record<string, string> = {
   priority: "priority",
   throughput: "throughput",
   open_registration: "open registration",
+  public_view: "Public view",
+  allow_search_engines: "allow search engines",
   github_sign_in: "GitHub sign-in",
   github_client_id: "GitHub client ID",
   github_client_secret: "GitHub client secret",

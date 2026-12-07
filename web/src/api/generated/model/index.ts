@@ -854,7 +854,7 @@ export interface Engine {
   owners: string[];
   presets: Preset[];
   reference_nps: number;
-  repo_url: string;
+  repo_url: string | null;
   slug: string;
   tests: EngineTests;
 }
@@ -1066,6 +1066,7 @@ export interface InstanceDefaults {
 }
 
 export interface InstanceSettings {
+  allow_search_engines: boolean;
   github_callback_url: string;
   github_client_id: string | null;
   github_client_secret_set: boolean;
@@ -1075,9 +1076,11 @@ export interface InstanceSettings {
   open_registration: boolean;
   pgn_max_mb: number | null;
   pgn_retention_days: number | null;
+  public_view: boolean;
 }
 
 export interface InstanceSettingsUpdate {
+  allow_search_engines?: boolean | null;
   github_client_id?: string | null;
   github_client_secret?: string | null;
   github_sign_in?: boolean | null;
@@ -1086,6 +1089,7 @@ export interface InstanceSettingsUpdate {
   open_registration?: boolean | null;
   pgn_max_mb?: number | null;
   pgn_retention_days?: number | null;
+  public_view?: boolean | null;
 }
 
 /**
@@ -1460,6 +1464,10 @@ export interface ProblemDetail {
   status: number;
   title: string;
   type?: string;
+}
+
+export interface PublicView {
+  open_registration: boolean;
 }
 
 /**
@@ -2173,8 +2181,8 @@ export interface WorkerRow {
   problems: WorkerProblem[];
   state: WorkerState;
   threads: number;
-  token_label: string;
-  token_revoked: boolean;
+  token_label: string | null;
+  token_revoked: boolean | null;
   version: string;
 }
 
@@ -2422,8 +2430,8 @@ export interface WorkerDetail {
   state: WorkerState;
   syzygy: number | null;
   threads: number;
-  token_label: string;
-  token_revoked: boolean;
+  token_label: string | null;
+  token_revoked: boolean | null;
   tools: WorkerDetailTools;
   topology_known: boolean;
   version: string;

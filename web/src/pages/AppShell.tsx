@@ -1,5 +1,8 @@
-import { getRouteApi, Link, Outlet } from "@tanstack/react-router";
+import { getRouteApi, Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { ApiProblem } from "@/api/fetcher";
+import { useGetPublicView } from "@/api/generated";
+import type { User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSignOut } from "./useSignOut";
@@ -10,7 +13,6 @@ const NAV = [
   { to: "/", label: "Tests" },
   { to: "/workers", label: "Workers" },
   { to: "/leaderboard", label: "Leaderboard" },
-  { to: "/settings", label: "Settings" },
 ] as const;
 
 /** Closes an open popup on Escape, or on a press outside `inside` when given. */
@@ -33,11 +35,31 @@ function useDismiss(open: boolean, close: () => void, inside?: RefObject<HTMLEle
   }, [open, close, inside]);
 }
 
-/** The frame around every signed-in page. */
+/** The frame around the member pages and the Public view. */
 export function AppShell() {
+  const { me, publicView, pending } = route.useRouteContext();
+  const href = useLocation({ select: (location) => location.href });
+  const availability = useGetPublicView({
+    query: {
+      enabled: publicView !== null,
+      refetchInterval: 30_000,
+    },
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
   useDismiss(menuOpen, closeMenu);
+
+  if (
+    publicView !== null &&
+    availability.error instanceof ApiProblem &&
+    (availability.error.status === 401 || availability.error.status === 403)
+  ) {
+    return pending ? (
+      <Navigate to="/awaiting-approval" />
+    ) : (
+      <Navigate to="/sign-in" search={{ redirect: href }} />
+    );
+  }
 
   return (
     <div className="min-h-svh">
@@ -51,7 +73,21 @@ export function AppShell() {
             <NavLinks />
           </nav>
           <div className="ml-auto flex items-center gap-1">
-            <UserMenu />
+            {me ? (
+              <UserMenu me={me} />
+            ) : (
+              <div className="flex items-center gap-3 text-sm">
+                {pending && <Link to="/awaiting-approval">Awaiting approval</Link>}
+                <Link to="/sign-in" search={{ redirect: href }}>
+                  Sign in
+                </Link>
+                {(availability.data ?? publicView)?.open_registration && (
+                  <Link to="/register" search={{}}>
+                    Register
+                  </Link>
+                )}
+              </div>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -83,7 +119,11 @@ export function AppShell() {
 }
 
 function NavLinks({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
-  return NAV.map(({ to, label }) => (
+  const { me } = route.useRouteContext();
+  const links = me
+    ? [...NAV, { to: "/settings", label: "Settings" } as const]
+    : ([...NAV, { to: "/engines", label: "Engines" }, { to: "/books", label: "Books" }] as const);
+  return links.map(({ to, label }) => (
     <Link
       key={to}
       to={to}
@@ -101,8 +141,7 @@ function NavLinks({ onNavigate, className }: { onNavigate?: () => void; classNam
 
 /** The signed-in account's name, opening its personal actions: Account first, then its
  * tokens, Sign out last. */
-function UserMenu() {
-  const { me } = route.useRouteContext();
+function UserMenu({ me }: { me: User }) {
   const signOut = useSignOut();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);

@@ -5,7 +5,7 @@ import { useGetUser, useListTests } from "@/api/generated";
 import type { UserProfile } from "@/api/generated/model";
 import { count, dayLabel } from "@/lib/format";
 import { Badge } from "./Badge";
-import { SETTINGS_SECTIONS } from "./settingsSections";
+import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { stateLabel } from "./testLabels";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
@@ -43,7 +43,7 @@ export function UserPage() {
         <Badge>{ROLE_LABELS[user.role]}</Badge>
         {user.status === "deactivated" && <Badge>Deactivated</Badge>}
         <span className="text-muted-foreground text-sm">Joined {dayLabel(user.joined_at)}</span>
-        {atLeast(me.role, "admin") && (
+        {me && atLeast(me.role, "admin") && (
           <Link
             to={SETTINGS_SECTIONS.users.to}
             className="ml-auto text-sm text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
@@ -53,11 +53,13 @@ export function UserPage() {
         )}
       </div>
       <Totals user={user} />
-      <Panel title="Contribution by worker token">
-        <Tokens user={user} />
-      </Panel>
+      {me && (
+        <Panel title="Contribution by worker token">
+          <Tokens user={user} />
+        </Panel>
+      )}
       <Panel title={`Workers (${user.workers.length})`}>
-        <Workers user={user} />
+        <Workers user={user} showTokens={me !== null} />
       </Panel>
       <div className="grid gap-4 md:grid-cols-2">
         <Panel title="Recent tests" note={`The newest ${RECENT_TESTS}`}>
@@ -138,7 +140,7 @@ function Tokens({ user }: { user: UserProfile }) {
   );
 }
 
-function Workers({ user }: { user: UserProfile }) {
+function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean }) {
   if (user.workers.length === 0) return <EmptyState>No worker has connected yet.</EmptyState>;
   return (
     <div className="overflow-x-auto">
@@ -147,7 +149,7 @@ function Workers({ user }: { user: UserProfile }) {
           <tr>
             <th className="px-2 py-1 font-normal">Worker</th>
             <th className="px-2 py-1 font-normal">State</th>
-            <th className="px-2 py-1 font-normal">Token</th>
+            {showTokens && <th className="px-2 py-1 font-normal">Token</th>}
             <th className="px-2 py-1 font-normal">CPU</th>
             <th className="px-2 py-1 text-right font-normal">Games 7d</th>
             <th className="px-2 py-1 font-normal">Last seen</th>
@@ -177,7 +179,7 @@ function Workers({ user }: { user: UserProfile }) {
                   </Link>
                 )}
               </td>
-              <td className="px-2 py-1">{worker.token_label}</td>
+              {showTokens && <td className="px-2 py-1">{worker.token_label}</td>}
               <td className="max-w-56 truncate px-2 py-1">{worker.cpu ?? "Unknown CPU"}</td>
               <td className="px-2 py-1 text-right tabular-nums">{count(worker.games_7d)}</td>
               <td className="text-muted-foreground px-2 py-1 whitespace-nowrap">
@@ -217,13 +219,14 @@ function RecentTests({ username }: { username: string }) {
 }
 
 function Engines({ user }: { user: UserProfile }) {
+  const { me } = appRoute.useRouteContext();
   if (user.owned_engines.length === 0) return <EmptyState>Owns no Engines.</EmptyState>;
   return (
     <ul className="divide-y text-sm">
       {user.owned_engines.map((engine) => (
         <li key={engine.slug} className="flex items-center gap-2 py-1.5">
           <Link
-            to="/settings/engines/$slug"
+            to={engineDetailsPath(me !== null)}
             params={{ slug: engine.slug }}
             className="font-medium underline-offset-4 hover:underline"
           >

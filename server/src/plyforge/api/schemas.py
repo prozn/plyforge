@@ -1,6 +1,7 @@
 """Pydantic models of the HTTP API. They are the source of the generated TS client."""
 
 import enum
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
@@ -243,7 +244,13 @@ class SignInMethods(Model):
     github: str | None
 
 
+class PublicView(Model):
+    open_registration: bool
+
+
 class InstanceSettings(Model):
+    public_view: bool
+    allow_search_engines: bool
     # People may register without an Invite and wait for an admin's approval.
     open_registration: bool
     # People may join and sign in with GitHub, through the OAuth app below.
@@ -267,6 +274,8 @@ class InstanceSettings(Model):
 class InstanceSettingsUpdate(Model):
     model_config = ConfigDict(extra="forbid")
 
+    public_view: bool | None = None
+    allow_search_engines: bool | None = None
     open_registration: bool | None = None
     # Turning GitHub sign-in on needs the OAuth app's client ID and secret.
     github_sign_in: bool | None = None
@@ -482,7 +491,7 @@ class EngineTests(Model):
 class Engine(Model):
     slug: str
     name: str
-    repo_url: str
+    repo_url: str | None
     default_base_ref: str
     # The speed time controls are scaled to, unless a Build profile sets its own.
     reference_nps: int
@@ -498,6 +507,11 @@ class Engine(Model):
     # Archived Engines are read-only, apart from unarchiving, and take no new tests.
     archived_at: datetime | None
     tests: EngineTests
+
+    def public_view(self) -> Engine:
+        if self.credential_set_at is None:
+            return self
+        return self.model_copy(update={"repo_url": None, "forks": []})
 
 
 class EnginePage(Page[Engine]):
@@ -718,6 +732,20 @@ class Revision(Model):
     bench: int | None
     # The author typed the bench, rather than it coming from the commit or a worker.
     bench_typed: bool
+
+    def public_view(self) -> Revision:
+        return self.model_copy(
+            update={"ref": short_commit_ref(self.ref, self.sha), "sha": self.sha[:8]}
+        )
+
+
+def short_commit_ref(ref: str, sha: str) -> str:
+    """Shorten a Revision entered as a commit hash, keeping named refs as entered."""
+    branch = re.split(r"[~^:]|@\{", ref, maxsplit=1)[0]
+    short = sha[:8]
+    if not branch or (len(branch) > len(short) and re.fullmatch(r"[a-fA-F0-9]+", branch)):
+        return short
+    return branch
 
 
 class ResolvedRevision(Model):
@@ -979,6 +1007,15 @@ class Test(Model):
     created_at: datetime
     finished_at: datetime | None
 
+    def public_view(self, *, private_dev: bool, private_base: bool) -> Test:
+        return self.model_copy(
+            update={
+                "dev": self.dev.public_view() if private_dev else self.dev,
+                "base": self.base.public_view() if private_base else self.base,
+                "actions": [],
+            }
+        )
+
 
 class TestPage(Page[Test]):
     pass
@@ -1035,6 +1072,10 @@ class Block(Model):
     games: int | None
     since: datetime
 
+    def public_view(self) -> Block:
+        # Worker-reported details may contain paths or a build log excerpt.
+        return self.model_copy(update={"detail": None})
+
 
 class BuildLog(Model):
     """Why a worker failed to build one side of a test, with the end of its output."""
@@ -1047,6 +1088,10 @@ class BuildLog(Model):
     # The last 64 KB of the build's output.
     log: str
     since: datetime
+
+
+def public_worker_name(owner: str, worker_id: uuid.UUID) -> str:
+    return f"{owner} · {str(worker_id)[:8]}"
 
 
 class TestWorker(Model):
@@ -1070,6 +1115,14 @@ class TestWorker(Model):
     # Set while it is disabled on the instance.
     disabled: WorkerDisabled | None
     last_report_at: datetime | None
+
+    def public_view(self) -> TestWorker:
+        return self.model_copy(
+            update={
+                "name": public_worker_name(self.owner, self.id),
+                "block": None if self.block is None else self.block.public_view(),
+            }
+        )
 
 
 class TestWorkers(Model):
@@ -1593,8 +1646,8 @@ class WorkerRow(Model):
     name: str
     # The member whose worker token it connects with, and that token's label.
     owner: str
-    token_label: str
-    token_revoked: bool
+    token_label: str | None
+    token_revoked: bool | None
     state: WorkerState
     # The test of the Batch it plays now.
     current_test: WorkerTest | None
@@ -1618,6 +1671,15 @@ class WorkerRow(Model):
     problems: list[WorkerProblem]
     # Set while it is disabled: it gets no work.
     disabled: WorkerDisabled | None
+
+    def public_view(self) -> Self:
+        return self.model_copy(
+            update={
+                "name": public_worker_name(self.owner, self.id),
+                "token_label": None,
+                "token_revoked": None,
+            }
+        )
 
 
 class WorkerPage(Page[WorkerRow]):
@@ -1648,6 +1710,11 @@ class WorkerBlock(Model):
     build_log: bool
     # Whether the signed-in member may retry it.
     may_retry: bool
+
+    def public_view(self) -> WorkerBlock:
+        return self.model_copy(
+            update={"block": self.block.public_view(), "build_log": False, "may_retry": False}
+        )
 
 
 class WorkerBatchStatus(enum.StrEnum):
@@ -1802,6 +1869,20 @@ class WorkerDetail(WorkerRow):
     contribution: Contribution
     # Its 8 newest Batches, newest first.
     batches: list[WorkerBatch]
+
+    def public_view(self) -> Self:
+        return (
+            super()
+            .public_view()
+            .model_copy(
+                update={
+                    "blocks": [block.public_view() for block in self.blocks],
+                    "may_retry_all": False,
+                    "may_disable": False,
+                    "may_enable": False,
+                }
+            )
+        )
 
 
 WebhookName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]

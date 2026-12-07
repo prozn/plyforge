@@ -158,7 +158,9 @@ async def _tokens(db: AsyncSession, user_id: int, now: datetime) -> list[TokenCo
     return entries
 
 
-async def profile(db: AsyncSession, username: str, now: datetime) -> UserProfile:
+async def profile(
+    db: AsyncSession, username: str, now: datetime, *, public: bool = False
+) -> UserProfile:
     """A member's user page. Accounts awaiting approval have none."""
     user = await db.scalar(
         select(models.User).where(named(username), models.User.status != models.UserStatus.PENDING)
@@ -174,8 +176,8 @@ async def profile(db: AsyncSession, username: str, now: datetime) -> UserProfile
     )
     return UserProfile(
         **row.model_dump(),
-        tokens=await _tokens(db, user.id, now),
-        workers=await member_workers(db, user.id, now),
+        tokens=[] if public else await _tokens(db, user.id, now),
+        workers=await member_workers(db, user.id, now, public=public),
         owned_engines=[
             OwnedEngine(slug=e.slug, name=e.name, archived=e.archived_at is not None)
             for e in engines

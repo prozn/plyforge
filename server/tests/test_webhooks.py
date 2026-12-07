@@ -46,7 +46,7 @@ async def test_a_new_test_is_sent_signed_with_its_snapshot(
     assert envelope["instance_url"] == "http://plyforge.test"
     assert datetime.fromisoformat(envelope["timestamp"]) == datetime(2026, 1, 1, 12, tzinfo=UTC)
     assert envelope["data"]["url"] == f"http://plyforge.test/tests/{test['id']}"
-    assert envelope["data"]["test"] == test
+    assert envelope["data"]["test"] == {**test, "actions": []}
 
 
 async def deliveries(instance: Instance, hook_id: int) -> list[dict]:
@@ -207,6 +207,7 @@ async def test_a_blocked_worker_is_sent_as_a_test_problem(
     test_id, token = await setup_test(instance, stub_engine, games=2000)
     await create_webhook(instance, format="slack", event_types=["test.problem"])
     async with raw_worker(instance, token, threads=1) as worker:
+        short_id = worker.client.headers["X-Plyforge-Worker-Id"][:8]
         batch = await worker.request_batch(bench=False)
         assert batch is not None
         await worker.client.post(
@@ -218,7 +219,7 @@ async def test_a_blocked_worker_is_sent_as_a_test_problem(
     received = instance.webhooks.requests[0]
     assert received.json() == {
         "text": f"<http://plyforge.test/tests/{test_id}|Test {test_id} (stub): patch vs main: "
-        "box-1 Blocked (build failed)>\nBuild failing · No games yet"
+        f"ada · {short_id} Blocked (build failed)>\nBuild failing · No games yet"
     }
 
 
@@ -529,6 +530,7 @@ async def test_a_webhook_names_real_engines_and_subscribable_events(
 async def test_event_schemas_are_published_in_the_openapi_webhooks_section(
     instance: Instance,
 ) -> None:
+    await instance.create_first_admin()
     schema = (await instance.client.get("/api/v1/openapi.json")).json()
 
     assert set(schema["webhooks"]) == {

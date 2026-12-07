@@ -17,10 +17,10 @@ from plyforge import models, network_lifecycle
 from plyforge.api.deps import (
     ENGINES_PREFIX,
     CurrentAuditor,
-    CurrentUser,
     Db,
     PathEngine,
     ServicesDep,
+    Viewer,
 )
 from plyforge.api.engines import check_editor, check_editor_of_live_engine
 from plyforge.api.schemas import (
@@ -88,8 +88,8 @@ def _view(network: models.Network, store: NetworkStore, usage: Usage) -> Network
 
 @router.get("/{slug}/networks")
 async def list_networks(
+    _: Viewer,
     engine: PathEngine,
-    _: CurrentUser,
     db: Db,
     services: ServicesDep,
     filters: NetworkFiltersQuery,
@@ -153,7 +153,7 @@ async def set_default_network(
 
 @router.get("/{slug}/networks/{sha256}")
 async def get_network(
-    engine: PathEngine, sha256: str, _: CurrentUser, db: Db, services: ServicesDep
+    sha256: str, _: Viewer, engine: PathEngine, db: Db, services: ServicesDep
 ) -> Network:
     """The Engine's Network of the file with this SHA-256, deleted or not, with what uses
     it now."""

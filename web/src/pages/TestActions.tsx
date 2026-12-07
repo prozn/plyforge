@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import {
   cancelTest,
@@ -10,14 +10,12 @@ import {
   resumeTest,
   updateTest,
 } from "@/api/generated";
-import type { Test, TestAction, TestUpdate } from "@/api/generated/model";
+import type { Test, TestAction, TestUpdate, User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
 import { Field } from "./Field";
 import { controlActions, maySetPriority } from "./testLabels";
-
-const route = getRouteApi("/_app");
 
 type StateAction = Exclude<TestAction, "edit" | "delete">;
 
@@ -48,8 +46,7 @@ const CONFIRMATIONS: Partial<Record<TestAction, string>> = {
  * The test page header's actions that the viewer may take. Workers learn of a change at their next report,
  * within about 30 seconds; the page's event stream shows the result.
  */
-export function TestActions({ test }: { test: Test }) {
-  const { me } = route.useRouteContext();
+export function TestActions({ test, me }: { test: Test; me: User }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);

@@ -33,6 +33,7 @@ from plyforge.api.schemas import (
     WorkerTest,
     WorkerTotals,
     WorkerUpdated,
+    short_commit_ref,
 )
 from plyforge.permissions import disable_level, may_enable, may_retry_block, may_retry_worker
 from plyforge.problems import Problem
@@ -101,7 +102,9 @@ class _Activity:
     max_nps_factor: float
 
 
-async def _worker_tests(db: AsyncSession, test_ids: set[int]) -> dict[int, WorkerTest]:
+async def _worker_tests(
+    db: AsyncSession, test_ids: set[int], *, public: bool
+) -> dict[int, WorkerTest]:
     rows = await db.execute(
         select(
             models.Test.id,
@@ -109,17 +112,27 @@ async def _worker_tests(db: AsyncSession, test_ids: set[int]) -> dict[int, Worke
             models.Test.title,
             models.Engine.slug,
             models.Test.dev_ref,
+            models.Test.dev_sha,
+            models.Engine.credential_set_at.is_not(None),
         )
         .join(models.Engine, models.Engine.id == models.Test.dev_engine_id)
         .where(models.Test.id.in_(test_ids))
     )
     return {
-        test_id: WorkerTest(id=test_id, type=type_, title=title, engine=slug, dev_ref=ref)
-        for test_id, type_, title, slug, ref in rows
+        test_id: WorkerTest(
+            id=test_id,
+            type=type_,
+            title=title,
+            engine=slug,
+            dev_ref=short_commit_ref(ref, sha) if public and private else ref,
+        )
+        for test_id, type_, title, slug, ref, sha, private in rows
     }
 
 
-async def _activity(db: AsyncSession, ids: list[uuid.UUID], now: datetime) -> _Activity:
+async def _activity(
+    db: AsyncSession, ids: list[uuid.UUID], now: datetime, *, public: bool = False
+) -> _Activity:
     leased = (
         await db.execute(
             select(
@@ -163,7 +176,7 @@ async def _activity(db: AsyncSession, ids: list[uuid.UUID], now: datetime) -> _A
             worker_id: batch.concurrency * tests[batch.id][1]
             for worker_id, batch in playing.items()
         },
-        tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}),
+        tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}, public=public),
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
         nps_factors={worker_id: factor for worker_id, factor in factors if factor is not None},
@@ -241,10 +254,11 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
 
 
 async def _rows(
-    db: AsyncSession, listed: list[_Listed], now: datetime, active: bool
+    db: AsyncSession, listed: list[_Listed], now: datetime, *, active: bool, public: bool
 ) -> list[WorkerRow]:
-    activity = await _activity(db, [entry.worker.id for entry in listed], now)
-    return [_row(entry, activity, active) for entry in listed]
+    activity = await _activity(db, [entry.worker.id for entry in listed], now, public=public)
+    rows = [_row(entry, activity, active) for entry in listed]
+    return [worker.public_view() for worker in rows] if public else rows
 
 
 def _active_order(worker: WorkerRow) -> tuple[bool, str, str]:
@@ -270,21 +284,21 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
 
 
 async def section_page(
-    db: AsyncSession, user: models.User, filters: WorkerFilters, now: datetime
+    db: AsyncSession, user: models.User | None, filters: WorkerFilters, now: datetime
 ) -> WorkerPage:
     """One page of a section of the Workers table."""
-    since = await inactive_since(db, now)
     query = _listed()
-    if filters.mine:
+    if filters.mine and user is not None:
         query = query.where(models.WorkerToken.user_id == user.id)
     if filters.section == WorkerSection.DISABLED:
-        return await _disabled_page(db, query, filters, now, since)
+        return await _disabled_page(db, query, filters, now, public=user is None)
+    since = await inactive_since(db, now)
     query = query.where(models.Worker.disabled_at.is_(None))
     if filters.section == WorkerSection.ACTIVE:
         # Few enough to sort whole: whether each is playing comes from its Batches.
         rows = await db.execute(query.where(models.Worker.last_seen_at > since))
         listed = [_Listed(*row) for row in rows]
-        active = await _rows(db, listed, now, active=True)
+        active = await _rows(db, listed, now, active=True, public=user is None)
         active.sort(key=_active_order)
         page = active[filters.offset : filters.offset + filters.limit]
         return WorkerPage(items=page, total=len(active), limit=filters.limit, offset=filters.offset)
@@ -297,7 +311,7 @@ async def section_page(
     )
     listed = [_Listed(*row) for row in rows]
     return WorkerPage(
-        items=await _rows(db, listed, now, active=False),
+        items=await _rows(db, listed, now, active=False, public=user is None),
         total=total or 0,
         limit=filters.limit,
         offset=filters.offset,
@@ -309,28 +323,35 @@ async def _disabled_page(
     query: Select[models.Worker, str, models.WorkerToken, str | None],
     filters: WorkerFilters,
     now: datetime,
-    since: datetime,
+    *,
+    public: bool,
 ) -> WorkerPage:
     """One page of the Disabled section: every disabled worker, seen lately or not, by
     name."""
     query = query.where(models.Worker.disabled_at.is_not(None))
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
     rows = await db.execute(
-        query.order_by(func.lower(models.Worker.name), models.Worker.id)
+        query.order_by(
+            func.lower(models.User.username if public else models.Worker.name), models.Worker.id
+        )
         .limit(filters.limit)
         .offset(filters.offset)
     )
     listed = [_Listed(*row) for row in rows]
-    activity = await _activity(db, [entry.worker.id for entry in listed], now)
+    activity = await _activity(db, [entry.worker.id for entry in listed], now, public=public)
+    since = await inactive_since(db, now)
+    disabled = [_row(e, activity, active=e.worker.last_seen_at > since) for e in listed]
     return WorkerPage(
-        items=[_row(e, activity, active=e.worker.last_seen_at > since) for e in listed],
+        items=[worker.public_view() for worker in disabled] if public else disabled,
         total=total or 0,
         limit=filters.limit,
         offset=filters.offset,
     )
 
 
-async def member_workers(db: AsyncSession, user_id: int, now: datetime) -> list[WorkerRow]:
+async def member_workers(
+    db: AsyncSession, user_id: int, now: datetime, *, public: bool = False
+) -> list[WorkerRow]:
     """Every worker connecting with a member's worker tokens: active ones first, as the
     Workers table sorts them, then the others, most recently seen first."""
     since = await inactive_since(db, now)
@@ -340,10 +361,14 @@ async def member_workers(db: AsyncSession, user_id: int, now: datetime) -> list[
         .order_by(models.Worker.last_seen_at.desc(), models.Worker.id)
     )
     listed = [_Listed(*row) for row in rows]
-    active = await _rows(db, [e for e in listed if e.worker.last_seen_at > since], now, active=True)
+    active = await _rows(
+        db, [e for e in listed if e.worker.last_seen_at > since], now, active=True, public=public
+    )
     active.sort(key=_active_order)
-    offline = [e for e in listed if e.worker.last_seen_at <= since]
-    return active + await _rows(db, offline, now, active=False)
+    offline = await _rows(
+        db, [e for e in listed if e.worker.last_seen_at <= since], now, active=False, public=public
+    )
+    return active + offline
 
 
 def worker_not_found(worker_id: uuid.UUID) -> Problem:
@@ -368,7 +393,8 @@ def block_of(block: models.TestBlock) -> Block:
 def publish_worker(services: Services, worker_id: uuid.UUID) -> None:
     """Tell the instance's event stream the worker changed. Call it once the change is
     committed."""
-    services.events.publish(None, WorkerUpdated(worker_id=worker_id))
+    event = WorkerUpdated(worker_id=worker_id)
+    services.events.publish(None, event, public_event=event)
 
 
 async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> Contribution:
@@ -413,7 +439,7 @@ def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
 
 
 async def _recent_batches(
-    db: AsyncSession, worker_id: uuid.UUID, now: datetime
+    db: AsyncSession, worker_id: uuid.UUID, now: datetime, *, public: bool
 ) -> list[WorkerBatch]:
     batches = list(
         await db.scalars(
@@ -423,7 +449,7 @@ async def _recent_batches(
             .limit(RECENT_BATCHES)
         )
     )
-    tests = await _worker_tests(db, {batch.test_id for batch in batches})
+    tests = await _worker_tests(db, {batch.test_id for batch in batches}, public=public)
     return [
         WorkerBatch(
             id=batch.id,
@@ -461,34 +487,38 @@ async def _find_listed(db: AsyncSession, worker_id: uuid.UUID) -> _Listed | None
     return None if found is None else _Listed(*found)
 
 
-async def _row_at(db: AsyncSession, listed: _Listed, now: datetime) -> WorkerRow:
+async def _row_at(db: AsyncSession, listed: _Listed, now: datetime, *, public: bool) -> WorkerRow:
     since = await inactive_since(db, now)
-    activity = await _activity(db, [listed.worker.id], now)
+    activity = await _activity(db, [listed.worker.id], now, public=public)
     return _row(listed, activity, active=listed.worker.last_seen_at > since)
 
 
-async def worker_row(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> WorkerRow | None:
+async def public_worker_row(
+    db: AsyncSession, worker_id: uuid.UUID, now: datetime
+) -> WorkerRow | None:
     """The worker's row of the Workers table, if it exists."""
     listed = await _find_listed(db, worker_id)
-    return None if listed is None else await _row_at(db, listed, now)
+    if listed is None:
+        return None
+    return (await _row_at(db, listed, now, public=True)).public_view()
 
 
 async def detail(
-    db: AsyncSession, user: models.User, worker_id: uuid.UUID, now: datetime
+    db: AsyncSession, user: models.User | None, worker_id: uuid.UUID, now: datetime
 ) -> WorkerDetail:
     """The worker page, as `user` sees it."""
     listed = await _find_listed(db, worker_id)
     if listed is None:
         raise worker_not_found(worker_id)
     worker, token = listed.worker, listed.token
-    row = await _row_at(db, listed, now)
+    row = await _row_at(db, listed, now, public=user is None)
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await blocked_tests(db, worker.id)
-    tests = await _worker_tests(db, {test.id for _, test in blocked})
-    may_retry_all = may_retry_worker(user, token.user_id)
+    tests = await _worker_tests(db, {test.id for _, test in blocked}, public=user is None)
+    may_retry_all = user is not None and may_retry_worker(user, token.user_id)
     layout = capabilities.topology
     speeds = slot_bench(worker)
-    return WorkerDetail(
+    page = WorkerDetail(
         **row.model_dump(),
         created_at=worker.created_at,
         cpus=capabilities.cpus,
@@ -510,14 +540,17 @@ async def detail(
                 test=tests[test.id],
                 block=block_of(block),
                 build_log=block.log is not None,
-                may_retry=may_retry_block(user, token.user_id, test),
+                may_retry=user is not None and may_retry_block(user, token.user_id, test),
             )
             for block, test in blocked
         ],
         may_retry_all=may_retry_all,
-        may_disable=disable_level(user, token.user_id, worker.disabled_level) is not None,
-        may_enable=worker.disabled_level is not None
+        may_disable=user is not None
+        and disable_level(user, token.user_id, worker.disabled_level) is not None,
+        may_enable=user is not None
+        and worker.disabled_level is not None
         and may_enable(user, token.user_id, worker.disabled_level),
         contribution=await _contribution(db, worker.id, now),
-        batches=await _recent_batches(db, worker.id, now),
+        batches=await _recent_batches(db, worker.id, now, public=user is None),
     )
+    return page.public_view() if user is None else page
