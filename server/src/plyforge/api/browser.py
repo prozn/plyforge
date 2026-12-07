@@ -256,6 +256,19 @@ async def change_password(
     link an admin made for it stops working, every session of the account ends, and this
     browser is signed in afresh."""
     user = auditor.actor
+    # A change, a reset or deactivation that went first must leave this one checking what
+    # it committed. Lock the account's reset links before the account, in the order
+    # `reset_password` takes them, so a change and a reset queue rather than deadlock.
+    await db.execute(
+        select(models.PasswordReset.id)
+        .where(models.PasswordReset.user_id == user.id)
+        .with_for_update()
+    )
+    await db.refresh(user, with_for_update=True)
+    if user.status != UserStatus.ACTIVE:
+        raise Problem(
+            HTTPStatus.FORBIDDEN, "account-deactivated", "An admin has deactivated this account."
+        )
     if user.password_hash is None:
         raise Problem(
             HTTPStatus.CONFLICT,
