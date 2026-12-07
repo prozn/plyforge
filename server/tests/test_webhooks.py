@@ -166,6 +166,27 @@ async def test_a_test_s_life_is_sent_as_it_happens(
     assert sent[3]["data"]["result"] == "Elo +0.0 ± 17.0 · 4 games"
 
 
+async def test_an_event_is_sent_as_things_stood_when_it_happened(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Rendered with its change, not at its first attempt: a pause is sent as paused
+    though the test was resumed before the background task ran, and a test deleted
+    meanwhile is still announced."""
+    test_id = await instance.create_stub_test(stub_engine, games=12)
+    await create_webhook(instance, event_types=["test.paused", "test.resumed"])
+
+    await instance.client.post(f"/api/v1/tests/{test_id}/pause")
+    await instance.client.post(f"/api/v1/tests/{test_id}/resume")
+    await instance.client.delete(f"/api/v1/tests/{test_id}")
+    await instance.deliver_webhooks()
+
+    sent = [r.json() for r in instance.webhooks.requests]
+    assert [(e["type"], e["data"]["test"]["state"]) for e in sent] == [
+        ("test.paused", "paused"),
+        ("test.resumed", "pending"),
+    ]
+
+
 async def test_someone_stopping_a_test_is_sent_with_who_and_how(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -256,7 +277,7 @@ async def test_a_failed_delivery_is_retried_after_a_backoff_with_the_same_id(
 
     sent = await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
     [failed] = await delivered(instance, hook["id"])
-    instance.clock.advance(timedelta(seconds=59))
+    instance.clock.advance(timedelta(seconds=119))
     [waiting] = await delivered(instance, hook["id"])
     instance.clock.advance(timedelta(seconds=1))
     [succeeded] = await delivered(instance, hook["id"])
@@ -268,25 +289,54 @@ async def test_a_failed_delivery_is_retried_after_a_backoff_with_the_same_id(
         500,
         "receiver broke",
     )
-    assert failed["next_attempt_at"] == "2026-01-01T12:01:00Z"
+    assert failed["next_attempt_at"] == "2026-01-01T12:02:00Z"
     assert waiting["attempts"] == failed["attempts"]  # not due yet
     assert (succeeded["state"], succeeded["status_code"]) == ("succeeded", 204)
     assert first.headers["webhook-id"] == second.headers["webhook-id"]
     assert verify(hook["secret"], second)
 
 
-async def test_retry_after_puts_off_the_next_attempt(instance: Instance) -> None:
+@pytest.mark.parametrize(
+    ("retry_after", "next_attempt_at"),
+    [
+        ("600", "2026-01-01T12:10:00Z"),
+        # None at all is a wait too, not a reason to back off as usual.
+        ("0", "2026-01-01T12:00:00Z"),
+        # Past what a timedelta holds: capped at an hour, not an error.
+        ("1e20", "2026-01-01T13:00:00Z"),
+    ],
+)
+async def test_retry_after_puts_off_the_next_attempt(
+    instance: Instance, retry_after: str, next_attempt_at: str
+) -> None:
     await instance.create_first_admin()
     hook = await create_webhook(instance)
     instance.webhooks.answer(
-        httpx2.Response(HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": "600"})
+        httpx2.Response(HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": retry_after})
     )
 
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
     [throttled] = await delivered(instance, hook["id"])
 
     assert throttled["status_code"] == HTTPStatus.TOO_MANY_REQUESTS
-    assert throttled["next_attempt_at"] == "2026-01-01T12:10:00Z"
+    assert throttled["next_attempt_at"] == next_attempt_at
+
+
+async def test_an_attempt_times_out_however_its_answer_trickles_in(
+    start_instance: StartInstance,
+) -> None:
+    """The timeout is for the whole attempt: a receiver sending a byte at a time never
+    lets a single read time out."""
+    async with start_instance(webhook_timeout_seconds=0.05) as instance:
+        await instance.create_first_admin()
+        hook = await create_webhook(instance)
+        instance.webhooks.trickle = True
+
+        await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
+        [timed_out] = await delivered(instance, hook["id"])
+
+    assert (timed_out["state"], timed_out["status_code"]) == ("pending", None)
+    assert timed_out["snippet"] == "Timed out after 0.05 s."
 
 
 async def test_a_delivery_gives_up_after_six_attempts_over_about_an_hour(
@@ -297,7 +347,7 @@ async def test_a_delivery_gives_up_after_six_attempts_over_about_an_hour(
     instance.webhooks.down = True
 
     await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
-    for wait in (1, 4, 10, 15, 30):
+    for wait in (2, 4, 8, 16, 32):
         await instance.deliver_webhooks()
         instance.clock.advance(timedelta(minutes=wait))
     [failed] = await delivered(instance, hook["id"])
@@ -356,7 +406,7 @@ async def test_pending_deliveries_survive_a_restart(
 
     async with start_instance() as instance:
         instance.client.cookies["plyforge_session"] = cookie
-        instance.clock.advance(timedelta(minutes=1))
+        instance.clock.advance(timedelta(minutes=2))
         log = await delivered(instance, hook["id"])
 
     first, *retried = instance.webhooks.requests
@@ -415,28 +465,46 @@ async def test_the_delivery_log_keeps_14_days(instance: Instance) -> None:
 async def test_only_admins_manage_webhooks_and_each_change_is_audited(
     instance: Instance,
 ) -> None:
+    """Approvers read the audit log, so it says only that a webhook's URL changed: a
+    Discord or Slack URL is itself a secret."""
     await instance.create_first_admin()
     approver = await instance.join("bea", role="approver")
     hook = await create_webhook(instance)
 
     refused = await approver.get("/api/v1/webhooks")
     edited = await instance.client.patch(
-        f"/api/v1/webhooks/{hook['id']}", json={"name": "alerts", "format": "discord"}
+        f"/api/v1/webhooks/{hook['id']}",
+        json={"name": "alerts", "format": "discord", "url": "https://discord.example/api/x"},
+    )
+    tested = await instance.client.post(f"/api/v1/webhooks/{hook['id']}/test")
+    redelivered = await instance.client.post(
+        f"/api/v1/webhooks/{hook['id']}/deliveries/{tested.json()['id']}/redeliver"
     )
     deleted = await instance.client.delete(f"/api/v1/webhooks/{hook['id']}")
-    log = (await instance.client.get("/api/v1/audit", params={"subject_type": "webhook"})).json()
+    log = await approver.get("/api/v1/audit", params={"subject_type": "webhook"})
 
     assert refused.status_code == HTTPStatus.FORBIDDEN
     assert "secret" not in edited.json()
+    assert redelivered.status_code == HTTPStatus.CREATED, redelivered.text
     assert deleted.status_code == HTTPStatus.NO_CONTENT
-    assert [(e["action"], e["details"]) for e in reversed(log["items"])] == [
-        ("webhook.created", {"url": "https://hooks.example/in", "format": "json"}),
+    assert [(e["action"], e["details"]) for e in reversed(log.json()["items"])] == [
+        ("webhook.created", {"format": "json"}),
         (
             "webhook.edited",
-            {"name": {"from": "chat", "to": "alerts"}, "format": {"from": "json", "to": "discord"}},
+            {
+                "name": {"from": "chat", "to": "alerts"},
+                "format": {"from": "json", "to": "discord"},
+                "url": "set",
+            },
         ),
-        ("webhook.deleted", {"url": "https://hooks.example/in"}),
+        ("webhook.test_sent", {}),
+        (
+            "webhook.redelivered",
+            {"event_id": tested.json()["event_id"], "type": "webhook.test"},
+        ),
+        ("webhook.deleted", {}),
     ]
+    assert "example" not in log.text
 
 
 async def test_a_webhook_names_real_engines_and_subscribable_events(

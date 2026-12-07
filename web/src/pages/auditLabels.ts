@@ -76,6 +76,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "webhook.deleted": "Webhook deleted",
   "webhook.secret_regenerated": "Webhook secret regenerated",
   "webhook.auto_disabled": "Webhook auto-disabled",
+  "webhook.test_sent": "Webhook test event sent",
+  "webhook.redelivered": "Webhook delivery sent again",
 };
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
@@ -297,6 +299,8 @@ const WEBHOOK_SETTING_LABELS: Record<string, string> = {
 function webhookChanges(details: Record<string, unknown>): string {
   const parts = Object.entries(details).map(([key, value]) => {
     const name = WEBHOOK_SETTING_LABELS[key] ?? key;
+    // A URL is a credential: the log says only that it changed.
+    if (value === "set") return `${name} changed`;
     if (!isRecord(value)) return `${name} ${text(value)}`;
     const shown = (v: unknown) =>
       Array.isArray(v) ? (v.length > 0 ? v.map(text).join(", ") : "any") : text(v);
@@ -349,11 +353,11 @@ export function entryDetail(entry: AuditEntry): string {
     case "engine.created":
       return text(details.repo_url);
     case "webhook.created":
-      return `${text(details.format) === "json" ? "Generic JSON" : capitalised(text(details.format))} to ${text(details.url)}`;
+      return text(details.format) === "json" ? "Generic JSON" : capitalised(text(details.format));
     case "webhook.edited":
       return webhookChanges(details);
-    case "webhook.deleted":
-      return text(details.url);
+    case "webhook.redelivered":
+      return `${text(details.type)} event ${text(details.event_id).slice(0, 8)}`;
     case "webhook.auto_disabled":
       return `Failing since ${text(details.failing_since).slice(0, 16).replace("T", " ")}`;
     case "engine.edited":

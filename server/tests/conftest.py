@@ -50,6 +50,7 @@ from plyforge.draws import SystemDraws
 from plyforge.security import Passwords
 from plyforge.services import Services
 from plyforge.settings import Settings
+from plyforge.webhooks import TIMEOUT_SECONDS as WEBHOOK_TIMEOUT_SECONDS
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
@@ -217,14 +218,6 @@ class Instance:
     data_dir: Path
     # Where its webhooks are delivered, whatever their URL.
     webhooks: WebhookReceiver
-
-    @property
-    def database(self) -> Database:
-        """The instance's database. Read through it, not a `Database` of your own, so
-        reads take turns with the instance's requests and background tasks."""
-        services = self.app.state.services
-        assert isinstance(services, Services)
-        return services.database
 
     async def deliver_webhooks(self) -> None:
         """Run one pass of the background task that delivers webhooks, as it runs every
@@ -606,10 +599,14 @@ def start_instance(
 
     @asynccontextmanager
     async def start(
-        url: str = "http://plyforge.test", database: Database | None = None, **overrides: object
+        url: str = "http://plyforge.test",
+        database: Database | None = None,
+        webhook_timeout_seconds: float = WEBHOOK_TIMEOUT_SECONDS,
+        **overrides: object,
     ) -> AsyncGenerator[Instance]:
         """`database` replaces the test's rolled-back connection, for a test that needs
-        requests to run truly at once."""
+        requests to run truly at once. `webhook_timeout_seconds` shortens each webhook
+        attempt, for a test of one that times out."""
         settings = Settings.model_validate(
             {
                 "url": url,
@@ -629,6 +626,7 @@ def start_instance(
             webhook_transport=receiver.transport,
             # Tests deliver with `Instance.deliver_webhooks`, so nothing races them.
             webhook_poll_seconds=None,
+            webhook_timeout_seconds=webhook_timeout_seconds,
         )
         nonlocal running
         assert not running, "Instances share the session's app, so run one at a time"

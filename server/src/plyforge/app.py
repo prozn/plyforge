@@ -38,7 +38,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
-from plyforge.webhooks import POLL_SECONDS, Webhooks
+from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
 if TYPE_CHECKING:
@@ -95,11 +95,12 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
     github_transport: AsyncBaseTransport | None = None,
     webhook_transport: AsyncBaseTransport | None = None,
     webhook_poll_seconds: float | None = POLL_SECONDS,
+    webhook_timeout_seconds: float = TIMEOUT_SECONDS,
 ) -> Services:
     """An Instance's Services. Nothing touches the database until the app starts.
     GitHub is reached over `github_transport` and webhooks over `webhook_transport`, the
     network by default, delivered every `webhook_poll_seconds` (None leaves each pass to
-    `webhook_events.deliver`), and SPSA tests
+    `webhook_events.deliver`) with `webhook_timeout_seconds` for each attempt, and SPSA tests
     draw their signs from `draws`, the operating system's randomness by default."""
     clock = clock or SystemClock()
     return Services(
@@ -114,7 +115,11 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         pgns=PgnStore(settings.data_dir / "pgns"),
         passwords=passwords or Passwords(),
         webhooks=Webhooks(
-            clock, settings.public_url, webhook_transport, poll_seconds=webhook_poll_seconds
+            clock,
+            webhook_events.renderer(clock, settings.public_url),
+            webhook_transport,
+            poll_seconds=webhook_poll_seconds,
+            timeout_seconds=webhook_timeout_seconds,
         ),
     )
 

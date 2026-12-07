@@ -3,6 +3,8 @@ import type { TestType, Webhook, WebhookFormat } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Field } from "./Field";
+import { fieldErrors } from "./newTestForm";
+import { Messages } from "./SettingLine";
 import { TEST_TYPE_LABELS } from "./testLabels";
 import {
   DEFAULT_EVENTS,
@@ -44,20 +46,33 @@ export function draftOf(webhook: Webhook): WebhookDraft {
   };
 }
 
+// The fields the form shows, so a message naming another goes with the rest.
+const FIELDS = new Set(["name", "url", "format", "event_types", "engines", "test_types"]);
+
+function elsewhere(fields: Record<string, string[]>): string[] {
+  return Object.entries(fields).flatMap(([field, messages]) => (FIELDS.has(field) ? [] : messages));
+}
+
 function toggled<T>(values: T[], value: T, on: boolean): T[] {
   return on ? [...values.filter((v) => v !== value), value] : values.filter((v) => v !== value);
 }
 
-/** A webhook's settings: where it sends, in what form, and which events. */
+/**
+ * A webhook's settings: where it sends, in what form, and which events. The server's
+ * refusal of a save, `error`, shows under the fields it names.
+ */
 export function WebhookFields({
   draft,
   onChange,
+  error,
 }: {
   draft: WebhookDraft;
   onChange: (draft: WebhookDraft) => void;
+  error: Error | null;
 }) {
   const engines = useListEngines({ limit: 200 }).data?.items ?? [];
   const set = (changes: Partial<WebhookDraft>) => onChange({ ...draft, ...changes });
+  const problems = fieldErrors(error);
 
   return (
     <>
@@ -66,23 +81,26 @@ export function WebhookFields({
           <Input
             id={id}
             required
-            maxLength={100}
+            aria-invalid={problems.fields.name !== undefined}
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
           />
         )}
       </Field>
+      <Messages errors={problems.fields.name} />
       <Field label="URL" hint="Discord and Slack give one when you add an incoming webhook.">
         {(id) => (
           <Input
             id={id}
             type="url"
             required
+            aria-invalid={problems.fields.url !== undefined}
             value={draft.url}
             onChange={(event) => set({ url: event.target.value })}
           />
         )}
       </Field>
+      <Messages errors={problems.fields.url} />
       <Field
         label="Format"
         hint={
@@ -108,6 +126,7 @@ export function WebhookFields({
           </NativeSelect>
         )}
       </Field>
+      <Messages errors={problems.fields.format} />
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">Events</legend>
         <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
@@ -124,6 +143,7 @@ export function WebhookFields({
             </label>
           ))}
         </div>
+        <Messages errors={problems.fields.event_types} />
       </fieldset>
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">Engines</legend>
@@ -144,6 +164,7 @@ export function WebhookFields({
         <p className="text-muted-foreground text-xs">
           Test events only. None ticked allows any Engine.
         </p>
+        <Messages errors={problems.fields.engines} />
       </fieldset>
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">Test types</legend>
@@ -164,7 +185,9 @@ export function WebhookFields({
         <p className="text-muted-foreground text-xs">
           Test events only. None ticked allows any type.
         </p>
+        <Messages errors={problems.fields.test_types} />
       </fieldset>
+      <Messages errors={[...problems.rest, ...elsewhere(problems.fields)]} />
     </>
   );
 }

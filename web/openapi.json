@@ -215,6 +215,8 @@
           "webhook.edited",
           "webhook.deleted",
           "webhook.secret_regenerated",
+          "webhook.test_sent",
+          "webhook.redelivered",
           "webhook.auto_disabled"
         ],
         "title": "AuditAction",

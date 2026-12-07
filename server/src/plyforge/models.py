@@ -1172,6 +1172,9 @@ class AuditAction(enum.StrEnum):
     WEBHOOK_EDITED = "webhook.edited"
     WEBHOOK_DELETED = "webhook.deleted"
     WEBHOOK_SECRET_REGENERATED = "webhook.secret_regenerated"  # noqa: S105  # an action, not a secret
+    # An admin sent it a test event, or sent one of its deliveries again.
+    WEBHOOK_TEST_SENT = "webhook.test_sent"
+    WEBHOOK_REDELIVERED = "webhook.redelivered"
     # Its deliveries had only failed for WEBHOOK_FAILING_LIMIT, so the instance turned
     # it off.
     WEBHOOK_AUTO_DISABLED = "webhook.auto_disabled"
@@ -1311,8 +1314,9 @@ class Webhook(Base):
 
 class WebhookEvent(Base):
     """Something that happened, queued for the webhooks it matched. Its payload is
-    rendered once, at its first delivery attempt, so every webhook and every attempt send
-    the same snapshot."""
+    rendered in the transaction of the change it tells of, so every webhook and every
+    attempt send the same snapshot of that moment, even once what it is about has
+    changed again or been deleted."""
 
     __tablename__ = "webhook_events"
 
@@ -1320,14 +1324,9 @@ class WebhookEvent(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     type: Mapped[WebhookEventType] = mapped_column(_text_enum(WebhookEventType))
     at: Mapped[datetime]
-    # What it is about, with no foreign key: a test may be deleted before it is sent.
-    test_id: Mapped[int | None]
-    worker_id: Mapped[uuid.UUID | None]
-    # What only the moment knew, such as who stopped a test.
-    details: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
-    # The envelope's `data`, and the title, result line and link of a chat message.
-    data: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
-    message: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    # The Generic JSON envelope, and the title, result line and link of a chat message.
+    envelope: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    message: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
 
 
 class WebhookDelivery(Base):

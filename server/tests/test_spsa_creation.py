@@ -20,6 +20,7 @@ from conftest import edit_instance_defaults, spsa_draft
 from plyforge import spsa
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance
@@ -43,7 +44,7 @@ WORKED = {"iterations": ITERATIONS, "spsa_alpha": 0.5, "spsa_gamma": 0.5, "a_rat
 
 
 async def test_a_member_creates_an_spsa_test_with_its_constants_fixed(
-    instance: Instance, stub_engine: StubEngineRepo
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     bob = await instance.join("bob")
@@ -67,7 +68,7 @@ async def test_a_member_creates_an_spsa_test_with_its_constants_fixed(
     assert (parameter["c"], parameter["a"]) == (pytest.approx(20), pytest.approx(11))
     assert test["sources"]["parameters"] == "override"
     assert test["sources"]["spsa_alpha"] == "override"
-    state = await progress(instance, test["id"])
+    state = await progress(connection, test["id"])
     assert (state.theta, state.iterations) == ((50.0,), 0)
 
 
@@ -188,7 +189,7 @@ async def test_settings_of_other_types_dont_apply_to_spsa_tests(
 
 
 async def test_pairs_per_perturbation_follows_the_stack_and_defaults_to_automatic(
-    instance: Instance, stub_engine: StubEngineRepo
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     client = instance.client

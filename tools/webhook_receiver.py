@@ -3,7 +3,8 @@
 `WebhookReceiver.transport` stands in for the network: the instance's webhook client
 sends through it, and every request it gets is kept in `requests`, in order. By default
 it answers 204; `answer` queues responses to give first, one per request, such as a 500
-or a 429 with `Retry-After`, and `down` makes it refuse to connect.
+or a 429 with `Retry-After`, `down` makes it refuse to connect, and `trickle` makes it
+send its answer a byte at a time, without end.
 """
 
 import base64
@@ -12,8 +13,14 @@ import hmac
 import json
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
+import anyio
+import anyio.lowlevel
 import httpx2
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,8 @@ class WebhookReceiver:
     answers: list[httpx2.Response] = field(default_factory=list)
     # Refuse every connection while set.
     down: bool = False
+    # Answer with a body that never ends, a byte at a time, while set.
+    trickle: bool = False
 
     @property
     def transport(self) -> httpx2.AsyncBaseTransport:
@@ -49,9 +58,17 @@ class WebhookReceiver:
         if self.down:
             raise httpx2.ConnectError("connection refused", request=request)
         self.requests.append(Received(str(request.url), request.headers, await request.aread()))
+        if self.trickle:
+            return httpx2.Response(HTTPStatus.OK, content=_endless())
         if self.answers:
             return self.answers.pop(0)
         return httpx2.Response(HTTPStatus.NO_CONTENT)
+
+
+async def _endless() -> AsyncIterator[bytes]:
+    while True:
+        yield b" "
+        await anyio.lowlevel.checkpoint()
 
 
 def verify(secret: str, received: Received) -> bool:

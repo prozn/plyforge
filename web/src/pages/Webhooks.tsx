@@ -12,7 +12,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
@@ -110,8 +109,7 @@ export function Webhooks() {
           </CardHeader>
           <CardContent>
             <form onSubmit={submit} className="grid gap-4">
-              <WebhookFields draft={draft} onChange={setDraft} />
-              <FormError error={create.error} />
+              <WebhookFields draft={draft} onChange={setDraft} error={create.error} />
               <Button type="submit" disabled={create.isPending}>
                 Create webhook
               </Button>

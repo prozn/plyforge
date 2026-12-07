@@ -1,10 +1,10 @@
 """Webhooks: where admins send the instance's events, and each one's delivery log.
 
 Only an admin signed in by session may see or change them, never with an API token: a
-Discord or Slack URL is itself a secret, and a signing secret is shown on creation."""
+Discord or Slack URL is itself a secret, and a signing secret is shown on creation. For
+the same reason the audit log never holds a webhook's URL, only that it was changed."""
 
 import uuid
-from dataclasses import asdict
 from http import HTTPStatus
 
 from fastapi import APIRouter
@@ -26,9 +26,9 @@ from plyforge.api.schemas import (
     WebhookUpdate,
 )
 from plyforge.api.webhook_events import test_event
-from plyforge.audit import of_webhook
+from plyforge.audit import CREDENTIAL_SET, of_webhook
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
-from plyforge.webhooks import new_secret
+from plyforge.webhooks import Occurrence, event_of, new_secret
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"], responses=RESPONSES)
 
@@ -119,7 +119,7 @@ async def create_webhook(
     auditor.record(
         models.AuditAction.WEBHOOK_CREATED,
         of_webhook(webhook),
-        details={"url": webhook.url, "format": webhook.format.value},
+        details={"format": webhook.format.value},
     )
     await db.commit()
     return NewWebhook(**(await _view(db, webhook)).model_dump(), secret=webhook.secret)
@@ -157,9 +157,11 @@ async def update_webhook(
     old, new = before.model_dump(mode="json"), after.model_dump(mode="json")
     changed: dict[str, JsonValue] = {
         key: {"from": old[key], "to": new[key]}
-        for key in ("name", "url", "format", "event_types", "engines", "test_types", "enabled")
+        for key in ("name", "format", "event_types", "engines", "test_types", "enabled")
         if old[key] != new[key]
     }
+    if old["url"] != new["url"]:
+        changed["url"] = CREDENTIAL_SET
     if changed:
         auditor.record(models.AuditAction.WEBHOOK_EDITED, of_webhook(webhook), details=changed)
     await db.commit()
@@ -170,9 +172,7 @@ async def update_webhook(
 async def delete_webhook(webhook_id: int, db: Db, auditor: AdminSessionAuditor) -> None:
     """Delete a webhook with its delivery log. Deliveries still pending are dropped."""
     webhook = await _find(db, webhook_id, lock=True)
-    auditor.record(
-        models.AuditAction.WEBHOOK_DELETED, of_webhook(webhook), details={"url": webhook.url}
-    )
+    auditor.record(models.AuditAction.WEBHOOK_DELETED, of_webhook(webhook))
     await db.delete(webhook)
     await db.commit()
 
@@ -208,21 +208,17 @@ def _delivery_view(delivery: models.WebhookDelivery) -> WebhookDelivery:
 
 @router.post("/{webhook_id}/test", status_code=HTTPStatus.CREATED)
 async def send_webhook_test_event(
-    webhook_id: int, _: AdminSessionAuditor, db: Db, services: ServicesDep
+    webhook_id: int, auditor: AdminSessionAuditor, db: Db, services: ServicesDep
 ) -> WebhookDelivery:
     """Send a `webhook.test` event to the webhook, whether it is on or off; returns its
     delivery, which the delivery log then follows."""
     webhook = await _find(db, webhook_id)
-    rendered = test_event(services, webhook)
-    queued = models.WebhookEvent(
-        id=uuid.uuid4(),
-        type=models.WebhookEventType.WEBHOOK_TEST,
-        at=services.clock.now(),
-        details={},
-        data=rendered.data,
-        message=asdict(rendered.message),
+    occurrence = Occurrence(
+        id=uuid.uuid4(), type=models.WebhookEventType.WEBHOOK_TEST, at=services.clock.now()
     )
+    queued = event_of(occurrence, test_event(services, webhook, occurrence))
     [delivery] = services.webhooks.queue(db, queued, [webhook], manual=True)
+    auditor.record(models.AuditAction.WEBHOOK_TEST_SENT, of_webhook(webhook))
     await db.commit()
     return _delivery_view(delivery)
 
@@ -252,7 +248,11 @@ async def list_webhook_deliveries(
 
 @router.post("/{webhook_id}/deliveries/{delivery_id}/redeliver", status_code=HTTPStatus.CREATED)
 async def redeliver_webhook_delivery(
-    webhook_id: int, delivery_id: int, _: AdminSessionAuditor, db: Db, services: ServicesDep
+    webhook_id: int,
+    delivery_id: int,
+    auditor: AdminSessionAuditor,
+    db: Db,
+    services: ServicesDep,
 ) -> WebhookDelivery:
     """Send a delivery's event to its webhook again, with the same message ID and payload,
     as a new delivery with fresh attempts."""
@@ -264,5 +264,10 @@ async def redeliver_webhook_delivery(
             f"Webhook {webhook_id} has no delivery {delivery_id}.",
         )
     again = services.webhooks.redeliver(db, delivery)
+    auditor.record(
+        models.AuditAction.WEBHOOK_REDELIVERED,
+        of_webhook(await _find(db, webhook_id)),
+        details={"event_id": str(delivery.event_id), "type": delivery.event.type.value},
+    )
     await db.commit()
     return _delivery_view(again)

@@ -1,11 +1,12 @@
-"""What webhooks deliver: each event rendered from the API's models, and the envelopes
-published in the OpenAPI `webhooks` section."""
+"""What webhooks deliver: each event rendered from the API's models into the envelopes
+published in the OpenAPI `webhooks` section, and its chat message."""
 
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 
 from plyforge.api.schemas import (
+    Envelope,
     TestControlData,
     TestCreatedEnvelope,
     TestEventData,
@@ -34,12 +35,14 @@ from plyforge.webhooks import Message, Rendered
 from plyforge.workers import announce_offline
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
+    from pydantic import BaseModel, JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.api.schemas import Test, WorkerRow
-    from plyforge.models import Webhook, WebhookEvent
+    from plyforge.clock import Clock
+    from plyforge.models import Webhook
     from plyforge.services import Services
+    from plyforge.webhooks import Occurrence, Render
 
 _TYPE_NAMES = {TestType.SPRT: "SPRT", TestType.FIXED_GAMES: "Fixed-games", TestType.SPSA: "SPSA"}
 _BLOCK_REASONS = {
@@ -52,6 +55,20 @@ _BLOCK_REASONS = {
 }
 # How many tuned parameters an SPSA result line names.
 _SPSA_PARAMETERS = 4
+# The published envelope of each event type, which every Generic JSON delivery is.
+_ENVELOPES: dict[WebhookEventType, type[Envelope]] = {
+    WebhookEventType.TEST_CREATED: TestCreatedEnvelope,
+    WebhookEventType.TEST_STARTED: TestStartedEnvelope,
+    WebhookEventType.TEST_FINISHED: TestFinishedEnvelope,
+    WebhookEventType.TEST_STOPPED: TestStoppedEnvelope,
+    WebhookEventType.TEST_PAUSED: TestPausedEnvelope,
+    WebhookEventType.TEST_RESUMED: TestResumedEnvelope,
+    WebhookEventType.TEST_PROBLEM: TestProblemEnvelope,
+    WebhookEventType.WORKER_DISABLED: WorkerDisabledEnvelope,
+    WebhookEventType.WORKER_ENABLED: WorkerEnabledEnvelope,
+    WebhookEventType.WORKER_OFFLINE: WorkerOfflineEnvelope,
+    WebhookEventType.WEBHOOK_TEST: WebhookTestEnvelope,
+}
 
 
 def _signed(value: float, digits: int = 1) -> str:
@@ -94,60 +111,55 @@ def _test_name(test: Test) -> str:
     return f"Test {test.id} ({test.engine}): {label}"
 
 
-def _test_message(event: WebhookEvent, test: Test, url: str) -> Message:
-    by = str(event.details.get("by", ""))
+def _test_rendered(occurrence: Occurrence, test: Test, url: str) -> tuple[BaseModel, Message]:
+    """A test's event: its envelope's data, and its chat message."""
+    details = occurrence.details
+    by = str(details.get("by", ""))
     name = _test_name(test)
     result = result_line(test)
-    match event.type:
+    data: BaseModel
+    match occurrence.type:
         case WebhookEventType.TEST_CREATED:
+            data = TestEventData(test=test, url=url)
             title = f"{name} created"
             result = f"{_TYPE_NAMES[test.type]} · {test.tc} · by {test.author}"
         case WebhookEventType.TEST_STARTED:
+            data = TestEventData(test=test, url=url)
             title = f"{name} started"
         case WebhookEventType.TEST_FINISHED:
+            data = TestFinishedData(test=test, url=url, result=result)
             title = f"{name} finished"
         case WebhookEventType.TEST_STOPPED:
-            how = "cancelled" if event.details.get("action") == "cancel" else "finished"
-            title = f"{name} {how} by {by}"
+            cancelled = details.get("action") == "cancel"
+            action = "cancel" if cancelled else "finish"
+            data = TestStoppedData(test=test, url=url, by=by, action=action)
+            title = f"{name} {'cancelled' if cancelled else 'finished'} by {by}"
         case WebhookEventType.TEST_PAUSED:
+            data = TestControlData(test=test, url=url, by=by)
             title = f"{name} paused by {by}"
         case WebhookEventType.TEST_RESUMED:
+            data = TestControlData(test=test, url=url, by=by)
             title = f"{name} resumed by {by}"
         case _:
-            reason = _BLOCK_REASONS.get(BlockReason(str(event.details["reason"])), "")
-            title = f"{name}: {event.details['worker']} Blocked ({reason})"
+            reason = BlockReason(str(details["reason"]))
+            worker = str(details["worker"])
+            data = TestProblemData(
+                test=test, url=url, problem="worker_blocked", worker=worker, reason=reason
+            )
+            title = f"{name}: {worker} Blocked ({_BLOCK_REASONS.get(reason, '')})"
             if test.build_failing:
                 result = f"Build failing · {result}"
-    return Message(title=title, line=result, url=url)
+    return data, Message(title=title, line=result, url=url)
 
 
-def _test_data(event: WebhookEvent, test: Test, url: str) -> BaseModel:
-    details = event.details
-    match event.type:
-        case WebhookEventType.TEST_FINISHED:
-            return TestFinishedData(test=test, url=url, result=result_line(test))
-        case WebhookEventType.TEST_STOPPED:
-            action = "cancel" if details.get("action") == "cancel" else "finish"
-            return TestStoppedData(test=test, url=url, by=str(details["by"]), action=action)
-        case WebhookEventType.TEST_PAUSED | WebhookEventType.TEST_RESUMED:
-            return TestControlData(test=test, url=url, by=str(details["by"]))
-        case WebhookEventType.TEST_PROBLEM:
-            return TestProblemData(
-                test=test,
-                url=url,
-                problem="worker_blocked",
-                worker=str(details["worker"]),
-                reason=BlockReason(str(details["reason"])),
-            )
-        case _:
-            return TestEventData(test=test, url=url)
-
-
-def _worker_rendered(event: WebhookEvent, worker: WorkerRow, url: str) -> Rendered:
-    details = event.details
+def _worker_rendered(
+    occurrence: Occurrence, worker: WorkerRow, url: str
+) -> tuple[BaseModel, Message]:
+    """A worker's event: its envelope's data, and its chat message."""
+    details = occurrence.details
     by = str(details.get("by", ""))
     data: BaseModel
-    match event.type:
+    match occurrence.type:
         case WebhookEventType.WORKER_DISABLED:
             reason = str(details.get("reason", ""))
             data = WorkerDisabledData(worker=worker, url=url, by=by, reason=reason)
@@ -161,49 +173,68 @@ def _worker_rendered(event: WebhookEvent, worker: WorkerRow, url: str) -> Render
             data = WorkerEventData(worker=worker, url=url)
             seen = worker.last_seen_at.strftime("%Y-%m-%d %H:%M UTC")
             message = Message(f"Worker {worker.name} went offline", f"Last seen {seen}", url)
-    return Rendered(data.model_dump(mode="json"), message)
+    return data, message
 
 
-async def render(db: AsyncSession, services: Services, event: WebhookEvent) -> Rendered | None:
-    """The event's payload from what it is about as it stands now; None if that is gone."""
-    base = services.settings.public_url
-    if event.test_id is not None:
-        test = await test_view(db, services, event.test_id)
-        if test is None:
+def _envelope(occurrence: Occurrence, instance_url: str, data: BaseModel) -> dict[str, JsonValue]:
+    """The occurrence's payload, its envelope validated as the published model of its
+    type, so what is sent is what the schema says."""
+    envelope = _ENVELOPES[occurrence.type].model_validate(
+        {
+            "id": occurrence.id,
+            "type": occurrence.type.value,
+            "timestamp": occurrence.at,
+            "instance_url": instance_url,
+            "data": data,
+        }
+    )
+    return envelope.model_dump(mode="json")
+
+
+def renderer(clock: Clock, public_url: str) -> Render:
+    """Renders each event from what it is about as it stands in the change's
+    transaction; None if that is gone."""
+
+    async def render(db: AsyncSession, occurrence: Occurrence) -> Rendered | None:
+        now = clock.now()
+        if occurrence.test_id is not None:
+            test = await test_view(db, occurrence.test_id, now)
+            if test is None:
+                return None
+            url = f"{public_url}/tests/{test.id}"
+            data, message = _test_rendered(occurrence, test, url)
+        elif occurrence.worker_id is not None:
+            worker = await worker_row(db, occurrence.worker_id, now)
+            if worker is None:
+                return None
+            url = f"{public_url}/workers/{worker.id}"
+            data, message = _worker_rendered(occurrence, worker, url)
+        else:
             return None
-        url = f"{base}/tests/{test.id}"
-        data = _test_data(event, test, url)
-        return Rendered(data.model_dump(mode="json"), _test_message(event, test, url))
-    if event.worker_id is not None:
-        worker = await worker_row(db, event.worker_id, services.clock.now())
-        if worker is None:
-            return None
-        return _worker_rendered(event, worker, f"{base}/workers/{worker.id}")
-    return None
+        return Rendered(_envelope(occurrence, public_url, data), message)
+
+    return render
 
 
 async def deliver(services: Services) -> None:
     """One pass of the background task: announce workers that went offline, attempt
     every delivery that is due, and prune the delivery log."""
-
-    async def rendered(db: AsyncSession, event: WebhookEvent) -> Rendered | None:
-        return await render(db, services, event)
-
     async with services.database.session() as db:
         await announce_offline(db, services)
-    await services.webhooks.deliver_due(services.database, rendered)
+    await services.webhooks.deliver_due(services.database)
     async with services.database.session() as db:
         await services.webhooks.prune(db)
 
 
-def test_event(services: Services, webhook: Webhook) -> Rendered:
+def test_event(services: Services, webhook: Webhook, occurrence: Occurrence) -> Rendered:
     """What Send test event delivers to a webhook."""
-    url = f"{services.settings.public_url}/settings/webhooks/{webhook.id}"
+    base = services.settings.public_url
+    url = f"{base}/settings/webhooks/{webhook.id}"
     data = WebhookTestData(webhook=webhook.name, url=url)
     message = Message(
         f"Test event for webhook {webhook.name}", "Plyforge can reach this webhook.", url
     )
-    return Rendered(data.model_dump(mode="json"), message)
+    return Rendered(_envelope(occurrence, base, data), message)
 
 
 # The OpenAPI `webhooks` section: what a Generic JSON webhook receives for each event

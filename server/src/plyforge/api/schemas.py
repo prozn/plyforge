@@ -1966,7 +1966,7 @@ class WebhookTestData(Model):
     url: str
 
 
-class _Envelope(Model):
+class Envelope(Model):
     # The message ID, the same in every attempt and redelivery: deduplicate by it.
     id: uuid.UUID
     # When the event happened.
@@ -1974,65 +1974,65 @@ class _Envelope(Model):
     instance_url: str
 
 
-class TestCreatedEnvelope(_Envelope):
+class TestCreatedEnvelope(Envelope):
     type: Literal["test.created"]
     data: TestEventData
 
 
-class TestStartedEnvelope(_Envelope):
+class TestStartedEnvelope(Envelope):
     """Its first pair was reported."""
 
     type: Literal["test.started"]
     data: TestEventData
 
 
-class TestFinishedEnvelope(_Envelope):
+class TestFinishedEnvelope(Envelope):
     """It ended by itself: by its verdict or at its last pair."""
 
     type: Literal["test.finished"]
     data: TestFinishedData
 
 
-class TestStoppedEnvelope(_Envelope):
+class TestStoppedEnvelope(Envelope):
     """Someone finished it by hand or cancelled it."""
 
     type: Literal["test.stopped"]
     data: TestStoppedData
 
 
-class TestPausedEnvelope(_Envelope):
+class TestPausedEnvelope(Envelope):
     type: Literal["test.paused"]
     data: TestControlData
 
 
-class TestResumedEnvelope(_Envelope):
+class TestResumedEnvelope(Envelope):
     type: Literal["test.resumed"]
     data: TestControlData
 
 
-class TestProblemEnvelope(_Envelope):
+class TestProblemEnvelope(Envelope):
     type: Literal["test.problem"]
     data: TestProblemData
 
 
-class WorkerDisabledEnvelope(_Envelope):
+class WorkerDisabledEnvelope(Envelope):
     type: Literal["worker.disabled"]
     data: WorkerDisabledData
 
 
-class WorkerEnabledEnvelope(_Envelope):
+class WorkerEnabledEnvelope(Envelope):
     type: Literal["worker.enabled"]
     data: WorkerEnabledData
 
 
-class WorkerOfflineEnvelope(_Envelope):
+class WorkerOfflineEnvelope(Envelope):
     """Not seen past the instance's inactive threshold."""
 
     type: Literal["worker.offline"]
     data: WorkerEventData
 
 
-class WebhookTestEnvelope(_Envelope):
+class WebhookTestEnvelope(Envelope):
     """Sent by Send test event."""
 
     type: Literal["webhook.test"]

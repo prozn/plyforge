@@ -750,6 +750,10 @@ async def _block(  # noqa: PLR0913  # the services, then what the Block is of
         test,
         {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
     )
+    # The merge left the test's loaded Blocks as they were: reload them, so the event's
+    # snapshot shows this one, as in "Build failing".
+    await db.flush()
+    await db.refresh(test, ["blocks"])
     await services.webhooks.emit(
         db,
         models.WebhookEventType.TEST_PROBLEM,

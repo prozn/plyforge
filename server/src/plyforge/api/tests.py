@@ -981,18 +981,18 @@ async def list_tests(
     )
 
 
-async def test_view(db: AsyncSession, services: Services, test_id: int) -> Test | None:
-    """The test as the API shows it, if it exists."""
+async def test_view(db: AsyncSession, test_id: int, now: datetime) -> Test | None:
+    """The test as the API shows it at `now`, if it exists."""
     rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
     row = rows.unique().one_or_none()
     if row is None:
         return None
     test, author = row
-    return view_of(test, author, services.clock.now(), await llr_trends(db, [test]))
+    return view_of(test, author, now, await llr_trends(db, [test]))
 
 
 async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test:
-    view = await test_view(db, services, test_id)
+    view = await test_view(db, test_id, services.clock.now())
     if view is None:
         raise test_not_found(test_id)
     return view

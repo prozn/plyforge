@@ -46,11 +46,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("test_id", sa.Integer(), nullable=True),
-        sa.Column("worker_id", sa.Uuid(), nullable=True),
-        sa.Column("details", postgresql.JSONB(), nullable=False),
-        sa.Column("data", postgresql.JSONB(), nullable=True),
-        sa.Column("message", postgresql.JSONB(), nullable=True),
+        sa.Column("envelope", postgresql.JSONB(), nullable=False),
+        sa.Column("message", postgresql.JSONB(), nullable=False),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_webhook_events")),
     )
     op.create_table(

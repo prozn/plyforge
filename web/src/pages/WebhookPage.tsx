@@ -145,8 +145,7 @@ function WebhookDetail({ webhook }: { webhook: Webhook }) {
             </CardHeader>
             <CardContent>
               <form onSubmit={submit} className="grid gap-4">
-                <WebhookFields draft={draft} onChange={setDraft} />
-                <FormError error={update.error} />
+                <WebhookFields draft={draft} onChange={setDraft} error={update.error} />
                 <Button type="submit" disabled={update.isPending}>
                   Save
                 </Button>

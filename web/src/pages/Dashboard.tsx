@@ -38,7 +38,12 @@ export function Dashboard() {
 
   const tests = active.data.items;
   if (tests.length === 0 && finished.page.total === 0 && !finished.filtered) {
-    return <NoTests />;
+    return (
+      <>
+        <WebhooksWarning />
+        <NoTests />
+      </>
+    );
   }
   // Oldest first, the order the scheduler hands them out in.
   const byAge = (a: Test, b: Test) => a.id - b.id;
@@ -107,6 +112,26 @@ function NoTests() {
   );
 }
 
+/** The admin's warning that webhooks were turned off for failing; nothing otherwise. */
+function WebhooksWarning() {
+  // The same query as the totals strip, so it costs no request of its own.
+  const totals = useGetInstanceTotals({ query: { refetchInterval: 60_000 } }).data;
+  const failing = totals?.webhooks_auto_disabled ?? 0;
+  if (failing === 0) return null;
+  return (
+    <p
+      className="mb-3 rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-700"
+      role="alert"
+    >
+      {failing === 1 ? "A webhook was" : `${failing} webhooks were`} turned off after a day of
+      failed deliveries.{" "}
+      <Link to="/settings/webhooks" className="font-medium underline underline-offset-4">
+        Check webhooks
+      </Link>
+    </p>
+  );
+}
+
 function Totals() {
   const totals = useGetInstanceTotals({ query: { refetchInterval: 60_000 } }).data;
   const tiles: [string, string, boolean?][] = totals
@@ -117,21 +142,9 @@ function Totals() {
         ["Tests running", String(totals.tests_running)],
       ]
     : [];
-  const failing = totals?.webhooks_auto_disabled ?? 0;
   return (
     <>
-      {failing > 0 && (
-        <p
-          className="mb-3 rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-700"
-          role="alert"
-        >
-          {failing === 1 ? "A webhook was" : `${failing} webhooks were`} turned off after a day of
-          failed deliveries.{" "}
-          <Link to="/settings/webhooks" className="font-medium underline underline-offset-4">
-            Check webhooks
-          </Link>
-        </p>
-      )}
+      <WebhooksWarning />
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
         {tiles.map(([label, value, workers]) => (
           <div key={label} className="rounded-lg border px-3 py-2">

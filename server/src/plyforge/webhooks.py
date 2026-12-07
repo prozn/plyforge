@@ -1,11 +1,11 @@
 """Outgoing webhooks: an outbox in Postgres, drained by a background task (ADR 0002).
 
 A change that matters to webhooks calls `Webhooks.emit` in its own transaction, which
-queues one delivery per matching webhook, so events are kept exactly when the change
-is, and no request waits on a receiver. The background task looks for due deliveries
-every POLL_SECONDS: webhooks need not be instant. Each event's payload is rendered once,
-at its first attempt, by a `Render` the API supplies, so every webhook and every retry
-send the same snapshot.
+renders the event's payload there and then, by a `Render` the API supplies, and queues
+one delivery per matching webhook. So an event is kept exactly when its change is, with
+a snapshot of that moment that every webhook and every retry send, and no request waits
+on a receiver. The background task looks for due deliveries every POLL_SECONDS:
+webhooks need not be instant.
 
 Generic JSON deliveries are signed per Standard Webhooks
 (https://www.standardwebhooks.com/); Discord and Slack ones are not, since their URL is
@@ -17,10 +17,11 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import secrets
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
@@ -57,20 +58,16 @@ SECRET_BYTES = 24
 # How long one attempt may take, and how many attempts a delivery gets.
 TIMEOUT_SECONDS = 10.0
 ATTEMPTS = 6
-# The wait after each failed attempt but the last: about an hour in all.
-BACKOFF = (
-    timedelta(minutes=1),
-    timedelta(minutes=4),
-    timedelta(minutes=10),
-    timedelta(minutes=15),
-    timedelta(minutes=30),
-)
+# The wait after each failed attempt but the last, doubling: about an hour in all.
+BACKOFF = tuple(timedelta(minutes=2**n) for n in range(1, ATTEMPTS))
 # The longest a receiver's `Retry-After` may put off the next attempt.
 MAX_RETRY_AFTER = timedelta(hours=1)
 # A webhook whose deliveries have only failed for this long is turned off.
 FAILING_LIMIT = timedelta(hours=24)
 # How long the delivery log keeps a delivery.
 DELIVERY_LOG = timedelta(days=14)
+# The longest embed title Discord accepts.
+DISCORD_TITLE_LENGTH = 256
 # How much of a response body the delivery log keeps.
 SNIPPET_LENGTH = 500
 # How often the background task looks for due deliveries and offline workers.
@@ -104,15 +101,29 @@ class Message:
 
 
 @dataclass(frozen=True)
-class Rendered:
-    """An event's payload: the envelope's `data`, and its chat message."""
+class Occurrence:
+    """Something that just happened, to be rendered for the webhooks it matched."""
 
-    data: dict[str, JsonValue]
+    id: uuid.UUID
+    type: WebhookEventType
+    at: datetime
+    test_id: int | None = None
+    worker_id: uuid.UUID | None = None
+    # What only the moment knew, such as who stopped a test.
+    details: dict[str, JsonValue] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    """An event's payload: the Generic JSON envelope, and its chat message."""
+
+    envelope: dict[str, JsonValue]
     message: Message
 
 
-# Renders an event as it stands now, or None if what it is about is gone.
-type Render = Callable[[AsyncSession, WebhookEvent], Awaitable[Rendered | None]]
+# Renders an occurrence from what it is about as it stands, in the transaction of its
+# change; None if that is gone.
+type Render = Callable[[AsyncSession, Occurrence], Awaitable[Rendered | None]]
 
 
 def matches(webhook: Webhook, type_: WebhookEventType, test: Test | None) -> bool:
@@ -149,16 +160,19 @@ class Webhooks:
     def __init__(
         self,
         clock: Clock,
-        instance_url: str,
+        render: Render,
         transport: httpx2.AsyncBaseTransport | None = None,
         poll_seconds: float | None = POLL_SECONDS,
+        timeout_seconds: float = TIMEOUT_SECONDS,
     ) -> None:
         self._clock = clock
-        self._instance_url = instance_url
+        self._render = render
         self._transport = transport
         # How often the background task delivers; None for never, when something else
         # runs each pass, as tests do.
         self.poll_seconds = poll_seconds
+        # The most one attempt may take, from connecting to the end of the response.
+        self._timeout_seconds = timeout_seconds
 
     async def emit(
         self,
@@ -169,13 +183,14 @@ class Webhooks:
         worker: Worker | None = None,
         details: dict[str, JsonValue] | None = None,
     ) -> None:
-        """Queue an event for every webhook it matches, to be committed with the change
-        it tells of. It is delivered once that commits."""
+        """Queue an event for every webhook it matches, rendered as things stand in this
+        transaction, to be committed with the change it tells of. It is delivered once
+        that commits."""
         webhooks = await db.scalars(select(Webhook).where(Webhook.enabled))
         matched = [w for w in webhooks if matches(w, type_, test)]
         if not matched:
             return
-        queued = WebhookEvent(
+        occurrence = Occurrence(
             id=uuid.uuid4(),
             type=type_,
             at=self._clock.now(),
@@ -183,7 +198,11 @@ class Webhooks:
             worker_id=None if worker is None else worker.id,
             details=details or {},
         )
-        self.queue(db, queued, matched)
+        rendered = await self._render(db, occurrence)
+        if rendered is None:
+            logger.warning("Not sending %s: what it is about is gone", type_.value)
+            return
+        self.queue(db, event_of(occurrence, rendered), matched)
 
     def queue(
         self,
@@ -193,7 +212,7 @@ class Webhooks:
         *,
         manual: bool = False,
     ) -> list[WebhookDelivery]:
-        """Queue an event, rendered or not, for each of `webhooks`. A `manual` delivery,
+        """Queue a rendered event for each of `webhooks`. A `manual` delivery,
         which an admin asked for, is sent even to a webhook that is turned off."""
         db.add(queued)
         deliveries = [self._delivery(webhook.id, queued, manual=manual) for webhook in webhooks]
@@ -234,7 +253,7 @@ class Webhooks:
         )
         await db.commit()
 
-    async def deliver_due(self, database: Database, render: Render) -> None:
+    async def deliver_due(self, database: Database) -> None:
         """Attempt every delivery that is due, a few at a time."""
         async with database.session() as db:
             due = await db.scalars(
@@ -255,19 +274,18 @@ class Webhooks:
             anyio.create_task_group() as tasks,
         ):
             for delivery_id in ids:
-                tasks.start_soon(self._attempt, database, render, http, limiter, delivery_id)
+                tasks.start_soon(self._attempt, database, http, limiter, delivery_id)
 
     async def _attempt(
         self,
         database: Database,
-        render: Render,
         http: httpx2.AsyncClient,
         limiter: anyio.CapacityLimiter,
         delivery_id: int,
     ) -> None:
         async with limiter:
             try:
-                request = await self._prepare(database, render, delivery_id)
+                request = await self._prepare(database, delivery_id)
                 if request is None:
                     return
                 outcome = await self._send(http, request)
@@ -275,11 +293,8 @@ class Webhooks:
             except Exception:
                 logger.exception("Delivering webhook delivery %d failed", delivery_id)
 
-    async def _prepare(
-        self, database: Database, render: Render, delivery_id: int
-    ) -> _Request | None:
-        """The delivery's request, rendering its event first if this is its first
-        attempt; None if it is no longer to be sent."""
+    async def _prepare(self, database: Database, delivery_id: int) -> _Request | None:
+        """The delivery's request; None if it is no longer to be sent."""
         async with database.session() as db:
             delivery = await db.get(WebhookDelivery, delivery_id)
             if delivery is None or delivery.state != DeliveryState.PENDING:
@@ -289,28 +304,12 @@ class Webhooks:
                 self._give_up(delivery, "Not sent: the webhook was turned off.")
                 await db.commit()
                 return None
-            queued = delivery.event
-            if queued.data is None or queued.message is None:
-                rendered = await render(db, queued)
-                if rendered is None:
-                    self._give_up(delivery, "Not sent: what it was about was deleted.")
-                    await db.commit()
-                    return None
-                queued.data, queued.message = rendered.data, asdict(rendered.message)
-                await db.commit()
-            return self._request(webhook, queued)
+            return self._request(webhook, delivery.event)
 
     def _request(self, webhook: Webhook, queued: WebhookEvent) -> _Request:
         headers = {"content-type": "application/json", "user-agent": "Plyforge-Webhooks"}
         if webhook.format == WebhookFormat.JSON:
-            envelope = {
-                "id": str(queued.id),
-                "type": queued.type.value,
-                "timestamp": queued.at.isoformat().replace("+00:00", "Z"),
-                "instance_url": self._instance_url,
-                "data": queued.data,
-            }
-            body = _json(envelope)
+            body = _json(queued.envelope)
             timestamp = int(self._clock.now().timestamp())
             headers |= {
                 "webhook-id": str(queued.id),
@@ -322,11 +321,19 @@ class Webhooks:
         return _Request(webhook.url, _json(chat_message(webhook.format, message)), headers)
 
     async def _send(self, http: httpx2.AsyncClient, request: _Request) -> _Outcome:
+        """Send the request, giving up once the whole attempt has taken TIMEOUT_SECONDS:
+        the client's own timeouts are per read, so a receiver sending its answer a byte
+        at a time would never trip them."""
         try:
-            response = await http.post(request.url, content=request.body, headers=request.headers)
-        except httpx2.TimeoutException:
+            with anyio.fail_after(self._timeout_seconds):
+                response = await http.post(
+                    request.url, content=request.body, headers=request.headers
+                )
+        except TimeoutError, httpx2.TimeoutException:
             return _Outcome(
-                ok=False, status_code=None, snippet=f"Timed out after {TIMEOUT_SECONDS:g} s."
+                ok=False,
+                status_code=None,
+                snippet=f"Timed out after {self._timeout_seconds:g} s.",
             )
         except httpx2.HTTPError as error:
             return _Outcome(
@@ -357,7 +364,9 @@ class Webhooks:
                 if tries >= ATTEMPTS:
                     delivery.state, delivery.next_attempt_at = DeliveryState.FAILED, None
                 else:
-                    wait = outcome.retry_after or BACKOFF[tries - 1]
+                    wait = outcome.retry_after
+                    if wait is None:
+                        wait = BACKOFF[tries - 1]
                     delivery.next_attempt_at = now + wait
                 self._failed(db, webhook, now)
             await db.commit()
@@ -398,9 +407,23 @@ def _json(value: object) -> bytes:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def _message_fields(stored: dict[str, JsonValue] | None) -> dict[str, str]:
-    stored = stored or {}
+def event_of(occurrence: Occurrence, rendered: Rendered) -> WebhookEvent:
+    """The outbox row of a rendered occurrence."""
+    return WebhookEvent(
+        id=occurrence.id,
+        type=occurrence.type,
+        at=occurrence.at,
+        envelope=rendered.envelope,
+        message=asdict(rendered.message),
+    )
+
+
+def _message_fields(stored: dict[str, JsonValue]) -> dict[str, str]:
     return {key: str(stored.get(key, "")) for key in ("title", "line", "url")}
+
+
+def _cut(text: str, length: int) -> str:
+    return text if len(text) <= length else text[: length - 1] + "…"
 
 
 def _slack_escape(text: str) -> str:
@@ -411,24 +434,26 @@ def chat_message(format_: WebhookFormat, message: Message) -> dict[str, JsonValu
     """A Discord or Slack incoming-webhook body: the title linking to the UI, then the
     result line."""
     if format_ == WebhookFormat.DISCORD:
-        return {
-            "embeds": [{"title": message.title, "description": message.line, "url": message.url}]
-        }
+        title = _cut(message.title, DISCORD_TITLE_LENGTH)
+        return {"embeds": [{"title": title, "description": message.line, "url": message.url}]}
     title = _slack_escape(message.title).replace("|", "¦")
     return {"text": f"<{message.url}|{title}>\n{_slack_escape(message.line)}"}
 
 
 def _retry_after(response: httpx2.Response, now: datetime) -> timedelta | None:
-    """The wait a refusal's `Retry-After` asks for, in seconds or as a date, capped at
-    MAX_RETRY_AFTER."""
+    """The wait a refusal's `Retry-After` asks for, in seconds or as a date, between
+    none and MAX_RETRY_AFTER."""
     value = response.headers.get("retry-after")
     if value is None or response.is_success:
         return None
     try:
-        wait = timedelta(seconds=float(value))
+        seconds = float(value)
     except ValueError:
         try:
-            wait = parsedate_to_datetime(value) - now
+            seconds = (parsedate_to_datetime(value) - now).total_seconds()
         except TypeError, ValueError:
             return None
-    return min(max(wait, timedelta(0)), MAX_RETRY_AFTER)
+    if math.isnan(seconds):
+        return None
+    # Clamped as a number first: a huge one is past what a timedelta holds.
+    return timedelta(seconds=min(max(seconds, 0.0), MAX_RETRY_AFTER.total_seconds()))

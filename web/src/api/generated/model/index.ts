@@ -142,6 +142,8 @@ export const AuditAction = {
   webhookedited: "webhook.edited",
   webhookdeleted: "webhook.deleted",
   webhooksecret_regenerated: "webhook.secret_regenerated",
+  webhooktest_sent: "webhook.test_sent",
+  webhookredelivered: "webhook.redelivered",
   webhookauto_disabled: "webhook.auto_disabled",
 } as const;
 
