@@ -58,6 +58,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "invite.created": "Invite created",
   "invite.revoked": "Invite revoked",
   "worker_token.created": "Worker token created",
+  "worker_token.revoked": "Worker token revoked",
   "api_token.created": "API token created",
   "api_token.revoked": "API token revoked",
   "worker.registered": "Worker registered",

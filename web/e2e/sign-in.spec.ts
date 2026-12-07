@@ -19,6 +19,7 @@ test("the first admin is created from the setup link and signs in", async ({ pag
   await expect(page.getByTestId("user-menu").locator("a, button")).toHaveText([
     "Account",
     "Worker tokens",
+    "API tokens",
     "Sign out",
   ]);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();

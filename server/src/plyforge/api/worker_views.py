@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
 from plyforge import models, pace
+from plyforge.api.contribution import GAMES, contribution_by, cpu_hours
 from plyforge.api.schemas import (
     Block,
     Contribution,
@@ -220,6 +221,11 @@ async def _rows(
     return [_row(entry, activity, active) for entry in listed]
 
 
+def _active_order(worker: WorkerRow) -> tuple[bool, str, str]:
+    """How active workers sort: Playing first, then by name."""
+    return (worker.state != WorkerState.PLAYING, worker.name.lower(), str(worker.id))
+
+
 async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
     """The fleet at a glance."""
     rows = await db.execute(
@@ -250,7 +256,7 @@ async def section_page(
         rows = await db.execute(query.where(models.Worker.last_seen_at > since))
         listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
         active = await _rows(db, listed, now, active=True)
-        active.sort(key=lambda w: (w.state != WorkerState.PLAYING, w.name.lower(), str(w.id)))
+        active.sort(key=_active_order)
         page = active[filters.offset : filters.offset + filters.limit]
         return WorkerPage(items=page, total=len(active), limit=filters.limit, offset=filters.offset)
     query = query.where(models.Worker.last_seen_at <= since)
@@ -267,6 +273,22 @@ async def section_page(
         limit=filters.limit,
         offset=filters.offset,
     )
+
+
+async def member_workers(db: AsyncSession, user_id: int, now: datetime) -> list[WorkerRow]:
+    """Every worker connecting with a member's worker tokens: active ones first, as the
+    Workers table sorts them, then the others, most recently seen first."""
+    since = await inactive_since(db, now)
+    rows = await db.execute(
+        _listed()
+        .where(models.WorkerToken.user_id == user_id)
+        .order_by(models.Worker.last_seen_at.desc(), models.Worker.id)
+    )
+    listed = [_Listed(worker, owner, token) for worker, owner, token in rows]
+    active = await _rows(db, [e for e in listed if e.worker.last_seen_at > since], now, active=True)
+    active.sort(key=_active_order)
+    offline = [e for e in listed if e.worker.last_seen_at <= since]
+    return active + await _rows(db, offline, now, active=False)
 
 
 def worker_not_found(worker_id: uuid.UUID) -> Problem:
@@ -295,33 +317,14 @@ def publish_worker(services: Services, worker_id: uuid.UUID) -> None:
 
 
 async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> Contribution:
-    games = models.Batch.wins + models.Batch.losses + models.Batch.draws
     mine = models.Batch.worker_id == worker_id
-    threads = models.Batch.concurrency * func.greatest(
-        models.Test.dev_threads, models.Test.base_threads
-    )
-    seconds = func.extract("epoch", models.Batch.reported_at - models.Batch.created_at)
-    total, games_7d, games_30d, cpu_seconds = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(games), 0),
-                func.coalesce(
-                    func.sum(games).filter(models.Batch.reported_at > now - timedelta(days=7)), 0
-                ),
-                func.coalesce(
-                    func.sum(games).filter(models.Batch.reported_at > now - timedelta(days=30)), 0
-                ),
-                func.coalesce(func.sum(threads * seconds), 0),
-            )
-            .join(models.Test, models.Test.id == models.Batch.test_id)
-            .where(mine, models.Batch.reported_at.is_not(None))
-        )
-    ).one()
+    totals = (await db.execute(contribution_by(models.Batch.worker_id, now).where(mine))).first()
+    _, total, games_7d, games_30d, cpu_seconds = totals or (worker_id, 0, 0, 0, 0)
     today = now.astimezone(UTC).date()
     first = datetime.combine(today - timedelta(days=CONTRIBUTION_DAYS - 1), time(), UTC)
     per_day = [0] * CONTRIBUTION_DAYS
     recent = await db.execute(
-        select(models.Batch.reported_at, games).where(mine, models.Batch.reported_at >= first)
+        select(models.Batch.reported_at, GAMES).where(mine, models.Batch.reported_at >= first)
     )
     for reported_at, played in recent:
         if reported_at is None:
@@ -331,9 +334,9 @@ async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -
             per_day[index] += played
     return Contribution(
         games=int(total),
-        games_7d=int(games_7d),
-        games_30d=int(games_30d),
-        cpu_hours=float(cpu_seconds) / 3600,
+        games_7d=int(games_7d or 0),
+        games_30d=int(games_30d or 0),
+        cpu_hours=cpu_hours(cpu_seconds),
         games_per_day=per_day,
     )
 

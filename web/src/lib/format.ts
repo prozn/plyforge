@@ -12,3 +12,12 @@ export function percent(fraction: number): string {
 export function share(part: number, whole: number): string | null {
   return whole === 0 ? null : percent(part / whole);
 }
+
+/** The day something happened, such as `7 Dec 2026`. */
+export function dayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}

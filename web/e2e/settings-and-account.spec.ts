@@ -9,6 +9,7 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
     "Tests",
     "Workers",
+    "Leaderboard",
     "Settings",
   ]);
 

@@ -15,7 +15,8 @@ from plyforge.api.schemas import (
     WorkerTokenPage,
 )
 from plyforge.audit import of_worker_token
-from plyforge.problems import RESPONSES
+from plyforge.permissions import may_revoke_token
+from plyforge.problems import RESPONSES, Problem
 from plyforge.workers import new_worker_token, worker_token_hash
 
 router = APIRouter(prefix="/api/v1/worker-tokens", tags=["workers"], responses=RESPONSES)
@@ -64,3 +65,25 @@ async def list_worker_tokens(user: CurrentUser, db: Db, paging: PagingQuery) -> 
         limit=paging.limit,
         offset=paging.offset,
     )
+
+
+@router.delete("/{token_id}", status_code=HTTPStatus.NO_CONTENT)
+async def revoke_worker_token(
+    token_id: int, db: Db, services: ServicesDep, auditor: SessionAuditor
+) -> None:
+    """Revoke a worker token, so every worker connecting with it is refused from its next
+    call. Its owner or an admin may. Its workers stay listed."""
+    token = await db.get(models.WorkerToken, token_id, with_for_update=True)
+    if (
+        token is None
+        or token.revoked_at is not None
+        or not may_revoke_token(auditor.actor, token.user_id)
+    ):
+        raise Problem(
+            HTTPStatus.NOT_FOUND,
+            "worker-token-not-found",
+            f"There is no worker token {token_id}.",
+        )
+    token.revoked_at = services.clock.now()
+    auditor.record(models.AuditAction.WORKER_TOKEN_REVOKED, of_worker_token(token))
+    await db.commit()

@@ -40,6 +40,7 @@ test("an admin invites a member, who joins and may control only their own tests"
   await expect(joiner.getByTestId("user-menu").locator("a, button")).toHaveText([
     "Account",
     "Worker tokens",
+    "API tokens",
     "Sign out",
   ]);
 

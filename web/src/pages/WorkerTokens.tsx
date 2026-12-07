@@ -1,11 +1,12 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
 import {
   createWorkerToken,
   getListWorkerTokensQueryKey,
+  revokeWorkerToken,
   useListWorkerTokens,
 } from "@/api/generated";
-import type { WorkerTokenCreate } from "@/api/generated/model";
+import type { WorkerToken, WorkerTokenCreate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,20 +20,28 @@ import {
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
+import { formatTime } from "./tokenLabels";
 
-function formatTime(value: string | null): string {
-  return value === null ? "Never" : new Date(value).toLocaleString();
-}
-
-/** The member's worker tokens. A new token's secret is shown once, with the command to use it. */
+const PAGE = 50;
+/** The member's worker tokens. A new token's secret is shown once, with the command to use
+ * it. Revoking one disconnects every worker using it. */
 export function WorkerTokens() {
-  const tokens = useListWorkerTokens();
+  const [offset, setOffset] = useState(0);
+  const tokens = useListWorkerTokens(
+    { limit: PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  );
   const queryClient = useQueryClient();
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: getListWorkerTokensQueryKey() });
   const mutation = useMutation({
     mutationFn: (body: WorkerTokenCreate) => createWorkerToken(body),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: getListWorkerTokensQueryKey() });
-    },
+    onSuccess: invalidate,
+  });
+  const revoke = useMutation({
+    mutationFn: (token: WorkerToken) => revokeWorkerToken(token.id),
+    onSuccess: invalidate,
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -57,6 +66,7 @@ export function WorkerTokens() {
               </pre>
             </div>
           )}
+          <FormError error={revoke.error} />
           {tokens.data?.items.length === 0 && (
             <p className="text-muted-foreground text-sm">No worker tokens yet.</p>
           )}
@@ -67,6 +77,7 @@ export function WorkerTokens() {
                   <TableHead>Label</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead>Last used</TableHead>
+                  <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -75,11 +86,26 @@ export function WorkerTokens() {
                     <TableCell className="font-medium">{token.label}</TableCell>
                     <TableCell>{formatTime(token.created_at)}</TableCell>
                     <TableCell>{formatTime(token.last_used_at)}</TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-red-600"
+                        disabled={revoke.isPending}
+                        onClick={() => {
+                          const question = `Revoke “${token.label}”? Every worker using it is disconnected.`;
+                          if (window.confirm(question)) revoke.mutate(token);
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           )}
+          <Pager page={tokens.data} size={PAGE} onOffset={setOffset} />
         </section>
         <Card>
           <CardHeader>

@@ -125,6 +125,7 @@ export const AuditAction = {
   invitecreated: "invite.created",
   inviterevoked: "invite.revoked",
   worker_tokencreated: "worker_token.created",
+  worker_tokenrevoked: "worker_token.revoked",
   api_tokencreated: "api_token.created",
   api_tokenrevoked: "api_token.revoked",
   workerregistered: "worker.registered",
@@ -1117,6 +1118,40 @@ export interface InvitePreview {
   role: Role;
 }
 
+export type UserStatus = (typeof UserStatus)[keyof typeof UserStatus];
+
+export const UserStatus = {
+  pending: "pending",
+  active: "active",
+  deactivated: "deactivated",
+} as const;
+
+/**
+ * A member's contribution: the games their workers finished, by the time of each
+ * Batch's latest report, and what they made.
+ */
+export interface LeaderboardRow {
+  active_workers: number;
+  cpu_hours: number;
+  engines: number;
+  games: number;
+  games_30d: number;
+  games_7d: number;
+  joined_at: string;
+  role: Role;
+  status: UserStatus;
+  tests: number;
+  username: string;
+}
+
+export interface LeaderboardPage {
+  deactivated: number;
+  items: LeaderboardRow[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 export interface NetworkPage {
   items: Network[];
   limit: number;
@@ -1177,6 +1212,12 @@ export interface Notice {
   loc: (string | number)[];
   msg: string;
   type: string;
+}
+
+export interface OwnedEngine {
+  archived: boolean;
+  name: string;
+  slug: string;
 }
 
 export interface OwnerAdd {
@@ -1829,13 +1870,17 @@ export interface TestWorkers {
   workers: TestWorker[];
 }
 
-export type UserStatus = (typeof UserStatus)[keyof typeof UserStatus];
-
-export const UserStatus = {
-  pending: "pending",
-  active: "active",
-  deactivated: "deactivated",
-} as const;
+/**
+ * What a member's workers connecting with one worker token contributed. The user
+ * page shows a token by its label and totals only.
+ */
+export interface TokenContribution {
+  cpu_hours: number;
+  games: number;
+  id: number;
+  label: string;
+  workers: number;
+}
 
 export interface User {
   role: Role;
@@ -1848,6 +1893,92 @@ export interface UserPage {
   limit: number;
   offset: number;
   total: number;
+}
+
+/**
+ * Physical cores of one speed, and how many the worker plays on.
+ */
+export interface WorkerCoreClass {
+  cores: number;
+  cpu_list: number[] | null;
+  cpus: number;
+  in_use: number;
+  name: string;
+}
+
+/**
+ * A test as the worker pages name it.
+ */
+export interface WorkerTest {
+  dev_ref: string;
+  engine: string;
+  id: number;
+  title: string;
+  type: TestType;
+}
+
+export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
+
+export const WorkerProblem = {
+  blocked: "blocked",
+  mixed_core_classes: "mixed_core_classes",
+  topology_unknown: "topology_unknown",
+  uneven_speed: "uneven_speed",
+  too_slow: "too_slow",
+} as const;
+
+export type WorkerState = (typeof WorkerState)[keyof typeof WorkerState];
+
+export const WorkerState = {
+  playing: "playing",
+  idle: "idle",
+  offline: "offline",
+} as const;
+
+/**
+ * A row of the Workers table.
+ */
+export interface WorkerRow {
+  arch: string;
+  bench_nps: number | null;
+  block_count: number;
+  core_classes: WorkerCoreClass[];
+  cpu: string | null;
+  current_test: WorkerTest | null;
+  games_7d: number;
+  id: string;
+  last_seen_at: string;
+  name: string;
+  os: OperatingSystem;
+  out_of_date: boolean;
+  owner: string;
+  problems: WorkerProblem[];
+  state: WorkerState;
+  threads: number;
+  token_label: string;
+  token_revoked: boolean;
+  version: string;
+}
+
+/**
+ * A user page: their Leaderboard row, contribution per worker token, their workers
+ * and the Engines they own.
+ */
+export interface UserProfile {
+  active_workers: number;
+  cpu_hours: number;
+  engines: number;
+  games: number;
+  games_30d: number;
+  games_7d: number;
+  joined_at: string;
+  owned_engines: OwnedEngine[];
+  role: Role;
+  status: UserStatus;
+  tests: number;
+  tokens: TokenContribution[];
+  username: string;
+  workers: WorkerRow[];
 }
 
 export type UserUpdateStatus = (typeof UserUpdateStatus)[keyof typeof UserUpdateStatus] | null;
@@ -1902,17 +2033,6 @@ export const WorkerBatchStatus = {
   stopped: "stopped",
 } as const;
 
-/**
- * A test as the worker pages name it.
- */
-export interface WorkerTest {
-  dev_ref: string;
-  engine: string;
-  id: number;
-  title: string;
-  type: TestType;
-}
-
 export interface WorkerBatch {
   created_at: string;
   draws: number;
@@ -1936,36 +2056,7 @@ export interface WorkerBlock {
   test: WorkerTest;
 }
 
-/**
- * Physical cores of one speed, and how many the worker plays on.
- */
-export interface WorkerCoreClass {
-  cores: number;
-  cpu_list: number[] | null;
-  cpus: number;
-  in_use: number;
-  name: string;
-}
-
 export type WorkerDetailTools = { [key: string]: string };
-
-export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
-
-export const WorkerProblem = {
-  blocked: "blocked",
-  mixed_core_classes: "mixed_core_classes",
-  topology_unknown: "topology_unknown",
-  uneven_speed: "uneven_speed",
-  too_slow: "too_slow",
-} as const;
-
-export type WorkerState = (typeof WorkerState)[keyof typeof WorkerState];
-
-export const WorkerState = {
-  playing: "playing",
-  idle: "idle",
-  offline: "offline",
-} as const;
 
 /**
  * The worker page.
@@ -2002,31 +2093,6 @@ export interface WorkerDetail {
   token_revoked: boolean;
   tools: WorkerDetailTools;
   topology_known: boolean;
-  version: string;
-}
-
-/**
- * A row of the Workers table.
- */
-export interface WorkerRow {
-  arch: string;
-  bench_nps: number | null;
-  block_count: number;
-  core_classes: WorkerCoreClass[];
-  cpu: string | null;
-  current_test: WorkerTest | null;
-  games_7d: number;
-  id: string;
-  last_seen_at: string;
-  name: string;
-  os: OperatingSystem;
-  out_of_date: boolean;
-  owner: string;
-  problems: WorkerProblem[];
-  state: WorkerState;
-  threads: number;
-  token_label: string;
-  token_revoked: boolean;
   version: string;
 }
 
@@ -2194,6 +2260,17 @@ export type ListInvitesParams = {
   limit?: number;
   /** @minimum 0 */
   offset?: number;
+};
+
+export type ListLeaderboardParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  deactivated?: boolean;
 };
 
 export type ListTestsParams = {
