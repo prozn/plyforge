@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         Network,
         Test,
         User,
+        Webhook,
         Worker,
         WorkerToken,
     )
@@ -88,6 +89,10 @@ def of_book(book: Book) -> Subject:
 def of_network(network: Network) -> Subject:
     """A Network, by its row: its hash may name Networks of other Engines too."""
     return Subject(AuditSubject.NETWORK, str(network.id), network.name)
+
+
+def of_webhook(webhook: Webhook) -> Subject:
+    return Subject(AuditSubject.WEBHOOK, str(webhook.id), webhook.name)
 
 
 INSTANCE = Subject(AuditSubject.INSTANCE)

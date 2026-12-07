@@ -210,7 +210,14 @@
           "book.restored",
           "network.created",
           "network.deleted",
-          "network.restored"
+          "network.restored",
+          "webhook.created",
+          "webhook.edited",
+          "webhook.deleted",
+          "webhook.secret_regenerated",
+          "webhook.test_sent",
+          "webhook.redelivered",
+          "webhook.auto_disabled"
         ],
         "title": "AuditAction",
         "type": "string"
@@ -342,7 +349,8 @@
           "api_token",
           "worker",
           "book",
-          "network"
+          "network",
+          "webhook"
         ],
         "title": "AuditSubject",
         "type": "string"
@@ -1349,6 +1357,15 @@
         "title": "DefaultNetworkChoice",
         "type": "object"
       },
+      "DeliveryState": {
+        "enum": [
+          "pending",
+          "succeeded",
+          "failed"
+        ],
+        "title": "DeliveryState",
+        "type": "string"
+      },
       "DevSide": {
         "additionalProperties": false,
         "description": "The Dev side of a test to create, whose Revision it needs.",
@@ -2249,6 +2266,19 @@
         "title": "GitHubIdentity",
         "type": "object"
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "InstanceDefaults": {
         "additionalProperties": false,
         "description": "The instance's defaults for one test type, at the bottom of the stack. They give\nevery setting of the type; per-side defaults apply to both sides.",
@@ -2616,6 +2646,17 @@
             "title": "Threads Busy",
             "type": "integer"
           },
+          "webhooks_auto_disabled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhooks Auto Disabled"
+          },
           "workers_connected": {
             "title": "Workers Connected",
             "type": "integer"
@@ -2630,7 +2671,8 @@
           "workers_playing",
           "threads_busy",
           "games_per_minute",
-          "tests_running"
+          "tests_running",
+          "webhooks_auto_disabled"
         ],
         "title": "InstanceTotals",
         "type": "object"
@@ -3148,6 +3190,86 @@
           "expires_at"
         ],
         "title": "NewPasswordReset",
+        "type": "object"
+      },
+      "NewWebhook": {
+        "properties": {
+          "auto_disabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Disabled At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "engines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Engines",
+            "type": "array"
+          },
+          "event_types": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventType"
+            },
+            "title": "Event Types",
+            "type": "array"
+          },
+          "format": {
+            "$ref": "#/components/schemas/WebhookFormat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "test_types": {
+            "items": {
+              "$ref": "#/components/schemas/TestType"
+            },
+            "title": "Test Types",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "format",
+          "event_types",
+          "engines",
+          "test_types",
+          "enabled",
+          "auto_disabled_at",
+          "created_at",
+          "secret"
+        ],
+        "title": "NewWebhook",
         "type": "object"
       },
       "NewWorkerToken": {
@@ -5023,6 +5145,28 @@
         "title": "TestClone",
         "type": "object"
       },
+      "TestControlData": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "url",
+          "by"
+        ],
+        "title": "TestControlData",
+        "type": "object"
+      },
       "TestCreate": {
         "additionalProperties": false,
         "description": "A test to create: a draft with its Dev Revision, which comes from the author's\nfork if they saved one that has it, and the author's own words, which no layer\ngives.",
@@ -5085,6 +5229,41 @@
           "dev"
         ],
         "title": "TestCreate",
+        "type": "object"
+      },
+      "TestCreatedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.created",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestCreatedEnvelope",
         "type": "object"
       },
       "TestDeleted": {
@@ -5158,6 +5337,81 @@
           "dev"
         ],
         "title": "TestDraft",
+        "type": "object"
+      },
+      "TestEventData": {
+        "properties": {
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "url"
+        ],
+        "title": "TestEventData",
+        "type": "object"
+      },
+      "TestFinishedData": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "url",
+          "result"
+        ],
+        "title": "TestFinishedData",
+        "type": "object"
+      },
+      "TestFinishedEnvelope": {
+        "description": "It ended by itself: by its verdict or at its last pair.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestFinishedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.finished",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestFinishedEnvelope",
         "type": "object"
       },
       "TestHistory": {
@@ -5235,6 +5489,41 @@
         "title": "TestPage",
         "type": "object"
       },
+      "TestPausedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestControlData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.paused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestPausedEnvelope",
+        "type": "object"
+      },
       "TestPgns": {
         "description": "What is kept of a test's games: those its workers uploaded so far, which download\nas one gzip file, or that retention deleted them.",
         "properties": {
@@ -5299,6 +5588,74 @@
         "title": "TestPreview",
         "type": "object"
       },
+      "TestProblemData": {
+        "description": "A worker was Blocked from the test. `test.build_failing` says whether the test now\nshows \"Build failing\".",
+        "properties": {
+          "problem": {
+            "const": "worker_blocked",
+            "title": "Problem",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BlockReason"
+          },
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "url",
+          "problem",
+          "worker",
+          "reason"
+        ],
+        "title": "TestProblemData",
+        "type": "object"
+      },
+      "TestProblemEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestProblemData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.problem",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestProblemEnvelope",
+        "type": "object"
+      },
       "TestResults": {
         "description": "Totals over every reported pair, from Dev's point of view.",
         "properties": {
@@ -5334,6 +5691,77 @@
           "pentanomial"
         ],
         "title": "TestResults",
+        "type": "object"
+      },
+      "TestResumedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestControlData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.resumed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestResumedEnvelope",
+        "type": "object"
+      },
+      "TestStartedEnvelope": {
+        "description": "Its first pair was reported.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.started",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestStartedEnvelope",
         "type": "object"
       },
       "TestState": {
@@ -5384,6 +5812,73 @@
           "sprt"
         ],
         "title": "TestStats",
+        "type": "object"
+      },
+      "TestStoppedData": {
+        "properties": {
+          "action": {
+            "enum": [
+              "finish",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "test": {
+            "$ref": "#/components/schemas/Test"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "url",
+          "by",
+          "action"
+        ],
+        "title": "TestStoppedData",
+        "type": "object"
+      },
+      "TestStoppedEnvelope": {
+        "description": "Someone finished it by hand or cancelled it.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TestStoppedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "test.stopped",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "TestStoppedEnvelope",
         "type": "object"
       },
       "TestType": {
@@ -5847,6 +6342,46 @@
         "title": "UserUpdate",
         "type": "object"
       },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
       "ValidationIssue": {
         "properties": {
           "loc": {
@@ -5940,6 +6475,515 @@
         ],
         "title": "VerdictFilter",
         "type": "string"
+      },
+      "Webhook": {
+        "description": "An instance-wide webhook. Its filters on Engines and test types apply to `test.*`\nevents only; empty means any.",
+        "properties": {
+          "auto_disabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Disabled At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "engines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Engines",
+            "type": "array"
+          },
+          "event_types": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventType"
+            },
+            "title": "Event Types",
+            "type": "array"
+          },
+          "format": {
+            "$ref": "#/components/schemas/WebhookFormat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "test_types": {
+            "items": {
+              "$ref": "#/components/schemas/TestType"
+            },
+            "title": "Test Types",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "format",
+          "event_types",
+          "engines",
+          "test_types",
+          "enabled",
+          "auto_disabled_at",
+          "created_at"
+        ],
+        "title": "Webhook",
+        "type": "object"
+      },
+      "WebhookAttempt": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "at",
+          "status_code",
+          "snippet"
+        ],
+        "title": "WebhookAttempt",
+        "type": "object"
+      },
+      "WebhookCreate": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "engines": {
+            "default": [],
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "type": "string"
+            },
+            "title": "Engines",
+            "type": "array"
+          },
+          "event_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WebhookEventType"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Types"
+          },
+          "format": {
+            "$ref": "#/components/schemas/WebhookFormat",
+            "default": "json"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "test_types": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TestType"
+            },
+            "title": "Test Types",
+            "type": "array"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "WebhookCreate",
+        "type": "object"
+      },
+      "WebhookDelivery": {
+        "description": "One event's delivery to a webhook, newest first in its delivery log.",
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookAttempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeliveryState"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "type": {
+            "$ref": "#/components/schemas/WebhookEventType"
+          }
+        },
+        "required": [
+          "id",
+          "event_id",
+          "type",
+          "state",
+          "created_at",
+          "next_attempt_at",
+          "status_code",
+          "snippet",
+          "attempts"
+        ],
+        "title": "WebhookDelivery",
+        "type": "object"
+      },
+      "WebhookDeliveryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookDelivery"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "WebhookDeliveryPage",
+        "type": "object"
+      },
+      "WebhookEventType": {
+        "description": "What a webhook may be told of. Stored as text, so a new type needs no migration.",
+        "enum": [
+          "test.created",
+          "test.started",
+          "test.finished",
+          "test.stopped",
+          "test.paused",
+          "test.resumed",
+          "test.problem",
+          "worker.disabled",
+          "worker.enabled",
+          "worker.offline",
+          "webhook.test"
+        ],
+        "title": "WebhookEventType",
+        "type": "string"
+      },
+      "WebhookFormat": {
+        "description": "How a webhook's deliveries are shaped: the signed envelope, or a chat message.",
+        "enum": [
+          "json",
+          "discord",
+          "slack"
+        ],
+        "title": "WebhookFormat",
+        "type": "string"
+      },
+      "WebhookPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Webhook"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "WebhookPage",
+        "type": "object"
+      },
+      "WebhookSecret": {
+        "description": "A webhook's new signing secret, shown once. The old one stops working at once.",
+        "properties": {
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret"
+        ],
+        "title": "WebhookSecret",
+        "type": "object"
+      },
+      "WebhookTestData": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook": {
+            "title": "Webhook",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook",
+          "url"
+        ],
+        "title": "WebhookTestData",
+        "type": "object"
+      },
+      "WebhookTestEnvelope": {
+        "description": "Sent by Send test event.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WebhookTestData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "webhook.test",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "WebhookTestEnvelope",
+        "type": "object"
+      },
+      "WebhookUpdate": {
+        "description": "What to change; what is left out stays. Turning an auto-disabled webhook back on\nclears its badge.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "engines": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engines"
+          },
+          "event_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WebhookEventType"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Types"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebhookFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "test_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TestType"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Types"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "WebhookUpdate",
+        "type": "object"
       },
       "WorkerBatch": {
         "properties": {
@@ -6382,6 +7426,68 @@
         "title": "WorkerDisabled",
         "type": "object"
       },
+      "WorkerDisabledData": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/WorkerRow"
+          }
+        },
+        "required": [
+          "worker",
+          "url",
+          "by",
+          "reason"
+        ],
+        "title": "WorkerDisabledData",
+        "type": "object"
+      },
+      "WorkerDisabledEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkerDisabledData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "worker.disabled",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "WorkerDisabledEnvelope",
+        "type": "object"
+      },
       "WorkerEligibility": {
         "properties": {
           "id": {
@@ -6421,6 +7527,116 @@
           "unmet"
         ],
         "title": "WorkerEligibility",
+        "type": "object"
+      },
+      "WorkerEnabledData": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/WorkerRow"
+          }
+        },
+        "required": [
+          "worker",
+          "url",
+          "by"
+        ],
+        "title": "WorkerEnabledData",
+        "type": "object"
+      },
+      "WorkerEnabledEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkerEnabledData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "worker.enabled",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "WorkerEnabledEnvelope",
+        "type": "object"
+      },
+      "WorkerEventData": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/WorkerRow"
+          }
+        },
+        "required": [
+          "worker",
+          "url"
+        ],
+        "title": "WorkerEventData",
+        "type": "object"
+      },
+      "WorkerOfflineEnvelope": {
+        "description": "Not seen past the instance's inactive threshold.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkerEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "worker.offline",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "WorkerOfflineEnvelope",
         "type": "object"
       },
       "WorkerPage": {
@@ -9431,7 +10647,7 @@
     },
     "/api/v1/instance/totals": {
       "get": {
-        "description": "What the workers are doing now, for the dashboard's totals.",
+        "description": "What the workers are doing now, for the dashboard's totals, and for admins how\nmany webhooks were turned off for failing.",
         "operationId": "get_instance_totals",
         "responses": {
           "200": {
@@ -11183,6 +12399,524 @@
         ]
       }
     },
+    "/api/v1/webhooks": {
+      "get": {
+        "description": "Every webhook, oldest first.",
+        "operationId": "list_webhooks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Webhooks",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "post": {
+        "description": "Create a webhook. Its signing secret is in this reply only.",
+        "operationId": "create_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewWebhook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}": {
+      "delete": {
+        "description": "Delete a webhook with its delivery log. Deliveries still pending are dropped.",
+        "operationId": "delete_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "get": {
+        "operationId": "get_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "patch": {
+        "description": "Change a webhook. Turning it back on clears its Auto-disabled badge.",
+        "operationId": "update_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}/deliveries": {
+      "get": {
+        "description": "The webhook's delivery log: its deliveries of the last 14 days, newest first.",
+        "operationId": "list_webhook_deliveries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Webhook Deliveries",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/redeliver": {
+      "post": {
+        "description": "Send a delivery's event to its webhook again, with the same message ID and payload,\nas a new delivery with fresh attempts.",
+        "operationId": "redeliver_webhook_delivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "title": "Delivery Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDelivery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Redeliver Webhook Delivery",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}/secret": {
+      "post": {
+        "description": "Replace a webhook's signing secret. The new one is in this reply only; deliveries\nare signed with it from now on, retries included.",
+        "operationId": "regenerate_webhook_secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSecret"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Regenerate Webhook Secret",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}/test": {
+      "post": {
+        "description": "Send a `webhook.test` event to the webhook, whether it is on or off; returns its\ndelivery, which the delivery log then follows.",
+        "operationId": "send_webhook_test_event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDelivery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Send Webhook Test Event",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
     "/api/v1/worker-tokens": {
       "get": {
         "description": "The signed-in member's worker tokens that still connect workers.",
@@ -12597,6 +14331,448 @@
         "summary": "Sign Out Everywhere",
         "tags": [
           "browser"
+        ]
+      }
+    }
+  },
+  "webhooks": {
+    "test.created": {
+      "post": {
+        "description": "A test was created.",
+        "operationId": "test_created_webhooktest_created_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestCreatedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Created Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.finished": {
+      "post": {
+        "description": "A test ended by itself: by its verdict or at its last pair.",
+        "operationId": "test_finished_webhooktest_finished_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestFinishedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Finished Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.paused": {
+      "post": {
+        "description": "Someone paused a test.",
+        "operationId": "test_paused_webhooktest_paused_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestPausedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Paused Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.problem": {
+      "post": {
+        "description": "A worker was Blocked from a test.",
+        "operationId": "test_problem_webhooktest_problem_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestProblemEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Problem Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.resumed": {
+      "post": {
+        "description": "Someone resumed a test.",
+        "operationId": "test_resumed_webhooktest_resumed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestResumedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Resumed Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.started": {
+      "post": {
+        "description": "A test's first pair was reported.",
+        "operationId": "test_started_webhooktest_started_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestStartedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Started Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "test.stopped": {
+      "post": {
+        "description": "Someone finished a test by hand or cancelled it.",
+        "operationId": "test_stopped_webhooktest_stopped_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestStoppedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Stopped Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "webhook.test": {
+      "post": {
+        "description": "An admin sent a test event to one webhook.",
+        "operationId": "webhook_test_webhookwebhook_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookTestEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Webhook Test Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "worker.disabled": {
+      "post": {
+        "description": "Someone disabled a worker.",
+        "operationId": "worker_disabled_webhookworker_disabled_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerDisabledEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Disabled Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "worker.enabled": {
+      "post": {
+        "description": "Someone re-enabled a worker.",
+        "operationId": "worker_enabled_webhookworker_enabled_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerEnabledEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Enabled Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "worker.offline": {
+      "post": {
+        "description": "A worker went unseen past the instance's inactive threshold.",
+        "operationId": "worker_offline_webhookworker_offline_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerOfflineEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Offline Webhook",
+        "tags": [
+          "webhooks"
         ]
       }
     }

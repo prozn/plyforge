@@ -20,6 +20,8 @@ from plyforge.api import (
     tests,
     users,
     v1,
+    webhook_events,
+    webhooks,
     worker,
     worker_tokens,
     workers,
@@ -36,6 +38,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
+from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
 if TYPE_CHECKING:
@@ -64,6 +67,7 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
     passwords: Passwords | None = None,
     migrate: bool = True,
     github_transport: AsyncBaseTransport | None = None,
+    webhook_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Build the app and bind an Instance's Services to it: `build_app` then
     `bind_instance`."""
@@ -75,6 +79,7 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
         draws=draws,
         passwords=passwords,
         github_transport=github_transport,
+        webhook_transport=webhook_transport,
     )
     bind_instance(app, services, migrate=migrate)
     return app
@@ -88,14 +93,20 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
     draws: Draws | None = None,
     passwords: Passwords | None = None,
     github_transport: AsyncBaseTransport | None = None,
+    webhook_transport: AsyncBaseTransport | None = None,
+    webhook_poll_seconds: float | None = POLL_SECONDS,
+    webhook_timeout_seconds: float = TIMEOUT_SECONDS,
 ) -> Services:
     """An Instance's Services. Nothing touches the database until the app starts.
-    GitHub is reached over `github_transport`, the network by default, and SPSA tests
+    GitHub is reached over `github_transport` and webhooks over `webhook_transport`, the
+    network by default, delivered every `webhook_poll_seconds` (None leaves each pass to
+    `webhook_events.deliver`) with `webhook_timeout_seconds` for each attempt, and SPSA tests
     draw their signs from `draws`, the operating system's randomness by default."""
+    clock = clock or SystemClock()
     return Services(
         settings=settings,
         database=database or Database.connect(settings.database_url),
-        clock=clock or SystemClock(),
+        clock=clock,
         draws=draws or SystemDraws(),
         mirrors=Mirrors(settings.data_dir / "mirrors", allow_file=settings.allow_file_repos),
         github=GitHub(github_transport),
@@ -103,6 +114,13 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         networks=NetworkStore(settings.data_dir / "networks"),
         pgns=PgnStore(settings.data_dir / "pgns"),
         passwords=passwords or Passwords(),
+        webhooks=Webhooks(
+            clock,
+            webhook_events.renderer(clock, settings.public_url),
+            webhook_transport,
+            poll_seconds=webhook_poll_seconds,
+            timeout_seconds=webhook_timeout_seconds,
+        ),
     )
 
 
@@ -137,6 +155,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(_prune_pgns_regularly, services)
+            tasks.start_soon(_run_webhooks, services)
             try:
                 yield
             finally:
@@ -159,6 +178,22 @@ async def _prune_pgns_regularly(services: Services) -> None:
                 await tests.prune_pgns(db, services)
         except Exception:
             logger.exception("Applying the PGN retention settings failed; retrying later")
+
+
+async def _run_webhooks(services: Services) -> None:
+    """Every POLL_SECONDS, deliver the webhook events that are due."""
+    poll = services.webhooks.poll_seconds
+    if poll is None:
+        return
+    while True:
+        await anyio.sleep(poll)
+        # Shielded, so shutting down lets the deliveries in flight finish and record
+        # their attempts, rather than sending them again after the restart.
+        with anyio.CancelScope(shield=True):
+            try:
+                await webhook_events.deliver(services)
+            except Exception:
+                logger.exception("Delivering webhooks failed; retrying later")
 
 
 def build_app(web_dir: Path | None = None) -> FastAPI:
@@ -192,7 +227,9 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(worker_tokens.router)
     app.include_router(api_tokens.router)
     app.include_router(workers.router)
+    app.include_router(webhooks.router)
     app.include_router(worker.router)
+    app.webhooks.include_router(webhook_events.schemas)
     if web_dir is not None:
         spa.install(app, web_dir)
     return app

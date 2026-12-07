@@ -24,6 +24,15 @@ describe("entryDetail", () => {
     expect(entryDetail(entry({ details: { priority: 0, throughput: 100 } }))).toBe("");
   });
 
+  it("says only that a webhook's URL changed, never what it is", () => {
+    const edit = entry({
+      action: "webhook.edited",
+      subject_type: "webhook",
+      details: { name: { from: "chat", to: "alerts" }, url: "set" },
+    });
+    expect(entryDetail(edit)).toBe("Name chat → alerts, URL changed");
+  });
+
   it("names what an Engine edit changed", () => {
     const edit = entry({
       action: "engine.edited",

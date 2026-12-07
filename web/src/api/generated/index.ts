@@ -7,4 +7,5 @@ export * from "./instance/instance";
 export * from "./networks/networks";
 export * from "./tests/tests";
 export * from "./users/users";
+export * from "./webhooks/webhooks";
 export * from "./workers/workers";

@@ -35,6 +35,8 @@ import { TestReport } from "@/pages/TestReport";
 import { UserPage } from "@/pages/UserPage";
 import { Users } from "@/pages/Users";
 import { atLeast } from "@/pages/userLabels";
+import { WebhookPage } from "@/pages/WebhookPage";
+import { Webhooks } from "@/pages/Webhooks";
 import { WorkerPage } from "@/pages/WorkerPage";
 import { Workers } from "@/pages/Workers";
 import { WorkerTokens } from "@/pages/WorkerTokens";
@@ -130,6 +132,17 @@ const testDefaultsRoute = settingsSection(SETTINGS_SECTIONS.testDefaults, TestDe
 const storageRoute = settingsSection(SETTINGS_SECTIONS.storage, Storage);
 const usersRoute = settingsSection(SETTINGS_SECTIONS.users, Users);
 const auditRoute = settingsSection(SETTINGS_SECTIONS.auditLog, AuditLog);
+const WEBHOOKS = SETTINGS_SECTIONS.webhooks;
+const webhooksRoute = settingsSection(WEBHOOKS, Webhooks);
+// Under Webhooks, which the sidebar shows as the current section.
+const webhookRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: `${WEBHOOKS.path}/$webhookId`,
+  beforeLoad: ({ context }) => {
+    if (!atLeast(context.me.role, WEBHOOKS.role)) throw redirect({ to: ENGINES.to });
+  },
+  component: WebhookPage,
+});
 
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -275,6 +288,8 @@ const routeTree = rootRoute.addChildren([
       testDefaultsRoute,
       storageRoute,
       usersRoute,
+      webhooksRoute,
+      webhookRoute,
       auditRoute,
     ]),
     newTestRoute,

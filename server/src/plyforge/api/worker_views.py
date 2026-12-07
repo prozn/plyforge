@@ -456,18 +456,32 @@ async def blocked_tests(
     return [(block, test) for block, test in rows]
 
 
+async def _find_listed(db: AsyncSession, worker_id: uuid.UUID) -> _Listed | None:
+    found = (await db.execute(_listed().where(models.Worker.id == worker_id))).one_or_none()
+    return None if found is None else _Listed(*found)
+
+
+async def _row_at(db: AsyncSession, listed: _Listed, now: datetime) -> WorkerRow:
+    since = await inactive_since(db, now)
+    activity = await _activity(db, [listed.worker.id], now)
+    return _row(listed, activity, active=listed.worker.last_seen_at > since)
+
+
+async def worker_row(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> WorkerRow | None:
+    """The worker's row of the Workers table, if it exists."""
+    listed = await _find_listed(db, worker_id)
+    return None if listed is None else await _row_at(db, listed, now)
+
+
 async def detail(
     db: AsyncSession, user: models.User, worker_id: uuid.UUID, now: datetime
 ) -> WorkerDetail:
     """The worker page, as `user` sees it."""
-    found = (await db.execute(_listed().where(models.Worker.id == worker_id))).one_or_none()
-    if found is None:
+    listed = await _find_listed(db, worker_id)
+    if listed is None:
         raise worker_not_found(worker_id)
-    listed = _Listed(*found)
     worker, token = listed.worker, listed.token
-    since = await inactive_since(db, now)
-    activity = await _activity(db, [worker.id], now)
-    row = _row(listed, activity, active=worker.last_seen_at > since)
+    row = await _row_at(db, listed, now)
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await blocked_tests(db, worker.id)
     tests = await _worker_tests(db, {test.id for _, test in blocked})

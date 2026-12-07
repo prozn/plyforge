@@ -605,6 +605,7 @@ describe("followInstance", () => {
         threads_busy: 4 * workers_playing,
         games_per_minute: 7.5 * workers_playing,
         tests_running: 1,
+        webhooks_auto_disabled: null,
       });
       const server = await answeringServer(queryClient, getGetInstanceTotalsQueryKey(), [
         totals(0),

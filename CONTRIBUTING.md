@@ -121,8 +121,9 @@ count too.
 - Record every change people make in the audit log (`plyforge.audit`). A route takes
   `CurrentAuditor`, or `AdminAuditor` for admins only, in place of the signed-in user,
   or `SessionAuditor` for what no API token may do: managing tokens, and setting a
-  password or an Engine credential. It calls `auditor.record(action, subject,
-  details=…)` before it commits, so the entry commits with the change. Changes made outside a signed-in request, such as joining or
+  password or an Engine credential (`AdminSessionAuditor` for webhooks, admins only).
+  It calls `auditor.record(action, subject, details=…)` before it commits, so the
+  entry commits with the change. Changes made outside a signed-in request, such as joining or
   a worker connecting, call `audit.record` with their actor; what the instance does by
   itself to a test goes through `audit.record_test_event`. A new kind of change is a
   new `AuditAction`, which needs no migration, and a label in
@@ -149,6 +150,9 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   in the same test is a restart. `instance.clock` controls time, and
   `instance.draws` chooses the signs an SPSA test draws next.
   `instance.events(path)` reads an event stream event by event, as a browser would.
+  Webhooks go to `instance.webhooks`, a receiver in `tools/webhook_receiver.py`, and
+  are sent only when the test calls `instance.deliver_webhooks()`, which runs one pass
+  of the background task that polls every 10 seconds on a real instance.
   Fakes for the true boundaries live in `tools/`: `stub_engine.py` (a bare git repo
   holding a C engine, served over `file://`) and `fake_fastchess.py` (replays
   recorded fastchess stdout from `tools/fastchess_streams/`) and `fake_github.py` (GitHub's
