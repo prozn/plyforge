@@ -22,6 +22,7 @@ import type {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
+  DisableWorker,
   Eligibility,
   GetEligibilityParams,
   ListWorkersParams,
@@ -1073,6 +1074,193 @@ export const useRetryWorkerBlock = <
   TContext
 > => {
   return useMutation(getRetryWorkerBlockMutationOptions(options), queryClient);
+};
+export const getDisableWorkerUrl = (workerId: string) => {
+  return `/api/v1/workers/${workerId}/disable`;
+};
+
+/**
+ * Disable the worker instance-wide, with a reason: it gets no more work until it is
+ * re-enabled, and stops its Batch at its next report, keeping the pairs it reported.
+ * Its results are untouched. Approvers disable any worker, at their level, even one its
+ * owner disabled; its owner, their own. Returns the worker page.
+ * @summary Disable Worker
+ */
+export const disableWorker = async (
+  workerId: string,
+  disableWorkerBody: DisableWorker,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerDetail> => {
+  return apiFetch<WorkerDetail>(getDisableWorkerUrl(workerId), {
+    ...options,
+    method: "POST",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(disableWorkerBody),
+  });
+};
+
+export const getDisableWorkerMutationKey = () => ["disableWorker"] as const;
+
+export const getDisableWorkerMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof disableWorker>>,
+    TError,
+    DisableWorkerMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof disableWorker>>,
+  TError,
+  DisableWorkerMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDisableWorkerMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof disableWorker>>,
+    DisableWorkerMutationVariables
+  > = (props) => {
+    const { workerId, data } = props ?? {};
+
+    return disableWorker(workerId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DisableWorkerMutationResult = NonNullable<Awaited<ReturnType<typeof disableWorker>>>;
+export type DisableWorkerMutationBody = DisableWorker;
+export type DisableWorkerMutationError = ValidationProblemDetail | ProblemDetail;
+export type DisableWorkerMutationVariables = { workerId: string; data: DisableWorker };
+
+/**
+ * Disable the worker instance-wide, with a reason: it gets no more work until it is
+ * re-enabled, and stops its Batch at its next report, keeping the pairs it reported.
+ * Its results are untouched. Approvers disable any worker, at their level, even one its
+ * owner disabled; its owner, their own. Returns the worker page.
+ * @summary Disable Worker
+ */
+export const useDisableWorker = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof disableWorker>>,
+      TError,
+      DisableWorkerMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof disableWorker>>,
+  TError,
+  DisableWorkerMutationVariables,
+  TContext
+> => {
+  return useMutation(getDisableWorkerMutationOptions(options), queryClient);
+};
+export const getEnableWorkerUrl = (workerId: string) => {
+  return `/api/v1/workers/${workerId}/enable`;
+};
+
+/**
+ * Re-enable a disabled worker, so it may be given work again at its next request.
+ * Only the level that disabled it may: its owner, or an approver. Returns the worker
+ * page.
+ * @summary Enable Worker
+ */
+export const enableWorker = async (
+  workerId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkerDetail> => {
+  return apiFetch<WorkerDetail>(getEnableWorkerUrl(workerId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getEnableWorkerMutationKey = () => ["enableWorker"] as const;
+
+export const getEnableWorkerMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof enableWorker>>,
+    TError,
+    EnableWorkerMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof enableWorker>>,
+  TError,
+  EnableWorkerMutationVariables,
+  TContext
+> => {
+  const mutationKey = getEnableWorkerMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof enableWorker>>,
+    EnableWorkerMutationVariables
+  > = (props) => {
+    const { workerId } = props ?? {};
+
+    return enableWorker(workerId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type EnableWorkerMutationResult = NonNullable<Awaited<ReturnType<typeof enableWorker>>>;
+
+export type EnableWorkerMutationError = ValidationProblemDetail | ProblemDetail;
+export type EnableWorkerMutationVariables = { workerId: string };
+
+/**
+ * Re-enable a disabled worker, so it may be given work again at its next request.
+ * Only the level that disabled it may: its owner, or an approver. Returns the worker
+ * page.
+ * @summary Enable Worker
+ */
+export const useEnableWorker = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof enableWorker>>,
+      TError,
+      EnableWorkerMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof enableWorker>>,
+  TError,
+  EnableWorkerMutationVariables,
+  TContext
+> => {
+  return useMutation(getEnableWorkerMutationOptions(options), queryClient);
 };
 export const getGetWorkerPinsUrl = (workerId: string) => {
   return `/api/v1/workers/${workerId}/pins`;

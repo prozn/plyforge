@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import anyio
 import pytest
 from fake_fastchess import Staging
-from report_hook import ReportHook
+from report_hook import FinishedPairsHook
 from stub_engine import DEFAULT_BENCH
 
 from conftest import PATCH_BENCH, drawn_pairs, raw_worker, setup_test
@@ -346,20 +346,6 @@ async def test_a_finished_test_can_be_deleted(
     assert again.status_code == HTTPStatus.NOT_FOUND
 
 
-class _FinishedPairsHook(ReportHook):
-    """Sets `reported` once a report that finishes pairs has been delivered."""
-
-    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
-        super().__init__(inner, lambda _n, _request: None)
-        self.reported = anyio.Event()
-
-    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        response = await super().handle_async_request(request)
-        if self.delivered and self.delivered[-1]["finished"]:
-            self.reported.set()
-        return response
-
-
 # Pause answers the next report with `stop`; a deleted test drops it. Finish and
 # cancel stop the worker as pause does.
 @pytest.mark.parametrize("action", ["pause", "delete"])
@@ -373,7 +359,7 @@ async def test_a_real_worker_stops_fastchess_mid_batch(
     # Long enough to act between two reports: the test harness serves one request at a
     # time on its shared database connection.
     report_interval = 1.0
-    hook = _FinishedPairsHook(instance.transport)
+    hook = FinishedPairsHook(instance.transport)
     # Game 3 finishes pair 0, then fastchess plays on far longer than the test waits.
     staging = Staging(pause_after=3, pause_seconds=60.0)
 

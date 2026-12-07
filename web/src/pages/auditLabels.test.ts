@@ -157,6 +157,20 @@ describe("entryDetail", () => {
     expect(entryDetail(retried)).toBe("box-1, by a retry");
   });
 
+  it("gives the reason a worker was disabled or re-enabled, and at which level", () => {
+    const byApprover = entry({
+      action: "worker.disabled",
+      details: { reason: "flaky RAM", level: "approver" },
+    });
+    const byOwner = entry({
+      action: "worker.enabled",
+      details: { reason: "taking it home", level: "owner" },
+    });
+
+    expect(entryDetail(byApprover)).toBe("“flaky RAM”, as an approver");
+    expect(entryDetail(byOwner)).toBe("“taking it home”, as its owner");
+  });
+
   it("marks a credential set without showing it", () => {
     const settings = entry({
       action: "instance.settings_changed",

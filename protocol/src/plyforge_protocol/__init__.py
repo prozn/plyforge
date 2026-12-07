@@ -50,6 +50,12 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
    `pgns-deleted`.
 
+A worker disabled on the instance gets no work until someone re-enables it there. Its
+next report, bench or Batch request tells it, with a `Disabled` saying who disabled it
+and why: a report or bench says `stop`, and the Batch's lease ends as for a pause, its
+reported pairs kept and the rest back to the test. A `BatchOffer` holds no Batch and a
+`retry_after` of about 5 minutes: keep asking at that pace.
+
 A Batch of an SPSA test carries `perturbations` that tile its pairs in order. Play
 each one's pairs with its option values, and report it, with the signs it was issued
 with and its results, once all its pairs are played: a report counts the pairs of
@@ -90,7 +96,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 16
+PROTOCOL_VERSION = 17
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -554,11 +560,21 @@ class Perturbation(Message):
         return self
 
 
+class Disabled(Message):
+    """Why the worker gets no work: it is disabled on the instance, by `by` (a username),
+    until someone re-enables it there."""
+
+    by: str
+    reason: str
+
+
 class BatchOffer(Message):
-    """A Batch to play, or how long to wait before asking again."""
+    """A Batch to play, or how long to wait before asking again; with `disabled` when the
+    worker is disabled, which gets no Batch."""
 
     batch: Batch | None = None
     retry_after: float | None = None
+    disabled: Disabled | None = None
 
 
 class BenchResult(Message):
@@ -667,12 +683,14 @@ class PlayBatch(Message):
 
 
 class StopBatch(Message):
-    """Don't play the Batch: the worker is Blocked from the test, or the test has
-    finished, and the Batch's pairs went back to it. Ask for another Batch next."""
+    """Don't play the Batch: the worker is Blocked from the test or disabled, or the test
+    has finished, and the Batch's pairs went back to it. Ask for another Batch next."""
 
     action: Literal["stop"] = "stop"
     # None when the bench failed and so measured no speed.
     nps_factor: float | None = None
+    # Set when the worker is disabled.
+    disabled: Disabled | None = None
 
 
 # The reply to a bench.
@@ -732,6 +750,8 @@ class Report(Message):
 class ReportReply(Message):
     action: Literal["continue", "stop"]
     lease_seconds: float
+    # Set, with `stop`, when the worker is disabled.
+    disabled: Disabled | None = None
 
 
 __all__ = [
@@ -773,6 +793,7 @@ __all__ = [
     "CoreClassUse",
     "CoreLayout",
     "CpuFlag",
+    "Disabled",
     "Failure",
     "FileFailure",
     "Hello",

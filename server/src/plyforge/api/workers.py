@@ -18,6 +18,7 @@ from plyforge.api.deps import (
 )
 from plyforge.api.engines import profile_named
 from plyforge.api.schemas import (
+    DisableWorker,
     Eligibility,
     EligibilityQuery,
     UnmetRequirement,
@@ -32,15 +33,17 @@ from plyforge.api.tests import publish_test
 from plyforge.api.worker_views import (
     blocked_tests,
     detail,
+    disabled_view,
     publish_worker,
     section_page,
     totals,
+    with_disabler,
     worker_not_found,
 )
 from plyforge.audit import Auditor, of_worker
 from plyforge.builds import BuildSnapshot
-from plyforge.eligibility import Requirements, SideRequirements, pins_of, unmet
-from plyforge.permissions import may_retry_block, may_retry_worker
+from plyforge.eligibility import Requirement, Requirements, SideRequirements, pins_of, unmet
+from plyforge.permissions import disable_level, may_enable, may_retry_block, may_retry_worker
 from plyforge.problems import RESPONSES, Problem
 from plyforge.services import Services
 from plyforge.workers import block_not_found, inactive_since, retry_blocks
@@ -76,14 +79,17 @@ async def get_eligibility(
         query.syzygy,
     )
     rows = await db.execute(
-        select(models.Worker, models.User.username)
-        .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
-        .join(models.User, models.User.id == models.WorkerToken.user_id)
-        .where(models.Worker.last_seen_at > await inactive_since(db, services.clock.now()))
+        with_disabler(
+            select(models.Worker, models.User.username)
+            .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
+            .join(models.User, models.User.id == models.WorkerToken.user_id)
+            .where(models.Worker.last_seen_at > await inactive_since(db, services.clock.now()))
+        )
     )
     workers: list[WorkerEligibility] = []
-    for worker, owner in rows:
+    for worker, owner, disabled_by in rows:
         capabilities = Capabilities.model_validate(worker.capabilities)
+        disabled = disabled_view(worker, disabled_by)
         workers.append(
             WorkerEligibility(
                 id=worker.id,
@@ -94,7 +100,17 @@ async def get_eligibility(
                 unmet=[
                     UnmetRequirement(requirement=u.requirement, detail=u.detail)
                     for u in unmet(capabilities, requirements, pins_of(worker))
-                ],
+                ]
+                + (
+                    []
+                    if disabled is None
+                    else [
+                        UnmetRequirement(
+                            requirement=Requirement.DISABLED,
+                            detail=f"Disabled by {disabled.by}: {disabled.reason}",
+                        )
+                    ]
+                ),
             )
         )
     workers.sort(key=lambda w: (bool(w.unmet), w.name.lower()))
@@ -121,8 +137,9 @@ async def list_workers(
     return await section_page(db, user, filters, services.clock.now())
 
 
-async def _find_worker(db: Db, worker_id: uuid.UUID) -> models.Worker:
-    worker = await db.get(models.Worker, worker_id)
+async def _find_worker(db: Db, worker_id: uuid.UUID, *, lock: bool = False) -> models.Worker:
+    """The worker, locked if `lock`, so changes to it take turns."""
+    worker = await db.get(models.Worker, worker_id, with_for_update=lock, populate_existing=lock)
     if worker is None:
         raise worker_not_found(worker_id)
     return worker
@@ -223,3 +240,93 @@ async def retry_worker_block(
             "approver may retry it.",
         )
     return await _retry(db, services, auditor, worker, blocked)
+
+
+async def _publish_disable(db: Db, services: Services, worker: models.Worker) -> None:
+    """Tell the streams that the worker was disabled or re-enabled: the Workers pages,
+    and the pages of the tests it holds a live lease on, whose workers tables show it."""
+    publish_worker(services, worker.id)
+    leased = await db.scalars(
+        select(models.Batch.test_id)
+        .distinct()
+        .where(
+            models.Batch.worker_id == worker.id,
+            models.Batch.lease_expires_at > services.clock.now(),
+        )
+    )
+    for test_id in leased.all():
+        await publish_test(db, services, test_id)
+
+
+@router.post("/{worker_id}/disable")
+async def disable_worker(
+    worker_id: uuid.UUID,
+    body: DisableWorker,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+) -> WorkerDetail:
+    """Disable the worker instance-wide, with a reason: it gets no more work until it is
+    re-enabled, and stops its Batch at its next report, keeping the pairs it reported.
+    Its results are untouched. Approvers disable any worker, at their level, even one its
+    owner disabled; its owner, their own. Returns the worker page."""
+    worker = await _find_worker(db, worker_id, lock=True)
+    owner_id = await _owner_id(db, worker)
+    if disable_level(auditor.actor, owner_id) is None:
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "disable-forbidden",
+            "Only the worker's owner or an approver may disable it.",
+        )
+    level = disable_level(auditor.actor, owner_id, worker.disabled_level)
+    if level is None:
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "worker-already-disabled",
+            f"Worker {worker.name} is already disabled.",
+        )
+    worker.disabled_at = services.clock.now()
+    worker.disabled_reason = body.reason
+    worker.disabled_by_id = auditor.actor.id
+    worker.disabled_level = level
+    auditor.record(
+        models.AuditAction.WORKER_DISABLED,
+        of_worker(worker),
+        details={"reason": body.reason, "level": level},
+    )
+    await db.commit()
+    await _publish_disable(db, services, worker)
+    return await detail(db, auditor.actor, worker.id, services.clock.now())
+
+
+@router.post("/{worker_id}/enable")
+async def enable_worker(
+    worker_id: uuid.UUID, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> WorkerDetail:
+    """Re-enable a disabled worker, so it may be given work again at its next request.
+    Only the level that disabled it may: its owner, or an approver. Returns the worker
+    page."""
+    worker = await _find_worker(db, worker_id, lock=True)
+    level = worker.disabled_level
+    if level is None:
+        raise Problem(
+            HTTPStatus.CONFLICT, "worker-not-disabled", f"Worker {worker.name} isn't disabled."
+        )
+    if not may_enable(auditor.actor, await _owner_id(db, worker), level):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "enable-forbidden",
+            "Only the worker's owner may re-enable it."
+            if level == models.DisableLevel.OWNER
+            else "Only an approver may re-enable a worker an approver disabled.",
+        )
+    auditor.record(
+        models.AuditAction.WORKER_ENABLED,
+        of_worker(worker),
+        details={"reason": worker.disabled_reason, "level": level},
+    )
+    worker.disabled_at = worker.disabled_reason = None
+    worker.disabled_by_id = worker.disabled_level = None
+    await db.commit()
+    await _publish_disable(db, services, worker)
+    return await detail(db, auditor.actor, worker.id, services.clock.now())

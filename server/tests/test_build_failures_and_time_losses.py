@@ -52,7 +52,7 @@ async def test_a_build_failure_blocks_the_worker_with_its_log(
         other = await working.request_batch(bench=False)
 
     assert response.status_code == HTTPStatus.OK, response.text
-    assert response.json() == {"action": "stop", "nps_factor": None}
+    assert response.json() == {"action": "stop", "nps_factor": None, "disabled": None}
     assert again is None
     assert other is not None
     assert other["pair_start"] == batch["pair_start"]

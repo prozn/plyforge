@@ -3,19 +3,20 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
-import type { WorkerRow, WorkerState } from "@/api/generated/model";
+import type { WorkerDisabled, WorkerRow, WorkerState } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
-import { coreUseLabel, npsLabel, PROBLEM_HINTS, problemLabel } from "./workerLabels";
+import { coreUseLabel, disabledLabel, npsLabel, PROBLEM_HINTS, problemLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app");
 
 // Playing and Idle share one paged list, Playing first.
 const ACTIVE_PAGE = 50;
+const DISABLED_PAGE = 25;
 const OFFLINE_PAGE = 25;
 /** Where this browser keeps a member's "Mine" toggle. */
 const mineKey = (username: string) => `plyforge.workers.mine.${username}`;
@@ -27,11 +28,16 @@ export function Workers() {
   const [mine, setMine] = useStoredToggle(mineKey(me.username));
   const [showOffline, setShowOffline] = useState(false);
   const [activeOffset, setActiveOffset] = useState(0);
+  const [disabledOffset, setDisabledOffset] = useState(0);
   const [offset, setOffset] = useState(0);
   // Refreshed each minute as well, since a worker going quiet sends no event but moves
   // it to Offline.
   const active = useListWorkers(
     { section: "active", mine, limit: ACTIVE_PAGE, offset: activeOffset },
+    { query: { placeholderData: keepPreviousData, refetchInterval: 60_000 } },
+  );
+  const disabled = useListWorkers(
+    { section: "disabled", mine, limit: DISABLED_PAGE, offset: disabledOffset },
     { query: { placeholderData: keepPreviousData, refetchInterval: 60_000 } },
   );
   const offline = useListWorkers(
@@ -47,8 +53,15 @@ export function Workers() {
   const activeTotal = active.data?.total ?? 0;
   // A page holds only part of a section, so its count would mislead.
   const activePaged = activeTotal > ACTIVE_PAGE;
+  const disabledTotal = disabled.data?.total ?? 0;
   const offlineTotal = offline.data?.total ?? 0;
-  const none = active.data && offline.data && rows.length === 0 && offlineTotal === 0;
+  const none =
+    active.data &&
+    disabled.data &&
+    offline.data &&
+    rows.length === 0 &&
+    disabledTotal === 0 &&
+    offlineTotal === 0;
 
   return (
     <>
@@ -60,6 +73,7 @@ export function Workers() {
             onChange={(event) => {
               setMine(event.target.checked);
               setActiveOffset(0);
+              setDisabledOffset(0);
               setOffset(0);
             }}
           />
@@ -101,6 +115,18 @@ export function Workers() {
                 onOffset={setActiveOffset}
               />
             )}
+            {disabledTotal > 0 && (
+              <Section title="Disabled" total={disabledTotal}>
+                {disabled.data?.items.map((worker) => (
+                  <Row key={worker.id} worker={worker} />
+                ))}
+              </Section>
+            )}
+            <PagerRow
+              page={{ total: disabledTotal, offset: disabledOffset }}
+              size={DISABLED_PAGE}
+              onOffset={setDisabledOffset}
+            />
             {offlineTotal > 0 && (
               <Section
                 title="Offline"
@@ -227,7 +253,8 @@ const HEADINGS = [
 
 /** A Pager under a section of the table, once the section doesn't fit on one page. */
 function PagerRow(props: ComponentProps<typeof Pager>) {
-  if (props.page && props.page.total <= props.size) return null;
+  // Kept while past the last page, so the Pager can go back to one the section still has.
+  if (props.page && props.page.total <= props.size && props.page.offset === 0) return null;
   return (
     <tbody>
       <tr>
@@ -306,6 +333,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         ) : (
           <span className="text-muted-foreground">–</span>
         )}
+        {worker.disabled && <DisabledBadge disabled={worker.disabled} className="mt-0.5" full />}
         <ProblemBadges worker={worker} className="mt-0.5" />
       </td>
       <td className="max-w-56 px-2 py-1.5">
@@ -365,6 +393,39 @@ export function WorkerStateBadge({ state }: { state: WorkerState }) {
     >
       {state === "playing" && <span className="size-1.5 animate-pulse rounded-full bg-green-500" />}
       {STATE_LABELS[state]}
+    </span>
+  );
+}
+
+/**
+ * That a worker is disabled, with who disabled it and why: in full, or on hover.
+ */
+export function DisabledBadge({
+  disabled,
+  full = false,
+  className,
+}: {
+  disabled: WorkerDisabled;
+  full?: boolean;
+  className?: string;
+}) {
+  const label = disabledLabel(disabled);
+  return (
+    <span
+      title={label}
+      className={cn(
+        "inline-block max-w-72 truncate rounded bg-red-500/15 px-1.5 py-0.5 align-middle text-xs font-medium text-red-700 dark:text-red-300",
+        className,
+      )}
+      data-testid="worker-disabled"
+    >
+      {full ? (
+        label
+      ) : (
+        <>
+          Disabled<span className="sr-only">{` by ${disabled.by}: ${disabled.reason}`}</span>
+        </>
+      )}
     </span>
   );
 }

@@ -50,6 +50,7 @@ import {
   TEST_TYPE_LABELS,
 } from "./testLabels";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
+import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/tests/$testId");
@@ -497,6 +498,7 @@ function WorkerRow({
       <TableCell>
         <div className="flex items-center gap-2">
           <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
+          {worker.disabled && <DisabledBadge disabled={worker.disabled} />}
           {worker.block?.reason === "build_failed" && (
             <Link
               className="text-sm whitespace-nowrap underline underline-offset-2"

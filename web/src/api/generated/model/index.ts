@@ -130,6 +130,8 @@ export const AuditAction = {
   api_tokenrevoked: "api_token.revoked",
   workerregistered: "worker.registered",
   workerpins_changed: "worker.pins_changed",
+  workerdisabled: "worker.disabled",
+  workerenabled: "worker.enabled",
   bookcreated: "book.created",
   bookdeleted: "book.deleted",
   bookrestored: "book.restored",
@@ -582,6 +584,24 @@ export interface DevValues {
 }
 
 /**
+ * Who disabled a worker, and so who may re-enable it.
+ */
+export type DisableLevel = (typeof DisableLevel)[keyof typeof DisableLevel];
+
+export const DisableLevel = {
+  owner: "owner",
+  approver: "approver",
+} as const;
+
+export interface DisableWorker {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  reason: string;
+}
+
+/**
  * A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
  * which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
  * Dev's is never a default, and a draft previews without one.
@@ -679,6 +699,7 @@ export const Requirement = {
   memory: "memory",
   syzygy: "syzygy",
   pins: "pins",
+  disabled: "disabled",
 } as const;
 
 export interface UnmetRequirement {
@@ -1836,6 +1857,17 @@ export interface TestUpdated {
 }
 
 /**
+ * Why a worker gets no work: who disabled it, when and why. Only `level` may
+ * re-enable it: its owner, or an approver.
+ */
+export interface WorkerDisabled {
+  by: string;
+  level: DisableLevel;
+  reason: string;
+  since: string;
+}
+
+/**
  * Playing a Batch of the test now, idle on it, or Blocked from it.
  */
 export type TestWorkerStatus = (typeof TestWorkerStatus)[keyof typeof TestWorkerStatus];
@@ -1853,6 +1885,7 @@ export interface TestWorker {
   block: Block | null;
   compiler: string | null;
   cpu: string | null;
+  disabled: WorkerDisabled | null;
   id: string;
   last_report_at: string | null;
   name: string;
@@ -1945,6 +1978,7 @@ export interface WorkerRow {
   core_classes: WorkerCoreClass[];
   cpu: string | null;
   current_test: WorkerTest | null;
+  disabled: WorkerDisabled | null;
   games_7d: number;
   id: string;
   last_seen_at: string;
@@ -2075,9 +2109,12 @@ export interface WorkerDetail {
   cpus: number | null;
   created_at: string;
   current_test: WorkerTest | null;
+  disabled: WorkerDisabled | null;
   games_7d: number;
   id: string;
   last_seen_at: string;
+  may_disable: boolean;
+  may_enable: boolean;
   may_retry_all: boolean;
   name: string;
   os: OperatingSystem;
@@ -2113,12 +2150,14 @@ export interface WorkerPins {
 }
 
 /**
- * The Workers table's sections: Playing and Idle workers, or Offline ones.
+ * The Workers table's sections: Playing and Idle workers, Disabled ones, whether
+ * seen lately or not, or Offline ones.
  */
 export type WorkerSection = (typeof WorkerSection)[keyof typeof WorkerSection];
 
 export const WorkerSection = {
   active: "active",
+  disabled: "disabled",
   offline: "offline",
 } as const;
 

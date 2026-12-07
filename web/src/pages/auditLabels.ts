@@ -63,6 +63,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "api_token.revoked": "API token revoked",
   "worker.registered": "Worker registered",
   "worker.pins_changed": "Engine pins changed",
+  "worker.disabled": "Worker disabled",
+  "worker.enabled": "Worker re-enabled",
   "book.created": "Book added",
   "book.deleted": "Book deleted",
   "book.restored": "Book restored",
@@ -312,6 +314,9 @@ export function entryDetail(entry: AuditEntry): string {
       return apiToken(details);
     case "worker.registered":
       return `With token ${text(details.token)}`;
+    case "worker.disabled":
+    case "worker.enabled":
+      return `“${text(details.reason)}”, ${details.level === "owner" ? "as its owner" : "as an approver"}`;
     case "engine.created":
       return text(details.repo_url);
     case "engine.edited":

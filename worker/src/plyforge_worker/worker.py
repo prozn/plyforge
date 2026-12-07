@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
     from anyio.abc import TaskGroup
 
-    from plyforge_protocol import Batch, BuildSpec, Perturbation, ReportReply, Side
+    from plyforge_protocol import Batch, BuildSpec, Disabled, Perturbation, ReportReply, Side
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
 
@@ -79,6 +79,13 @@ def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
         if path.is_file()
     )
     return gzip.compress(text.encode()) if text else None
+
+
+def _log_disabled(disabled: Disabled, wait: float | None = None) -> None:
+    """Say that the instance disabled this worker, by whom and why, which only someone
+    re-enabling it there undoes."""
+    then = f"; asking again in {wait / 60:.0f} min" if wait is not None else ""
+    logger.warning("This worker is disabled by %s: %s%s", disabled.by, disabled.reason, then)
 
 
 def _retryable(problem: InstanceProblem) -> bool:
@@ -219,7 +226,10 @@ class Worker:
         await self._current_machine()
         offer = await self._instance.request_batch()
         if offer.batch is None:
-            return offer.retry_after or self._retry_after
+            wait = offer.retry_after or self._retry_after
+            if offer.disabled is not None:
+                _log_disabled(offer.disabled, wait)
+            return wait
         await self._play(offer.batch)
         return None
 
@@ -414,6 +424,8 @@ class Worker:
             self._drop(batch, problem)
             return False
         if not isinstance(reply, PlayBatch):
+            if reply.disabled is not None:
+                _log_disabled(reply.disabled)
             logger.warning("Batch %d: not played; the instance said stop", batch.id)
             return False
         if stop.is_set():  # a report during the bench said the test is done
@@ -551,6 +563,8 @@ class Worker:
         if reply is not None:
             reported.clear()
             reported.update(finished)
+            if reply.disabled is not None:
+                _log_disabled(reply.disabled)
         return reply
 
     async def _deliver[T](

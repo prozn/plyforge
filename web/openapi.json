@@ -203,6 +203,8 @@
           "api_token.revoked",
           "worker.registered",
           "worker.pins_changed",
+          "worker.disabled",
+          "worker.enabled",
           "book.created",
           "book.deleted",
           "book.restored",
@@ -1430,6 +1432,30 @@
           "ref"
         ],
         "title": "DevValues",
+        "type": "object"
+      },
+      "DisableLevel": {
+        "description": "Who disabled a worker, and so who may re-enable it.",
+        "enum": [
+          "owner",
+          "approver"
+        ],
+        "title": "DisableLevel",
+        "type": "string"
+      },
+      "DisableWorker": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "DisableWorker",
         "type": "object"
       },
       "DraftSide": {
@@ -3664,7 +3690,8 @@
           "threads",
           "memory",
           "syzygy",
-          "pins"
+          "pins",
+          "disabled"
         ],
         "title": "Requirement",
         "type": "string"
@@ -5477,6 +5504,16 @@
             ],
             "title": "Cpu"
           },
+          "disabled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerDisabled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5536,6 +5573,7 @@
           "pairs",
           "status",
           "block",
+          "disabled",
           "last_report_at"
         ],
         "title": "TestWorker",
@@ -6154,6 +6192,16 @@
               }
             ]
           },
+          "disabled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerDisabled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "games_7d": {
             "title": "Games 7D",
             "type": "integer"
@@ -6167,6 +6215,14 @@
             "format": "date-time",
             "title": "Last Seen At",
             "type": "string"
+          },
+          "may_disable": {
+            "title": "May Disable",
+            "type": "boolean"
+          },
+          "may_enable": {
+            "title": "May Enable",
+            "type": "boolean"
           },
           "may_retry_all": {
             "title": "May Retry All",
@@ -6277,6 +6333,7 @@
           "last_seen_at",
           "block_count",
           "problems",
+          "disabled",
           "created_at",
           "cpus",
           "ram_mb",
@@ -6288,10 +6345,41 @@
           "slot_speeds",
           "blocks",
           "may_retry_all",
+          "may_disable",
+          "may_enable",
           "contribution",
           "batches"
         ],
         "title": "WorkerDetail",
+        "type": "object"
+      },
+      "WorkerDisabled": {
+        "description": "Why a worker gets no work: who disabled it, when and why. Only `level` may\nre-enable it: its owner, or an approver.",
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/DisableLevel"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "by",
+          "level",
+          "since"
+        ],
+        "title": "WorkerDisabled",
         "type": "object"
       },
       "WorkerEligibility": {
@@ -6445,6 +6533,16 @@
               }
             ]
           },
+          "disabled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerDisabled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "games_7d": {
             "title": "Games 7D",
             "type": "integer"
@@ -6520,15 +6618,17 @@
           "games_7d",
           "last_seen_at",
           "block_count",
-          "problems"
+          "problems",
+          "disabled"
         ],
         "title": "WorkerRow",
         "type": "object"
       },
       "WorkerSection": {
-        "description": "The Workers table's sections: Playing and Idle workers, or Offline ones.",
+        "description": "The Workers table's sections: Playing and Idle workers, Disabled ones, whether\nseen lately or not, or Offline ones.",
         "enum": [
           "active",
+          "disabled",
           "offline"
         ],
         "title": "WorkerSection",
@@ -11665,6 +11765,124 @@
           }
         },
         "summary": "Retry Worker Block",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}/disable": {
+      "post": {
+        "description": "Disable the worker instance-wide, with a reason: it gets no more work until it is\nre-enabled, and stops its Batch at its next report, keeping the pairs it reported.\nIts results are untouched. Approvers disable any worker, at their level, even one its\nowner disabled; its owner, their own. Returns the worker page.",
+        "operationId": "disable_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableWorker"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Disable Worker",
+        "tags": [
+          "workers"
+        ]
+      }
+    },
+    "/api/v1/workers/{worker_id}/enable": {
+      "post": {
+        "description": "Re-enable a disabled worker, so it may be given work again at its next request.\nOnly the level that disabled it may: its owner, or an approver. Returns the worker\npage.",
+        "operationId": "enable_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Enable Worker",
         "tags": [
           "workers"
         ]

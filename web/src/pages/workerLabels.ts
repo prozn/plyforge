@@ -1,4 +1,10 @@
-import type { Block, TestWorker, WorkerCoreClass, WorkerProblem } from "@/api/generated/model";
+import type {
+  Block,
+  TestWorker,
+  WorkerCoreClass,
+  WorkerDisabled,
+  WorkerProblem,
+} from "@/api/generated/model";
 import { count, share } from "@/lib/format";
 
 const SIDES = { dev: "Dev", base: "Base" };
@@ -34,6 +40,11 @@ export function blockLabel(block: Block): string {
     return `Blocked: ${side} bench ${reported.map(count).join(", ")} differs between slots`;
   }
   return `Blocked: ${side} bench ${distinct.map(count).join(", ")}, expected ${count(block.expected)}`;
+}
+
+/** Who disabled a worker and why: `Disabled by ada: flaky RAM`. */
+export function disabledLabel(disabled: WorkerDisabled): string {
+  return `Disabled by ${disabled.by}: ${disabled.reason}`;
 }
 
 /** Short names of the Core classes the worker probes name, as in `8P+16E`. */

@@ -6,7 +6,8 @@ report on the way, as `lose` does, return a response to answer it in the instanc
 place, or return None to let it through. Reports that reach the instance are kept, in
 order, in `delivered`, and the raw bodies of every call that did in `bodies`. Pass
 `call="failure"` to handle build-failure reports instead, or `call="pgn"` for PGN
-uploads, whose gzip bodies are only in `bodies`.
+uploads, whose gzip bodies are only in `bodies`. `FinishedPairsHook` lets every report
+through and sets `reported` once one that finishes pairs is in.
 """
 
 import json
@@ -66,4 +67,18 @@ class ReportHook(httpx2.AsyncBaseTransport):
                 self.delivered.append(json.loads(request.content))
             self._delivery.set()
             self._delivery = anyio.Event()
+        return response
+
+
+class FinishedPairsHook(ReportHook):
+    """Sets `reported` once a report that finishes pairs has been delivered."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        super().__init__(inner, lambda _n, _request: None)
+        self.reported = anyio.Event()
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await super().handle_async_request(request)
+        if self.delivered and self.delivered[-1]["finished"]:
+            self.reported.set()
         return response

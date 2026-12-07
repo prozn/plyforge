@@ -514,7 +514,7 @@ async def test_a_failed_bench_blocks_the_worker_with_the_error(
         again = await worker.request_batch(bench=False)
 
     assert response.status_code == HTTPStatus.OK, response.text
-    assert response.json() == {"action": "stop", "nps_factor": None}
+    assert response.json() == {"action": "stop", "nps_factor": None, "disabled": None}
     assert again is None
     [row] = await workers_of(instance, test_id)
     assert row["nps_factor"] is None
@@ -634,7 +634,7 @@ async def test_a_bench_after_the_test_finished_says_stop(
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["verdict"] == "passed"
-    assert reply == {"action": "stop", "nps_factor": None}
+    assert reply == {"action": "stop", "nps_factor": None, "disabled": None}
     assert await workers_of(instance, test_id) != []
     assert all(w["block"] is None for w in await workers_of(instance, test_id))
 

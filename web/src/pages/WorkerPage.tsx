@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useLiveWorkers } from "@/api/events";
 import { ApiProblem } from "@/api/fetcher";
 import {
+  disableWorker,
+  enableWorker,
   getGetWorkerQueryKey,
   retryWorkerBlock,
   retryWorkerBlocks,
@@ -15,8 +17,10 @@ import type {
   WorkerBlock,
   WorkerCoreClass,
   WorkerDetail,
+  WorkerDisabled,
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
@@ -56,8 +60,12 @@ export function WorkerPage() {
           <WorkerStateBadge state={worker.state} />
           <ProblemBadges worker={worker} />
         </div>
-        <RetryAll worker={worker} />
+        <div className="flex flex-wrap items-center gap-2">
+          <RetryAll worker={worker} />
+          <Disable worker={worker} />
+        </div>
       </div>
+      {worker.disabled && <DisabledBanner worker={worker} disabled={worker.disabled} />}
       <p className="text-muted-foreground text-sm">
         {worker.owner} · token “{worker.token_label}”{worker.token_revoked && " (revoked)"} ·{" "}
         {worker.cpu ?? "Unknown CPU"}
@@ -111,17 +119,20 @@ function Panel({ title, note, children }: { title: string; note?: string; childr
   );
 }
 
-/** Puts the worker page a retry returned in the cache. */
-function useRetry(workerId: string, retry: () => Promise<WorkerDetail>) {
+/** Puts the worker page a retry, disable or enable returned in the cache. */
+function useWorkerAction<T = void>(
+  workerId: string,
+  action: (variables: T) => Promise<WorkerDetail>,
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: retry,
+    mutationFn: action,
     onSuccess: (page) => queryClient.setQueryData(getGetWorkerQueryKey(workerId), page),
   });
 }
 
 function RetryAll({ worker }: { worker: WorkerDetail }) {
-  const retry = useRetry(worker.id, () => retryWorkerBlocks(worker.id));
+  const retry = useWorkerAction(worker.id, () => retryWorkerBlocks(worker.id));
   if (!worker.may_retry_all || worker.blocks.length === 0) return null;
   return (
     <div className="flex items-center gap-2">
@@ -132,6 +143,93 @@ function RetryAll({ worker }: { worker: WorkerDetail }) {
         Retry all blocks
       </Button>
     </div>
+  );
+}
+
+/** Says the worker gets no work, who disabled it and why, with Re-enable for those who
+ * may. */
+function DisabledBanner({ worker, disabled }: { worker: WorkerDetail; disabled: WorkerDisabled }) {
+  const enable = useWorkerAction(worker.id, () => enableWorker(worker.id));
+  return (
+    <section
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2"
+      data-testid="worker-disabled-banner"
+    >
+      <div className="min-w-0 text-sm">
+        <p className="font-medium text-red-700 dark:text-red-300">
+          Disabled by {disabled.by} {sinceLabel(disabled.since)}
+        </p>
+        <p className="break-words">{disabled.reason}</p>
+        <p className="text-muted-foreground text-xs">
+          It gets no work until{" "}
+          {disabled.level === "owner" ? "its owner re-enables it" : "an approver re-enables it"}.
+        </p>
+      </div>
+      {worker.may_enable && (
+        <div className="flex items-center gap-2">
+          {enable.error && (
+            <span className="text-sm text-red-600">{problemMessages(enable.error).join(" ")}</span>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={enable.isPending}
+            onClick={() => enable.mutate()}
+          >
+            Re-enable
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Disable the worker, with a reason, for its owner and approvers. */
+function Disable({ worker }: { worker: WorkerDetail }) {
+  const [open, setOpen] = useState(false);
+  const disable = useWorkerAction(worker.id, (reason: string) =>
+    disableWorker(worker.id, { reason }),
+  );
+  if (!worker.may_disable) return null;
+  if (!open) {
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        {worker.disabled ? "Disable as approver…" : "Disable…"}
+      </Button>
+    );
+  }
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const reason = new FormData(event.currentTarget).get("reason");
+        disable.mutate(typeof reason === "string" ? reason : "", {
+          onSuccess: () => setOpen(false),
+        });
+      }}
+    >
+      <Input
+        name="reason"
+        aria-label="Reason"
+        placeholder="Reason"
+        required
+        maxLength={500}
+        className="h-8 w-64"
+        autoFocus
+      />
+      <Button type="submit" size="sm" disabled={disable.isPending}>
+        Disable
+      </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
+        Cancel
+      </Button>
+      {disable.error && (
+        <span className="w-full text-sm text-red-600">
+          {problemMessages(disable.error).join(" ")}
+        </span>
+      )}
+    </form>
   );
 }
 
@@ -151,7 +249,7 @@ function Blocks({ worker }: { worker: WorkerDetail }) {
 }
 
 function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock }) {
-  const retry = useRetry(workerId, () => retryWorkerBlock(workerId, block.test.id));
+  const retry = useWorkerAction(workerId, () => retryWorkerBlock(workerId, block.test.id));
   return (
     <tr className="border-t align-top first:border-0">
       <td className="py-1.5 pr-3 whitespace-nowrap">
