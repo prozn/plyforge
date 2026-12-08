@@ -67,7 +67,8 @@ image:
     docker build -t {{ image }} .
 
 # Playwright against the built image, run under compose on a spare port.
-e2e: image
+[positional-arguments]
+e2e *args: image
     #!/usr/bin/env bash
     set -euo pipefail
     export PLYFORGE_VERSION=dev PLYFORGE_PORT=18080 PLYFORGE_URL=http://localhost:18080
@@ -82,7 +83,7 @@ e2e: image
     pnpm -C web exec playwright install chromium
     PLYFORGE_E2E_URL="$PLYFORGE_URL" PLYFORGE_E2E_SETUP_LINK="$link" \
         PLYFORGE_E2E_REPO_URL=file:///e2e-repos/stub-engine.git \
-        pnpm -C web exec playwright test
+        pnpm -C web exec playwright test "$@"
 
 # Everything, as the release gate will run it. Needs Docker.
 ci: lint test test-worker alembic-check test-web e2e
