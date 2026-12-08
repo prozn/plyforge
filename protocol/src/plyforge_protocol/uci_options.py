@@ -72,16 +72,17 @@ def parse_options(text: str) -> dict[str, str]:
     options: dict[str, str] = {}
     seen: set[str] = set()
     for name, value in _pairs(text):
-        if not name or name != name.strip() or "=" in name or len(name) > MAX_OPTION_NAME:
+        if not name.strip() or "=" in name or len(name) > MAX_OPTION_NAME:
             msg = (
-                f"Use name=value; option names must have 1-{MAX_OPTION_NAME} characters, "
-                "no '=' and no leading or trailing whitespace"
+                f"Use name=value; option names must have 1-{MAX_OPTION_NAME} characters, and no '='"
             )
             raise ValueError(msg)
         if len(value) > MAX_OPTION_VALUE:
             msg = f"{name}: option values must have at most {MAX_OPTION_VALUE} characters"
             raise ValueError(msg)
-        key = name.lower()
+        # UCI allows arbitrary whitespace between tokens. Compare names as the
+        # engine will read them, so spacing cannot bypass reserved or duplicate names.
+        key = " ".join(name.split()).lower()
         if key in _RESERVED_SETTINGS:
             msg = f"{name} is set by {_RESERVED_SETTINGS[key]}"
             raise ValueError(msg)

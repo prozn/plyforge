@@ -12,6 +12,7 @@ from plyforge_protocol.uci_options import parse_options
         ("   ", {}),
         ("ABC=1 XYZ=2 QWE=3", {"ABC": "1", "XYZ": "2", "QWE": "3"}),
         ("XYZ=5", {"XYZ": "5"}),
+        ('"  X "=1', {"  X ": "1"}),
         ('Expr="a=b" Empty= Other=2', {"Expr": "a=b", "Empty": "", "Other": "2"}),
         (r"Move\ Overhead=10 Style=Very\ Solid", {"Move Overhead": "10", "Style": "Very Solid"}),
         (
@@ -34,7 +35,9 @@ def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
         ("SyzygyProbeLimit=6", "Syzygy tables setting"),
         ('"A=B"=1', "name=value"),
         (r"A\=B=1", "name=value"),
-        ('"  X "=1', "name=value"),
+        ('"  "=1', "name=value"),
+        ('" Hash "=32', "Hash setting"),
+        ('" Move  Overhead "=1 "Move Overhead"=2', "given twice"),
         ("Contempt", "name=value"),
         ("=10", "name=value"),
         (f"{'N' * 65}=1", "name=value"),
