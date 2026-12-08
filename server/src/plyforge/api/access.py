@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 
 
 class ApiAccessMiddleware:
+    """Answers 401 to requests with no credential on a closed instance, before routing
+    or parsing can answer 404 or 422. A request with an invalid credential passes here;
+    the route's dependencies reject it. Also keeps API responses out of caches."""
+
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 

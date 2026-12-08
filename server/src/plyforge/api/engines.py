@@ -882,7 +882,7 @@ def _engine_defaults(engine: models.Engine, test_type: models.TestType) -> Sided
 
 @router.get("/{slug}/defaults/{test_type}/view")
 async def get_engine_defaults_view(
-    test_type: models.TestType, engine: PathEngine, db: Db
+    test_type: models.TestType, _: Viewer, engine: PathEngine, db: Db
 ) -> EngineDefaultsView:
     """The defaults shown on this Engine's page, including inherited test defaults."""
     instance = await db.get_one(models.InstanceDefaults, test_type)

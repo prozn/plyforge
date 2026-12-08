@@ -349,6 +349,8 @@ async def _subscribe(
 async def subscribe_to_instance(
     request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
+    """Every test's events, from before the response starts until it ends, or the session
+    or API token it was opened with does, or, for a visitor, the Public view closes."""
     async with _subscribe(request, response, services) as events:
         yield events
 
@@ -359,6 +361,8 @@ InstanceEvents = Annotated[Events, Depends(subscribe_to_instance)]
 async def subscribe_to_test(
     test_id: int, request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
+    """One test's events, from before the response starts, so the browser's refetch once
+    the stream opens misses nothing. It ends as the instance's stream does."""
     async with _subscribe(request, response, services, test_id) as events:
         yield events
 

@@ -4,12 +4,14 @@ from contextlib import AsyncExitStack
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 from test_books import EPD
 from test_books import upload as upload_book
 from test_networks import WEIGHTS
 from test_networks import upload as upload_network
 
-from conftest import PASSWORD, edit_instance_defaults
+from conftest import PASSWORD, edit_instance_defaults, race
+from plyforge.db import Database
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER
 
 if TYPE_CHECKING:
@@ -128,6 +130,30 @@ async def test_public_streams_share_the_cap_and_release_slots(
             assert await replacement.ended()
         async with instance.events(test_path, browser=visitor) as closed:
             assert closed.status == HTTPStatus.UNAUTHORIZED
+
+
+async def test_a_public_stream_opening_as_the_view_closes_is_ended(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The stream is paused between reading the setting and subscribing."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        test_id = await instance.create_stub_test(stub_engine, games=200)
+        await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
+        visitor = await instance.browser()
+
+        # The response completes only once the stream ends.
+        with anyio.fail_after(30):
+            stream, closed = await race(
+                own_database,
+                "LOCK TABLE tests",
+                lambda: visitor.get(f"/api/v1/tests/{test_id}/events"),
+                lambda: instance.client.patch(
+                    "/api/v1/instance/settings", json={"public_view": False}
+                ),
+            )
+
+    assert closed.status_code == HTTPStatus.OK, closed.text
+    assert stream.status_code == HTTPStatus.OK, stream.text
 
 
 async def test_search_engine_indexing_is_opt_in(

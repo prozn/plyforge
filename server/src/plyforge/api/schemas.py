@@ -13,7 +13,6 @@ from pydantic import (
     HttpUrl,
     JsonValue,
     PositiveInt,
-    PrivateAttr,
     StringConstraints,
     model_validator,
     with_config,
@@ -1620,18 +1619,6 @@ class WorkerTest(Model):
     # Dev's Engine and Revision.
     engine: str
     dev_ref: str
-    _private_commit: str | None = PrivateAttr(default=None)
-
-    def set_private_commit(self, sha: str) -> None:
-        """Keep the pinned commit available for redaction without exposing it on the wire."""
-        self._private_commit = sha
-
-    def public_view(self) -> WorkerTest:
-        if self._private_commit is None:
-            return self
-        return self.model_copy(
-            update={"dev_ref": short_commit_ref(self.dev_ref, self._private_commit)}
-        )
 
 
 class WorkerCoreClass(Model):
@@ -1686,9 +1673,6 @@ class WorkerRow(Model):
                 "name": public_worker_name(self.owner, self.id),
                 "token_label": None,
                 "token_revoked": None,
-                "current_test": None
-                if self.current_test is None
-                else self.current_test.public_view(),
             }
         )
 
@@ -1725,7 +1709,6 @@ class WorkerBlock(Model):
     def public_view(self) -> WorkerBlock:
         return self.model_copy(
             update={
-                "test": self.test.public_view(),
                 "block": self.block.public_view(),
                 "build_log": False,
                 "may_retry": False,
@@ -1893,10 +1876,6 @@ class WorkerDetail(WorkerRow):
             .model_copy(
                 update={
                     "blocks": [block.public_view() for block in self.blocks],
-                    "batches": [
-                        batch.model_copy(update={"test": batch.test.public_view()})
-                        for batch in self.batches
-                    ],
                     "may_retry_all": False,
                     "may_disable": False,
                     "may_enable": False,
