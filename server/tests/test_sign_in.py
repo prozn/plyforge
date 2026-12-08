@@ -22,6 +22,22 @@ async def _signed_out_admin(instance: Instance) -> str:
     return password
 
 
+async def _fail_sign_ins(
+    client: httpx2.AsyncClient,
+    times: int,
+    *,
+    username: str = "ada",
+    headers: dict[str, str] | None = None,
+) -> None:
+    for _ in range(times):
+        response = await client.post(
+            "/auth/sign-in",
+            json={"username": username, "password": "wrong password"},
+            headers=headers,
+        )
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+
 def _cookie_attributes(response: httpx2.Response) -> set[str]:
     return {part.strip().lower() for part in response.headers["set-cookie"].split(";")[1:]}
 
@@ -91,7 +107,9 @@ async def test_failed_sign_ins_are_throttled_until_the_window_expires(instance: 
     assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.json()["type"] == "sign-in-throttled"
     assert response.headers["retry-after"] == "50"
-    assert "50 seconds" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "Too many sign-in attempts from this address. Try again in 50 seconds."
+    )
     assert "set-cookie" not in response.headers
 
     # A refusal does not extend the window, even for a correct password.
@@ -112,13 +130,7 @@ async def test_only_trusted_proxies_can_supply_a_client_address(
 ) -> None:
     async with start_instance(trusted_proxies=trusted_proxies) as instance:
         password = await _signed_out_admin(instance)
-        for _ in range(5):
-            response = await instance.client.post(
-                "/auth/sign-in",
-                json={"username": "ada", "password": "wrong password"},
-                headers={"X-Forwarded-For": "192.0.2.1"},
-            )
-            assert response.status_code == HTTPStatus.UNAUTHORIZED
+        await _fail_sign_ins(instance.client, 5, headers={"X-Forwarded-For": "192.0.2.1"})
 
         response = await instance.client.post(
             "/auth/sign-in",
@@ -132,11 +144,7 @@ async def test_guessing_does_not_block_another_address_or_existing_sessions(
     instance: Instance,
 ) -> None:
     password = await instance.create_first_admin(username="ada")
-    for _ in range(5):
-        response = await instance.client.post(
-            "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
-        )
-        assert response.status_code == HTTPStatus.UNAUTHORIZED
+    await _fail_sign_ins(instance.client, 5)
 
     assert (await instance.client.get("/api/v1/me")).status_code == HTTPStatus.OK
     async with httpx2.AsyncClient(
@@ -150,13 +158,44 @@ async def test_guessing_does_not_block_another_address_or_existing_sessions(
         assert response.status_code == HTTPStatus.OK
 
 
+async def test_rotating_ipv6_addresses_share_a_budget_within_a_subnet(
+    start_instance: StartInstance,
+) -> None:
+    async with start_instance(trusted_proxies="127.0.0.1") as instance:
+        password = await _signed_out_admin(instance)
+        for address in (
+            "2001:db8:abcd:1::1",
+            "2001:db8:abcd:1::2",
+            "2001:db8:abcd:1::3",
+            "2001:db8:abcd:1::4",
+            "2001:db8:abcd:1::5",
+        ):
+            response = await instance.client.post(
+                "/auth/sign-in",
+                json={"username": "ada", "password": "wrong password"},
+                headers={"X-Forwarded-For": address},
+            )
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+        response = await instance.client.post(
+            "/auth/sign-in",
+            json={"username": "ada", "password": password},
+            headers={"X-Forwarded-For": "2001:db8:abcd:1::6"},
+        )
+        assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+        assert response.json()["type"] == "sign-in-throttled"
+
+        response = await instance.client.post(
+            "/auth/sign-in",
+            json={"username": "ada", "password": password},
+            headers={"X-Forwarded-For": "2001:db8:abcd:2::1"},
+        )
+        assert response.status_code == HTTPStatus.OK
+
+
 async def test_successes_neither_count_as_failures_nor_clear_them(instance: Instance) -> None:
     password = await _signed_out_admin(instance)
-    for _ in range(4):
-        response = await instance.client.post(
-            "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
-        )
-        assert response.status_code == HTTPStatus.UNAUTHORIZED
+    await _fail_sign_ins(instance.client, 4)
     for _ in range(6):
         response = await instance.client.post(
             "/auth/sign-in", json={"username": "ada", "password": password}
@@ -183,8 +222,7 @@ async def test_overlapping_password_checks_reserve_the_last_attempt(
                 "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
             )
 
-        for _ in range(4):
-            assert (await guess()).status_code == HTTPStatus.UNAUTHORIZED
+        await _fail_sign_ins(instance.client, 4)
         first, overlapping = await race(
             own_database, "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", guess, guess
         )
@@ -194,11 +232,7 @@ async def test_overlapping_password_checks_reserve_the_last_attempt(
 
 async def test_restarting_clears_the_process_local_limit(start_instance: StartInstance) -> None:
     async with start_instance() as first:
-        for _ in range(5):
-            response = await first.client.post(
-                "/auth/sign-in", json={"username": "nobody", "password": "wrong password"}
-            )
-            assert response.status_code == HTTPStatus.UNAUTHORIZED
+        await _fail_sign_ins(first.client, 5, username="nobody")
         response = await first.client.post(
             "/auth/sign-in", json={"username": "nobody", "password": "wrong password"}
         )

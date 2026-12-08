@@ -79,8 +79,8 @@ async def complete_setup(
 async def sign_in(
     body: SignInRequest, request: Request, response: Response, db: Db, services: ServicesDep
 ) -> User:
-    client = request.client.host if request.client else "unknown"
-    with services.sign_in_throttle.attempt(client, services.clock.now()) as attempt:
+    client_address = request.client.host if request.client else "unknown"
+    with services.sign_in_throttle.attempt(client_address, services.clock.now()) as attempt:
         # A shared lock, so a sign-in overlapping a password change checks the new one.
         user = await db.scalar(
             select(models.User).where(named(body.username)).with_for_update(read=True)

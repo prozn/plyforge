@@ -11,7 +11,7 @@ it("explains a throttled sign-in with the server's wait time", async () => {
         type: "sign-in-throttled",
         title: "Too Many Requests",
         status: 429,
-        detail: "Too many failed sign-ins from this address. Try again in 50 seconds.",
+        detail: "Too many sign-in attempts from this address. Try again in 50 seconds.",
       },
       { status: 429, headers: { "Retry-After": "50" } },
     ),
@@ -20,6 +20,6 @@ it("explains a throttled sign-in with the server's wait time", async () => {
   container.innerHTML = renderToStaticMarkup(<FormError error={error} />);
 
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Too many failed sign-ins from this address. Try again in 50 seconds.",
+    "Too many sign-in attempts from this address. Try again in 50 seconds.",
   );
 });

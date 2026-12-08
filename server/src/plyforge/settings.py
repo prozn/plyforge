@@ -5,25 +5,29 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """What the instance needs before the database is reachable.
+    """Deployment configuration loaded from PLYFORGE_* environment variables.
 
-    Every other setting lives in the database and is edited in the UI.
+    Instance settings edited in the UI live in the database instead.
     """
 
     model_config = SettingsConfigDict(env_prefix="PLYFORGE_")
 
-    # The public URL people open, used for links the instance prints.
+    # Public base URL for setup/reset links, GitHub callbacks and webhook links.
+    # Its scheme also determines whether browser cookies are Secure.
     url: AnyHttpUrl
+    # PostgreSQL connection URL; plain postgres URLs are normalized to psycopg below.
     database_url: str = "postgresql+psycopg://plyforge:plyforge@db:5432/plyforge"
-    # The built SPA; None serves only the API.
+    # Directory containing the built SPA; None disables SPA serving.
     web_dir: Path | None = None
+    # HTTP listen address and port, separate from the public URL.
     host: str = "0.0.0.0"  # noqa: S104  # the app listens inside its container
     port: int = 8000
     # Comma-separated proxy IPs/networks allowed to supply forwarded headers.
-    # Empty trusts nobody, including loopback; never infer trust from the environment.
+    # Empty trusts nobody, including loopback. Prefer exact proxy addresses over *.
     trusted_proxies: str = ""
+    # Maximum startup wait for Postgres to answer before running migrations, in seconds.
     database_wait_seconds: float = 60.0
-    # Repo mirrors and, later, Networks, Books and PGNs.
+    # Persistent Engine repository mirrors, Networks, Books and Saved PGNs.
     data_dir: Path = Path("/data")
     # Whether Engines may be registered from `file://` URLs on the instance's own
     # disk. Off by default: it would let any member read local repositories.
