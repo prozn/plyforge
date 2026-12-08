@@ -28,6 +28,7 @@ import type {
   InstanceStorage,
   InstanceTotals,
   ProblemDetail,
+  PublicViewAvailability,
   TestType,
   ValidationProblemDetail,
 } from "../model/index";
@@ -329,6 +330,132 @@ export const useSetInstanceDefaults = <
 > => {
   return useMutation(getSetInstanceDefaultsMutationOptions(options), queryClient);
 };
+export const getGetPublicViewUrl = () => {
+  return `/api/v1/instance/public-view`;
+};
+
+/**
+ * Registration availability for visitors admitted to the Public view.
+ * @summary Get Public View
+ */
+export const getPublicView = async (
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PublicViewAvailability> => {
+  return apiFetch<PublicViewAvailability>(getGetPublicViewUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetPublicViewQueryKey = () => {
+  return [`/api/v1/instance/public-view`] as const;
+};
+
+export const getGetPublicViewQueryOptions = <
+  TData = Awaited<ReturnType<typeof getPublicView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicView>>, TError, TData>>;
+  request?: SecondParameter<typeof apiFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetPublicViewQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getPublicView>>> = ({ signal }) =>
+    getPublicView({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getPublicView>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetPublicViewQueryResult = NonNullable<Awaited<ReturnType<typeof getPublicView>>>;
+export type GetPublicViewQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * Registration availability for visitors admitted to the Public view.
+ * @summary Get Public View
+ */
+export function useGetPublicView<
+  TData = Awaited<ReturnType<typeof getPublicView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicView>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPublicView>>,
+          TError,
+          Awaited<ReturnType<typeof getPublicView>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Registration availability for visitors admitted to the Public view.
+ * @summary Get Public View
+ */
+export function useGetPublicView<
+  TData = Awaited<ReturnType<typeof getPublicView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicView>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPublicView>>,
+          TError,
+          Awaited<ReturnType<typeof getPublicView>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Registration availability for visitors admitted to the Public view.
+ * @summary Get Public View
+ */
+export function useGetPublicView<
+  TData = Awaited<ReturnType<typeof getPublicView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicView>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * Registration availability for visitors admitted to the Public view.
+ * @summary Get Public View
+ */
+export function useGetPublicView<
+  TData = Awaited<ReturnType<typeof getPublicView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicView>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetPublicViewQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getGetInstanceSettingsUrl = () => {
   return `/api/v1/instance/settings`;
 };

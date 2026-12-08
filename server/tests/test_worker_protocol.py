@@ -148,6 +148,7 @@ async def test_with_no_work_the_worker_is_told_when_to_ask_again(instance: Insta
 
 
 async def test_the_worker_protocol_is_not_in_the_public_schema(instance: Instance) -> None:
+    await instance.create_first_admin()
     schema = (await instance.client.get("/api/v1/openapi.json")).json()
 
     assert not [path for path in schema["paths"] if path.startswith("/worker")]

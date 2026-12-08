@@ -49,18 +49,18 @@ import {
 import { Field } from "./Field";
 import { Networks } from "./Networks";
 import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
+import { engineDetailsPath, enginesPath } from "./settingsSections";
 import { stateLabel } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
-const route = getRouteApi("/_app/settings/engines/$slug");
 
 /**
  * One long page about an Engine: its repository and forks, recent tests, Build profiles,
  * Networks, test defaults and Presets, and Owners. An archived Engine is read-only, apart from
  * Unarchive and deleting its Networks.
  */
-export function EnginePage() {
-  const { slug } = route.useParams();
+export function EnginePage({ slug }: { slug: string }) {
+  const { me } = appRoute.useRouteContext();
   const navigate = useNavigate();
   const engine = useGetEngine(slug);
   const renamed = engine.data !== undefined && engine.data.slug !== slug;
@@ -69,12 +69,12 @@ export function EnginePage() {
   useEffect(() => {
     if (renamed && engine.data) {
       void navigate({
-        to: "/settings/engines/$slug",
+        to: engineDetailsPath(me !== null),
         params: { slug: engine.data.slug },
         replace: true,
       });
     }
-  }, [renamed, engine.data, navigate]);
+  }, [renamed, engine.data, me, navigate]);
 
   if (engine.error instanceof ApiProblem && engine.error.status === 404) {
     return <p className="text-muted-foreground text-sm">No Engine is called {slug}.</p>;
@@ -106,7 +106,8 @@ function useEngineMutation<T>(engine: Engine, call: (value: T) => Promise<Engine
 function EngineDetails({ engine }: { engine: Engine }) {
   const { me } = appRoute.useRouteContext();
   const archived = engine.archived_at !== null;
-  const editable = mayEditEngine(engine, me) && !archived;
+  const canEdit = me !== null && mayEditEngine(engine, me);
+  const editable = canEdit && !archived;
   const [editing, setEditing] = useState(false);
   const archive = useEngineMutation(engine, (on: boolean) =>
     on ? archiveEngine(engine.slug) : unarchiveEngine(engine.slug),
@@ -114,7 +115,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
 
   return (
     <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
-      <Link to="/settings/engines" className="text-muted-foreground text-sm hover:underline">
+      <Link to={enginesPath(me !== null)} className="text-muted-foreground text-sm hover:underline">
         ← Engines
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -123,7 +124,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
           <EngineBadges engine={engine} />
         </div>
         <div className="flex flex-wrap gap-2">
-          {!archived && (
+          {me && !archived && (
             <Link to="/tests/new" search={{ engine: engine.slug }} className={buttonVariants()}>
               New test
             </Link>
@@ -133,7 +134,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
               {editing ? "Close" : "Edit"}
             </Button>
           )}
-          {mayEditEngine(engine, me) && (
+          {canEdit && (
             <Button
               variant="outline"
               disabled={archive.isPending}
@@ -170,7 +171,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
         <Profiles engine={engine} editable={editable} />
       </Panel>
       <Panel title="Networks">
-        <Networks engine={engine} editable={editable} deletable={mayEditEngine(engine, me)} />
+        <Networks engine={engine} editable={editable} deletable={canEdit} />
       </Panel>
       <Panel title="Test defaults">
         <EngineDefaults engine={engine} editable={editable} />
@@ -258,7 +259,7 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
                 id={id}
                 name="repo_url"
                 required
-                defaultValue={engine.repo_url}
+                defaultValue={engine.repo_url ?? undefined}
                 className="font-mono"
               />
             )}
@@ -299,21 +300,28 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
 }
 
 function Repository({ engine, editable }: { engine: Engine; editable: boolean }) {
+  const { me } = appRoute.useRouteContext();
   return (
     <dl className="grid gap-3">
       <Row label="Repository">
-        <span className="font-mono text-xs break-all">{engine.repo_url}</span>
+        <span className="font-mono text-xs break-all">
+          {engine.repo_url ?? "Private repository"}
+        </span>
       </Row>
       <Row label="Default Base">
         <span className="font-mono text-xs">{engine.default_base_ref}</span>
       </Row>
       <Row label="Reference NPS">{count(engine.reference_nps)}</Row>
-      <Row label="Read credential">
-        <Credential engine={engine} editable={editable} />
-      </Row>
-      <Row label="Forks">
-        <Forks engine={engine} />
-      </Row>
+      {me && (
+        <Row label="Read credential">
+          <Credential engine={engine} editable={editable} />
+        </Row>
+      )}
+      {engine.repo_url !== null && (
+        <Row label="Forks">
+          <Forks engine={engine} />
+        </Row>
+      )}
     </dl>
   );
 }
@@ -404,7 +412,7 @@ function Credential({ engine, editable }: { engine: Engine; editable: boolean })
 /** Every member's fork, and the viewer's own, which their Dev Revisions come from. */
 function Forks({ engine }: { engine: Engine }) {
   const { me } = appRoute.useRouteContext();
-  const mine = engine.forks.find((fork) => fork.username === me.username);
+  const mine = engine.forks.find((fork) => fork.username === me?.username);
   const [open, setOpen] = useState(false);
   const save = useEngineMutation(engine, (url: string) => setFork(engine.slug, { url }));
   const remove = useEngineMutation(engine, () => removeFork(engine.slug));
@@ -429,7 +437,7 @@ function Forks({ engine }: { engine: Engine }) {
           ))}
         </ul>
       )}
-      {!archived && !open && (
+      {me && !archived && !open && (
         <p>
           <button type="button" className="underline" onClick={() => setOpen(true)}>
             {mine ? "Change your fork" : "Add your fork"}
@@ -449,7 +457,7 @@ function Forks({ engine }: { engine: Engine }) {
           )}
         </p>
       )}
-      {open && (
+      {me && open && (
         <form onSubmit={submit} className="grid gap-2">
           <Field label="Your fork" hint="Your Dev Revisions come from it when it has them.">
             {(id) => (

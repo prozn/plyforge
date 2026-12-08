@@ -72,6 +72,7 @@ const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
 /** One test's report. It follows the test's event stream, so it updates in place. */
 export function TestReport() {
   const { testId } = route.useParams();
+  const { me } = appRoute.useRouteContext();
   useLiveTest(testId);
   // Refreshed each minute as well, since a lease running out sends no event but
   // changes the ETA.
@@ -103,7 +104,7 @@ export function TestReport() {
           )}
         </h1>
         <StateBadge test={test} />
-        {Object.keys(test.sources).length > 0 && (
+        {me && Object.keys(test.sources).length > 0 && (
           <Link
             to="/tests/new"
             search={{ clone: test.id }}
@@ -122,8 +123,8 @@ export function TestReport() {
             Build failing
           </span>
         )}
-        <Pgns test={test} />
-        <TestActions test={test} />
+        <Pgns test={test} downloadable={me !== null} />
+        {me && <TestActions test={test} me={me} />}
         {test.description && (
           <p className="text-muted-foreground w-full text-sm whitespace-pre-wrap">
             {test.description}
@@ -191,7 +192,7 @@ export function TestReport() {
         <Configuration test={test} />
       </Panel>
 
-      <History testId={test.id} />
+      {me && <History testId={test.id} />}
     </div>
   );
 }
@@ -242,7 +243,7 @@ function Gone({ testId }: { testId: number }) {
 }
 
 /** The download of the games its workers uploaded so far, or that they were deleted. */
-function Pgns({ test }: { test: Test }) {
+function Pgns({ test, downloadable }: { test: Test; downloadable: boolean }) {
   const label = pgnsLabel(test.pgns);
   if (label === null) return null;
   if ("note" in label) {
@@ -256,6 +257,9 @@ function Pgns({ test }: { test: Test }) {
       </span>
     );
   }
+  if (!downloadable) {
+    return <span className="text-muted-foreground text-xs">{label.summary}</span>;
+  }
   return (
     <a
       href={getDownloadTestPgnsUrl(test.id)}
@@ -263,7 +267,7 @@ function Pgns({ test }: { test: Test }) {
       className={buttonVariants({ variant: "outline", size: "sm" })}
       data-testid="download-pgns"
     >
-      {label.download}
+      Download {label.summary}
     </a>
   );
 }
@@ -432,7 +436,7 @@ function WorkersTable({ test }: { test: Test }) {
   const testId = test.id;
   const { me } = appRoute.useRouteContext();
   const owners = useGetEngine(test.engine).data?.owners ?? [];
-  const canRetry = mayRetry(test, owners, me);
+  const canRetry = me !== null && mayRetry(test, owners, me);
   // Refetched by the test's event stream as the test changes, and each minute as well,
   // since a lease running out sends no event but ends a worker's "Playing" (ADR 0004).
   const workers = useGetTestWorkers(testId, { query: { refetchInterval: 60_000 } }).data?.workers;
@@ -474,6 +478,7 @@ function WorkerRow({
   canRetry: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { me } = appRoute.useRouteContext();
   const retry = useMutation({
     mutationFn: () => retryWorker(testId, worker.id),
     onSuccess: (table) => {
@@ -499,7 +504,7 @@ function WorkerRow({
         <div className="flex items-center gap-2">
           <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
           {worker.disabled && <DisabledBadge disabled={worker.disabled} />}
-          {worker.block?.reason === "build_failed" && (
+          {me && worker.block?.reason === "build_failed" && (
             <Link
               className="text-sm whitespace-nowrap underline underline-offset-2"
               to="/tests/$testId/workers/$workerId/build-log"

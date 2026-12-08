@@ -32,7 +32,7 @@ import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 import { ROLE_LABELS, ROLES, roleOf } from "./userLabels";
 
-const route = getRouteApi("/_app");
+const route = getRouteApi("/_app/settings/users");
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleString();
@@ -95,6 +95,7 @@ export function Users() {
         <aside className="grid content-start gap-6">
           <Invites />
           <Registration />
+          <PublicViewSettings />
           <GitHubSignIn />
         </aside>
       </div>
@@ -359,6 +360,42 @@ function useUpdateInstanceSettings() {
       queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
     },
   });
+}
+
+function PublicViewSettings() {
+  const settings = useGetInstanceSettings().data;
+  const change = useUpdateInstanceSettings();
+  if (!settings) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Public view</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.public_view}
+            disabled={change.isPending}
+            onChange={(event) => change.mutate({ public_view: event.target.checked })}
+          />
+          Enable Public view
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.allow_search_engines}
+            disabled={change.isPending}
+            onChange={(event) => change.mutate({ allow_search_engines: event.target.checked })}
+          />
+          Allow search engines
+        </label>
+        <FormError error={change.error} />
+      </CardContent>
+    </Card>
+  );
 }
 
 function Registration() {

@@ -30,6 +30,7 @@ from plyforge.api.deps import (
     Db,
     ServicesDep,
     TestEvents,
+    Viewer,
     find_engine,
     test_not_found,
 )
@@ -285,7 +286,14 @@ def endings_of(test: models.Test) -> GameEndings:
     )
 
 
-def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, list[float]]) -> Test:
+def view_of(
+    test: models.Test,
+    author: str,
+    now: datetime,
+    trends: dict[int, list[float]],
+    *,
+    public: bool = False,
+) -> Test:
     pentanomial = test.pentanomial
     wins, losses, draws = test.game_results
     sprt = test.sprt
@@ -296,7 +304,7 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         bytes=sum(file.bytes for file in test.pgn_files),
         deleted=test.pgns_deleted_at is not None,
     )
-    return Test(
+    view = Test(
         id=test.id,
         type=test.type,
         state=test.state,
@@ -361,6 +369,14 @@ def view_of(test: models.Test, author: str, now: datetime, trends: dict[int, lis
         created_at=test.created_at,
         finished_at=test.finished_at,
     )
+    return _public_test(view, test) if public else view
+
+
+def _public_test(view: Test, test: models.Test) -> Test:
+    return view.public_view(
+        private_dev=test.dev_engine.credential_set_at is not None,
+        private_base=test.base_engine.credential_set_at is not None,
+    )
 
 
 def _network_view(network: models.Network | None) -> TestNetwork | None:
@@ -411,15 +427,16 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         return
     test, author = row
     latest = test.latest_point
+    view = view_of(test, author, services.clock.now(), await llr_trends(db, [test]))
+    event = TestUpdated(
+        test=view,
+        point=None if latest is None else point_of(latest),
+        samples=[]
+        if test.spsa is None
+        else [sample_of(s) for s in await tuning.latest_samples(db, test_id)],
+    )
     services.events.publish(
-        test_id,
-        TestUpdated(
-            test=view_of(test, author, services.clock.now(), await llr_trends(db, [test])),
-            point=None if latest is None else point_of(latest),
-            samples=[]
-            if test.spsa is None
-            else [sample_of(s) for s in await tuning.latest_samples(db, test_id)],
-        ),
+        test_id, event, public_event=event.model_copy(update={"test": _public_test(view, test)})
     )
     await db.commit()
 
@@ -959,7 +976,7 @@ def _matching(filters: TestFilters) -> list[ColumnElement[bool]]:
 
 @router.get("")
 async def list_tests(
-    _: CurrentUser, db: Db, services: ServicesDep, filters: TestFiltersQuery
+    viewer: Viewer, db: Db, services: ServicesDep, filters: TestFiltersQuery
 ) -> TestPage:
     now = services.clock.now()
     matching = _matching(filters)
@@ -974,33 +991,37 @@ async def list_tests(
     found = rows.unique().all()
     trends = await llr_trends(db, [test for test, _ in found])
     return TestPage(
-        items=[view_of(test, author, now, trends) for test, author in found],
+        items=[view_of(test, author, now, trends, public=viewer is None) for test, author in found],
         total=total,
         limit=filters.limit,
         offset=filters.offset,
     )
 
 
-async def test_view(db: AsyncSession, test_id: int, now: datetime) -> Test | None:
+async def find_test_view(
+    db: AsyncSession, test_id: int, now: datetime, *, public: bool = False
+) -> Test | None:
     """The test as the API shows it at `now`, if it exists."""
     rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
     row = rows.unique().one_or_none()
     if row is None:
         return None
     test, author = row
-    return view_of(test, author, now, await llr_trends(db, [test]))
+    return view_of(test, author, now, await llr_trends(db, [test]), public=public)
 
 
-async def _test_view(db: AsyncSession, services: Services, test_id: int) -> Test:
-    view = await test_view(db, test_id, services.clock.now())
+async def _test_view(
+    db: AsyncSession, services: Services, test_id: int, *, public: bool = False
+) -> Test:
+    view = await find_test_view(db, test_id, services.clock.now(), public=public)
     if view is None:
         raise test_not_found(test_id)
     return view
 
 
 @router.get("/{test_id}")
-async def get_test(test_id: int, _: CurrentUser, db: Db, services: ServicesDep) -> Test:
-    return await _test_view(db, services, test_id)
+async def get_test(test_id: int, viewer: Viewer, db: Db, services: ServicesDep) -> Test:
+    return await _test_view(db, services, test_id, public=viewer is None)
 
 
 @router.get(
@@ -1033,7 +1054,7 @@ async def download_test_pgns(
 # Not paged, unlike lists: the Elo chart draws every point at once, and it is the
 # only reader. Page it, or thin it out on the server, if another reader needs that.
 @router.get("/{test_id}/history")
-async def get_test_history(test_id: int, _: CurrentUser, db: Db) -> TestHistory:
+async def get_test_history(test_id: int, _: Viewer, db: Db) -> TestHistory:
     """The results each time finished pairs were added, for the test page's charts."""
     if await db.get(models.Test, test_id) is None:
         raise test_not_found(test_id)
@@ -1248,7 +1269,8 @@ async def delete_test(test_id: int, db: Db, services: ServicesDep, auditor: Curr
             await db.rollback()
             if attempt + 1 == _DELETE_ATTEMPTS or not isinstance(error.orig, DeadlockDetected):
                 raise
-    services.events.publish(test_id, TestDeleted(test_id=test_id))
+    event = TestDeleted(test_id=test_id)
+    services.events.publish(test_id, event, public_event=event)
 
 
 # A Batch handed out between locking the test's Batches and the test itself can still
@@ -1308,7 +1330,9 @@ def _compilers_label(batch: models.Batch) -> str | None:
     return f"Dev {dev}, Base {base}"
 
 
-async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) -> TestWorkers:
+async def workers_of_test(
+    db: AsyncSession, test: models.Test, now: datetime, *, public: bool = False
+) -> TestWorkers:
     """The workers that have had a Batch of the test or are Blocked from it."""
     blocks = {block.worker_id: block for block in test.blocks}
     ids = {batch.worker_id for batch in test.batches} | blocks.keys()
@@ -1352,6 +1376,8 @@ async def test_workers_of(db: AsyncSession, test: models.Test, now: datetime) ->
                 last_report_at=max(reports, default=None),
             )
         )
+    if public:
+        workers = [worker.public_view() for worker in workers]
     workers.sort(
         key=lambda w: (
             w.block is None,
@@ -1373,11 +1399,11 @@ async def _find_test(db: AsyncSession, test_id: int) -> models.Test:
 # test page shows whole. A test has at most as many rows as the instance has workers.
 @router.get("/{test_id}/workers")
 async def get_test_workers(
-    test_id: int, _: CurrentUser, db: Db, services: ServicesDep
+    test_id: int, viewer: Viewer, db: Db, services: ServicesDep
 ) -> TestWorkers:
     """The test's workers table."""
     test = await _find_test(db, test_id)
-    return await test_workers_of(db, test, services.clock.now())
+    return await workers_of_test(db, test, services.clock.now(), public=viewer is None)
 
 
 @router.post("/{test_id}/workers/{worker_id}/retry")
@@ -1403,7 +1429,7 @@ async def retry_worker(
     await publish_test(db, services, test_id)
     publish_worker(services, worker_id)
     test = await _find_test(db, test_id)
-    return await test_workers_of(db, test, services.clock.now())
+    return await workers_of_test(db, test, services.clock.now())
 
 
 @router.get("/{test_id}/workers/{worker_id}/build-log")

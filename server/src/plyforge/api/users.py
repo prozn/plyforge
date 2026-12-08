@@ -15,7 +15,7 @@ from plyforge.accounts import (
     new_link_token,
     public_link,
 )
-from plyforge.api.deps import AdminAuditor, CurrentUser, Db, ServicesDep
+from plyforge.api.deps import AdminAuditor, Db, ServicesDep, Viewer
 from plyforge.api.schemas import (
     NewPasswordReset,
     User,
@@ -33,11 +33,11 @@ router = APIRouter(prefix="/api/v1/users", tags=["users"], responses=RESPONSES)
 
 
 @router.get("")
-async def list_users(user: CurrentUser, db: Db, filters: UserFiltersQuery) -> UserPage:
+async def list_users(user: Viewer, db: Db, filters: UserFiltersQuery) -> UserPage:
     conditions = []
     if filters.status:
         conditions.append(models.User.status.in_(filters.status))
-    if not has_role(user, models.Role.ADMIN):
+    if user is None or not has_role(user, models.Role.ADMIN):
         conditions.append(models.User.status != models.UserStatus.PENDING)
     total = await db.scalar(select(func.count()).select_from(models.User).where(*conditions))
     users = await db.scalars(
@@ -56,10 +56,10 @@ async def list_users(user: CurrentUser, db: Db, filters: UserFiltersQuery) -> Us
 
 
 @router.get("/{username}")
-async def get_user(username: str, _: CurrentUser, db: Db, services: ServicesDep) -> UserProfile:
+async def get_user(username: str, viewer: Viewer, db: Db, services: ServicesDep) -> UserProfile:
     """A member's user page: their contribution, per worker token too, their workers and
     the Engines they own. Accounts awaiting approval have none."""
-    return await profile(db, username, services.clock.now())
+    return await profile(db, username, services.clock.now(), public=viewer is None)
 
 
 async def _find_user(db: Db, username: str) -> models.User:

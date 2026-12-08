@@ -3,7 +3,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { settingsSectionsFor } from "./settingsSections";
 
-const route = getRouteApi("/_app");
+const route = getRouteApi("/_app/settings");
 
 /**
  * Settings: the instance's shared resources and configuration, each section shown to the

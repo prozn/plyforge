@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from plyforge import book_lifecycle, models
-from plyforge.api.deps import CurrentAuditor, CurrentUser, Db, ServicesDep
+from plyforge.api.deps import CurrentAuditor, Db, ServicesDep, Viewer
 from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUpload, PagingQuery
 from plyforge.api.uploads import received
 from plyforge.audit import of_book
@@ -122,9 +122,7 @@ async def _cap(db: Db) -> int:
 
 
 @router.get("")
-async def list_books(
-    _: CurrentUser, db: Db, services: ServicesDep, paging: PagingQuery
-) -> BookPage:
+async def list_books(_: Viewer, db: Db, services: ServicesDep, paging: PagingQuery) -> BookPage:
     """Every Book on the instance, by name."""
     total = await db.scalar(select(func.count()).select_from(models.Book))
     books = await db.scalars(
@@ -142,7 +140,7 @@ async def list_books(
 
 
 @router.get("/{sha256}")
-async def get_book(sha256: str, _: CurrentUser, db: Db, services: ServicesDep) -> Book:
+async def get_book(sha256: str, _: Viewer, db: Db, services: ServicesDep) -> Book:
     """The Book whose plain text has this SHA-256."""
     if (book := await _by_sha256(db, sha256)) is None:
         raise _not_found()

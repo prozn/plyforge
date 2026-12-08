@@ -27,6 +27,7 @@ import type {
   CredentialSet,
   Engine,
   EngineCreate,
+  EngineDefaultsView,
   EnginePage,
   EngineUpdate,
   ForkSet,
@@ -1073,6 +1074,161 @@ export const useSetEngineDefaults = <
 > => {
   return useMutation(getSetEngineDefaultsMutationOptions(options), queryClient);
 };
+export const getGetEngineDefaultsViewUrl = (slug: string, testType: TestType) => {
+  return `/api/v1/engines/${slug}/defaults/${testType}/view`;
+};
+
+/**
+ * The defaults shown on this Engine's page, including inherited test defaults.
+ * @summary Get Engine Defaults View
+ */
+export const getEngineDefaultsView = async (
+  slug: string,
+  testType: TestType,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<EngineDefaultsView> => {
+  return apiFetch<EngineDefaultsView>(getGetEngineDefaultsViewUrl(slug, testType), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetEngineDefaultsViewQueryKey = (slug: string, testType: TestType) => {
+  return [`/api/v1/engines/${slug}/defaults/${testType}/view`] as const;
+};
+
+export const getGetEngineDefaultsViewQueryOptions = <
+  TData = Awaited<ReturnType<typeof getEngineDefaultsView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetEngineDefaultsViewQueryKey(slug, testType);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getEngineDefaultsView>>> = ({ signal }) =>
+    getEngineDefaultsView(slug, testType, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: slug !== null && slug !== undefined && testType !== null && testType !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetEngineDefaultsViewQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getEngineDefaultsView>>
+>;
+export type GetEngineDefaultsViewQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The defaults shown on this Engine's page, including inherited test defaults.
+ * @summary Get Engine Defaults View
+ */
+export function useGetEngineDefaultsView<
+  TData = Awaited<ReturnType<typeof getEngineDefaultsView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngineDefaultsView>>,
+          TError,
+          Awaited<ReturnType<typeof getEngineDefaultsView>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The defaults shown on this Engine's page, including inherited test defaults.
+ * @summary Get Engine Defaults View
+ */
+export function useGetEngineDefaultsView<
+  TData = Awaited<ReturnType<typeof getEngineDefaultsView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEngineDefaultsView>>,
+          TError,
+          Awaited<ReturnType<typeof getEngineDefaultsView>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The defaults shown on this Engine's page, including inherited test defaults.
+ * @summary Get Engine Defaults View
+ */
+export function useGetEngineDefaultsView<
+  TData = Awaited<ReturnType<typeof getEngineDefaultsView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The defaults shown on this Engine's page, including inherited test defaults.
+ * @summary Get Engine Defaults View
+ */
+export function useGetEngineDefaultsView<
+  TData = Awaited<ReturnType<typeof getEngineDefaultsView>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  slug: string,
+  testType: TestType,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getEngineDefaultsView>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetEngineDefaultsViewQueryOptions(slug, testType, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getRemoveForkUrl = (slug: string) => {
   return `/api/v1/engines/${slug}/fork`;
 };

@@ -29,6 +29,7 @@ const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
 
 /** The tests dashboard: the instance's totals, then every test by state, live. */
 export function Dashboard() {
+  const { me } = route.useRouteContext();
   useLiveTests();
   // Refreshed each minute as well, since a lease running out sends no event but
   // changes a test's workers and ETA.
@@ -56,9 +57,11 @@ export function Dashboard() {
   return (
     <>
       <PageHeader title="Tests">
-        <Link to="/tests/new" className={buttonVariants({ size: "sm" })}>
-          New test
-        </Link>
+        {me && (
+          <Link to="/tests/new" className={buttonVariants({ size: "sm" })}>
+            New test
+          </Link>
+        )}
       </PageHeader>
       <Totals />
       <div className="mt-6 space-y-8">
@@ -99,15 +102,20 @@ export function Dashboard() {
 }
 
 function NoTests() {
+  const { me } = route.useRouteContext();
   return (
     <section className="rounded-xl border border-dashed px-6 py-16 text-center">
       <h1 className="text-lg font-semibold">No tests yet</h1>
-      <p className="text-muted-foreground mt-1 text-sm">
-        Register an Engine, then create a test and start a worker to play it.
-      </p>
-      <Link to="/tests/new" className={buttonVariants({ className: "mt-4" })}>
-        New test
-      </Link>
+      {me && (
+        <>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Register an Engine, then create a test and start a worker to play it.
+          </p>
+          <Link to="/tests/new" className={buttonVariants({ className: "mt-4" })}>
+            New test
+          </Link>
+        </>
+      )}
     </section>
   );
 }
@@ -374,16 +382,18 @@ function useFinishedTests() {
     author: "",
     verdict: "",
   });
-  const [mine, setMineState] = useState(() => readMine(me.username));
+  const username = me?.username;
+  const [mine, setMineState] = useState(() => username !== undefined && readMine(username));
   const [offset, setOffset] = useState(0);
   useEffect(() => {
+    if (username === undefined) return;
     try {
-      localStorage.setItem(mineKey(me.username), mine ? "1" : "0");
+      localStorage.setItem(mineKey(username), mine ? "1" : "0");
     } catch {
       // Storage may be blocked; the toggle then lasts until the page is left.
     }
-  }, [mine, me.username]);
-  const author = mine ? me.username : filter.author;
+  }, [mine, username]);
+  const author = mine && username ? username : filter.author;
   const query = useListTests(
     {
       // Cancelled tests ended too, without a verdict.
@@ -434,6 +444,7 @@ const VERDICTS: [VerdictFilter | "", string][] = [
 ];
 
 function FinishedFilters({ finished }: { finished: Finished }) {
+  const { me } = route.useRouteContext();
   const engines = useListEngines({ limit: 200 }).data?.items ?? [];
   const users = useListUsers({ limit: 200 }).data?.items ?? [];
   const { filter, mine, setFilter, setMine } = finished;
@@ -482,14 +493,16 @@ function FinishedFilters({ finished }: { finished: Finished }) {
           </option>
         ))}
       </NativeSelect>
-      <Button
-        variant={mine ? "default" : "outline"}
-        size="sm"
-        aria-pressed={mine}
-        onClick={() => setMine(!mine)}
-      >
-        Mine
-      </Button>
+      {me && (
+        <Button
+          variant={mine ? "default" : "outline"}
+          size="sm"
+          aria-pressed={mine}
+          onClick={() => setMine(!mine)}
+        >
+          Mine
+        </Button>
+      )}
     </div>
   );
 }

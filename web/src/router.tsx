@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
-import { getGetMeQueryOptions } from "@/api/generated";
+import { getGetMeQueryOptions, getGetPublicViewQueryOptions } from "@/api/generated";
 import type { Role } from "@/api/generated/model";
 import { Account } from "@/pages/Account";
 import { ApiTokens } from "@/pages/ApiTokens";
@@ -29,7 +29,11 @@ import { SettingsLayout } from "@/pages/SettingsLayout";
 import { Setup } from "@/pages/Setup";
 import { SignIn } from "@/pages/SignIn";
 import { Storage } from "@/pages/Storage";
-import { SETTINGS_SECTIONS } from "@/pages/settingsSections";
+import {
+  PUBLIC_BOOKS_PATH,
+  PUBLIC_ENGINES_PATH,
+  SETTINGS_SECTIONS,
+} from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
 import { UserPage } from "@/pages/UserPage";
@@ -57,14 +61,28 @@ async function signedIn(queryClient: QueryClient, href: string) {
   }
 }
 
-/** Every page behind sign-in. An account awaiting approval sees only that it waits. */
+/** Signed-out and pending visitors may enter the Public view when it is open. */
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "_app",
   beforeLoad: async ({ context, location }) => {
-    const me = await signedIn(context.queryClient, location.href);
-    if (me.status === "pending") throw redirect({ to: "/awaiting-approval" });
-    return { me };
+    const me = await context.queryClient.ensureQueryData(getGetMeQueryOptions()).catch((error) => {
+      if (error instanceof ApiProblem && error.status === 401) return null;
+      throw error;
+    });
+    if (me?.status === "active") {
+      return { me, publicView: null, pending: false };
+    }
+    try {
+      const publicView = await context.queryClient.fetchQuery(getGetPublicViewQueryOptions());
+      return { me: null, publicView, pending: me?.status === "pending" };
+    } catch (error) {
+      if (error instanceof ApiProblem && (error.status === 401 || error.status === 403)) {
+        if (me?.status === "pending") throw redirect({ to: "/awaiting-approval" });
+        throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+      }
+      throw error;
+    }
   },
   component: AppShell,
 });
@@ -80,6 +98,18 @@ const awaitingApprovalRoute = createRoute({
   component: AwaitingApproval,
 });
 
+function requireMember({
+  context: { me, pending },
+  location,
+}: {
+  context: Pick<ReturnType<typeof appRoute.useRouteContext>, "me" | "pending">;
+  location: { href: string };
+}) {
+  if (me) return { me };
+  if (pending) throw redirect({ to: "/awaiting-approval" });
+  throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+}
+
 const dashboardRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
@@ -90,6 +120,7 @@ const dashboardRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings",
+  beforeLoad: requireMember,
   component: SettingsLayout,
 });
 
@@ -124,7 +155,25 @@ const enginesRoute = settingsSection(ENGINES, Engines);
 const engineRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: `${ENGINES.path}/$slug`,
-  component: EnginePage,
+  component: () => <EnginePage slug={engineRoute.useParams().slug} />,
+});
+
+const publicEnginesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: PUBLIC_ENGINES_PATH,
+  component: Engines,
+});
+
+const publicEngineRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: `${PUBLIC_ENGINES_PATH}/$slug`,
+  component: () => <EnginePage slug={publicEngineRoute.useParams().slug} />,
+});
+
+const publicBooksRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: PUBLIC_BOOKS_PATH,
+  component: Books,
 });
 
 const booksRoute = settingsSection(SETTINGS_SECTIONS.books, Books);
@@ -147,6 +196,7 @@ const webhookRoute = createRoute({
 const newTestRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tests/new",
+  beforeLoad: requireMember,
   // The Engine to start with, as the Engine page's New test link passes it.
   // Or the test to clone, as the test page's Clone link passes it.
   validateSearch: (search: Record<string, unknown>): { engine?: string; clone?: number } => ({
@@ -169,6 +219,7 @@ const testRoute = createRoute({
 const buildLogRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tests/$testId/workers/$workerId/build-log",
+  beforeLoad: requireMember,
   params: {
     parse: ({ testId, workerId }) => ({ testId: Number(testId), workerId }),
     stringify: ({ testId, workerId }) => ({ testId: String(testId), workerId }),
@@ -203,6 +254,7 @@ const userRoute = createRoute({
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/account",
+  beforeLoad: requireMember,
   validateSearch: (search: Record<string, unknown>): { github_error?: string } => ({
     github_error: githubErrorParam(search),
   }),
@@ -212,12 +264,14 @@ const accountRoute = createRoute({
 const workerTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/worker-tokens",
+  beforeLoad: requireMember,
   component: WorkerTokens,
 });
 
 const apiTokensRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/api-tokens",
+  beforeLoad: requireMember,
   component: ApiTokens,
 });
 
@@ -280,6 +334,9 @@ const resetPasswordRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
+    publicEnginesRoute,
+    publicEngineRoute,
+    publicBooksRoute,
     settingsRoute.addChildren([
       settingsIndexRoute,
       enginesRoute,

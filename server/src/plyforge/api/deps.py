@@ -1,7 +1,8 @@
 """FastAPI dependencies shared by the route modules."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated
@@ -16,10 +17,12 @@ from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
+from plyforge.events import PublicStreamLimit
 from plyforge.models import (
     ApiToken,
     Engine,
     EngineSlug,
+    InstanceSettings,
     Role,
     Test,
     TokenScope,
@@ -78,13 +81,11 @@ class Caller:
 
 async def _authenticate(
     request: Request, response: Response, db: AsyncSession, services: Services
-) -> Caller:
+) -> Caller | None:
     scheme, _, secret = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer":
         user = await session_user(db, services, request, response)
-        if user is None:
-            raise Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
-        return Caller(user)
+        return None if user is None else Caller(user)
     # The CSRF check trusts bearer requests, so the cookie must never sign one in.
     if not request.url.path.startswith(API_PREFIX):
         raise Problem(
@@ -119,9 +120,60 @@ def _approved(user: User) -> User:
     return user
 
 
-async def get_caller(request: Request, response: Response, db: Db, services: ServicesDep) -> Caller:
-    """Who the request is from, even an account still awaiting approval."""
+async def get_optional_caller(
+    request: Request, response: Response, db: Db, services: ServicesDep
+) -> Caller | None:
     return await _authenticate(request, response, db, services)
+
+
+OptionalCaller = Annotated[Caller | None, Depends(get_optional_caller)]
+
+
+async def get_caller(caller: OptionalCaller) -> Caller:
+    """Who the request is from, even an account still awaiting approval."""
+    if caller is None:
+        raise sign_in_required()
+    return caller
+
+
+def sign_in_required() -> Problem:
+    return Problem(HTTPStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
+
+
+async def admits_public_read(
+    request: Request, db: AsyncSession, *, opening_stream: bool = False
+) -> bool:
+    """Share the middleware's admission decision with REST dependencies."""
+    if request.method != "GET":
+        return False
+    if not opening_stream and getattr(request.state, "public_read_admitted", False) is True:
+        return True
+    # Register streams under a shared row lock so closing the Public view also
+    # ends streams registered while the setting is being changed.
+    lock = {"read": True} if opening_stream else None
+    admitted = (await db.get_one(InstanceSettings, 1, with_for_update=lock)).public_view
+    request.state.public_read_admitted = admitted
+    return admitted
+
+
+async def _view_member(
+    request: Request, db: AsyncSession, caller: Caller | None, *, opening_stream: bool = False
+) -> User | None:
+    if caller is not None and caller.user.status == UserStatus.ACTIVE:
+        return caller.user
+    if await admits_public_read(request, db, opening_stream=opening_stream):
+        return None
+    if caller is not None:
+        return _approved(caller.user)
+    raise sign_in_required()
+
+
+async def get_viewer(request: Request, db: Db, caller: OptionalCaller) -> User | None:
+    """The member, or None when this GET is admitted to the Public view."""
+    return await _view_member(request, db, caller)
+
+
+Viewer = Annotated[User | None, Depends(get_viewer)]
 
 
 CurrentCaller = Annotated[Caller, Depends(get_caller)]
@@ -214,25 +266,6 @@ async def get_admin_session_auditor(auditor: AdminAuditor, caller: CurrentCaller
 AdminSessionAuditor = Annotated[Auditor, Depends(get_admin_session_auditor)]
 
 
-async def get_stream_credential(
-    request: Request, response: Response, services: ServicesDep
-) -> bytes | None:
-    """Checks the signed-in member in a session of its own, and gives the key of the
-    session or API token they signed in with, so the stream ends when it does.
-
-    An event stream stays open for hours, and the request-scoped session would hold a
-    database connection all that time.
-    """
-    async with services.database.session() as db:
-        caller = await _authenticate(request, response, db, services)
-    _approved(caller.user)
-    # A bearer request never signs in by cookie, so its token is its only credential.
-    return session_key(services, request) if caller.token is None else caller.token.token_hash
-
-
-StreamCredential = Annotated[bytes | None, Depends(get_stream_credential)]
-
-
 ENGINES_PREFIX = "/api/v1/engines"
 
 
@@ -254,7 +287,7 @@ async def find_engine(db: Db, slug: str) -> Engine:
     return engine
 
 
-async def get_path_engine(db: Db, request: Request, slug: str) -> Engine:
+async def get_path_engine(db: Db, request: Request, slug: str, _: Viewer) -> Engine:
     """The Engine a route's path names. Under a slug it was renamed from, the route
     redirects to the same path under its slug now."""
     engine = await find_engine(db, slug)
@@ -281,12 +314,44 @@ def test_not_found(test_id: int) -> Problem:
 type Events = ObjectReceiveStream[InstanceEvent]
 
 
+@asynccontextmanager
+async def _subscribe(
+    request: Request, response: Response, services: Services, test_id: int | None = None
+) -> AsyncGenerator[Events]:
+    """Admit and subscribe before sending headers, releasing the DB connection for
+    the lifetime of the stream."""
+    with ExitStack() as stack:
+        async with services.database.session() as db:
+            caller = await _authenticate(request, response, db, services)
+            member = await _view_member(request, db, caller, opening_stream=True)
+            if test_id is not None and await db.get(Test, test_id) is None:
+                raise test_not_found(test_id)
+            credential = None
+            if caller is not None:
+                credential = (
+                    session_key(services, request)
+                    if caller.token is None
+                    else caller.token.token_hash
+                )
+            try:
+                events = stack.enter_context(
+                    services.events.subscribe(test_id, credential, public=member is None)
+                )
+            except PublicStreamLimit as error:
+                raise Problem(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    "public-stream-limit",
+                    "The Public view has no free event streams. Poll the REST API instead.",
+                ) from error
+        yield events
+
+
 async def subscribe_to_instance(
-    credential: StreamCredential, services: ServicesDep
+    request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
-    """Every test's events, from before the response starts until it ends or the session
-    or API token it was opened with does."""
-    with services.events.subscribe(credential=credential) as events:
+    """Every test's events, from before the response starts until it ends, or the session
+    or API token it was opened with does, or, for a visitor, the Public view closes."""
+    async with _subscribe(request, response, services) as events:
         yield events
 
 
@@ -294,15 +359,11 @@ InstanceEvents = Annotated[Events, Depends(subscribe_to_instance)]
 
 
 async def subscribe_to_test(
-    test_id: int, credential: StreamCredential, services: ServicesDep
+    test_id: int, request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
-    """One test's events, from before the response starts, so the browser's refetch
-    once the stream opens misses nothing, until it ends or the session or API token it
-    was opened with does."""
-    async with services.database.session() as db:
-        if await db.get(Test, test_id) is None:
-            raise test_not_found(test_id)
-    with services.events.subscribe(test_id, credential) as events:
+    """One test's events, from before the response starts, so the browser's refetch once
+    the stream opens misses nothing. It ends as the instance's stream does."""
+    async with _subscribe(request, response, services, test_id) as events:
         yield events
 
 

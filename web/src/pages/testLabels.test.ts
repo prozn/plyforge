@@ -180,10 +180,10 @@ describe("testTypeLabel", () => {
 describe("pgnsLabel", () => {
   it("offers the download with its games and size once there are games", () => {
     expect(pgnsLabel({ games: 1234, bytes: 5_767_168, deleted: false })).toEqual({
-      download: "Download PGNs (1,234 games, 5.5 MB)",
+      summary: "PGNs (1,234 games, 5.5 MB)",
     });
     expect(pgnsLabel({ games: 2, bytes: 900, deleted: false })).toEqual({
-      download: "Download PGNs (2 games, 0.0 MB)",
+      summary: "PGNs (2 games, 0.0 MB)",
     });
   });
 

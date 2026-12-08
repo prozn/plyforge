@@ -36,6 +36,7 @@ import {
 import { Field } from "./Field";
 import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
+import { engineDetailsPath } from "./settingsSections";
 import { TEST_STATE_LABELS } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
@@ -43,6 +44,7 @@ const PAGE_SIZE = 50;
 
 /** Settings › Books: the instance's Books, adding one, and deleting those nothing uses. */
 export function Books() {
+  const { me } = appRoute.useRouteContext();
   const [offset, setOffset] = useState(0);
   const books = useListBooks(
     { limit: PAGE_SIZE, offset },
@@ -53,11 +55,11 @@ export function Books() {
   return (
     <div className="grid gap-6">
       <h1 className="text-xl font-semibold">Books</h1>
-      <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+      <div className={me ? "grid gap-6 lg:grid-cols-[1fr_22rem]" : "grid gap-6"}>
         <section className="grid min-w-0 content-start gap-4">
           {books.data?.total === 0 && (
             <p className="text-muted-foreground text-sm">
-              No Books yet. Add one to open tests from it.
+              No Books yet.{me && " Add one to open tests from it."}
             </p>
           )}
           {shown.length > 0 && (
@@ -85,7 +87,7 @@ export function Books() {
           )}
           <Pager page={books.data} size={PAGE_SIZE} onOffset={setOffset} />
         </section>
-        <AddBook />
+        {me && <AddBook />}
       </div>
     </div>
   );
@@ -153,7 +155,7 @@ function BookRow({ book }: { book: Book }) {
           </ul>
         </TableCell>
         <TableCell className="text-right">
-          {mayDeleteBook(book, me) && (
+          {me && mayDeleteBook(book, me) && (
             <Button
               variant="outline"
               size="sm"
@@ -229,10 +231,11 @@ function InUse({
 /** Where a Book is a default, linking to the Engine whose defaults or Preset name it. The
  * instance's defaults are on Settings, which only admins see, so they are plain text. */
 function DefaultLink({ use }: { use: BookDefault }) {
+  const { me } = appRoute.useRouteContext();
   if (use.engine === null) return <>{defaultLabel(use)}</>;
   return (
     <Link
-      to="/settings/engines/$slug"
+      to={engineDetailsPath(me !== null)}
       params={{ slug: use.engine }}
       className="underline-offset-2 hover:underline"
     >

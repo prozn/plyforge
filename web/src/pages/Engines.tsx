@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { createEngine, getListEnginesQueryKey, useListEngines } from "@/api/generated";
 import type { Engine, EngineCreate } from "@/api/generated/model";
@@ -21,11 +21,14 @@ import { needsConfirming, testCountsLabel } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import { Pager } from "./Pager";
 import { NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
+import { engineDetailsPath } from "./settingsSections";
 
 const PAGE_SIZE = 50;
+const appRoute = getRouteApi("/_app");
 
 /** The Engines list, with archived Engines behind "Show archived", and registering one. */
 export function Engines() {
+  const { me } = appRoute.useRouteContext();
   const [showArchived, setShowArchived] = useState(false);
   const [offset, setOffset] = useState(0);
   const [registering, setRegistering] = useState(false);
@@ -40,13 +43,17 @@ export function Engines() {
   return (
     <>
       <PageHeader title="Engines">
-        <Button onClick={() => setRegistering(!registering)} variant="outline">
-          {registering ? "Close" : "Register Engine"}
-        </Button>
+        {me && (
+          <Button onClick={() => setRegistering(!registering)} variant="outline">
+            {registering ? "Close" : "Register Engine"}
+          </Button>
+        )}
       </PageHeader>
-      {registering && <RegisterEngine />}
+      {me && registering && <RegisterEngine />}
       {engines.data && engines.data.total === 0 && archivedCount === 0 && (
-        <p className="text-muted-foreground text-sm">No Engines yet. Register one to start.</p>
+        <p className="text-muted-foreground text-sm">
+          No Engines yet.{me && " Register one to start."}
+        </p>
       )}
       {shown.length > 0 && (
         <div className="overflow-x-auto">
@@ -88,11 +95,12 @@ export function Engines() {
 }
 
 function EngineRow({ engine }: { engine: Engine }) {
+  const { me } = appRoute.useRouteContext();
   return (
     <TableRow className={engine.archived_at === null ? undefined : "opacity-60"}>
       <TableCell className="font-medium">
         <Link
-          to="/settings/engines/$slug"
+          to={engineDetailsPath(me !== null)}
           params={{ slug: engine.slug }}
           className="hover:underline"
         >

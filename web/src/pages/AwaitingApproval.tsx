@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, useNavigate, useRouter } from "@tanstack/react-router";
-import { getGetMeQueryOptions, signOut } from "@/api/generated";
-import { Button } from "@/components/ui/button";
+import { getRouteApi, Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { getGetMeQueryOptions, signOut, useGetPublicView } from "@/api/generated";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { AuthCard } from "./AuthCard";
 
 const route = getRouteApi("/awaiting-approval");
@@ -9,6 +9,7 @@ const route = getRouteApi("/awaiting-approval");
 /** All a pending account sees until an admin approves or rejects it. */
 export function AwaitingApproval() {
   const { me } = route.useRouteContext();
+  const publicView = useGetPublicView({ query: { retry: false } });
   const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -32,6 +33,11 @@ export function AwaitingApproval() {
       description={`Your account, ${me.username}, is waiting for an admin to approve it.`}
     >
       <div className="flex gap-2">
+        {publicView.isSuccess && (
+          <Link to="/" className={buttonVariants({ variant: "outline" })}>
+            Public view
+          </Link>
+        )}
         <Button onClick={checkAgain}>Check again</Button>
         <Button variant="outline" onClick={() => leave.mutate()} disabled={leave.isPending}>
           Sign out

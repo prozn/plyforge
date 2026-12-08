@@ -14,6 +14,7 @@ from plyforge.api.deps import (
     CurrentUser,
     Db,
     ServicesDep,
+    Viewer,
     find_engine,
 )
 from plyforge.api.engines import profile_named
@@ -123,7 +124,7 @@ async def get_eligibility(
 
 # Before `/{worker_id}`, which would take its path.
 @router.get("/totals")
-async def get_worker_totals(_: CurrentUser, db: Db, services: ServicesDep) -> WorkerTotals:
+async def get_worker_totals(_: Viewer, db: Db, services: ServicesDep) -> WorkerTotals:
     """The fleet at a glance: connected and playing workers, the threads they play on,
     and how many of the connected are Blocked or out of date."""
     return await totals(db, services.clock.now())
@@ -131,7 +132,7 @@ async def get_worker_totals(_: CurrentUser, db: Db, services: ServicesDep) -> Wo
 
 @router.get("")
 async def list_workers(
-    user: CurrentUser, db: Db, services: ServicesDep, filters: WorkerFiltersQuery
+    user: Viewer, db: Db, services: ServicesDep, filters: WorkerFiltersQuery
 ) -> WorkerPage:
     """One page of a section of the Workers table. Workers are never deleted."""
     return await section_page(db, user, filters, services.clock.now())
@@ -150,7 +151,7 @@ def _pins_view(worker: models.Worker) -> WorkerPins:
 
 
 @router.get("/{worker_id}/pins")
-async def get_worker_pins(worker_id: uuid.UUID, _: CurrentUser, db: Db) -> WorkerPins:
+async def get_worker_pins(worker_id: uuid.UUID, _: Viewer, db: Db) -> WorkerPins:
     """The Engines the worker is pinned to."""
     return _pins_view(await _find_worker(db, worker_id))
 
@@ -177,7 +178,7 @@ async def set_worker_pins(
 
 @router.get("/{worker_id}")
 async def get_worker(
-    worker_id: uuid.UUID, user: CurrentUser, db: Db, services: ServicesDep
+    worker_id: uuid.UUID, user: Viewer, db: Db, services: ServicesDep
 ) -> WorkerDetail:
     """The worker page."""
     return await detail(db, user, worker_id, services.clock.now())

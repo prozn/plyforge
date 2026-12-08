@@ -34,6 +34,8 @@ import type {
 export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onmessage: ((message: MessageEvent<string>) => void) | null;
+  onerror: ((event: Event) => void) | null;
+  readonly readyState: number;
   close(): void;
 }
 
@@ -41,6 +43,9 @@ export type Connect = (url: string) => EventSourceLike;
 
 // Same-origin, so the session cookie goes along.
 const connectEventSource: Connect = (url) => new EventSource(url);
+const EVENT_SOURCE_CLOSED = 2;
+const POLL_MS = 30_000;
+const POLLS_PER_RECONNECT = 4;
 
 /**
  * Whether a payload is a `test.updated` event. The server builds every event from
@@ -97,30 +102,60 @@ function isInstanceEvent(value: unknown): value is InstanceEvent {
 
 /**
  * Follows the stream at `url` until the returned function is called, handing on
- * the payloads `isEvent` accepts. The browser reconnects on its own; `onOpen` runs
- * on every (re)connect.
+ * the payloads `isEvent` accepts. The browser reconnects on its own and runs `refresh`
+ * on every (re)connect. If the server refuses the stream, refresh every 30 seconds
+ * while periodically attempting to reopen it.
  */
 export function subscribe<T extends { type: string }>(
   url: string,
   handlers: {
     isEvent: (payload: unknown) => payload is T;
-    onOpen?: () => void;
+    refresh?: () => void;
     onEvent: (event: T) => void;
   },
   connect: Connect = connectEventSource,
 ): () => void {
-  const source = connect(url);
-  source.onopen = () => handlers.onOpen?.();
-  source.onmessage = (message) => {
-    let payload: unknown;
-    try {
-      payload = JSON.parse(message.data);
-    } catch {
-      return;
-    }
-    if (handlers.isEvent(payload)) handlers.onEvent(payload);
+  let polling: ReturnType<typeof setInterval> | undefined;
+  let source = open();
+
+  function open(): EventSourceLike {
+    const stream = connect(url);
+    stream.onopen = () => {
+      clearInterval(polling);
+      polling = undefined;
+      handlers.refresh?.();
+    };
+    stream.onerror = () => {
+      // EventSource reconnects on its own after a temporary disconnect.
+      if (stream.readyState !== EVENT_SOURCE_CLOSED || polling !== undefined || !handlers.refresh)
+        return;
+      stream.close();
+      let polls = 0;
+      polling = setInterval(() => {
+        handlers.refresh?.();
+        polls += 1;
+        if (polls === POLLS_PER_RECONNECT) {
+          polls = 0;
+          if (source.readyState === EVENT_SOURCE_CLOSED) source = open();
+        }
+      }, POLL_MS);
+    };
+    stream.onmessage = (message) => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      if (handlers.isEvent(payload)) handlers.onEvent(payload);
+    };
+    return stream;
+  }
+
+  return () => {
+    clearInterval(polling);
+    source.close();
   };
-  return () => source.close();
 }
 
 /**
@@ -185,7 +220,7 @@ export function followTest(
     getStreamTestEventsUrl(testId),
     {
       isEvent: isTestEvent,
-      onOpen: () => {
+      refresh: () => {
         refetch(queryClient, getGetTestQueryKey(testId));
         refetch(queryClient, getGetTestHistoryQueryKey(testId));
         refetch(queryClient, getGetTestWorkersQueryKey(testId));
@@ -266,7 +301,7 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
     getStreamEventsUrl(),
     {
       isEvent: isTestEvent,
-      onOpen: () => {
+      refresh: () => {
         refetch(queryClient, lists);
         refetch(queryClient, getGetInstanceTotalsQueryKey());
       },
@@ -331,7 +366,7 @@ export function followWorkers(
     getStreamEventsUrl(),
     {
       isEvent: isInstanceEvent,
-      onOpen: () => {
+      refresh: () => {
         for (const key of keys) refetch(queryClient, key);
       },
       onEvent: () => {

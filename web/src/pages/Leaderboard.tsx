@@ -103,7 +103,7 @@ function Row({ member, rank }: { member: LeaderboardRow; rank: number }) {
         >
           {member.username}
         </Link>
-        {member.username === me.username && <span className="text-muted-foreground"> (you)</span>}
+        {member.username === me?.username && <span className="text-muted-foreground"> (you)</span>}
         {member.status === "deactivated" && (
           <span className="ml-2">
             <Badge>Deactivated</Badge>

@@ -1835,8 +1835,15 @@
             "type": "integer"
           },
           "repo_url": {
-            "title": "Repo Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
           },
           "slug": {
             "title": "Slug",
@@ -1995,6 +2002,23 @@
           "repo_url"
         ],
         "title": "EngineCreate",
+        "type": "object"
+      },
+      "EngineDefaultsView": {
+        "description": "An Engine's defaults and the instance test values it inherits.",
+        "properties": {
+          "inherited": {
+            "$ref": "#/components/schemas/InstanceDefaults"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SidedSettings"
+          }
+        },
+        "required": [
+          "settings",
+          "inherited"
+        ],
+        "title": "EngineDefaultsView",
         "type": "object"
       },
       "EnginePage": {
@@ -2431,6 +2455,10 @@
       },
       "InstanceSettings": {
         "properties": {
+          "allow_search_engines": {
+            "title": "Allow Search Engines",
+            "type": "boolean"
+          },
           "github_callback_url": {
             "title": "Github Callback Url",
             "type": "string"
@@ -2487,9 +2515,15 @@
               }
             ],
             "title": "Pgn Retention Days"
+          },
+          "public_view": {
+            "title": "Public View",
+            "type": "boolean"
           }
         },
         "required": [
+          "public_view",
+          "allow_search_engines",
           "open_registration",
           "github_sign_in",
           "github_client_id",
@@ -2506,6 +2540,17 @@
       "InstanceSettingsUpdate": {
         "additionalProperties": false,
         "properties": {
+          "allow_search_engines": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Search Engines"
+          },
           "github_client_id": {
             "anyOf": [
               {
@@ -2605,6 +2650,17 @@
               }
             ],
             "title": "Pgn Retention Days"
+          },
+          "public_view": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public View"
           }
         },
         "title": "InstanceSettingsUpdate",
@@ -3735,6 +3791,19 @@
           "status"
         ],
         "title": "ProblemDetail",
+        "type": "object"
+      },
+      "PublicViewAvailability": {
+        "properties": {
+          "open_registration": {
+            "title": "Open Registration",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open_registration"
+        ],
+        "title": "PublicViewAvailability",
         "type": "object"
       },
       "RegisterRequest": {
@@ -7334,12 +7403,26 @@
             "type": "integer"
           },
           "token_label": {
-            "title": "Token Label",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Label"
           },
           "token_revoked": {
-            "title": "Token Revoked",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Revoked"
           },
           "tools": {
             "additionalProperties": {
@@ -7803,12 +7886,26 @@
             "type": "integer"
           },
           "token_label": {
-            "title": "Token Label",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Label"
           },
           "token_revoked": {
-            "title": "Token Revoked",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Revoked"
           },
           "version": {
             "title": "Version",
@@ -9246,6 +9343,67 @@
         ]
       }
     },
+    "/api/v1/engines/{slug}/defaults/{test_type}/view": {
+      "get": {
+        "description": "The defaults shown on this Engine's page, including inherited test defaults.",
+        "operationId": "get_engine_defaults_view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TestType"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDefaultsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Engine Defaults View",
+        "tags": [
+          "engines"
+        ]
+      }
+    },
     "/api/v1/engines/{slug}/fork": {
       "delete": {
         "description": "Forget the signed-in member's fork; their Dev Revisions come from the Engine's repo.",
@@ -10506,6 +10664,48 @@
           }
         },
         "summary": "Set Instance Defaults",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/api/v1/instance/public-view": {
+      "get": {
+        "description": "Registration availability for visitors admitted to the Public view.",
+        "operationId": "get_public_view",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicViewAvailability"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Public View",
         "tags": [
           "instance"
         ]

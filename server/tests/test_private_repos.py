@@ -10,7 +10,7 @@ import pytest
 from private_git_host import PrivateGitHost
 from stub_engine import StubEngineRepo
 
-from conftest import PATCH_BENCH, draft, raw_worker
+from conftest import PATCH_BENCH, draft, hello, raw_worker
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -316,3 +316,80 @@ async def test_moving_the_repo_to_another_host_drops_the_credential(
     assert moved.status_code == HTTPStatus.OK, moved.text
     assert moved.json()["credential_set_at"] is None
     assert reset.status_code == HTTPStatus.OK, reset.text
+
+
+async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_details(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    repo = private_host.url("stub-engine.git")
+    await _register(instance, repo, credential=TOKEN, confirm_unverified=True)
+    saved = await instance.client.put(
+        "/api/v1/engines/stub/fork", json={"url": private_engine.path.as_uri()}
+    )
+    assert saved.status_code == HTTPStatus.OK, saved.text
+    await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
+    sha = private_engine.sha("patch")
+    test_id = (await instance.create_test("stub", dev_ref=f"{sha}~0", base_ref="main", games=200))[
+        "id"
+    ]
+    token = (await instance.new_worker_token("private token label"))["token"]
+
+    visitor = await instance.browser()
+    engine = (await visitor.get("/api/v1/engines/stub")).json()
+    assert engine["repo_url"] is None
+    assert engine["forks"] == []
+    assert engine["build_profiles"] == saved.json()["build_profiles"]
+    assert engine == (await visitor.get("/api/v1/engines")).json()["items"][0]
+
+    path = f"/api/v1/tests/{test_id}"
+    worker_id = uuid.UUID("cafe1234-789a-4bcd-8ef0-123456789abc")
+    async with raw_worker(
+        instance,
+        token,
+        threads=1,
+        worker_id=worker_id,
+        hello_body=hello(threads=1, name="private-hostname"),
+    ) as worker:
+        batch = await worker.request_batch(bench=False)
+        assert batch is not None
+        playing = (await visitor.get("/api/v1/workers")).json()["items"][0]
+        async with (
+            instance.events("/api/v1/events", browser=visitor) as fleet,
+            instance.events(f"{path}/events", browser=visitor) as one,
+            instance.events(f"{path}/events") as member,
+        ):
+            failed = await worker.client.post(
+                f"/worker/batch/{batch['id']}/failure",
+                json={"failed": "dev", "error": f"fatal: {repo}", "log": "private build log tail"},
+            )
+            assert failed.status_code == HTTPStatus.OK, failed.text
+            snapshot = (await visitor.get(path)).json()
+            assert (await fleet.next_event())["test"] == snapshot
+            assert (await one.next_event())["test"] == snapshot
+            member_test = (await member.next_event())["test"]
+            assert member_test["dev"]["sha"] == sha
+            assert snapshot["dev"]["ref"] == snapshot["dev"]["sha"] == sha[:8]
+            assert playing["current_test"]["dev_ref"] == snapshot["dev"]["ref"]
+            assert snapshot["base"]["ref"] == "main"
+            assert snapshot["base"]["sha"] == member_test["base"]["sha"][:8]
+            assert not snapshot["actions"]
+            assert snapshot == (await visitor.get("/api/v1/tests")).json()["items"][0]
+
+    table = (await visitor.get(f"{path}/workers")).json()["workers"]
+    detail = (await visitor.get(f"/api/v1/workers/{worker_id}")).json()
+    user = (await visitor.get("/api/v1/users/ada")).json()
+    assert user["tokens"] == []
+    for row in [*table, playing, detail, *user["workers"]]:
+        assert row["name"] == "ada · cafe1234"
+        assert row["threads"] == 1
+        assert row.get("token_label") is None
+    assert table[0]["block"]["reason"] == "build_failed"
+    assert table[0]["block"]["detail"] is None
+    assert detail["blocks"][0]["build_log"] is False
+    assert detail["blocks"][0]["test"]["dev_ref"] == sha[:8]
+    assert detail["batches"][0]["test"]["dev_ref"] == sha[:8]
+    assert all(not detail[key] for key in ("may_disable", "may_enable", "may_retry_all"))
+    assert (await visitor.get(f"{path}/workers/{worker_id}/build-log")).status_code == (
+        HTTPStatus.UNAUTHORIZED
+    )

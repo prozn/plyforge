@@ -28,8 +28,8 @@ from plyforge.api.schemas import (
     WorkerEventData,
     WorkerOfflineEnvelope,
 )
-from plyforge.api.tests import test_view
-from plyforge.api.worker_views import worker_row
+from plyforge.api.tests import find_test_view
+from plyforge.api.worker_views import public_worker_row
 from plyforge.models import BlockReason, TestType, WebhookEventType
 from plyforge.webhooks import Message, Rendered
 from plyforge.workers import announce_offline
@@ -111,7 +111,9 @@ def _test_name(test: Test) -> str:
     return f"Test {test.id} ({test.engine}): {label}"
 
 
-def _test_rendered(occurrence: Occurrence, test: Test, url: str) -> tuple[BaseModel, Message]:
+def _test_rendered(
+    occurrence: Occurrence, test: Test, url: str, worker_label: str | None
+) -> tuple[BaseModel, Message]:
     """A test's event: its envelope's data, and its chat message."""
     details = occurrence.details
     by = str(details.get("by", ""))
@@ -142,7 +144,7 @@ def _test_rendered(occurrence: Occurrence, test: Test, url: str) -> tuple[BaseMo
             title = f"{name} resumed by {by}"
         case _:
             reason = BlockReason(str(details["reason"]))
-            worker = str(details["worker"])
+            worker = worker_label or "Worker"
             data = TestProblemData(
                 test=test, url=url, problem="worker_blocked", worker=worker, reason=reason
             )
@@ -198,13 +200,19 @@ def renderer(clock: Clock, public_url: str) -> Render:
     async def render(db: AsyncSession, occurrence: Occurrence) -> Rendered | None:
         now = clock.now()
         if occurrence.test_id is not None:
-            test = await test_view(db, occurrence.test_id, now)
+            test = await find_test_view(db, occurrence.test_id, now, public=True)
             if test is None:
                 return None
             url = f"{public_url}/tests/{test.id}"
-            data, message = _test_rendered(occurrence, test, url)
+            worker = (
+                None
+                if occurrence.worker_id is None
+                else await public_worker_row(db, occurrence.worker_id, now)
+            )
+            label = None if worker is None else worker.name
+            data, message = _test_rendered(occurrence, test, url, label)
         elif occurrence.worker_id is not None:
-            worker = await worker_row(db, occurrence.worker_id, now)
+            worker = await public_worker_row(db, occurrence.worker_id, now)
             if worker is None:
                 return None
             url = f"{public_url}/workers/{worker.id}"

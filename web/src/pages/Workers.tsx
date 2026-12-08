@@ -25,7 +25,7 @@ const mineKey = (username: string) => `plyforge.workers.mine.${username}`;
 export function Workers() {
   useLiveWorkers();
   const { me } = route.useRouteContext();
-  const [mine, setMine] = useStoredToggle(mineKey(me.username));
+  const [mine, setMine] = useStoredToggle(me ? mineKey(me.username) : undefined);
   const [showOffline, setShowOffline] = useState(false);
   const [activeOffset, setActiveOffset] = useState(0);
   const [disabledOffset, setDisabledOffset] = useState(0);
@@ -66,20 +66,22 @@ export function Workers() {
   return (
     <>
       <PageHeader title="Workers">
-        <label className="flex items-center gap-1.5 text-sm">
-          <input
-            type="checkbox"
-            checked={mine}
-            onChange={(event) => {
-              setMine(event.target.checked);
-              setActiveOffset(0);
-              setDisabledOffset(0);
-              setOffset(0);
-            }}
-          />
-          Mine
-        </label>
-        <ConnectWorker />
+        {me && (
+          <label className="flex items-center gap-1.5 text-sm">
+            <input
+              type="checkbox"
+              checked={mine}
+              onChange={(event) => {
+                setMine(event.target.checked);
+                setActiveOffset(0);
+                setDisabledOffset(0);
+                setOffset(0);
+              }}
+            />
+            Mine
+          </label>
+        )}
+        {me && <ConnectWorker />}
       </PageHeader>
       <Totals />
       {none ? (
@@ -161,15 +163,16 @@ export function Workers() {
 }
 
 /** A toggle kept in this browser, where storage allows. */
-function useStoredToggle(key: string): [boolean, (value: boolean) => void] {
+function useStoredToggle(key: string | undefined): [boolean, (value: boolean) => void] {
   const [value, setValue] = useState(() => {
     try {
-      return localStorage.getItem(key) === "1";
+      return key !== undefined && localStorage.getItem(key) === "1";
     } catch {
       return false;
     }
   });
   useEffect(() => {
+    if (key === undefined) return;
     try {
       localStorage.setItem(key, value ? "1" : "0");
     } catch {

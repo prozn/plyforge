@@ -23,6 +23,8 @@ async def test_an_admin_turns_on_github_sign_in_with_the_callback_at_the_public_
 
     settings = await instance.client.get("/api/v1/instance/settings")
     assert settings.json() == {
+        "public_view": False,
+        "allow_search_engines": False,
         "open_registration": False,
         "github_sign_in": True,
         "github_client_id": "Iv1.fakeclient",
@@ -60,10 +62,8 @@ async def test_an_unlinked_github_sign_in_registers_a_pending_account(
         "role": "member",
         "status": "pending",
     }
-    assert (await browser.get("/api/v1/me/sign-in-methods")).json() == {
-        "password": False,
-        "github": "octocat",
-    }
+    methods = await browser.get("/api/v1/me/sign-in-methods")
+    assert methods.json() == {"password": False, "github": "octocat"}
 
 
 async def test_a_linked_github_account_signs_in(instance: Instance) -> None:
