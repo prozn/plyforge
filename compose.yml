@@ -11,6 +11,7 @@ services:
       - "${PLYFORGE_PORT:-8000}:8000"
     environment:
       PLYFORGE_URL: ${PLYFORGE_URL:?Set PLYFORGE_URL in .env}
+      PLYFORGE_TRUSTED_PROXIES: ${PLYFORGE_TRUSTED_PROXIES:-}
       PLYFORGE_DATABASE_URL: ${DATABASE_URL:-postgresql://plyforge:${POSTGRES_PASSWORD:-plyforge}@db:5432/plyforge}
     volumes:
       - data:/data

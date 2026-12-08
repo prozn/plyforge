@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 from fastapi import FastAPI
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from plyforge import problems, spa
 from plyforge.api import (
@@ -72,7 +73,7 @@ def create_app(  # noqa: PLR0913  # all but the settings are keyword-only, with 
 ) -> FastAPI:
     """Build the app and bind an Instance's Services to it: `build_app` then
     `bind_instance`."""
-    app = build_app(settings.web_dir)
+    app = build_app(settings.web_dir, trusted_proxies=settings.trusted_proxies)
     services = instance_services(
         settings,
         database=database,
@@ -197,7 +198,7 @@ async def _run_webhooks(services: Services) -> None:
                 logger.exception("Delivering webhooks failed; retrying later")
 
 
-def build_app(web_dir: Path | None = None) -> FastAPI:
+def build_app(web_dir: Path | None = None, *, trusted_proxies: str = "") -> FastAPI:
     """The routes and middleware, serving the SPA from `web_dir` when given. Building
     them is the costly part of an app, and the same for every Instance; it serves one
     once `bind_instance` gives it Services."""
@@ -212,6 +213,7 @@ def build_app(web_dir: Path | None = None) -> FastAPI:
     )
     app.add_middleware(CsrfMiddleware)
     app.add_middleware(ApiAccessMiddleware)
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_proxies)
     problems.install(app)
 
     app.include_router(health.router)

@@ -76,21 +76,30 @@ async def complete_setup(
 
 
 @router.post("/sign-in")
-async def sign_in(body: SignInRequest, response: Response, db: Db, services: ServicesDep) -> User:
-    # A shared lock, so a sign-in that overlaps a password change checks the new one.
-    user = await db.scalar(
-        select(models.User).where(named(body.username)).with_for_update(read=True)
-    )
-    password_hash = user.password_hash if user else None
-    if not await services.passwords.verify(password_hash, body.password) or user is None:
-        raise Problem(HTTPStatus.UNAUTHORIZED, "invalid-credentials", "Wrong username or password.")
-    if user.status == UserStatus.DEACTIVATED:
-        raise Problem(
-            HTTPStatus.FORBIDDEN, "account-deactivated", "An admin has deactivated this account."
+async def sign_in(
+    body: SignInRequest, request: Request, response: Response, db: Db, services: ServicesDep
+) -> User:
+    client_address = request.client.host if request.client else "unknown"
+    with services.sign_in_throttle.attempt(client_address, services.clock.now()) as attempt:
+        # A shared lock, so a sign-in overlapping a password change checks the new one.
+        user = await db.scalar(
+            select(models.User).where(named(body.username)).with_for_update(read=True)
         )
-    await start_session(db, services, user, response)
-    await db.commit()
-    return User.model_validate(user)
+        password_hash = user.password_hash if user else None
+        if not await services.passwords.verify(password_hash, body.password) or user is None:
+            attempt.failed = True
+            raise Problem(
+                HTTPStatus.UNAUTHORIZED, "invalid-credentials", "Wrong username or password."
+            )
+        if user.status == UserStatus.DEACTIVATED:
+            raise Problem(
+                HTTPStatus.FORBIDDEN,
+                "account-deactivated",
+                "An admin has deactivated this account.",
+            )
+        await start_session(db, services, user, response)
+        await db.commit()
+        return User.model_validate(user)
 
 
 @router.post("/sign-out", status_code=HTTPStatus.NO_CONTENT)

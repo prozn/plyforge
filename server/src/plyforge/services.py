@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from plyforge.events import Broker
+from plyforge.sign_in_throttle import SignInThrottle
 
 if TYPE_CHECKING:
     from plyforge.api.schemas import InstanceEvent
@@ -37,6 +38,7 @@ class Services:
     webhooks: Webhooks
     # Live updates for the event streams.
     events: Broker[InstanceEvent] = field(default_factory=Broker)
+    sign_in_throttle: SignInThrottle = field(default_factory=SignInThrottle)
     # Set once the first-start bootstrap has run.
     session_secret: bytes = b""
 

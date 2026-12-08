@@ -630,7 +630,11 @@ def start_instance(
         )
         nonlocal running
         assert not running, "Instances share the session's app, so run one at a time"
-        app = shared_app() if settings.web_dir is None else build_app(settings.web_dir)
+        app = (
+            build_app(settings.web_dir, trusted_proxies=settings.trusted_proxies)
+            if settings.web_dir is not None or settings.trusted_proxies
+            else shared_app()
+        )
         bind_instance(app, services, migrate=False)
         transport = httpx2.ASGITransport(app=app)
         running = True
