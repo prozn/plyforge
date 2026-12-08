@@ -282,3 +282,16 @@ describe("SPSA defaults", () => {
     });
   });
 });
+
+describe("extra-options layers", () => {
+  it("keeps explicit blank in Engine defaults and Presets, distinct from unset", () => {
+    expect(toLayer("engine", { "dev.options": "", "base.options": "Contempt=10" })).toEqual({
+      dev: { options: "" },
+      base: { options: "Contempt=10" },
+    });
+    expect(toLayer("preset", { "dev.options": "" })).toEqual({ options: "" });
+    expect(fromLayer("preset", { options: "" })).toEqual({ "dev.options": "" });
+    expect(toLayer("preset", {})).toEqual({});
+    expect(layerRows("instance", "sprt").some((r) => r.path.endsWith(".options"))).toBe(false);
+  });
+});

@@ -495,3 +495,14 @@ describe("a clone's changed Reference NPS", () => {
     }
   });
 });
+
+it("drops only the changed Engine's extra-options Override", () => {
+  const edits = withOverride(
+    withOverride({}, "dev.options", "sprt", ""),
+    "base.options",
+    "sprt",
+    "ABC=1",
+  );
+  const changed = withEngine(BLANK_SIDES, edits, "base", "other");
+  expect(draftOverrides(changed.edits, "sprt")).toEqual({ dev: { options: "" } });
+});

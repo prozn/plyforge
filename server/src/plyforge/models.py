@@ -629,6 +629,8 @@ class Test(Base):
     base_threads: Mapped[int] = mapped_column(server_default=text("1"))
     dev_hash: Mapped[int | None]
     base_hash: Mapped[int | None]
+    dev_options: Mapped[str] = mapped_column(default="", server_default="")
+    base_options: Mapped[str] = mapped_column(default="", server_default="")
     # The pieces of Syzygy tables a worker needs to play the test; None for none.
     syzygy: Mapped[int | None]
     # The Book its games open from, as a `books.BookSnapshot` taken at creation; None

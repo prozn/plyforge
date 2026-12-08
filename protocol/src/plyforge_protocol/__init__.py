@@ -89,6 +89,7 @@ from plyforge_protocol.toolchain import (
     in_list_order,
     operating_system,
 )
+from plyforge_protocol.uci_options import RESERVED_OPTION_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -475,6 +476,8 @@ class Batch(Message):
     base_threads: Annotated[int, Field(ge=1)]
     dev_hash: Annotated[int, Field(ge=1)] | None = None
     base_hash: Annotated[int, Field(ge=1)] | None = None
+    dev_options: str = ""
+    base_options: str = ""
     # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
     syzygy: SyzygyPieces | None = None
     # The test's time control at Reference NPS: a fastchess clock such as `10+0.1`, or
@@ -525,9 +528,6 @@ class Batch(Message):
 Sign = Literal[1, -1]
 # An engine option's name, as its UCI `setoption name` takes it.
 OptionName = Annotated[str, Field(min_length=1, max_length=100)]
-# The engine options the worker sets itself, lower-cased: UCI option names ignore case.
-# A tuned SPSA parameter may not take one of these names.
-RESERVED_OPTION_NAMES = frozenset({"threads", "hash"})
 # An SPSA parameter's value: whole for an integer parameter.
 OptionValue = int | float
 

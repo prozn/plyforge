@@ -332,6 +332,8 @@ def view_of(
         base_threads=test.base_threads,
         dev_hash=test.dev_hash,
         base_hash=test.base_hash,
+        dev_options=test.dev_options,
+        base_options=test.base_options,
         syzygy=test.syzygy,
         book=None
         if test.book is None
@@ -735,6 +737,8 @@ async def create_test(
         base_threads=settings.base.threads,
         dev_hash=settings.dev.hash,
         base_hash=settings.base.hash,
+        dev_options=settings.dev.options,
+        base_options=settings.base.options,
         syzygy=settings.syzygy,
         book=book,
         dev_network_sha256=settings.dev.network,
@@ -836,6 +840,8 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
             "base.network": test.base_network_sha256,
             "base.threads": test.base_threads,
             "base.hash": test.base_hash,
+            "dev.options": test.dev_options,
+            "base.options": test.base_options,
         }
     )
     if "base.ref" in test.setting_sources:

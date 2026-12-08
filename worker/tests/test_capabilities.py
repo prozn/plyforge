@@ -133,3 +133,23 @@ def test_both_engines_search_to_the_batchs_time_control(tc: str, limit: list[str
     dev = command[command.index("cmd=dev") + 2 : command.index("cmd=base") - 1]
     base = command[command.index("cmd=base") + 2 :]
     assert (dev, base) == (limit, limit)
+
+
+def test_each_side_gets_its_extra_options_and_blank_passes_none() -> None:
+    command = fastchess_command(
+        Path("fc"),
+        batch(
+            dev_options='Contempt=10 "Move Overhead"=25 Style="Very Solid" Empty=', base_options=""
+        ),
+        (Path("dev"), Path("base")),
+        "1+0",
+    )
+    dev = command[command.index("cmd=dev") : command.index("cmd=base") - 1]
+    base = command[command.index("cmd=base") :]
+    assert [arg for arg in dev if arg.startswith("option.")] == [
+        "option.Contempt=10",
+        "option.Move Overhead=25",
+        "option.Style=Very Solid",
+        "option.Empty=",
+    ]
+    assert not any(arg.startswith("option.") for arg in base)
