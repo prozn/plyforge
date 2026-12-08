@@ -265,7 +265,7 @@ async def test_fixed_options_cannot_clash_with_tuned_parameters(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
-    draft = spsa_draft(parameters=[FUTILITY], base={"options": "fUtility=10"})
+    draft = spsa_draft(parameters=[FUTILITY], base={"options": '" fUtility "=10'})
     for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
         refused = await instance.client.post(endpoint, json=draft)
         assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text

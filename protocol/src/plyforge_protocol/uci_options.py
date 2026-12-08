@@ -5,7 +5,6 @@ in '"Move Overhead"=10 Style="Very Solid"'. A higher defaults layer replaces thi
 whole field; parsing never merges it with another layer.
 """
 
-import shlex
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AfterValidator
@@ -25,43 +24,70 @@ _RESERVED_SETTINGS = {
 RESERVED_OPTION_NAMES = frozenset(_RESERVED_SETTINGS)
 
 
-def _pairs(text: str) -> Iterator[tuple[str, str]]:
-    """Split at unquoted whitespace and the first unquoted, unescaped equals sign.
+def option_key(name: str) -> str:
+    """The name an engine reads from `setoption name <name> value ...`, for comparing.
 
-    Keep quotes until each name and value is decoded separately, so an equals sign
-    inside a quoted name cannot silently become the name/value separator.
+    UCI ignores case and the whitespace between tokens, and a name ends at the first
+    `value` token, so "Threads value 64" would set Threads.
     """
-    start = 0
-    separator: int | None = None
-    quote = ""
-    escaped = False
-    for index, char in enumerate(text + " "):
-        if escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote:
-            if char == quote:
-                quote = ""
-        elif char in ("'", '"'):
-            quote = char
-        elif char == "=" and separator is None:
-            separator = index
-        elif char in " \t\r\n":
-            if index > start:
-                if separator is None:
-                    msg = "Use name=value for each extra UCI option"
+    tokens = name.lower().split()
+    if "value" in tokens:
+        tokens = tokens[: tokens.index("value")]
+    return " ".join(tokens)
+
+
+def _pairs(text: str) -> Iterator[tuple[str, str]]:
+    """Decode whitespace-separated name=value pairs, quoted and escaped as in a POSIX shell.
+
+    The first equals sign outside quotes and escapes separates a name from its value, so
+    one inside a quoted or escaped name stays in the name, to be refused there.
+    """
+    decoded: list[str] = []
+    name: str | None = None
+    start = index = 0  # start: where the current pair's raw text begins
+    while index <= len(text):
+        char = text[index] if index < len(text) else " "
+        index += 1
+        if char in " \t":
+            if index - 1 > start:
+                if name is None:
+                    msg = f"Use name=value for each extra UCI option, not {text[start : index - 1]}"
                     raise ValueError(msg)
-                # Joining also decodes an empty value to an empty string.
-                yield (
-                    "".join(shlex.split(text[start:separator])),
-                    "".join(shlex.split(text[separator + 1 : index])),
+                yield name, "".join(decoded)
+            decoded, name, start = [], None, index
+        elif char == "\\":
+            if index == len(text):
+                msg = (
+                    f"Escape a character after the backslash in {text[start:]}, "
+                    "or write \\\\ for a backslash"
                 )
-            start = index + 1
-            separator = None
-    if start < len(text):
-        # Let shlex report its precise unmatched-quote or dangling-escape error.
-        shlex.split(text[start:])
+                raise ValueError(msg)
+            decoded.append(text[index])
+            index += 1
+        elif char in "'\"":
+            index = _read_quoted(text, index, char, decoded)
+            if index < 0:
+                msg = f"Close the {char} quote in {text[start:]}"
+                raise ValueError(msg)
+        elif char == "=" and name is None:
+            name, decoded = "".join(decoded), []
+        else:
+            decoded.append(char)
+
+
+def _read_quoted(text: str, index: int, quote: str, decoded: list[str]) -> int:
+    """Append the quoted text from `index` and return the index after its closing quote, or -1."""
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if char == quote:
+            return index
+        if char == "\\" and quote == '"' and index < len(text) and text[index] in '"\\':
+            # Inside double quotes a backslash escapes only a double quote or a backslash.
+            char = text[index]
+            index += 1
+        decoded.append(char)
+    return -1
 
 
 def parse_options(text: str) -> dict[str, str]:
@@ -70,7 +96,7 @@ def parse_options(text: str) -> dict[str, str]:
         msg = "UCI options cannot contain line breaks"
         raise ValueError(msg)
     options: dict[str, str] = {}
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     for name, value in _pairs(text):
         if not name.strip() or "=" in name or len(name) > MAX_OPTION_NAME:
             msg = (
@@ -80,16 +106,20 @@ def parse_options(text: str) -> dict[str, str]:
         if len(value) > MAX_OPTION_VALUE:
             msg = f"{name}: option values must have at most {MAX_OPTION_VALUE} characters"
             raise ValueError(msg)
-        # UCI allows arbitrary whitespace between tokens. Compare names as the
-        # engine will read them, so spacing cannot bypass reserved or duplicate names.
-        key = " ".join(name.split()).lower()
+        key = option_key(name)
         if key in _RESERVED_SETTINGS:
-            msg = f"{name} is set by {_RESERVED_SETTINGS[key]}"
+            tokens = name.split()
+            shown = " ".join(tokens[: len(key.split())])
+            label = name if shown == " ".join(tokens) else f"{name} (engines read {shown})"
+            msg = f"{label} is set by {_RESERVED_SETTINGS[key]}"
             raise ValueError(msg)
         if key in seen:
-            msg = f"{name} is given twice; UCI option names ignore case"
+            msg = (
+                f"{name} is given twice, also as {seen[key]}; UCI option names ignore case "
+                "and spacing, and end before a 'value' word"
+            )
             raise ValueError(msg)
-        seen.add(key)
+        seen[key] = name
         options[name] = value
     return options
 

@@ -38,7 +38,7 @@ from plyforge_protocol import (
     SyzygyPieces,  # Pydantic reads the TypedDicts' annotations at runtime
 )
 from plyforge_protocol.time_control import TIME_CONTROL
-from plyforge_protocol.uci_options import ExtraOptions, parse_options
+from plyforge_protocol.uci_options import ExtraOptions, option_key, parse_options
 
 # A time control: a fastchess clock `[moves/]seconds[+increment]`, such as `10+0.1`, or
 # `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
@@ -753,7 +753,7 @@ def resolved_issues(
                 text = values.get(path)
                 if path in skip or not isinstance(text, str):
                     continue
-                clashes = [name for name in parse_options(text) if name.lower() in names]
+                clashes = [name for name in parse_options(text) if option_key(name) in names]
                 if clashes:
                     issues.append(
                         _issue(

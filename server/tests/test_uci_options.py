@@ -20,6 +20,14 @@ from plyforge_protocol.uci_options import parse_options
             {"Move Overhead": "10", "Style": "Very Solid", "Empty": "", "Expr": "a=b"},
         ),
         (f"{'N' * 64}={'v' * 256}", {"N" * 64: "v" * 256}),
+        (
+            r"""Q="say \"hi\" \n" S='a\b"c' T=x\'y""",
+            {"Q": 'say "hi" \\n', "S": 'a\\b"c', "T": "x'y"},
+        ),
+        (
+            r'"Value Scale"=1 ValueScale=2 Hash\ Size=3',
+            {"Value Scale": "1", "ValueScale": "2", "Hash Size": "3"},
+        ),
     ],
 )
 def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
@@ -37,6 +45,8 @@ def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
         (r"A\=B=1", "name=value"),
         ('"  "=1', "name=value"),
         ('" Hash "=32', "Hash setting"),
+        ('"Threads value 64"=1', "engines read Threads.*Threads setting"),
+        ('"Style VALUE x"=1 Style=2', "Style is given twice, also as Style VALUE x"),
         ('" Move  Overhead "=1 "Move Overhead"=2', "given twice"),
         ("Contempt", "name=value"),
         ("=10", "name=value"),
@@ -44,9 +54,10 @@ def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
         (f"Name={'v' * 257}", "at most 256"),
         ("A=1\nB=2", "line breaks"),
         ("A=1\rB=2", "line breaks"),
-        ('Style="unclosed', "closing quotation"),
+        ('Style="unclosed', 'Close the " quote in Style="unclosed'),
+        ("A=1 Contempt B=2", "not Contempt"),
         ("A=1 a=2", "given twice"),
-        ("A=value" + chr(92), "No escaped character"),
+        ("A=value" + chr(92), r"write \\\\ for a backslash"),
     ],
 )
 def test_refuses_invalid_fields(text: str, message: str) -> None:
