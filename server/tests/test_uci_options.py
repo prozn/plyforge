@@ -12,6 +12,8 @@ from plyforge_protocol.uci_options import parse_options
         ("   ", {}),
         ("ABC=1 XYZ=2 QWE=3", {"ABC": "1", "XYZ": "2", "QWE": "3"}),
         ("XYZ=5", {"XYZ": "5"}),
+        ('Expr="a=b" Empty= Other=2', {"Expr": "a=b", "Empty": "", "Other": "2"}),
+        (r"Move\ Overhead=10 Style=Very\ Solid", {"Move Overhead": "10", "Style": "Very Solid"}),
         (
             '"Move Overhead"=10 Style="Very Solid" Empty= Expr=a=b',
             {"Move Overhead": "10", "Style": "Very Solid", "Empty": "", "Expr": "a=b"},
@@ -30,6 +32,9 @@ def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
         ("hAsH=32", "Hash setting"),
         ("SyzygyPath=/tb", "worker's Syzygy table paths"),
         ("SyzygyProbeLimit=6", "Syzygy tables setting"),
+        ('"A=B"=1', "name=value"),
+        (r"A\=B=1", "name=value"),
+        ('"  X "=1', "name=value"),
         ("Contempt", "name=value"),
         ("=10", "name=value"),
         (f"{'N' * 65}=1", "name=value"),
@@ -38,6 +43,7 @@ def test_reads_one_complete_field(text: str, expected: dict[str, str]) -> None:
         ("A=1\rB=2", "line breaks"),
         ('Style="unclosed', "closing quotation"),
         ("A=1 a=2", "given twice"),
+        ("A=value" + chr(92), "No escaped character"),
     ],
 )
 def test_refuses_invalid_fields(text: str, message: str) -> None:

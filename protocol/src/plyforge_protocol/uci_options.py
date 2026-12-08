@@ -6,9 +6,12 @@ whole field; parsing never merges it with another layer.
 """
 
 import shlex
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AfterValidator
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 MAX_OPTION_NAME = 64
 MAX_OPTION_VALUE = 256
@@ -22,6 +25,45 @@ _RESERVED_SETTINGS = {
 RESERVED_OPTION_NAMES = frozenset(_RESERVED_SETTINGS)
 
 
+def _pairs(text: str) -> Iterator[tuple[str, str]]:
+    """Split at unquoted whitespace and the first unquoted, unescaped equals sign.
+
+    Keep quotes until each name and value is decoded separately, so an equals sign
+    inside a quoted name cannot silently become the name/value separator.
+    """
+    start = 0
+    separator: int | None = None
+    quote = ""
+    escaped = False
+    for index, char in enumerate(text + " "):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "=" and separator is None:
+            separator = index
+        elif char in " \t\r\n":
+            if index > start:
+                if separator is None:
+                    msg = "Use name=value for each extra UCI option"
+                    raise ValueError(msg)
+                # Joining also decodes an empty value to an empty string.
+                yield (
+                    "".join(shlex.split(text[start:separator])),
+                    "".join(shlex.split(text[separator + 1 : index])),
+                )
+            start = index + 1
+            separator = None
+    if start < len(text):
+        # Let shlex report its precise unmatched-quote or dangling-escape error.
+        shlex.split(text[start:])
+
+
 def parse_options(text: str) -> dict[str, str]:
     """Read a complete field, or raise ValueError with a message for its editor."""
     if "\n" in text or "\r" in text:
@@ -29,13 +71,15 @@ def parse_options(text: str) -> dict[str, str]:
         raise ValueError(msg)
     options: dict[str, str] = {}
     seen: set[str] = set()
-    for pair in shlex.split(text):
-        name, separator, value = pair.partition("=")
-        if not separator or not name.strip() or len(name) > MAX_OPTION_NAME:
-            msg = "Use name=value; option names must have 1-64 characters and no '='"
+    for name, value in _pairs(text):
+        if not name or name != name.strip() or "=" in name or len(name) > MAX_OPTION_NAME:
+            msg = (
+                f"Use name=value; option names must have 1-{MAX_OPTION_NAME} characters, "
+                "no '=' and no leading or trailing whitespace"
+            )
             raise ValueError(msg)
         if len(value) > MAX_OPTION_VALUE:
-            msg = f"{name}: option values must have at most 256 characters"
+            msg = f"{name}: option values must have at most {MAX_OPTION_VALUE} characters"
             raise ValueError(msg)
         key = name.lower()
         if key in _RESERVED_SETTINGS:
