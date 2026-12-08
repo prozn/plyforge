@@ -15,9 +15,14 @@ export function AuthCard({
   return (
     <main className="flex min-h-svh items-center justify-center px-4">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center justify-center gap-2 text-lg font-semibold">
-          <img src="/icon.svg" alt="" className="size-7" />
-          Plyforge
+        <div className="mb-6 flex justify-center">
+          <img
+            src="/rook-wordmark-adaptive.svg"
+            alt="Plyforge"
+            width={133.37}
+            height={32}
+            className="h-12 w-auto"
+          />
         </div>
         <Card>
           <CardHeader>

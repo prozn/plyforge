@@ -66,9 +66,14 @@ export function AppShell() {
     <div className="min-h-svh">
       <header className="border-b">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4">
-          <Link to="/" className="flex items-center gap-2 font-semibold" onClick={closeMenu}>
-            <img src="/icon.svg" alt="" className="size-6" />
-            Plyforge
+          <Link to="/" className="shrink-0" onClick={closeMenu}>
+            <img
+              src="/rook-wordmark-adaptive.svg"
+              alt="Plyforge"
+              width={133.37}
+              height={32}
+              className="h-8 w-auto"
+            />
           </Link>
           <nav aria-label="Main" className="hidden items-center gap-4 text-sm sm:flex">
             <NavLinks />
