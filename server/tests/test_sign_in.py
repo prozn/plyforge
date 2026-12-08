@@ -4,9 +4,13 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import httpx2
+import httpx2
+import pytest
 
+from conftest import CSRF, race
+from plyforge.db import Database
+
+if TYPE_CHECKING:
     from conftest import Instance, StartInstance
 
 
@@ -67,6 +71,143 @@ async def test_an_unknown_user_gets_the_same_answer(instance: Instance) -> None:
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.json()["type"] == "invalid-credentials"
+
+
+async def test_failed_sign_ins_are_throttled_until_the_window_expires(instance: Instance) -> None:
+    """Changing usernames or forwarding headers cannot bypass the client's limit."""
+    password = await _signed_out_admin(instance)
+    for username in ("ada", "ADA", "nobody", "another", "ada"):
+        response = await instance.client.post(
+            "/auth/sign-in", json={"username": username, "password": "wrong password"}
+        )
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    instance.clock.advance(timedelta(seconds=10))
+    response = await instance.client.post(
+        "/auth/sign-in",
+        json={"username": "ada", "password": password},
+        headers={"X-Forwarded-For": "192.0.2.42", "Forwarded": "for=192.0.2.42"},
+    )
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    assert response.json()["type"] == "sign-in-throttled"
+    assert response.headers["retry-after"] == "50"
+    assert "50 seconds" in response.json()["detail"]
+    assert "set-cookie" not in response.headers
+
+    # A refusal does not extend the window, even for a correct password.
+    instance.clock.advance(timedelta(seconds=50))
+    response = await instance.client.post(
+        "/auth/sign-in", json={"username": "ada", "password": password}
+    )
+    assert response.status_code == HTTPStatus.OK
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("trusted_proxies", "expected"),
+    [("127.0.0.0/8", HTTPStatus.OK), ("198.51.100.1", HTTPStatus.TOO_MANY_REQUESTS)],
+)
+async def test_only_trusted_proxies_can_supply_a_client_address(
+    start_instance: StartInstance, trusted_proxies: str, expected: HTTPStatus
+) -> None:
+    async with start_instance(trusted_proxies=trusted_proxies) as instance:
+        password = await _signed_out_admin(instance)
+        for _ in range(5):
+            response = await instance.client.post(
+                "/auth/sign-in",
+                json={"username": "ada", "password": "wrong password"},
+                headers={"X-Forwarded-For": "192.0.2.1"},
+            )
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+        response = await instance.client.post(
+            "/auth/sign-in",
+            json={"username": "ada", "password": password},
+            headers={"X-Forwarded-For": "192.0.2.2"},
+        )
+        assert response.status_code == expected
+
+
+async def test_guessing_does_not_block_another_address_or_existing_sessions(
+    instance: Instance,
+) -> None:
+    password = await instance.create_first_admin(username="ada")
+    for _ in range(5):
+        response = await instance.client.post(
+            "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
+        )
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    assert (await instance.client.get("/api/v1/me")).status_code == HTTPStatus.OK
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=instance.app, client=("192.0.2.42", 1234)),
+        base_url=instance.url,
+        headers=CSRF,
+    ) as usual_browser:
+        response = await usual_browser.post(
+            "/auth/sign-in", json={"username": "ada", "password": password}
+        )
+        assert response.status_code == HTTPStatus.OK
+
+
+async def test_successes_neither_count_as_failures_nor_clear_them(instance: Instance) -> None:
+    password = await _signed_out_admin(instance)
+    for _ in range(4):
+        response = await instance.client.post(
+            "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
+        )
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+    for _ in range(6):
+        response = await instance.client.post(
+            "/auth/sign-in", json={"username": "ada", "password": password}
+        )
+        assert response.status_code == HTTPStatus.OK
+    response = await instance.client.post(
+        "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
+    )
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    response = await instance.client.post(
+        "/auth/sign-in", json={"username": "ada", "password": password}
+    )
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+
+
+async def test_overlapping_password_checks_reserve_the_last_attempt(
+    start_instance: StartInstance, own_database: str
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await _signed_out_admin(instance)
+
+        async def guess() -> httpx2.Response:
+            return await instance.client.post(
+                "/auth/sign-in", json={"username": "ada", "password": "wrong password"}
+            )
+
+        for _ in range(4):
+            assert (await guess()).status_code == HTTPStatus.UNAUTHORIZED
+        first, overlapping = await race(
+            own_database, "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", guess, guess
+        )
+        assert first.status_code == HTTPStatus.UNAUTHORIZED
+        assert overlapping.status_code == HTTPStatus.TOO_MANY_REQUESTS
+
+
+async def test_restarting_clears_the_process_local_limit(start_instance: StartInstance) -> None:
+    async with start_instance() as first:
+        for _ in range(5):
+            response = await first.client.post(
+                "/auth/sign-in", json={"username": "nobody", "password": "wrong password"}
+            )
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+        response = await first.client.post(
+            "/auth/sign-in", json={"username": "nobody", "password": "wrong password"}
+        )
+        assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    async with start_instance() as restarted:
+        response = await restarted.client.post(
+            "/auth/sign-in", json={"username": "nobody", "password": "wrong password"}
+        )
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
 
 
 async def test_signing_out_ends_the_session(instance: Instance) -> None:

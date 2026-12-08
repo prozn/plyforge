@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     web_dir: Path | None = None
     host: str = "0.0.0.0"  # noqa: S104  # the app listens inside its container
     port: int = 8000
+    # Comma-separated proxy IPs/networks allowed to supply forwarded headers.
+    # Empty trusts nobody, including loopback; never infer trust from the environment.
+    trusted_proxies: str = ""
     database_wait_seconds: float = 60.0
     # Repo mirrors and, later, Networks, Books and PGNs.
     data_dir: Path = Path("/data")
