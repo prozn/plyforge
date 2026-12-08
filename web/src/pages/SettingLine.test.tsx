@@ -32,8 +32,8 @@ const preview: TestPreview = {
     save_pgns: false,
     priority: 0,
     throughput: 100,
-    dev: { ref: null, profile: "default", network: null, threads: 1, hash: 16 },
-    base: { ref: "main", profile: "default", network: null, threads: 1, hash: 16 },
+    dev: { ref: null, profile: "default", network: null, threads: 1, hash: 16, options: "" },
+    base: { ref: "main", profile: "default", network: null, threads: 1, hash: 16, options: "" },
     reference_nps: 1_000_000,
   },
   sources: { tc: "engine", games: "instance" },
@@ -335,5 +335,44 @@ describe("the parameters editor", () => {
       "Line 1: give name, int or float, start, min, max, c_end and r_end.",
     );
     expect(field()).not.toBeNull();
+  });
+});
+
+describe("extra UCI options", () => {
+  it("edits one complete field, can override to blank, and resets separately", () => {
+    const onDone = vi.fn();
+    const onReset = vi.fn();
+    const renderOptions = (editing: boolean, options: string) =>
+      render({
+        row: row("dev.options"),
+        editing,
+        overrides: { "dev.options": options },
+        onDone,
+        onReset,
+      });
+    const type = (text: string) =>
+      act(() => {
+        const input = container.querySelector("input");
+        if (!input) throw new Error("no options field");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+          input,
+          text,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+    renderOptions(true, "ABC=1 XYZ=2 QWE=3");
+    expect(container.querySelectorAll("input")).toHaveLength(1);
+    type("XYZ=5");
+    expect(onDone).toHaveBeenLastCalledWith("XYZ=5");
+    renderOptions(false, "XYZ=5");
+    renderOptions(true, "XYZ=5");
+    type("");
+    expect(onDone).toHaveBeenLastCalledWith("");
+    renderOptions(false, "");
+    expect(container.textContent).toContain("None");
+    expect(tag()?.textContent).toBe("Override");
+    act(() => button("Reset Dev extra UCI options")?.click());
+    expect(onReset).toHaveBeenCalledOnce();
   });
 });

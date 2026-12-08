@@ -35,7 +35,7 @@ type Choice = { value: string; label: string };
  * (`null`), as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
  */
 export type Editor =
-  | { kind: "text" }
+  | { kind: "text"; allowBlank?: boolean }
   | { kind: "number" }
   | { kind: "choice"; choices: Choice[] }
   | { kind: "switch" }
@@ -103,13 +103,25 @@ export const SIDE_SETTINGS = [
     inInstance: true,
     inEngine: true,
   },
+  {
+    key: "options",
+    sharedLabel: "Extra UCI options",
+    label: "extra UCI options",
+    editor: "text",
+    inInstance: false,
+    inEngine: true,
+  },
 ] as const;
 
 export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
   SIDE_SETTINGS.map((setting) => ({
     ...setting,
     side,
-    editor: { kind: setting.editor },
+    editor: { kind: setting.editor, allowBlank: setting.key === "options" },
+    help:
+      setting.key === "options"
+        ? "Space-separated name=value options; quote names or values containing spaces. Replaces the whole field. Blank means no extra options; reset to inherit. Threads, Hash and Syzygy are set separately."
+        : undefined,
     sharedPath: `dev.${setting.key}` as const,
     path: `${side}.${setting.key}` as const,
     snapshotKey: `${side}_${setting.key}` as const,
@@ -301,10 +313,15 @@ export function withoutOverride(edits: Edits, path: SettingPath, type: TestType)
 
 /**
  * What changing one side's Engine does to the Overrides: the side's Build profile and
- * Network belong to its old Engine, so their Overrides go. The others stay.
+ * Network and extra options belong to its old Engine, so their Overrides go. The others stay.
  */
 export function withEngineChanged(edits: Edits, side: Side): Edits {
-  const { [`${side}.profile` as const]: _, [`${side}.network` as const]: __, ...rest } = edits;
+  const {
+    [`${side}.profile` as const]: _,
+    [`${side}.network` as const]: __,
+    [`${side}.options` as const]: ___,
+    ...rest
+  } = edits;
   return rest;
 }
 
@@ -342,7 +359,7 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
   const values: SideSettings = {};
   for (const setting of SIDE_SETTINGS) {
     const path = `${side}.${setting.key}` as const;
-    if (setting.editor === "profile") {
+    if (setting.editor === "profile" || setting.editor === "text") {
       const value = stringAt(overrides, path);
       if (value !== undefined) values[setting.key] = value;
     } else if (setting.editor === "network") {
@@ -497,6 +514,7 @@ export function formatValue(
     return row?.group === "Per side" && row.editor.kind === "number" ? "engine default" : "–";
   }
   if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
+  if (row?.editor.kind === "text" && row.editor.allowBlank && value === "") return "None";
   if (typeof value === "boolean") return value ? "On" : "Off";
   if (row?.editor.kind === "choice") {
     const choice = row.editor.choices.find((c) => c.value === value);
@@ -701,12 +719,13 @@ export function grouped(rows: readonly SettingRow[]): [Group, SettingRow[]][] {
 
 /**
  * An edit as typed, as the value of its Override: a number for a number, or undefined
- * when the text is blank or not a number, which leaves the setting as it was. An
+ * when the text is blank or not a number, which leaves the setting as it was. Extra
+ * options accept blank as an explicit value. An
  * explicit none is its own button, never a blank field.
  */
 export function parseEdit(editor: Editor, text: string): string | number | undefined {
   const trimmed = text.trim();
-  if (trimmed === "") return undefined;
+  if (trimmed === "") return editor.kind === "text" && editor.allowBlank ? "" : undefined;
   if (editor.kind === "number" || editor.kind === "nullable") {
     const value = Number(trimmed);
     return Number.isFinite(value) ? value : undefined;

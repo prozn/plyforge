@@ -374,6 +374,10 @@
             ],
             "title": "Network"
           },
+          "options": {
+            "title": "Options",
+            "type": "string"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -392,6 +396,7 @@
           "network",
           "threads",
           "hash",
+          "options",
           "ref"
         ],
         "title": "BaseValues",
@@ -1421,6 +1426,10 @@
             ],
             "title": "Network"
           },
+          "options": {
+            "title": "Options",
+            "type": "string"
+          },
           "profile": {
             "title": "Profile",
             "type": "string"
@@ -1446,6 +1455,7 @@
           "network",
           "threads",
           "hash",
+          "options",
           "ref"
         ],
         "title": "DevValues",
@@ -3641,6 +3651,10 @@
             ],
             "title": "Network"
           },
+          "options": {
+            "title": "Options",
+            "type": "string"
+          },
           "pairs_per_perturbation": {
             "anyOf": [
               {
@@ -4116,6 +4130,10 @@
               }
             ],
             "title": "Network"
+          },
+          "options": {
+            "title": "Options",
+            "type": "string"
           },
           "profile": {
             "maxLength": 64,
@@ -4794,6 +4812,10 @@
               }
             ]
           },
+          "base_options": {
+            "title": "Base Options",
+            "type": "string"
+          },
           "base_profile": {
             "title": "Base Profile",
             "type": "string"
@@ -4848,6 +4870,10 @@
                 "type": "null"
               }
             ]
+          },
+          "dev_options": {
+            "title": "Dev Options",
+            "type": "string"
           },
           "dev_profile": {
             "title": "Dev Profile",
@@ -5060,6 +5086,8 @@
           "base_threads",
           "dev_hash",
           "base_hash",
+          "dev_options",
+          "base_options",
           "syzygy",
           "book",
           "dev_network",

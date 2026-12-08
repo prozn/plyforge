@@ -38,6 +38,7 @@ from plyforge_protocol import (
     SyzygyPieces,  # Pydantic reads the TypedDicts' annotations at runtime
 )
 from plyforge_protocol.time_control import TIME_CONTROL
+from plyforge_protocol.uci_options import ExtraOptions, parse_options
 
 # A time control: a fastchess clock `[moves/]seconds[+increment]`, such as `10+0.1`, or
 # `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
@@ -183,6 +184,7 @@ class SideSettings(TypedDict, total=False):
     network: NetworkHash | None
     threads: Threads
     hash: Hash
+    options: ExtraOptions
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -310,6 +312,7 @@ SETTINGS = (
     Setting("network", Scope.SIDE, ALL_TYPES, "Network", in_instance=False),
     Setting("threads", Scope.SIDE, ALL_TYPES, "Threads"),
     Setting("hash", Scope.SIDE, ALL_TYPES, "Hash"),
+    Setting("options", Scope.SIDE, ALL_TYPES, "Extra UCI options", in_instance=False),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 
@@ -477,6 +480,7 @@ def _layers(
     else:
         engine = loaded.engine(side)
         engine_values = {
+            "options": "",
             "profile": engine.default_profile,
             **_side_values(engine.defaults, side),
             # Its default Network, chosen among its Networks, never in its defaults.
@@ -740,6 +744,25 @@ def resolved_issues(
             )
     if test_type == TestType.SPSA:
         issues += _schedule_issues(values, at, skip)
+        if "parameters" in values and "parameters" not in skip:
+            names = {
+                p["name"].lower() for p in _PARAMETER_LIST.validate_python(values["parameters"])
+            }
+            for side in SIDES:
+                path = f"{side.value}.options"
+                text = values.get(path)
+                if path in skip or not isinstance(text, str):
+                    continue
+                clashes = [name for name in parse_options(text) if name.lower() in names]
+                if clashes:
+                    issues.append(
+                        _issue(
+                            (*at, side.value, "options"),
+                            f"Fixed options clash with a tuned parameter: {', '.join(clashes)}. "
+                            "Remove them from extra UCI options.",
+                            "value_error",
+                        )
+                    )
     return issues
 
 

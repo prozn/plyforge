@@ -18,6 +18,7 @@ from plyforge_protocol import (
     format_pair_ranges,
 )
 from plyforge_protocol.time_control import Clock, Depth, Movetime, Nodes, parse_time_control
+from plyforge_protocol.uci_options import parse_options
 from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
@@ -266,6 +267,12 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         dev_options.append(f"option.Hash={batch.dev_hash}")
     if batch.base_hash is not None:
         base_options.append(f"option.Hash={batch.base_hash}")
+    dev_options.extend(
+        f"option.{name}={value}" for name, value in parse_options(batch.dev_options).items()
+    )
+    base_options.extend(
+        f"option.{name}={value}" for name, value in parse_options(batch.base_options).items()
+    )
     pair_start, pair_count = batch.pair_start, batch.pair_count
     if perturbation is not None:
         pair_start, pair_count = perturbation.pair_start, perturbation.pair_count

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from stub_engine import StubEngineRepo
 
-from conftest import draft
+from conftest import draft, raw_worker
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -156,8 +156,22 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "save_pgns": False,
         "priority": 0,
         "throughput": 100,
-        "dev": {"ref": "patch", "profile": "default", "network": None, "threads": 8, "hash": 64},
-        "base": {"ref": "main", "profile": "default", "network": None, "threads": 1, "hash": 128},
+        "dev": {
+            "ref": "patch",
+            "profile": "default",
+            "network": None,
+            "threads": 8,
+            "hash": 64,
+            "options": "",
+        },
+        "base": {
+            "ref": "main",
+            "profile": "default",
+            "network": None,
+            "threads": 1,
+            "hash": 128,
+            "options": "",
+        },
         # Dev's Build profile's, which falls back to its Engine's.
         "reference_nps": 1_000_000,
     }
@@ -188,6 +202,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "base.threads": "override",
         "dev.hash": "preset",
         "base.hash": "override",
+        "dev.options": "engine",
+        "base.options": "engine",
         # Named by the draft, in place of Other's default Base ref.
         "base.ref": "override",
     }
@@ -736,3 +752,108 @@ async def test_a_draft_previews_before_its_dev_revision_is_typed(
     assert preview["settings"]["tc"] == "10+0.1"
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert [e["loc"] for e in refused.json()["errors"]] == [["body", "dev", "ref"]]
+
+
+async def test_extra_options_replace_the_whole_field_and_blank_is_an_override(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await _put(
+        instance.client,
+        "/api/v1/engines/stub/defaults/fixed_games",
+        {"dev": {"options": "ABC=1 XYZ=2 QWE=3"}, "base": {"options": "Other=true"}},
+    )
+    inherited = await _preview(instance, DRAFT)
+    assert inherited["settings"]["dev"]["options"] == "ABC=1 XYZ=2 QWE=3"
+    assert inherited["sources"]["dev.options"] == "engine"
+    replaced = await _preview(
+        instance, {**DRAFT, "overrides": {"dev": {"options": "XYZ=5"}, "base": {"options": ""}}}
+    )
+    assert replaced["settings"]["dev"]["options"] == "XYZ=5"
+    assert replaced["settings"]["base"]["options"] == ""
+    assert replaced["sources"]["base.options"] == "override"
+    assert [(e["source"], e["value"]) for e in replaced["stack"]["dev.options"]] == [
+        ("engine", "ABC=1 XYZ=2 QWE=3"),
+        ("override", "XYZ=5"),
+    ]
+    # Reset removes the Override, restoring both the inherited value and its source.
+    reset = await _preview(instance, DRAFT)
+    assert reset["settings"]["base"]["options"] == "Other=true"
+    assert reset["sources"]["base.options"] == "engine"
+
+
+async def test_extra_options_preset_snapshots_batches_and_clones(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "Options", "settings": {"options": "Contempt=10 UCI_ShowWDL=true"}},
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+    preview = await _preview(instance, {**DRAFT, "preset": "Options"})
+    for side in ("dev", "base"):
+        assert preview["settings"][side]["options"] == "Contempt=10 UCI_ShowWDL=true"
+        assert preview["sources"][f"{side}.options"] == "preset"
+    overrides = {"base": {"options": ""}}
+    test = await _create(instance, {**DRAFT, "preset": "Options", "overrides": overrides})
+    assert test["dev_options"] == "Contempt=10 UCI_ShowWDL=true"
+    assert test["base_options"] == ""
+    assert test["sources"]["base.options"] == "override"
+    changed = await instance.client.patch(
+        "/api/v1/engines/stub/presets/Options",
+        json={"settings": {"options": "Contempt=20"}},
+    )
+    assert changed.status_code == HTTPStatus.OK, changed.text
+    saved = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
+    assert saved["dev_options"] == test["dev_options"]
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        assert batch["dev_options"] == test["dev_options"]
+        assert batch["base_options"] == ""
+    clone = (await instance.client.get(f"/api/v1/tests/{test['id']}/clone")).json()
+    assert clone["overrides"] == overrides
+    assert clone["original"]["base.options"] == ""
+    cloned = await _preview(
+        instance, {**DRAFT, "preset": clone["preset"], "overrides": clone["overrides"]}
+    )
+    assert cloned["settings"]["base"]["options"] == ""
+    assert "dev.options" in clone["changed"]
+    assert "base.options" not in clone["changed"]
+
+
+async def test_extra_options_are_checked_on_save_at_the_field(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    refused = await instance.client.put(
+        "/api/v1/engines/stub/defaults/fixed_games",
+        json={"dev": {"options": "hAsH=32"}, "base": {"options": "not-an-option"}},
+    )
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    errors = refused.json()["errors"]
+    assert errors[0]["loc"] == ["body", "dev", "options"]
+    assert "Hash setting" in errors[0]["msg"]
+    assert errors[1]["loc"] == ["body", "base", "options"]
+    assert "name=value" in errors[1]["msg"]
+    refused_preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "Bad", "settings": {"options": "Threads=2"}},
+    )
+    assert refused_preset.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert refused_preset.json()["errors"][0]["loc"] == ["body", "settings", "options"]
+    refused_override = await instance.client.post(
+        "/api/v1/tests",
+        json={**DRAFT, "overrides": {"dev": {"options": "SyzygyPath=/tmp"}}},
+    )
+    assert refused_override.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert refused_override.json()["errors"][0]["loc"] == ["body", "overrides", "dev", "options"]
+    shipped = (await instance.client.get("/api/v1/instance/defaults/fixed_games")).json()
+    assert "options" not in shipped
+    forbidden = await instance.client.put(
+        "/api/v1/instance/defaults/fixed_games",
+        json={**shipped, "options": ""},
+    )
+    assert forbidden.status_code == HTTPStatus.UNPROCESSABLE_CONTENT

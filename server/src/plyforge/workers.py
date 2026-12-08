@@ -526,6 +526,8 @@ async def _lease(
         base_threads=test.base_threads,
         dev_hash=test.dev_hash,
         base_hash=test.base_hash,
+        dev_options=test.dev_options,
+        base_options=test.base_options,
         syzygy=test.syzygy,
         tc=test.tc,
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),

@@ -365,7 +365,7 @@ function Configuration({ test }: { test: Test }) {
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
       if (value == null) return [];
-      const shown = typeof value === "object" ? networkLabel(value) : value;
+      const shown = typeof value === "object" ? networkLabel(value) : formatValue(path, value);
       return [{ term: label, value: shown, paths: [path] }];
     }),
     { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },

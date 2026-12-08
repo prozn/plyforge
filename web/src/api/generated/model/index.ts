@@ -203,6 +203,7 @@ export interface BaseValues {
    */
   hash: number;
   network: string | null;
+  options: string;
   profile: string;
   ref: string;
   threads: number;
@@ -594,6 +595,7 @@ export interface DevValues {
    */
   hash: number;
   network: string | null;
+  options: string;
   profile: string;
   ref: string | null;
   threads: number;
@@ -787,6 +789,7 @@ export interface PresetSettings {
   /** @maximum 500000 */
   iterations?: number;
   network?: string | null;
+  options?: string;
   pairs_per_perturbation?: number | null;
   /**
    * @minItems 1
@@ -997,6 +1000,7 @@ export interface SideSettings {
    */
   hash?: number;
   network?: string | null;
+  options?: string;
   /**
    * @minLength 1
    * @maxLength 64
@@ -1790,6 +1794,7 @@ export interface Test {
   base_engine: string;
   base_hash: number | null;
   base_network: TestNetwork | null;
+  base_options: string;
   base_profile: string;
   base_threads: number;
   book: TestBook | null;
@@ -1799,6 +1804,7 @@ export interface Test {
   dev: Revision;
   dev_hash: number | null;
   dev_network: TestNetwork | null;
+  dev_options: string;
   dev_profile: string;
   dev_threads: number;
   endings: GameEndings;

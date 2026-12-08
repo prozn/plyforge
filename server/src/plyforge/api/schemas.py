@@ -949,6 +949,8 @@ class Test(Model):
     # None for tests created before Hash was snapshotted.
     dev_hash: int | None
     base_hash: int | None
+    dev_options: str
+    base_options: str
     # The pieces of Syzygy tables a worker needs; None for none.
     syzygy: int | None
     # The Book its games open from, as it was at creation; None for none.
@@ -1244,6 +1246,7 @@ class SideValues(Model):
     network: str | None
     threads: int
     hash: Hash
+    options: str
 
 
 class DevValues(SideValues):

@@ -25,6 +25,8 @@ const finished: Test = {
   base_threads: 1,
   dev_hash: null,
   base_hash: null,
+  dev_options: "",
+  base_options: "",
   syzygy: null,
   priority: 0,
   throughput: 100,
