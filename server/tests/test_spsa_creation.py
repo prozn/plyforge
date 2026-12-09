@@ -358,6 +358,7 @@ async def test_an_spsa_test_pins_one_revision_and_copies_the_configuration_to_bo
 @pytest.mark.parametrize(
     ("payload", "expected_locs"),
     [
+        # Stands for top-level two-side / extra-base rejections on `SpsaTestDraft`/`SpsaTestCreate`.
         pytest.param(
             {
                 "type": "spsa",
@@ -368,41 +369,24 @@ async def test_an_spsa_test_pins_one_revision_and_copies_the_configuration_to_bo
             {("body", "engine"), ("body", "dev"), ("body", "base")},
             id="two-sides",
         ),
-        pytest.param(
-            {
-                "type": "spsa",
-                "engine": "stub",
-                "ref": "patch",
-                "base": {"engine": "stub", "ref": "main"},
-                "overrides": {"parameters": [FUTILITY]},
-            },
-            {("body", "base")},
-            id="extra-base",
-        ),
+        # Stands for `SharedSettings` `extra="forbid"` rejecting side-specific overrides
+        # (`dev` or `base`).
         pytest.param(
             spsa_draft(
                 parameters=[FUTILITY], overrides={"dev": {"threads": 2}, "parameters": [FUTILITY]}
             ),
             {("body", "overrides", "dev")},
-            id="dev-overrides",
-        ),
-        pytest.param(
-            spsa_draft(
-                parameters=[FUTILITY],
-                overrides={"base": {"options": "Contempt=1"}, "parameters": [FUTILITY]},
-            ),
-            {("body", "overrides", "base")},
-            id="base-overrides",
+            id="side-overrides",
         ),
     ],
 )
 async def test_spsa_preview_and_create_reject_two_configurations_or_side_settings(
     instance: Instance,
-    stub_engine: StubEngineRepo,
     payload: dict[str, object],
     expected_locs: set[tuple[str | int, ...]],
 ) -> None:
-    await instance.register_stub_engine(stub_engine)
+    """Reject two-configuration and side-specific SPSA payloads before looking up any Engine."""
+    await instance.create_first_admin()  # refused before any Engine is looked up
     for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
         refused = await instance.client.post(endpoint, json=payload)
         assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text

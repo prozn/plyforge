@@ -477,6 +477,16 @@ def _test_values(layer: RawLayer) -> RawLayer:
     return {key: value for key, value in layer.items() if key not in SIDES}
 
 
+def _engine_layer_values(engine: EngineLayer, raw_values: RawLayer) -> RawLayer:
+    return {
+        "options": "",
+        "profile": engine.default_profile,
+        **raw_values,
+        # Its default Network, chosen among its Networks, never in its defaults.
+        "network": engine.default_network,
+    }
+
+
 def _layers(
     setting: Setting, side: Side | None, overrides: RawLayer, loaded: DefaultLayers
 ) -> list[tuple[Source, str, RawLayer]]:
@@ -487,23 +497,11 @@ def _layers(
         override_values = _test_values(overrides)
     elif side is None:
         engine = loaded.dev
-        engine_values = {
-            "options": "",
-            "profile": engine.default_profile,
-            **_test_values(engine.defaults),
-            # Its default Network, chosen among its Networks, never in its defaults.
-            "network": engine.default_network,
-        }
+        engine_values = _engine_layer_values(engine, _test_values(engine.defaults))
         override_values = _test_values(overrides)
     else:
         engine = loaded.engine(side)
-        engine_values = {
-            "options": "",
-            "profile": engine.default_profile,
-            **_side_values(engine.defaults, side),
-            # Its default Network, chosen among its Networks, never in its defaults.
-            "network": engine.default_network,
-        }
+        engine_values = _engine_layer_values(engine, _side_values(engine.defaults, side))
         override_values = _side_values(overrides, side)
     layers: list[tuple[Source, str, RawLayer]] = [
         (Source.INSTANCE, "Instance", loaded.instance),
@@ -913,6 +911,24 @@ def instance_issues(test_type: TestType, defaults: InstanceDefaults) -> list[Val
     return issues + resolved_issues(test_type, values, at, skip=missing)
 
 
+def _engine_side_issues(
+    values: RawLayer, profiles: frozenset[str], at: tuple[str | int, ...]
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    profile = values.get("profile")
+    if isinstance(profile, str) and profile not in profiles:
+        issues.append(_profile_missing((*at, "profile"), profile))
+    if "network" in values:
+        issues.append(
+            _issue(
+                (*at, "network"),
+                "An Engine's defaults can't name a Network: choose its default Network.",
+                "not_applicable",
+            )
+        )
+    return issues
+
+
 def engine_issues(
     test_type: TestType, defaults: SidedSettings | SharedSettings, profiles: frozenset[str]
 ) -> list[ValidationIssue]:
@@ -933,17 +949,7 @@ def engine_issues(
                         "not_applicable",
                     )
                 )
-        profile = dumped.get("profile")
-        if isinstance(profile, str) and profile not in profiles:
-            issues.append(_profile_missing((*at, "profile"), profile))
-        if "network" in dumped:
-            issues.append(
-                _issue(
-                    (*at, "network"),
-                    "An Engine's defaults can't name a Network: choose its default Network.",
-                    "not_applicable",
-                )
-            )
+        issues.extend(_engine_side_issues(dumped, profiles, at))
         return issues
     for key in SIDE_SETTING_NAMES:
         if key in dumped:
@@ -955,18 +961,7 @@ def engine_issues(
                 )
             )
     for side in SIDES:
-        values = _side_values(dumped, side)
-        profile = values.get("profile")
-        if isinstance(profile, str) and profile not in profiles:
-            issues.append(_profile_missing((*at, side.value, "profile"), profile))
-        if "network" in values:
-            issues.append(
-                _issue(
-                    (*at, side.value, "network"),
-                    "An Engine's defaults can't name a Network: choose its default Network.",
-                    "not_applicable",
-                )
-            )
+        issues.extend(_engine_side_issues(_side_values(dumped, side), profiles, (*at, side.value)))
     return issues
 
 

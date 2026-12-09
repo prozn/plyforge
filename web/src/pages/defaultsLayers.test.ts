@@ -61,6 +61,10 @@ describe("layer rows", () => {
     expect(paths(layerRows("preset", "sprt"))).toContain("book");
     expect(paths(layerRows("preset", "fixed_games"))).toContain("elo0");
     expect(paths(layerRows("preset", "fixed_games"))).not.toContain("base.threads");
+    const spsaInstance = paths(layerRows("instance", "spsa"));
+    expect(spsaInstance).toContain("iterations");
+    expect(spsaInstance.filter((p) => p === "threads")).toEqual(["threads"]);
+    expect(spsaInstance.filter((p) => p === "hash")).toEqual(["hash"]);
   });
 
   it("let a Preset name one Network, but neither the instance nor an Engine's defaults", () => {

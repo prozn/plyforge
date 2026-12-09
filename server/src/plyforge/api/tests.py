@@ -59,6 +59,7 @@ from plyforge.api.schemas import (
     ResultsPoint,
     Revision,
     SettingLayer,
+    SideValues,
     SprtEta,
     SprtSettings,
     SprtStats,
@@ -732,42 +733,23 @@ async def _pin_sides(
 ) -> tuple[
     _SideBuild,
     _SideBuild,
-    list[tuple[models.Side, models.Engine, str | None, tuple[str, ...]]],
+    list[tuple[models.Engine, str | None, tuple[str, ...]]],
     int | None,
 ]:
-    if isinstance(raw, SpsaTestCreate) and isinstance(settings, SpsaEffectiveSettings):
-        profile = profile_named(draft.dev_engine, settings.profile)
-        sha, source = await pin_revision(services, draft.dev_engine, raw.ref, fork_of=user)
-        bench = raw.bench
-        if bench is None and profile.check_bench:
-            bench = await _checked_bench(services, draft.dev_engine, None, source, sha)
-        cfg = _SideBuild(
-            engine=draft.dev_engine,
-            profile=profile,
-            ref=raw.ref,
-            pinned=_Pinned(sha, source, bench),
-            bench_typed=raw.bench is not None,
-            threads=settings.threads,
-            hash=settings.hash,
-            options=settings.options,
-            network=settings.network,
-        )
-        checks = [(models.Side.DEV, draft.dev_engine, settings.network, ("settings", "network"))]
-        return cfg, cfg, checks, None
-    if not (isinstance(raw, MatchTestCreate) and isinstance(settings, MatchEffectiveSettings)):
-        raise TypeError("draft and effective settings kinds must match")
-    sides: dict[models.Side, _SideBuild] = {}
-    for side, engine, side_settings, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, settings.dev, raw.dev.ref, raw.dev.bench),
-        (models.Side.BASE, draft.base_engine, settings.base, settings.base.ref, raw.base.bench),
-    ):
+    async def pin_one(
+        engine: models.Engine,
+        side_settings: SideValues | SpsaEffectiveSettings,
+        side: models.Side | None,
+        ref: str,
+        typed_bench: int | None,
+    ) -> _SideBuild:
         profile = profile_named(engine, side_settings.profile)
-        fork_of = user if side == models.Side.DEV else None
+        fork_of = None if side == models.Side.BASE else user
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
         bench = typed_bench
         if bench is None and profile.check_bench:
             bench = await _checked_bench(services, engine, side, source, sha)
-        sides[side] = _SideBuild(
+        return _SideBuild(
             engine=engine,
             profile=profile,
             ref=ref,
@@ -778,10 +760,21 @@ async def _pin_sides(
             options=side_settings.options,
             network=side_settings.network,
         )
-    dev_cfg, base_cfg = sides[models.Side.DEV], sides[models.Side.BASE]
+
+    if isinstance(raw, SpsaTestCreate) and isinstance(settings, SpsaEffectiveSettings):
+        cfg = await pin_one(draft.dev_engine, settings, None, raw.ref, raw.bench)
+        return cfg, cfg, [(cfg.engine, cfg.network, ("settings", "network"))], None
+    if not (isinstance(raw, MatchTestCreate) and isinstance(settings, MatchEffectiveSettings)):
+        raise TypeError("draft and effective settings kinds must match")
+    dev_cfg = await pin_one(
+        draft.dev_engine, settings.dev, models.Side.DEV, raw.dev.ref, raw.dev.bench
+    )
+    base_cfg = await pin_one(
+        draft.base_engine, settings.base, models.Side.BASE, settings.base.ref, raw.base.bench
+    )
     checks = [
-        (models.Side.DEV, dev_cfg.engine, dev_cfg.network, ("settings", "dev", "network")),
-        (models.Side.BASE, base_cfg.engine, base_cfg.network, ("settings", "base", "network")),
+        (dev_cfg.engine, dev_cfg.network, ("settings", "dev", "network")),
+        (base_cfg.engine, base_cfg.network, ("settings", "base", "network")),
     ]
     return dev_cfg, base_cfg, checks, settings.games
 
@@ -813,7 +806,7 @@ async def create_test(
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
-    for _, engine, network, loc in network_checks:
+    for engine, network, loc in network_checks:
         # As for the Book: checked again, and held until the test commits.
         if issues := await network_lifecycle.live_network_issues(
             db, services.networks, engine, network, loc
@@ -1009,6 +1002,26 @@ async def _clone_source(db: AsyncSession, test_id: int) -> models.Test:
     return test
 
 
+async def _clone_diff(
+    db: AsyncSession,
+    services: Services,
+    test: models.Test,
+    draft: SpsaTestDraft | MatchTestDraft,
+    profile_path: str,
+) -> tuple[dict[str, JsonValue | None], dict[str, JsonValue | None], list[str]]:
+    resolved = await _resolution(db, services, draft, strict=False)
+    current: dict[str, JsonValue | None] = {
+        path: entry.value for path, entry in resolved.resolution.settings.items()
+    }
+    if profile_path in current:
+        current["reference_nps"] = _reference_nps(resolved.dev_engine, current[profile_path])
+    original = await _settings_by_path(db, test)
+    changed = [
+        path for path, value in original.items() if path not in current or current[path] != value
+    ]
+    return current, original, changed
+
+
 @router.get("/{test_id}/clone")
 async def clone_test(test_id: int, user: CurrentUser, db: Db, services: ServicesDep) -> TestClone:
     """A test's draft to create again: its Revisions, Preset and Overrides other
@@ -1027,11 +1040,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
             overrides=SHARED_SETTINGS.validate_python(overrides),
             clone_of=test_id,
         )
-        resolved = await _resolution(db, services, spsa_draft, strict=False)
-        current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
-        if "profile" in current:
-            current["reference_nps"] = _reference_nps(resolved.dev_engine, current["profile"])
-        original = await _settings_by_path(db, test)
+        _, original, changed = await _clone_diff(db, services, test, spsa_draft, "profile")
         bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
         return TestClone(
             SpsaTestClone(
@@ -1044,11 +1053,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
                 title=test.title,
                 description=test.description,
                 original=original,
-                changed=[
-                    path
-                    for path, value in original.items()
-                    if path not in current or current[path] != value
-                ],
+                changed=changed,
             )
         )
     # Base's Revision carries over only if its author gave it; otherwise it comes from
@@ -1062,11 +1067,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         overrides=SIDED_SETTINGS.validate_python(overrides),
         clone_of=test_id,
     )
-    resolved = await _resolution(db, services, draft, strict=False)
-    current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
-    if "dev.profile" in current:
-        current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])
-    original = await _settings_by_path(db, test)
+    current, original, changed = await _clone_diff(db, services, test, draft, "dev.profile")
     base_ref = current["base.ref"]
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
     base_bench = await _kept_bench(
@@ -1086,11 +1087,7 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
             title=test.title,
             description=test.description,
             original=original,
-            changed=[
-                path
-                for path, value in original.items()
-                if path not in current or current[path] != value
-            ],
+            changed=changed,
         )
     )
 

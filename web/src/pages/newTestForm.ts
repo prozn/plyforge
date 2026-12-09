@@ -145,7 +145,6 @@ export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
   SIDE_SETTINGS.map((setting) => ({
     ...sideRowCommon(setting),
     side,
-    sharedPath: `dev.${setting.key}` as const,
     path: `${side}.${setting.key}` as const,
     snapshotKey: `${side}_${setting.key}` as const,
     label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,

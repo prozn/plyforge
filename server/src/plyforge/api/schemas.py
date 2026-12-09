@@ -1447,6 +1447,17 @@ class DevSide(_SideOfDraft):
 _TEST_TYPE_TAGS = frozenset(test_type.value for test_type in TestType)
 
 
+def _validate_test_payload[T](
+    cls_name: str, value: object, handler: ModelWrapValidatorHandler[T]
+) -> T:
+    if isinstance(value, Mapping) and "type" not in value:
+        value = {**value, "type": TestType.FIXED_GAMES}
+    try:
+        return handler(value)
+    except ValidationError as exc:
+        raise _without_branch_tag(cls_name, exc, _TEST_TYPE_TAGS) from None
+
+
 class _CommonDraftFields(Model):
     model_config = ConfigDict(extra="forbid")
 
@@ -1487,12 +1498,7 @@ class TestDraft(RootModel[Annotated[MatchTestDraft | SpsaTestDraft, Field(discri
     @model_validator(mode="wrap")
     @classmethod
     def _validate(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        if isinstance(value, Mapping) and "type" not in value:
-            value = {**value, "type": TestType.FIXED_GAMES}
-        try:
-            return handler(value)
-        except ValidationError as exc:
-            raise _without_branch_tag(cls.__name__, exc, _TEST_TYPE_TAGS) from None
+        return _validate_test_payload(cls.__name__, value, handler)
 
 
 class MatchTestCreate(_CommonDraftFields):
@@ -1528,12 +1534,7 @@ class TestCreate(
     @model_validator(mode="wrap")
     @classmethod
     def _validate(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        if isinstance(value, Mapping) and "type" not in value:
-            value = {**value, "type": TestType.FIXED_GAMES}
-        try:
-            return handler(value)
-        except ValidationError as exc:
-            raise _without_branch_tag(cls.__name__, exc, _TEST_TYPE_TAGS) from None
+        return _validate_test_payload(cls.__name__, value, handler)
 
 
 class ClonedSide(Model):

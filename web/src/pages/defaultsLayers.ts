@@ -98,6 +98,11 @@ export interface LayerRow {
   help?: string | undefined;
 }
 
+const PER_SIDE_OR_SHARED_PATHS = new Set<string>([
+  ...SIDE_SETTING_ROWS.map((row) => row.path),
+  ...SHARED_SETTING_ROWS.map((row) => row.path),
+]);
+
 /**
  * The settings a layer holds: the instance's and an Engine's for one test type; a
  * Preset's for every type, since it applies to all of them. An Engine's defaults never
@@ -109,7 +114,7 @@ export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
       ? SETTING_ROWS
       : kind === "instance"
         ? [
-            ...rowsOf(type).filter((r) => !SIDE_SETTING_ROWS.some((s) => s.path === r.path)),
+            ...rowsOf(type).filter((row) => !PER_SIDE_OR_SHARED_PATHS.has(row.path)),
             ...SHARED_SETTING_ROWS,
           ]
         : rowsOf(type);
