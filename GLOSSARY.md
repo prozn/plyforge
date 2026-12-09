@@ -147,7 +147,7 @@ Of a test, ended early by someone, with no Verdict. Unlike a Verdict it freezes 
 _Avoid_: Aborted, killed
 
 **SPSA**:
-A tuning run that adjusts engine parameters by simultaneous perturbation, playing games between perturbed variants.
+A test that tunes an Engine's parameters by playing game pairs between two copies of the same build with opposing parameter perturbations.
 _Avoid_: SSPA, tune (as a noun for the run)
 
 **Time control**:
