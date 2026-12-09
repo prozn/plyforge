@@ -14,12 +14,13 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import update
 from stub_engine import StubEngineRepo
 from test_networks import upload as upload_network
 from test_spsa_perturbations import progress
 
 from conftest import edit_instance_defaults, raw_worker, spsa_draft
-from plyforge import spsa
+from plyforge import models, spsa
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -568,3 +569,30 @@ async def test_an_spsa_clone_round_trips_through_the_single_configuration_api(
     moved_clone = (await client.get(f"/api/v1/tests/{test['id']}/clone")).json()
     assert moved_clone["bench"] is None
     assert "reference_nps" in moved_clone["changed"]
+
+
+async def test_legacy_sided_spsa_overrides_still_list_and_refuse_clone_cleanly(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """Pre-existing SPSA rows with old dev/base overrides must not crash test listing."""
+    await instance.register_stub_engine(stub_engine)
+    client = instance.client
+    created = await client.post("/api/v1/tests", json=spsa_draft(parameters=[FUTILITY]))
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    test_id = created.json()["id"]
+
+    legacy = {"dev": {"profile": "tune"}, "base": {"profile": "tune"}, "parameters": [FUTILITY]}
+    await connection.execute(
+        update(models.Test).where(models.Test.id == test_id).values(overrides=legacy)
+    )
+
+    listed = await client.get("/api/v1/tests")
+    assert listed.status_code == HTTPStatus.OK, listed.text
+    assert listed.json()["items"][0]["overrides"] == legacy
+
+    fetched = await client.get(f"/api/v1/tests/{test_id}")
+    assert fetched.status_code == HTTPStatus.OK, fetched.text
+
+    cloned = await client.get(f"/api/v1/tests/{test_id}/clone")
+    assert cloned.status_code == HTTPStatus.CONFLICT, cloned.text
+    assert cloned.json()["type"] == "clone-unsupported"

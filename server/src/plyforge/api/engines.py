@@ -55,8 +55,6 @@ from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.defaults import (
     INSTANCE_DEFAULTS,
     PRESET_SETTINGS,
-    SHARED_SETTINGS,
-    SIDED_SETTINGS,
     TYPE_LABELS,
     PresetSettings,
     engine_issues,
@@ -879,10 +877,7 @@ async def get_engine_defaults(
 
 def _engine_defaults(engine: models.Engine, test_type: models.TestType) -> TestOverrides:
     row = engine.defaults_for(test_type)
-    raw = {} if row is None else row.settings
-    if test_type == models.TestType.SPSA:
-        return TestOverrides(SHARED_SETTINGS.validate_python(raw))
-    return TestOverrides(SIDED_SETTINGS.validate_python(raw))
+    return TestOverrides.model_validate({} if row is None else row.settings)
 
 
 @router.get("/{slug}/defaults/{test_type}/view")

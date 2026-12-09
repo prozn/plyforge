@@ -374,11 +374,7 @@ def view_of(
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
         sources={path: Source(source) for path, source in test.setting_sources.items()},
-        overrides=TestOverrides(
-            SHARED_SETTINGS.validate_python(test.overrides)
-            if test.type == models.TestType.SPSA
-            else SIDED_SETTINGS.validate_python(test.overrides)
-        ),
+        overrides=TestOverrides.model_validate(test.overrides),
         preset=test.preset,
         title=test.title,
         description=test.description,
@@ -997,6 +993,13 @@ async def _clone_source(db: AsyncSession, test_id: int) -> models.Test:
             HTTPStatus.CONFLICT,
             "clone-unsupported",
             f"Test #{test.id} was created before tests recorded their defaults, "
+            "so it can't be cloned.",
+        )
+    if test.type == models.TestType.SPSA and ("dev" in test.overrides or "base" in test.overrides):
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            "clone-unsupported",
+            f"Test #{test.id} was created before SPSA tests used one shared configuration, "
             "so it can't be cloned.",
         )
     return test
