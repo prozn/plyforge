@@ -366,7 +366,7 @@ describe("Networks", () => {
       "sprt",
       null,
     );
-    expect(draftOverrides(edits, "spsa")).toEqual({
+    expect(draftOverrides(edits, "fixed_games")).toEqual({
       dev: { network: live },
       base: { network: null },
     });
@@ -419,8 +419,9 @@ describe("SPSA settings", () => {
     r_end: 0.5,
   };
 
-  it("list an SPSA test's schedule and parameters in place of games and hypotheses", () => {
-    const paths = rowsOf("spsa").map((row) => row.path);
+  it("list an SPSA test's schedule, parameters, and single-configuration engine rows", () => {
+    const spsaRows = rowsOf("spsa");
+    const paths = spsaRows.map((row) => row.path);
     expect(paths).toEqual(
       expect.arrayContaining([
         "tc",
@@ -430,12 +431,27 @@ describe("SPSA settings", () => {
         "a_ratio",
         "pairs_per_perturbation",
         "parameters",
-        "dev.threads",
+        "profile",
+        "network",
+        "threads",
+        "hash",
+        "options",
       ]),
     );
+    expect(spsaRows.filter((row) => row.group === "Engine").map((row) => row.path)).toEqual([
+      "profile",
+      "network",
+      "threads",
+      "hash",
+      "options",
+    ]);
     expect(paths).not.toContain("games");
     expect(paths).not.toContain("elo0");
-    expect(rowsOf("sprt").map((row) => row.path)).not.toContain("parameters");
+    expect(paths.some((p) => p.startsWith("dev.") || p.startsWith("base."))).toBe(false);
+    const sprtPaths = rowsOf("sprt").map((row) => row.path);
+    expect(sprtPaths).not.toContain("parameters");
+    expect(sprtPaths).toEqual(expect.arrayContaining(["dev.threads", "base.threads"]));
+    expect(sprtPaths).not.toContain("threads");
   });
 
   it("read parameters one per line: name, kind, start, min, max, c_end and r_end", () => {
@@ -460,21 +476,54 @@ describe("SPSA settings", () => {
     });
   });
 
-  it("send the parameters, the schedule and automatic Perturbations as Overrides", () => {
+  it("send shared engine settings and SPSA schedule as flat Overrides without dev or base", () => {
+    const sha = "a".repeat(64);
     let edits = withOverride({}, "parameters", "spsa", [futility]);
     edits = withOverride(edits, "iterations", "spsa", 500);
     edits = withOverride(edits, "pairs_per_perturbation", "spsa", null);
+    edits = withOverride(edits, "profile", "spsa", "tune");
+    edits = withOverride(edits, "network", "spsa", sha);
+    edits = withOverride(edits, "threads", "spsa", 4);
+    edits = withOverride(edits, "hash", "spsa", 64);
+    edits = withOverride(edits, "options", "spsa", "Contempt=5");
+    edits = withOverride(edits, "dev.threads", "sprt", 8);
     expect(draftOverrides(edits, "spsa")).toEqual({
       parameters: [futility],
       iterations: 500,
       pairs_per_perturbation: null,
+      profile: "tune",
+      network: sha,
+      threads: 4,
+      hash: 64,
+      options: "Contempt=5",
     });
-    expect(draftOverrides(edits, "sprt")).toEqual({});
+    expect(draftOverrides(edits, "sprt")).toEqual({ dev: { threads: 8 } });
   });
 
   it("show parameters by name, and automatic Perturbations as automatic", () => {
     expect(formatValue("parameters", [futility, depth])).toBe("Futility, Depth");
     expect(formatValue("pairs_per_perturbation", null)).toBe("automatic");
+  });
+
+  it("maps single-configuration SPSA validation errors to their fields", () => {
+    const problem = new ApiProblem({
+      type: "validation-error",
+      title: "Unprocessable Content",
+      status: 422,
+      errors: [
+        { loc: ["body", "engine"], msg: "Field required", type: "missing" },
+        { loc: ["body", "ref"], msg: "Field required", type: "missing" },
+        { loc: ["body", "bench"], msg: "No bench line", type: "bench-missing" },
+        { loc: ["body", "overrides", "options"], msg: "Bad option", type: "value_error" },
+        { loc: ["settings", "options"], msg: "Clashes", type: "value_error" },
+      ],
+    });
+    expect(fieldErrors(problem).fields).toEqual({
+      engine: ["Field required."],
+      ref: ["Field required."],
+      bench: ["No bench line."],
+      options: ["Bad option.", "Clashes."],
+    });
   });
 });
 
@@ -496,13 +545,25 @@ describe("a clone's changed Reference NPS", () => {
   });
 });
 
-it("drops only the changed Engine's extra-options Override", () => {
-  const edits = withOverride(
+it("drops only the changed Engine's extra-options, profile, and network Overrides", () => {
+  let edits = withOverride(
     withOverride({}, "dev.options", "sprt", ""),
     "base.options",
     "sprt",
     "ABC=1",
   );
-  const changed = withEngine(BLANK_SIDES, edits, "base", "other");
-  expect(draftOverrides(changed.edits, "sprt")).toEqual({ dev: { options: "" } });
+  edits = withOverride(edits, "profile", "spsa", "tune");
+  edits = withOverride(edits, "network", "spsa", "a".repeat(64));
+  edits = withOverride(edits, "options", "spsa", "XYZ=2");
+  edits = withOverride(edits, "threads", "spsa", 4);
+  const baseChanged = withEngine(BLANK_SIDES, edits, "base", "other");
+  expect(draftOverrides(baseChanged.edits, "sprt")).toEqual({ dev: { options: "" } });
+  expect(draftOverrides(baseChanged.edits, "spsa")).toEqual({
+    profile: "tune",
+    network: "a".repeat(64),
+    options: "XYZ=2",
+    threads: 4,
+  });
+  const devChanged = withEngine(BLANK_SIDES, edits, "dev", "other");
+  expect(draftOverrides(devChanged.edits, "spsa")).toEqual({ threads: 4 });
 });

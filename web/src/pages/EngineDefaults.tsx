@@ -44,8 +44,9 @@ export function EngineDefaults({ engine, editable }: { engine: Engine; editable:
   return (
     <div className="grid gap-3">
       <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-        Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
-        side it plays. A setting it leaves out takes the instance's.
+        {type === "spsa"
+          ? `Settings for ${engine.name} SPSA self-play, as one shared configuration. A setting it leaves out takes the instance's.`
+          : `Test-wide settings apply when ${engine.name} plays Dev; Dev and Base settings apply to the side it plays. A setting it leaves out takes the instance's.`}
       </p>
       <TestTypeToggle value={type} onChange={setType} />
       <EngineDefaultsEditor key={type} engine={engine} type={type} editable={editable} />
@@ -68,7 +69,7 @@ function EngineDefaultsEditor({
   const books = useBooks();
   const mutation = useMutation({
     mutationFn: (values: Overrides) =>
-      setEngineDefaults(engine.slug, type, toLayer("engine", values)),
+      setEngineDefaults(engine.slug, type, toLayer("engine", values, type)),
     onSuccess: async (saved) => {
       queryClient.setQueryData<EngineDefaultsView>(
         getGetEngineDefaultsViewQueryKey(engine.slug, type),

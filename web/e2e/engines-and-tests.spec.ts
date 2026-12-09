@@ -102,3 +102,100 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await page.getByLabel("What").selectOption("test.deleted");
   await expect(page.getByTestId("audit-entry").first()).toContainText(`#${testId}, queued`);
 });
+
+test("creating and cloning an SPSA test uses one shared engine configuration", async ({ page }) => {
+  const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
+  if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
+  await signIn(page);
+  const engines = await (await page.request.get("/api/v1/engines")).json();
+  if (!engines.items.some((e: { slug: string }) => e.slug === "stub")) {
+    const engine = await page.request.post("/api/v1/engines", {
+      headers: CSRF,
+      data: { name: "Stub", repo_url: repoUrl, build_dir: "src" },
+    });
+    expect(engine.ok()).toBe(true);
+  }
+
+  await page.goto("/tests/new");
+  await page.getByRole("button", { name: "SPSA", exact: true }).click();
+  await expect(page.getByLabel("Engine", { exact: true })).toHaveValue("stub");
+  await expect(page.getByLabel("Revision", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Bench", { exact: true })).toBeVisible();
+  for (const setting of ["profile", "network", "threads", "hash", "options"]) {
+    await expect(page.getByTestId(`setting-${setting}`)).toBeVisible();
+  }
+  await expect(page.getByLabel("Dev Engine")).toHaveCount(0);
+  await expect(page.getByLabel("Base Engine")).toHaveCount(0);
+  await expect(page.getByLabel("Dev Revision")).toHaveCount(0);
+  await expect(page.getByLabel("Base Revision")).toHaveCount(0);
+  await expect(page.getByTestId("setting-dev.threads")).toHaveCount(0);
+  await expect(page.getByTestId("setting-base.threads")).toHaveCount(0);
+
+  // SPRT and Fixed-games still offer separate Dev and Base configurations.
+  await page.getByRole("button", { name: "SPRT", exact: true }).click();
+  await expect(page.getByLabel("Dev Engine")).toBeVisible();
+  await expect(page.getByLabel("Base Engine")).toBeVisible();
+  await expect(page.getByLabel("Dev Revision")).toBeVisible();
+  await expect(page.getByLabel("Base Revision")).toBeVisible();
+  await expect(page.getByTestId("setting-dev.threads")).toBeVisible();
+  await expect(page.getByTestId("setting-base.threads")).toBeVisible();
+
+  await page.getByRole("button", { name: "SPSA", exact: true }).click();
+  await page.getByLabel("Revision", { exact: true }).fill("main");
+  await page
+    .getByTestId("setting-parameters")
+    .getByRole("button", { name: /^Parameters:/ })
+    .click();
+  await page
+    .getByLabel("Parameters", { exact: true })
+    .fill("Futility, int, 100, 0, 200, 10, 0.002");
+  await page.getByLabel("Parameters", { exact: true }).press("Control+Enter");
+  await page
+    .getByTestId("setting-threads")
+    .getByRole("button", { name: /^Threads:/ })
+    .click();
+  await page.getByLabel("Threads", { exact: true }).fill("2");
+  await page.getByLabel("Threads", { exact: true }).press("Enter");
+  await page
+    .getByTestId("setting-options")
+    .getByRole("button", { name: /^Extra UCI options:/ })
+    .click();
+  await page.getByLabel("Extra UCI options", { exact: true }).fill("Contempt=5");
+  await page.getByLabel("Extra UCI options", { exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Create test" }).click();
+
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  const spsaPath = new URL(page.url()).pathname;
+  await expect(page.getByTestId("dev-revision")).toHaveText(/^main \([0-9a-f]{8}\)$/);
+  await expect(page.getByTestId("base-revision")).toHaveCount(0);
+  const created = await (await page.request.get(`/api/v1${spsaPath}`)).json();
+  expect(created.type).toBe("spsa");
+  expect(created.dev).toEqual(created.base);
+  expect(created.dev_threads).toBe(2);
+  expect(created.base_threads).toBe(2);
+  expect(created.dev_options).toBe("Contempt=5");
+  expect(created.base_options).toBe("Contempt=5");
+
+  await page.getByRole("link", { name: "Clone", exact: true }).click();
+  await expect(page.getByTestId("clone-note")).toContainText(
+    "with its Revision, Preset and Overrides",
+  );
+  await expect(page.getByLabel("Engine", { exact: true })).toHaveValue("stub");
+  await expect(page.getByLabel("Revision", { exact: true })).toHaveValue("main");
+  await expect(page.getByLabel("Base Engine")).toHaveCount(0);
+  await expect(page.getByTestId("setting-threads")).toContainText("2");
+  await expect(page.getByTestId("setting-options")).toContainText("Contempt=5");
+  await expect(page.getByTestId("setting-parameters")).toContainText("Futility");
+  await page.getByRole("button", { name: "Create test" }).click();
+
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  const clonePath = new URL(page.url()).pathname;
+  expect(clonePath).not.toBe(spsaPath);
+  const clonedTest = await (await page.request.get(`/api/v1${clonePath}`)).json();
+  expect(clonedTest.dev).toEqual(clonedTest.base);
+  expect(clonedTest.dev_threads).toBe(2);
+  expect(clonedTest.dev_options).toBe("Contempt=5");
+
+  await expect(await page.request.delete(`/api/v1${clonePath}`, { headers: CSRF })).toBeOK();
+  await expect(await page.request.delete(`/api/v1${spsaPath}`, { headers: CSRF })).toBeOK();
+});

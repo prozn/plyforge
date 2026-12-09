@@ -24,14 +24,14 @@ describe("layer values", () => {
   it("give the instance's threads to both sides as one setting", () => {
     const defaults = { tc: "10+0.1", games: null, save_pgns: false, threads: 1 };
     const values = fromLayer("instance", defaults);
-    expect(values).toEqual({ tc: "10+0.1", games: null, save_pgns: false, "dev.threads": 1 });
+    expect(values).toEqual({ tc: "10+0.1", games: null, save_pgns: false, threads: 1 });
     expect(toLayer("instance", values)).toEqual(defaults);
   });
 
   it("give a Preset one value per per-side setting", () => {
     const settings = { tc: "60+0.6", profile: "tune", threads: 8 };
     const values = fromLayer("preset", settings);
-    expect(values).toEqual({ tc: "60+0.6", "dev.profile": "tune", "dev.threads": 8 });
+    expect(values).toEqual({ tc: "60+0.6", profile: "tune", threads: 8 });
     expect(toLayer("preset", values)).toEqual(settings);
   });
 
@@ -53,8 +53,8 @@ describe("layer rows", () => {
       "syzygy",
       "book",
       "save_pgns",
-      "dev.threads",
-      "dev.hash",
+      "threads",
+      "hash",
     ]);
     expect(paths(layerRows("engine", "fixed_games"))).toContain("base.profile");
     expect(paths(layerRows("engine", "sprt"))).toContain("book");
@@ -65,10 +65,10 @@ describe("layer rows", () => {
 
   it("let a Preset name one Network, but neither the instance nor an Engine's defaults", () => {
     const paths = (rows: { path: string }[]) => rows.map((row) => row.path);
-    const network = layerRows("preset", "sprt").find((row) => row.path === "dev.network");
+    const network = layerRows("preset", "sprt").find((row) => row.path === "network");
     expect(network?.label).toBe("Network");
     expect(paths(layerRows("preset", "sprt"))).not.toContain("base.network");
-    expect(paths(layerRows("instance", "sprt"))).not.toContain("dev.network");
+    expect(paths(layerRows("instance", "sprt"))).not.toContain("network");
     expect(paths(layerRows("engine", "sprt")).filter((p) => p.endsWith(".network"))).toEqual([]);
     const sha = "a".repeat(64);
     expect(toLayer("preset", fromLayer("preset", { network: sha }))).toEqual({ network: sha });
@@ -76,7 +76,7 @@ describe("layer rows", () => {
   });
 
   it("name a shared per-side setting without a side", () => {
-    const threads = layerRows("instance", "sprt").find((row) => row.path === "dev.threads");
+    const threads = layerRows("instance", "sprt").find((row) => row.path === "threads");
     expect(threads?.label).toBe("Threads");
     const games = layerRows("instance", "sprt").find((row) => row.path === "games");
     expect(games?.label).toBe("Maximum games");
@@ -85,9 +85,10 @@ describe("layer rows", () => {
 
 describe("validation messages on a layer", () => {
   it("land on the setting they name", () => {
-    expect(layerFieldOf("instance", ["body", "threads"])).toBe("dev.threads");
+    expect(layerFieldOf("instance", ["body", "threads"])).toBe("threads");
     expect(layerFieldOf("engine", ["body", "base", "profile"])).toBe("base.profile");
-    expect(layerFieldOf("preset", ["body", "settings", "profile"])).toBe("dev.profile");
+    expect(layerFieldOf("engine", ["body", "profile"])).toBe("profile");
+    expect(layerFieldOf("preset", ["body", "settings", "profile"])).toBe("profile");
     expect(layerFieldOf("preset", ["body", "settings", "tc"])).toBe("tc");
     expect(layerFieldOf("preset", ["body", "settings", "book"])).toBe("book");
     expect(layerFieldOf("preset", ["body", "name"])).toBe("name");
@@ -104,10 +105,16 @@ describe("an Engine's inherited values", () => {
       value: "10+0.1",
     });
     expect(engineInherited("base.threads", instance, "default")?.value).toBe(1);
+    expect(engineInherited("threads", instance, "default")?.value).toBe(1);
   });
 
   it("are its default Build profile for each side", () => {
     expect(engineInherited("dev.profile", instance, "default")).toEqual({
+      source: "engine",
+      label: "Default Build profile",
+      value: "default",
+    });
+    expect(engineInherited("profile", instance, "default")).toEqual({
       source: "engine",
       label: "Default Build profile",
       value: "default",
@@ -248,11 +255,22 @@ describe("SPSA defaults", () => {
     r_end: 0.25,
   };
 
-  it("keep an Engine's parameters and Perturbation size as given", () => {
-    const defaults = { parameters: [futility], pairs_per_perturbation: null, spsa_gamma: 0 };
+  it("keep an Engine's parameters, Perturbation size, and shared engine settings for SPSA", () => {
+    const defaults = {
+      parameters: [futility],
+      pairs_per_perturbation: null,
+      spsa_gamma: 0,
+      profile: "tune",
+      threads: 4,
+      options: "Contempt=10",
+    };
     const values = fromLayer("engine", defaults);
     expect(values).toEqual(defaults);
-    expect(toLayer("engine", values)).toEqual(defaults);
+    expect(toLayer("engine", values, "spsa")).toEqual(defaults);
+    const engineRows = layerRows("engine", "spsa").map((row) => row.path);
+    expect(engineRows).toEqual(expect.arrayContaining(["profile", "threads", "hash", "options"]));
+    expect(engineRows).not.toContain("network");
+    expect(engineRows.some((p) => p.startsWith("dev.") || p.startsWith("base."))).toBe(false);
   });
 
   it("leave the parameters out of the instance's rows, which an Engine gives", () => {
@@ -262,24 +280,65 @@ describe("SPSA defaults", () => {
     expect(paths(layerRows("engine", "spsa"))).toContain("parameters");
     const preset = layerRows("preset", "sprt").find((row) => row.path === "parameters");
     expect(preset?.label).toBe("Parameters (SPSA)");
+    const profilePreset = layerRows("preset", "sprt").find((row) => row.path === "profile");
+    expect(profilePreset?.label).toBe("Build profile");
   });
 
-  it("open a clone of an SPSA test with its parameters as an edit", () => {
-    const clone: TestClone = {
+  it("open and settle a clone of an SPSA test with one shared configuration", () => {
+    const spsaClone: TestClone = {
       type: "spsa",
-      dev: { engine: "stub", ref: "patch", bench: null },
-      base: { engine: "stub", ref: null, bench: null },
-      preset: null,
-      overrides: { parameters: [futility], iterations: 500 },
+      engine: "stub",
+      ref: "patch",
+      bench: 1234,
+      preset: "LTC",
+      overrides: {
+        parameters: [futility],
+        iterations: 500,
+        profile: "tune",
+        threads: 4,
+        options: "Contempt=5",
+      },
       title: "",
       description: "",
       original: {},
       changed: [],
     };
-    expect(draftOverrides(cloneInputs(clone).edits, "spsa")).toEqual({
+    const inputs = cloneInputs(spsaClone);
+    expect(inputs.sides.dev).toEqual({ engine: "stub", ref: "patch", bench: "1234" });
+    expect(draftOverrides(inputs.edits, "spsa")).toEqual(spsaClone.overrides);
+    expect(overriddenPaths("spsa", spsaClone.overrides)).toEqual(
+      new Set(["parameters", "iterations", "profile", "threads", "options"]),
+    );
+
+    const kept = settleClone(spsaClone, inputs, {
+      engine: engine("stub", ["LTC"]),
+      same: true,
+    });
+    expect(kept.sides.dev).toEqual({ engine: "stub", ref: "patch", bench: "1234" });
+    expect(kept.preset).toBe("LTC");
+    expect(kept.notes).toEqual([]);
+
+    const missingPreset = settleClone(spsaClone, inputs, {
+      engine: engine("stub"),
+      same: true,
+    });
+    expect(missingPreset.preset).toBeNull();
+    expect(missingPreset.notes).toEqual([
+      "stub has no Preset called LTC any more, so the clone uses none.",
+    ]);
+
+    const replaced = settleClone(spsaClone, inputs, {
+      engine: engine("other"),
+      same: false,
+    });
+    expect(replaced.sides.dev).toEqual({ engine: "other", ref: "patch", bench: "" });
+    expect(replaced.preset).toBeNull();
+    expect(draftOverrides(replaced.edits, "spsa")).toEqual({
       parameters: [futility],
       iterations: 500,
+      threads: 4,
     });
+    expect(replaced.notes).toEqual(["Engine stub takes no new tests, so this test plays other."]);
   });
 });
 
@@ -289,9 +348,9 @@ describe("extra-options layers", () => {
       dev: { options: "" },
       base: { options: "Contempt=10" },
     });
-    expect(toLayer("preset", { "dev.options": "" })).toEqual({ options: "" });
-    expect(fromLayer("preset", { options: "" })).toEqual({ "dev.options": "" });
+    expect(toLayer("preset", { options: "" })).toEqual({ options: "" });
+    expect(fromLayer("preset", { options: "" })).toEqual({ options: "" });
     expect(toLayer("preset", {})).toEqual({});
-    expect(layerRows("instance", "sprt").some((r) => r.path.endsWith(".options"))).toBe(false);
+    expect(layerRows("instance", "sprt").some((r) => r.path.endsWith("options"))).toBe(false);
   });
 });

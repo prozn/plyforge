@@ -153,9 +153,19 @@ def draft(settings: Mapping[str, object]) -> dict[str, object]:
 
 
 def spsa_draft(**settings: object) -> dict[str, object]:
-    """An SPSA draft of `patch` against `main` on the stub engine, from flat settings
-    as `draft` takes them."""
-    return draft({"type": "spsa", "dev_ref": "patch", "base_ref": "main", **settings})
+    """An SPSA draft of `patch` on the stub engine, from flat settings."""
+    rest = dict(settings)
+    body: dict[str, object] = {
+        "type": "spsa",
+        "engine": rest.pop("engine", "stub"),
+        "ref": rest.pop("ref", "patch"),
+    }
+    for key in ("bench", "preset", "title", "description", "clone_of"):
+        if key in rest:
+            body[key] = rest.pop(key)
+    overrides = rest.pop("overrides", None)
+    body["overrides"] = overrides if isinstance(overrides, Mapping) else rest
+    return body
 
 
 async def edit_instance_defaults(
@@ -510,17 +520,19 @@ class RawWorker:
 
     async def request_batch(self, *, bench: bool = True) -> dict | None:
         """Ask for a Batch and, unless `bench` is False, bench it as a worker does before
-        playing: at the stub engine's benches (`patch` against `main`) and 1M nps."""
+        playing: at each side's stub engine bench (`patch` or `main`) and 1M nps."""
         response = await self.client.post("/worker/batch")
         assert response.status_code == HTTPStatus.OK, response.text
         batch = response.json()["batch"]
         if batch is not None and bench:
             slots = batch["concurrency"]
+            dev_bench = PATCH_BENCH if batch["dev"]["ref"] == "patch" else DEFAULT_BENCH
+            base_bench = PATCH_BENCH if batch["base"]["ref"] == "patch" else DEFAULT_BENCH
             reply = await self.client.post(
                 f"/worker/batch/{batch['id']}/bench",
                 json={
-                    "dev": {"nodes": [PATCH_BENCH] * slots, "nps": [1e6] * slots},
-                    "base": {"nodes": [DEFAULT_BENCH] * slots, "nps": [1e6] * slots},
+                    "dev": {"nodes": [dev_bench] * slots, "nps": [1e6] * slots},
+                    "base": {"nodes": [base_bench] * slots, "nps": [1e6] * slots},
                 },
             )
             assert reply.status_code == HTTPStatus.OK, reply.text

@@ -36,7 +36,13 @@ import { overriddenPaths } from "./defaultsLayers";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
-import { formatParameters, formatValue, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
+import {
+  formatParameters,
+  formatValue,
+  type SettingPath,
+  SHARED_SETTING_ROWS,
+  SIDE_SETTING_ROWS,
+} from "./newTestForm";
 import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
@@ -320,24 +326,40 @@ interface ConfigRow {
  */
 function Configuration({ test }: { test: Test }) {
   const overridden = overriddenPaths(test.type, test.overrides);
+  const spsa = test.type === "spsa";
   const baseEngine: ConfigRow[] =
-    test.base_engine === test.engine ? [] : [{ term: "Base Engine", value: test.base_engine }];
+    spsa || test.base_engine === test.engine
+      ? []
+      : [{ term: "Base Engine", value: test.base_engine }];
+  const revisions: ConfigRow[] = spsa
+    ? [
+        {
+          term: "Revision",
+          value: `${test.dev.ref} (${shortSha(test.dev.sha)})`,
+          testId: "dev-revision",
+        },
+        { term: "Bench", value: benchLabel(test.dev.bench) },
+      ]
+    : [
+        {
+          term: "Dev",
+          value: `${test.dev.ref} (${shortSha(test.dev.sha)})`,
+          testId: "dev-revision",
+        },
+        {
+          term: "Base",
+          value: `${test.base.ref} (${shortSha(test.base.sha)})`,
+          testId: "base-revision",
+          paths: ["base.ref"],
+        },
+        { term: "Dev bench", value: benchLabel(test.dev.bench) },
+        { term: "Base bench", value: benchLabel(test.base.bench) },
+      ];
+  const engineRows = spsa ? SHARED_SETTING_ROWS : SIDE_SETTING_ROWS;
   const rows: ConfigRow[] = [
     { term: "Engine", value: test.engine },
     ...baseEngine,
-    {
-      term: "Dev",
-      value: `${test.dev.ref} (${shortSha(test.dev.sha)})`,
-      testId: "dev-revision",
-    },
-    {
-      term: "Base",
-      value: `${test.base.ref} (${shortSha(test.base.sha)})`,
-      testId: "base-revision",
-      paths: ["base.ref"],
-    },
-    { term: "Dev bench", value: benchLabel(test.dev.bench) },
-    { term: "Base bench", value: benchLabel(test.base.bench) },
+    ...revisions,
     { term: "Preset", value: test.preset ?? "None" },
     { term: "Time control", value: test.tc, paths: ["tc"] },
     { term: "Reference NPS", value: test.reference_nps.toLocaleString() },
@@ -362,7 +384,7 @@ function Configuration({ test }: { test: Test }) {
     },
     { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
     { term: "Save PGNs", value: formatValue("save_pgns", test.save_pgns), paths: ["save_pgns"] },
-    ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
+    ...engineRows.flatMap(({ path, label, snapshotKey }) => {
       const value = test[snapshotKey];
       if (value == null) return [];
       const shown = typeof value === "object" ? networkLabel(value) : formatValue(path, value);

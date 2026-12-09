@@ -246,12 +246,19 @@ class SidedSettings(TestWideSettings, total=False):
 
 
 @with_config(ConfigDict(extra="forbid"))
-class PresetSettings(TestWideSettings, SideSettings, total=False):
+class SharedSettings(TestWideSettings, SideSettings, total=False):
+    """Settings of a single-configuration test (SPSA): test-wide settings and one
+    shared set of per-side settings for both sides."""
+
+
+@with_config(ConfigDict(extra="forbid"))
+class PresetSettings(SharedSettings, total=False):
     """A Preset's settings. Its per-side values apply to both sides."""
 
 
 INSTANCE_DEFAULTS = TypeAdapter(InstanceDefaults)
 SIDED_SETTINGS = TypeAdapter(SidedSettings)
+SHARED_SETTINGS = TypeAdapter(SharedSettings)
 PRESET_SETTINGS = TypeAdapter(PresetSettings)
 
 # The priority a test gets unless an approver gives another.
@@ -315,6 +322,7 @@ SETTINGS = (
     Setting("options", Scope.SIDE, ALL_TYPES, "Extra UCI options", in_instance=False),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
+SIDE_SETTING_NAMES = frozenset(setting.name for setting in SETTINGS if setting.scope == Scope.SIDE)
 
 
 def applicable(test_type: TestType) -> list[Setting]:
@@ -470,12 +478,22 @@ def _test_values(layer: RawLayer) -> RawLayer:
 
 
 def _layers(
-    side: Side | None, overrides: RawLayer, loaded: DefaultLayers
+    setting: Setting, side: Side | None, overrides: RawLayer, loaded: DefaultLayers
 ) -> list[tuple[Source, str, RawLayer]]:
-    """The layers that may give a setting of `side`, or a test-wide one, lowest first."""
-    if side is None:
+    """The layers that may give `setting`, on `side` when sided, lowest first."""
+    if setting.scope == Scope.TEST:
         engine = loaded.dev
         engine_values = _test_values(engine.defaults)
+        override_values = _test_values(overrides)
+    elif side is None:
+        engine = loaded.dev
+        engine_values = {
+            "options": "",
+            "profile": engine.default_profile,
+            **_test_values(engine.defaults),
+            # Its default Network, chosen among its Networks, never in its defaults.
+            "network": engine.default_network,
+        }
         override_values = _test_values(overrides)
     else:
         engine = loaded.engine(side)
@@ -498,20 +516,25 @@ def _layers(
 
 
 def _skipped(
-    entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side
+    entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side | None
 ) -> tuple[str, str] | None:
-    """Why a side passes over the entry's value, and the notice's type, or None if it
-    takes it. A Build profile
-    and a Network belong to one Engine, and a Preset's per-side values apply to both
-    sides, so a Preset's applies only to the sides whose Engine has it. A Preset's null
-    Network, for none, applies to both."""
+    """Why a configuration passes over the entry's value, and the notice's type, or None
+    if it takes it. A Build profile and a Network belong to one Engine, and a Preset's
+    per-side values apply to both sides, so a Preset's applies only where the Engine has
+    it. A Preset's null Network, for none, applies anywhere."""
     if entry.source != Source.PRESET:
         return None
-    name = _side_label(side)
+    if side is None:
+        target = f"Engine {engine.name}"
+        suffix = ""
+    else:
+        name = _side_label(side)
+        target = f"{name}'s Engine {engine.name}"
+        suffix = f" to {name}"
     if setting.name == "profile" and entry.value not in engine.profiles:
         return (
-            f"{name}'s Engine {engine.name} has no Build profile called {entry.value}, "
-            f"so {entry.label}'s doesn't apply to {name}.",
+            f"{target} has no Build profile called {entry.value}, "
+            f"so {entry.label}'s doesn't apply{suffix}.",
             "preset_profile_skipped",
         )
     if (
@@ -520,16 +543,22 @@ def _skipped(
         and entry.value not in engine.networks
     ):
         return (
-            f"{name}'s Engine {engine.name} has no Network {entry.value[:12]}, "
-            f"so {entry.label}'s doesn't apply to {name}.",
+            f"{target} has no Network {entry.value[:12]}, "
+            f"so {entry.label}'s doesn't apply{suffix}.",
             "preset_network_skipped",
         )
     return None
 
 
+def _dump_layer(layer: SidedSettings | SharedSettings) -> dict[str, JsonValue]:
+    if "dev" in layer or "base" in layer:
+        return SIDED_SETTINGS.dump_python(SIDED_SETTINGS.validate_python(layer), mode="json")
+    return SHARED_SETTINGS.dump_python(SHARED_SETTINGS.validate_python(layer), mode="json")
+
+
 def resolve(
     test_type: TestType,
-    overrides: SidedSettings,
+    overrides: SidedSettings | SharedSettings,
     loaded: DefaultLayers,
     *,
     use_instance_scheduling: bool = False,
@@ -542,21 +571,28 @@ def resolve(
     errors: list[ValidationIssue] = []
     notices: list[ValidationIssue] = []
     invalid: set[str] = set()
-    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    shared = test_type == TestType.SPSA
+    given: RawLayer = (
+        SHARED_SETTINGS.dump_python(SHARED_SETTINGS.validate_python(overrides), mode="json")
+        if shared
+        else SIDED_SETTINGS.dump_python(SIDED_SETTINGS.validate_python(overrides), mode="json")
+    )
     for setting in applicable(test_type):
         instance_scheduling = use_instance_scheduling and setting.name in SCHEDULING_SETTINGS
-        sides: tuple[Side | None, ...] = SIDES if setting.scope == Scope.SIDE else (None,)
+        sides: tuple[Side | None, ...] = (
+            SIDES if setting.scope == Scope.SIDE and not shared else (None,)
+        )
         for side in sides:
             path = setting.name if side is None else f"{side.value}.{setting.name}"
             loc: tuple[str | int, ...] = ("settings", *path.split("."))
             stack = [
                 StackEntry(source, label, values[setting.name])
-                for source, label, values in _layers(side, given, loaded)
+                for source, label, values in _layers(setting, side, given, loaded)
                 if setting.name in values
                 and (not instance_scheduling or source in (Source.INSTANCE, Source.OVERRIDE))
             ]
-            if side is not None:
-                engine = loaded.engine(side)
+            if setting.scope == Scope.SIDE:
+                engine = loaded.dev if side is None else loaded.engine(side)
                 for index, entry in enumerate(stack):
                     if (skipped := _skipped(entry, setting, engine, side)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
@@ -564,7 +600,6 @@ def resolve(
             applied = [entry for entry in stack if entry.applied]
             if (
                 setting.name == "network"
-                and side is not None
                 and (unused := _network_unused(side, stack, applied, settings, loaded)) is not None
             ):
                 settings[path], notice = unused
@@ -580,21 +615,22 @@ def resolve(
                 for issue in _value_issues(setting.name, entry.value, loc, f"{entry.label}: ")
             ]
             winner = applied[-1]
-            if setting.name == "profile" and side is not None:
-                engine = loaded.engine(side)
+            if setting.name == "profile":
+                engine = loaded.dev if side is None else loaded.engine(side)
                 if winner.value not in engine.profiles:
+                    prefix = "" if side is None else f"{_side_label(side)}'s "
                     found.append(
                         _issue(
                             loc,
-                            f"{_side_label(side)}'s Engine {engine.name} has no Build "
+                            f"{prefix}Engine {engine.name} has no Build "
                             f"profile called {winner.value} ({winner.label}).",
                             "profile_not_found",
                         )
                     )
             if setting.name == "book" and not found:
                 found += book_issues(winner.value, loaded.books, loc, f"{winner.label}: ")
-            if setting.name == "network" and side is not None and not found:
-                engine = loaded.engine(side)
+            if setting.name == "network" and not found:
+                engine = loaded.dev if side is None else loaded.engine(side)
                 found += network_issues(
                     winner.value, engine.networks, engine.name, loc, f"{winner.label}: "
                 )
@@ -608,38 +644,59 @@ def resolve(
 
 
 def _network_unused(
-    side: Side,
+    side: Side | None,
     stack: list[StackEntry],
     applied: list[StackEntry],
     settings: Mapping[str, Resolved],
     loaded: DefaultLayers,
 ) -> tuple[Resolved, list[ValidationIssue]] | None:
-    """No Network, from the side's Build profile, if that profile sets no network make
-    variable, with a notice if the `applied` entries of its stack would have given one;
-    None if it sets one."""
-    profile = settings.get(f"{side.value}.profile")
-    if profile is None or profile.value not in loaded.engine(side).networkless_profiles:
+    """No Network, from the Build profile, if that profile sets no network make variable,
+    with a notice if the `applied` entries of its stack would have given one; None if it
+    sets one."""
+    profile_path = "profile" if side is None else f"{side.value}.profile"
+    engine = loaded.dev if side is None else loaded.engine(side)
+    profile = settings.get(profile_path)
+    if profile is None or profile.value not in engine.networkless_profiles:
         return None
     passed_over = tuple(StackEntry(e.source, e.label, e.value, False) for e in stack)
     notices = []
     if applied and applied[-1].value is not None:
-        name = _side_label(side)
-        notices.append(
-            _issue(
-                ("settings", side.value, "network"),
-                f"{name}'s Build profile {profile.value} sets no network make variable, "
-                f"so {name} builds without a Network.",
-                "network_unused",
+        if side is None:
+            loc: tuple[str | int, ...] = ("settings", "network")
+            msg = (
+                f"Build profile {profile.value} sets no network make variable, "
+                "so this test builds without a Network."
             )
-        )
+        else:
+            name = _side_label(side)
+            loc = ("settings", side.value, "network")
+            msg = (
+                f"{name}'s Build profile {profile.value} sets no network make variable, "
+                f"so {name} builds without a Network."
+            )
+        notices.append(_issue(loc, msg, "network_unused"))
     return Resolved(None, profile.source, passed_over), notices
 
 
-def stored_overrides(overrides: SidedSettings, resolution: Resolution) -> dict[str, JsonValue]:
-    """The Overrides as a test keeps them for its clones: without a side's Network that
-    its Build profile left unused, so a clone never brings back a Network the test
-    didn't play with."""
-    stored: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(overrides, mode="json")
+def stored_overrides(
+    test_type: TestType, overrides: SidedSettings | SharedSettings, resolution: Resolution
+) -> dict[str, JsonValue]:
+    """The Overrides as a test keeps them for its clones: without a Network that its
+    Build profile left unused, so a clone never brings back a Network the test didn't
+    play with."""
+    if test_type == TestType.SPSA:
+        stored = SHARED_SETTINGS.dump_python(
+            SHARED_SETTINGS.validate_python(overrides), mode="json"
+        )
+        resolved = resolution.settings.get("network")
+        if (
+            resolved is not None
+            and "network" in stored
+            and any(e.source == Source.OVERRIDE and not e.applied for e in resolved.stack)
+        ):
+            del stored["network"]
+        return stored
+    stored = SIDED_SETTINGS.dump_python(SIDED_SETTINGS.validate_python(overrides), mode="json")
     for side in SIDES:
         resolved = resolution.settings.get(f"{side.value}.network")
         values = stored.get(side.value)
@@ -744,25 +801,25 @@ def resolved_issues(
             )
     if test_type == TestType.SPSA:
         issues += _schedule_issues(values, at, skip)
-        if "parameters" in values and "parameters" not in skip:
+        if (
+            "parameters" in values
+            and "parameters" not in skip
+            and "options" not in skip
+            and isinstance(text := values.get("options"), str)
+        ):
             names = {
                 p["name"].lower() for p in _PARAMETER_LIST.validate_python(values["parameters"])
             }
-            for side in SIDES:
-                path = f"{side.value}.options"
-                text = values.get(path)
-                if path in skip or not isinstance(text, str):
-                    continue
-                clashes = [name for name in parse_options(text) if option_key(name) in names]
-                if clashes:
-                    issues.append(
-                        _issue(
-                            (*at, side.value, "options"),
-                            f"Fixed options clash with a tuned parameter: {', '.join(clashes)}. "
-                            "Remove them from extra UCI options.",
-                            "value_error",
-                        )
+            clashes = [name for name in parse_options(text) if option_key(name) in names]
+            if clashes:
+                issues.append(
+                    _issue(
+                        (*at, "options"),
+                        f"Fixed options clash with a tuned parameter: {', '.join(clashes)}. "
+                        "Remove them from extra UCI options.",
+                        "value_error",
                     )
+                )
     return issues
 
 
@@ -857,17 +914,50 @@ def instance_issues(test_type: TestType, defaults: InstanceDefaults) -> list[Val
 
 
 def engine_issues(
-    test_type: TestType, defaults: SidedSettings, profiles: frozenset[str]
+    test_type: TestType, defaults: SidedSettings | SharedSettings, profiles: frozenset[str]
 ) -> list[ValidationIssue]:
     """What is wrong with an Engine's defaults for `test_type`: settings of other
-    types, Build profiles it doesn't have, and a Network, which its default Network
-    gives."""
+    types, side-specific or shared shapes on the wrong type, Build profiles it doesn't
+    have, and a Network, which its default Network gives."""
     at = ("body",)
-    issues = _not_applicable(test_type, defaults, at)
+    dumped = _dump_layer(defaults)
+    issues = _not_applicable(test_type, dumped, at)
+    if test_type == TestType.SPSA:
+        for side in SIDES:
+            if side.value in dumped:
+                issues.append(
+                    _issue(
+                        (*at, side.value),
+                        "SPSA tests use one shared configuration, "
+                        "not separate Dev and Base settings.",
+                        "not_applicable",
+                    )
+                )
+        profile = dumped.get("profile")
+        if isinstance(profile, str) and profile not in profiles:
+            issues.append(_profile_missing((*at, "profile"), profile))
+        if "network" in dumped:
+            issues.append(
+                _issue(
+                    (*at, "network"),
+                    "An Engine's defaults can't name a Network: choose its default Network.",
+                    "not_applicable",
+                )
+            )
+        return issues
+    for key in SIDE_SETTING_NAMES:
+        if key in dumped:
+            issues.append(
+                _issue(
+                    (*at, key),
+                    f"Give {SETTINGS_BY_NAME[key].label} under dev or base.",
+                    "not_applicable",
+                )
+            )
     for side in SIDES:
-        values = defaults.get(side, {})
+        values = _side_values(dumped, side)
         profile = values.get("profile")
-        if profile is not None and profile not in profiles:
+        if isinstance(profile, str) and profile not in profiles:
             issues.append(_profile_missing((*at, side.value, "profile"), profile))
         if "network" in values:
             issues.append(
@@ -894,13 +984,17 @@ def _profile_missing(loc: tuple[str | int, ...], name: str) -> ValidationIssue:
     return _issue(loc, f"There is no Build profile called {name}.", "profile_not_found")
 
 
-def preset_from_overrides(overrides: SidedSettings, networks: Collection[str]) -> PresetSettings:
+def preset_from_overrides(
+    overrides: SidedSettings | SharedSettings, networks: Collection[str]
+) -> PresetSettings:
     """A test's Overrides as a Preset of Dev's Engine, which has the Networks with the
     hashes `networks`: its test-wide values and one value of each per-side setting, for
     both sides. A Preset can't hold separate Dev and Base values, so where both sides
     give one, Dev's is kept; where only Base gives one, Base's is, but for a Network
     Dev's Engine doesn't have, which belongs to Base's."""
-    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    given: RawLayer = _dump_layer(overrides)
+    if "dev" not in given and "base" not in given:
+        return PRESET_SETTINGS.validate_python(given)
     base = dict(_side_values(given, Side.BASE))
     if isinstance(network := base.get("network"), str) and network not in networks:
         del base["network"]

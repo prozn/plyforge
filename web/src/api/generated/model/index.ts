@@ -675,10 +675,10 @@ export const ScaleMethod = {
 } as const;
 
 /**
- * A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
- * ones for other types than SPSA, and `games` for SPSA tests.
+ * A Fixed-games or SPRT draft's settings as resolved. The SPRT ones are None for
+ * other types, and the SPSA fields stay None for compatibility.
  */
-export interface EffectiveSettings {
+export interface MatchEffectiveSettings {
   a_ratio: number | null;
   alpha: number | null;
   base: BaseValues;
@@ -702,6 +702,41 @@ export interface EffectiveSettings {
   tc: string;
   throughput: number;
 }
+
+/**
+ * An SPSA draft's settings as resolved.
+ */
+export interface SpsaEffectiveSettings {
+  a_ratio: number;
+  book: string | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash: number;
+  iterations: number;
+  network: string | null;
+  options: string;
+  pairs_per_perturbation: number | null;
+  parameters: SpsaParameter[];
+  priority: number;
+  profile: string;
+  ref: string | null;
+  reference_nps: number;
+  save_pgns: boolean;
+  scale_method: ScaleMethod;
+  spsa_alpha: number;
+  spsa_gamma: number;
+  syzygy: number | null;
+  tc: string;
+  threads: number;
+  throughput: number;
+}
+
+/**
+ * A draft's settings as resolved.
+ */
+export type EffectiveSettings = MatchEffectiveSettings | SpsaEffectiveSettings;
 
 /**
  * A kind of requirement a worker can fail.
@@ -1077,11 +1112,93 @@ export interface SidedSettings {
 }
 
 /**
+ * Settings of a single-configuration test (SPSA): test-wide settings and one
+ * shared set of per-side settings for both sides.
+ */
+export interface SharedSettings {
+  a_ratio?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  book?: string | null;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
+  /** @maximum 500000 */
+  iterations?: number;
+  network?: string | null;
+  options?: string;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  save_pgns?: boolean;
+  scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * A test's Overrides or an Engine's defaults: side-split for matches, shared for SPSA.
+ */
+export type TestOverrides = SidedSettings | SharedSettings;
+
+/**
  * An Engine's defaults and the instance test values it inherits.
  */
 export interface EngineDefaultsView {
   inherited: InstanceDefaults;
-  settings: SidedSettings;
+  settings: TestOverrides;
 }
 
 export interface EnginePage {
@@ -1305,6 +1422,74 @@ export interface LeaderboardPage {
   total: number;
 }
 
+export type MatchTestCloneOriginal = { [key: string]: JsonValue | null };
+
+export type MatchTestCloneType = (typeof MatchTestCloneType)[keyof typeof MatchTestCloneType];
+
+export const MatchTestCloneType = {
+  fixed_games: "fixed_games",
+  sprt: "sprt",
+} as const;
+
+/**
+ * A Fixed-games or SPRT test's draft, to create again.
+ */
+export interface MatchTestClone {
+  base: ClonedSide;
+  changed: string[];
+  description: string;
+  dev: ClonedSide;
+  original: MatchTestCloneOriginal;
+  overrides: SidedSettings;
+  preset: string | null;
+  title: string;
+  type: MatchTestCloneType;
+}
+
+export type MatchTestCreateType = (typeof MatchTestCreateType)[keyof typeof MatchTestCreateType];
+
+export const MatchTestCreateType = {
+  fixed_games: "fixed_games",
+  sprt: "sprt",
+} as const;
+
+/**
+ * A Fixed-games or SPRT test to create.
+ */
+export interface MatchTestCreate {
+  base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
+  /** @maxLength 10000 */
+  description?: string;
+  dev: DevSide;
+  overrides?: SidedSettings;
+  preset?: string | null;
+  /** @maxLength 120 */
+  title?: string;
+  type: MatchTestCreateType;
+}
+
+export type MatchTestDraftType = (typeof MatchTestDraftType)[keyof typeof MatchTestDraftType];
+
+export const MatchTestDraftType = {
+  fixed_games: "fixed_games",
+  sprt: "sprt",
+} as const;
+
+/**
+ * A Fixed-games or SPRT test to preview.
+ */
+export interface MatchTestDraft {
+  base: DraftSide;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
+  dev: DraftSide;
+  overrides?: SidedSettings;
+  preset?: string | null;
+  type: MatchTestDraftType;
+}
+
 export interface NetworkPage {
   items: Network[];
   limit: number;
@@ -1456,7 +1641,7 @@ export interface PresetCreate {
    * @pattern ^\S(.*\S)?$
    */
   name: string;
-  overrides?: SidedSettings | null;
+  overrides?: TestOverrides | null;
   settings?: PresetSettings | null;
 }
 
@@ -1708,6 +1893,79 @@ export interface SpsaSettings {
   spsa_gamma: number;
 }
 
+export type SpsaTestCloneOriginal = { [key: string]: JsonValue | null };
+
+export type SpsaTestCloneType = (typeof SpsaTestCloneType)[keyof typeof SpsaTestCloneType];
+
+export const SpsaTestCloneType = {
+  spsa: "spsa",
+} as const;
+
+/**
+ * An SPSA test's draft, to create again, with one shared Engine configuration.
+ */
+export interface SpsaTestClone {
+  bench: number | null;
+  changed: string[];
+  description: string;
+  engine: string;
+  original: SpsaTestCloneOriginal;
+  overrides: SharedSettings;
+  preset: string | null;
+  ref: string;
+  title: string;
+  type: SpsaTestCloneType;
+}
+
+export type SpsaTestCreateType = (typeof SpsaTestCreateType)[keyof typeof SpsaTestCreateType];
+
+export const SpsaTestCreateType = {
+  spsa: "spsa",
+} as const;
+
+/**
+ * An SPSA test to create, using one shared Engine configuration.
+ */
+export interface SpsaTestCreate {
+  bench?: number | null;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
+  /** @maxLength 10000 */
+  description?: string;
+  engine: string;
+  overrides?: SharedSettings;
+  preset?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
+  /** @maxLength 120 */
+  title?: string;
+  type: SpsaTestCreateType;
+}
+
+export type SpsaTestDraftType = (typeof SpsaTestDraftType)[keyof typeof SpsaTestDraftType];
+
+export const SpsaTestDraftType = {
+  spsa: "spsa",
+} as const;
+
+/**
+ * An SPSA test to preview, using one shared Engine configuration.
+ */
+export interface SpsaTestDraft {
+  bench?: number | null;
+  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
+  clone_of?: number | null;
+  engine: string;
+  overrides?: SharedSettings;
+  preset?: string | null;
+  ref?: string | null;
+  type: SpsaTestDraftType;
+}
+
 export type TestSources = { [key: string]: Source };
 
 /**
@@ -1814,7 +2072,7 @@ export interface Test {
   games: number | null;
   id: number;
   llr_trend: number[] | null;
-  overrides: SidedSettings;
+  overrides: TestOverrides;
   pgns: TestPgns;
   preset: string | null;
   priority: number;
@@ -1837,26 +2095,14 @@ export interface Test {
   workers: number;
 }
 
-export type TestCloneOriginal = { [key: string]: JsonValue | null };
-
 /**
  * A test's draft, to create again: its type, Revisions, Preset, Overrides other
  * than priority and throughput, and its author's words. `original` holds each of
- * the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
- * NPS, as created.
+ * the original's settings by path (`tc`, `dev.threads`, `base.ref`, or `threads`
+ * for SPSA), and its Reference NPS, as created.
  * `changed` lists, in that order, those the draft resolves otherwise now.
  */
-export interface TestClone {
-  base: ClonedSide;
-  changed: string[];
-  description: string;
-  dev: ClonedSide;
-  original: TestCloneOriginal;
-  overrides: SidedSettings;
-  preset: string | null;
-  title: string;
-  type: TestType;
-}
+export type TestClone = MatchTestClone | SpsaTestClone;
 
 export interface TestControlData {
   by: string;
@@ -1865,23 +2111,11 @@ export interface TestControlData {
 }
 
 /**
- * A test to create: a draft with its Dev Revision, which comes from the author's
- * fork if they saved one that has it, and the author's own words, which no layer
- * gives.
+ * A test to create: a draft with its Dev Revision (or Revision for SPSA), which
+ * comes from the author's fork if they saved one that has it, and the author's own
+ * words, which no layer gives.
  */
-export interface TestCreate {
-  base: DraftSide;
-  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
-  clone_of?: number | null;
-  /** @maxLength 10000 */
-  description?: string;
-  dev: DevSide;
-  overrides?: SidedSettings;
-  preset?: string | null;
-  /** @maxLength 120 */
-  title?: string;
-  type?: TestType;
-}
+export type TestCreate = MatchTestCreate | SpsaTestCreate;
 
 export interface TestEventData {
   test: Test;
@@ -1906,18 +2140,11 @@ export interface TestDeleted {
 
 /**
  * A test to preview. Every setting not overridden is resolved from the defaults:
- * the instance's for the type, then each side's Engine's, then the Preset of Dev's
- * Engine, if one is chosen. An Override equal to the default stays an Override.
+ * the instance's for the type, then the Engine's, then the Preset of Dev's Engine (or
+ * the Engine in SPSA), if one is chosen. An Override equal to the default stays an
+ * Override.
  */
-export interface TestDraft {
-  base: DraftSide;
-  /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
-  clone_of?: number | null;
-  dev: DraftSide;
-  overrides?: SidedSettings;
-  preset?: string | null;
-  type?: TestType;
-}
+export type TestDraft = MatchTestDraft | SpsaTestDraft;
 
 export interface TestFinishedData {
   result: string;

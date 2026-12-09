@@ -14,14 +14,17 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from stub_engine import StubEngineRepo
+from test_networks import upload as upload_network
 from test_spsa_perturbations import progress
 
-from conftest import edit_instance_defaults, spsa_draft
+from conftest import edit_instance_defaults, raw_worker, spsa_draft
 from plyforge import spsa
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.ext.asyncio import AsyncConnection
-    from stub_engine import StubEngineRepo
 
     from conftest import Instance
 
@@ -113,7 +116,13 @@ async def test_the_parameters_come_from_an_engine_never_the_instance(
     assert [p["name"] for p in body["settings"]["parameters"]] == ["Futility", "Depth"]
     assert body["sources"]["parameters"] == "engine"
     assert body["sources"]["spsa_alpha"] == "instance"
-    assert body["settings"]["games"] is None
+    assert "games" not in body["settings"]
+    assert "dev" not in body["settings"]
+    assert "base" not in body["settings"]
+    assert body["settings"]["ref"] == "patch"
+    assert body["settings"]["threads"] == 1
+    assert body["sources"]["threads"] == "instance"
+    assert body["sources"]["profile"] == "engine"
 
 
 # Each parameter is checked by `spsa.Schedule.derive`, whose refusals `test_spsa` covers:
@@ -237,7 +246,12 @@ async def test_a_clone_flags_spsa_settings_the_defaults_now_resolve_otherwise(
     assert clone.status_code == HTTPStatus.OK, clone.text
     body = clone.json()
     assert body["type"] == "spsa"
-    assert body["overrides"]["iterations"] == ITERATIONS
+    assert body["engine"] == "stub"
+    assert body["ref"] == "patch"
+    assert body["bench"] is None
+    assert "dev" not in body
+    assert "base" not in body
+    assert body["overrides"] == {"iterations": ITERATIONS}
     assert body["original"]["parameters"] == [FUTILITY]
     assert body["original"]["iterations"] == ITERATIONS
     assert body["original"]["a_ratio"] == SHIPPED_A_RATIO
@@ -265,9 +279,308 @@ async def test_fixed_options_cannot_clash_with_tuned_parameters(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
-    draft = spsa_draft(parameters=[FUTILITY], base={"options": '" fUtility "=10'})
+    draft = spsa_draft(parameters=[FUTILITY], options='" fUtility "=10')
     for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
         refused = await instance.client.post(endpoint, json=draft)
         assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
-        assert refused.json()["errors"][0]["loc"] == ["settings", "base", "options"]
+        assert refused.json()["errors"][0]["loc"] == ["settings", "options"]
         assert "tuned parameter" in refused.json()["errors"][0]["msg"]
+
+
+async def test_an_spsa_test_pins_one_revision_and_copies_the_configuration_to_both_sides(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    net_res = await upload_network(instance.client, b"spsa weights", engine="stub", name="nn-spsa")
+    assert net_res.status_code == HTTPStatus.CREATED, net_res.text
+    net_sha = net_res.json()["sha256"]
+
+    bob = await instance.join("bob")
+    fork = StubEngineRepo.create(tmp_path / "hosts" / "bob-fork.git")
+    fork_sha = fork.commit(bench=2222222, message="Bob's tune", branch="tune-idea")
+    await bob.put("/api/v1/engines/stub/fork", json={"url": fork.url})
+
+    created = await bob.post(
+        "/api/v1/tests",
+        json=spsa_draft(
+            ref="tune-idea",
+            bench=3333333,
+            profile="tune",
+            network=net_sha,
+            threads=4,
+            hash=64,
+            options="Contempt=5",
+            parameters=[FUTILITY],
+        ),
+    )
+
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    test = created.json()
+    assert test["engine"] == test["base_engine"] == "stub"
+    assert (
+        test["dev"]
+        == test["base"]
+        == {
+            "ref": "tune-idea",
+            "sha": fork_sha,
+            "bench": 3333333,
+            "bench_typed": True,
+        }
+    )
+    assert (test["dev_profile"], test["base_profile"]) == ("tune", "tune")
+    assert test["dev_network"] == test["base_network"] == {"sha256": net_sha, "name": "nn-spsa"}
+    assert (test["dev_threads"], test["base_threads"]) == (4, 4)
+    assert (test["dev_hash"], test["base_hash"]) == (64, 64)
+    assert (test["dev_options"], test["base_options"]) == ("Contempt=5", "Contempt=5")
+    assert "base.ref" not in test["sources"]
+    for key in ("profile", "network", "threads", "hash", "options"):
+        assert test["sources"][key] == "override"
+        assert f"dev.{key}" not in test["sources"]
+        assert f"base.{key}" not in test["sources"]
+    assert test["overrides"] == {
+        "profile": "tune",
+        "network": net_sha,
+        "threads": 4,
+        "hash": 64,
+        "options": "Contempt=5",
+        "parameters": [FUTILITY],
+    }
+
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=4) as worker:
+        batch = await worker.request_batch(bench=False)
+    assert batch is not None
+    assert (batch["dev"]["repo_url"], batch["base"]["repo_url"]) == (fork.url, fork.url)
+    assert (batch["dev"]["sha"], batch["base"]["sha"]) == (fork_sha, fork_sha)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_locs"),
+    [
+        pytest.param(
+            {
+                "type": "spsa",
+                "dev": {"engine": "stub", "ref": "patch"},
+                "base": {"engine": "stub", "ref": "main"},
+                "overrides": {"parameters": [FUTILITY]},
+            },
+            {("body", "engine"), ("body", "dev"), ("body", "base")},
+            id="two-sides",
+        ),
+        pytest.param(
+            {
+                "type": "spsa",
+                "engine": "stub",
+                "ref": "patch",
+                "base": {"engine": "stub", "ref": "main"},
+                "overrides": {"parameters": [FUTILITY]},
+            },
+            {("body", "base")},
+            id="extra-base",
+        ),
+        pytest.param(
+            spsa_draft(
+                parameters=[FUTILITY], overrides={"dev": {"threads": 2}, "parameters": [FUTILITY]}
+            ),
+            {("body", "overrides", "dev")},
+            id="dev-overrides",
+        ),
+        pytest.param(
+            spsa_draft(
+                parameters=[FUTILITY],
+                overrides={"base": {"options": "Contempt=1"}, "parameters": [FUTILITY]},
+            ),
+            {("body", "overrides", "base")},
+            id="base-overrides",
+        ),
+    ],
+)
+async def test_spsa_preview_and_create_reject_two_configurations_or_side_settings(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    payload: dict[str, object],
+    expected_locs: set[tuple[str | int, ...]],
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
+        refused = await instance.client.post(endpoint, json=payload)
+        assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
+        locs = {tuple(error["loc"]) for error in refused.json()["errors"]}
+        assert expected_locs <= locs
+
+
+async def test_spsa_preview_works_without_ref_and_create_requires_ref_and_bench(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    no_ref = {"type": "spsa", "engine": "stub", "overrides": {"parameters": [FUTILITY]}}
+
+    preview = await instance.client.post("/api/v1/tests/preview", json=no_ref)
+    created = await instance.client.post("/api/v1/tests", json=no_ref)
+
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    assert preview.json()["settings"]["ref"] is None
+    assert created.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in created.json()["errors"]] == [["body", "ref"]]
+
+    stub_engine.commit(bench=111, message="No bench", branch="nobench", bench_line=False)
+    missing_bench = await instance.client.post(
+        "/api/v1/tests", json=spsa_draft(ref="nobench", parameters=[FUTILITY])
+    )
+    assert missing_bench.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in missing_bench.json()["errors"]] == [["body", "bench"]]
+
+
+async def test_spsa_engine_defaults_use_one_shared_configuration(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    client = instance.client
+
+    saved = await client.put(
+        "/api/v1/engines/stub/defaults/spsa",
+        json={
+            "profile": "tune",
+            "threads": 4,
+            "hash": 64,
+            "options": "Contempt=5",
+            "parameters": [FUTILITY],
+        },
+    )
+    assert saved.status_code == HTTPStatus.OK, saved.text
+    preview = await client.post("/api/v1/tests/preview", json=spsa_draft())
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    settings = preview.json()["settings"]
+    assert (settings["profile"], settings["threads"], settings["hash"], settings["options"]) == (
+        "tune",
+        4,
+        64,
+        "Contempt=5",
+    )
+
+    sided_on_spsa = await client.put(
+        "/api/v1/engines/stub/defaults/spsa", json={"dev": {"threads": 2}}
+    )
+    assert sided_on_spsa.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in sided_on_spsa.json()["errors"]] == [["body", "dev"]]
+
+    flat_on_sprt = await client.put("/api/v1/engines/stub/defaults/sprt", json={"threads": 2})
+    assert flat_on_sprt.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [e["loc"] for e in flat_on_sprt.json()["errors"]] == [["body", "threads"]]
+
+
+async def test_a_networkless_profile_in_spsa_emits_one_notice_and_drops_network_override(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    await instance.client.post(
+        "/api/v1/engines/stub/profiles",
+        json={"name": "bundled", "network_make_variable": None},
+    )
+    net_res = await upload_network(instance.client, b"spsa weights", engine="stub", name="nn-spsa")
+    net_sha = net_res.json()["sha256"]
+    draft = spsa_draft(profile="bundled", network=net_sha, parameters=[FUTILITY])
+
+    preview = await instance.client.post("/api/v1/tests/preview", json=draft)
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    assert preview.json()["settings"]["network"] is None
+    assert [n["loc"] for n in preview.json()["notices"]] == [["settings", "network"]]
+
+    created = await instance.client.post("/api/v1/tests", json=draft)
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    assert created.json()["dev_network"] is None
+    assert created.json()["base_network"] is None
+    assert "network" not in created.json()["overrides"]
+
+
+TYPED_BENCH = 1234
+CLONE_THREADS = 2
+
+
+async def test_an_spsa_clone_round_trips_through_the_single_configuration_api(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    client = instance.client
+    await client.post("/api/v1/engines/stub/profiles", json={"name": "tune"})
+    preset = await client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "TunePreset", "settings": {"tc": "30+0.3", "threads": CLONE_THREADS}},
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+    created = await client.post(
+        "/api/v1/tests",
+        json=spsa_draft(
+            bench=TYPED_BENCH,
+            preset="TunePreset",
+            profile="tune",
+            options="Contempt=5",
+            iterations=ITERATIONS,
+            parameters=[FUTILITY],
+        ),
+    )
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    test = created.json()
+
+    clone = await client.get(f"/api/v1/tests/{test['id']}/clone")
+    assert clone.status_code == HTTPStatus.OK, clone.text
+    body = clone.json()
+    assert body["type"] == "spsa"
+    assert body["engine"] == "stub"
+    assert body["ref"] == "patch"
+    assert body["bench"] == TYPED_BENCH
+    assert body["preset"] == "TunePreset"
+    assert body["overrides"] == {
+        "profile": "tune",
+        "options": "Contempt=5",
+        "iterations": ITERATIONS,
+        "parameters": [FUTILITY],
+    }
+    assert body["original"]["profile"] == "tune"
+    assert body["original"]["threads"] == CLONE_THREADS
+    assert body["original"]["options"] == "Contempt=5"
+    assert body["original"]["reference_nps"] == test["reference_nps"]
+    assert "base.ref" not in body["original"]
+    assert "dev.threads" not in body["original"]
+    assert body["changed"] == []
+
+    # Round-trip preview & create directly from the clone payload.
+    round_trip = {
+        "type": body["type"],
+        "engine": body["engine"],
+        "ref": body["ref"],
+        "bench": body["bench"],
+        "preset": body["preset"],
+        "overrides": body["overrides"],
+        "title": body["title"],
+        "description": body["description"],
+        "clone_of": test["id"],
+    }
+    preview = await client.post(
+        "/api/v1/tests/preview",
+        json={k: v for k, v in round_trip.items() if k not in {"title", "description"}},
+    )
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    recreated = await client.post("/api/v1/tests", json=round_trip)
+    assert recreated.status_code == HTTPStatus.CREATED, recreated.text
+    recreated_test = recreated.json()
+    assert recreated_test["dev"] == recreated_test["base"]
+    assert (recreated_test["dev_profile"], recreated_test["base_profile"]) == ("tune", "tune")
+    assert (recreated_test["dev_threads"], recreated_test["base_threads"]) == (
+        CLONE_THREADS,
+        CLONE_THREADS,
+    )
+    assert (recreated_test["dev_options"], recreated_test["base_options"]) == (
+        "Contempt=5",
+        "Contempt=5",
+    )
+
+    # Moving the branch drops the typed bench on a subsequent clone, and changing
+    # reference_nps flags reference_nps.
+    stub_engine.commit(bench=999, message="Moved", branch="patch")
+    await client.patch("/api/v1/engines/stub", json={"reference_nps": test["reference_nps"] * 2})
+    moved_clone = (await client.get(f"/api/v1/tests/{test['id']}/clone")).json()
+    assert moved_clone["bench"] is None
+    assert "reference_nps" in moved_clone["changed"]

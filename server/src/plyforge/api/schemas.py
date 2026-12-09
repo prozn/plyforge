@@ -2,6 +2,7 @@
 
 import enum
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
@@ -9,14 +10,20 @@ from fastapi import Query
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     HttpUrl,
     JsonValue,
+    ModelWrapValidatorHandler,
     PositiveInt,
+    RootModel,
     StringConstraints,
+    Tag,
+    ValidationError,
     model_validator,
     with_config,
 )
+from pydantic_core import InitErrorDetails
 
 from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
@@ -26,6 +33,7 @@ from plyforge.defaults import (
     PresetSettings,
     Priority,
     ProfileName,
+    SharedSettings,
     SidedSettings,
     Source,
     SpsaParameter,
@@ -98,6 +106,53 @@ class Model(BaseModel):
 LAYER_HOLDER_CONFIG = ConfigDict(
     from_attributes=True, json_schema_serialization_defaults_required=False
 )
+
+
+def _without_branch_tag(title: str, exc: ValidationError, tags: frozenset[str]) -> ValidationError:
+    """Drop the discriminated-union tag from `loc` so errors point to body fields."""
+    details: list[InitErrorDetails] = []
+    for error in exc.errors():
+        loc = error["loc"]
+        stripped = loc[1:] if loc and loc[0] in tags else loc
+        detail: InitErrorDetails = {
+            "type": error["type"],
+            "loc": stripped,
+            "input": error["input"],
+        }
+        if "ctx" in error:
+            detail["ctx"] = error["ctx"]
+        details.append(detail)
+    return ValidationError.from_exception_data(title, details)
+
+
+_OVERRIDES_TAGS = frozenset({"sided", "shared"})
+
+
+def _overrides_kind(value: object) -> str:
+    if isinstance(value, Mapping) and ("dev" in value or "base" in value):
+        return "sided"
+    return "shared"
+
+
+class TestOverrides(
+    RootModel[
+        Annotated[
+            Annotated[SidedSettings, Tag("sided")] | Annotated[SharedSettings, Tag("shared")],
+            Discriminator(_overrides_kind),
+        ]
+    ]
+):
+    """A test's Overrides or an Engine's defaults: side-split for matches, shared for SPSA."""
+
+    model_config = LAYER_HOLDER_CONFIG
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _strip_tag(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            raise _without_branch_tag(cls.__name__, exc, _OVERRIDES_TAGS) from None
 
 
 class User(Model):
@@ -462,7 +517,7 @@ class PresetCreate(Model):
 
     name: PresetName
     settings: PresetSettings | None = None
-    overrides: SidedSettings | None = None
+    overrides: TestOverrides | None = None
 
     @model_validator(mode="after")
     def _one_source(self) -> Self:
@@ -522,7 +577,9 @@ class EnginePage(Page[Engine]):
 class EngineDefaultsView(Model):
     """An Engine's defaults and the instance test values it inherits."""
 
-    settings: SidedSettings
+    model_config = LAYER_HOLDER_CONFIG
+
+    settings: TestOverrides
     inherited: InstanceDefaults
 
 
@@ -997,7 +1054,7 @@ class Test(Model):
     # by path (`tc`, `dev.threads`); the author's Overrides as given, even those equal
     # to the default; and the Preset chosen. Empty for tests from before the stack.
     sources: dict[str, Source]
-    overrides: SidedSettings
+    overrides: TestOverrides
     preset: str | None
     # The author's own words; empty if they gave none.
     title: str
@@ -1259,9 +1316,9 @@ class BaseValues(SideValues):
     ref: str
 
 
-class EffectiveSettings(Model):
-    """A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
-    ones for other types than SPSA, and `games` for SPSA tests."""
+class MatchEffectiveSettings(Model):
+    """A Fixed-games or SPRT draft's settings as resolved. The SPRT ones are None for
+    other types, and the SPSA fields stay None for compatibility."""
 
     tc: str
     # None for no maximum.
@@ -1290,6 +1347,45 @@ class EffectiveSettings(Model):
     # Not a setting of the stack: the Dev Build profile's, or its Engine's, which the
     # time control is at.
     reference_nps: int
+
+
+class SpsaEffectiveSettings(Model):
+    """An SPSA draft's settings as resolved."""
+
+    tc: str
+    iterations: int
+    spsa_alpha: float
+    spsa_gamma: float
+    a_ratio: float
+    # None for twice the concurrency of each Batch.
+    pairs_per_perturbation: int | None = None
+    parameters: list[SpsaParameter]
+    scale_method: ScaleMethod
+    syzygy: int | None
+    # The Book by hash; None for none.
+    book: str | None
+    save_pgns: bool
+    priority: int
+    throughput: int
+    # The Revision as typed; None in a preview of a draft without one.
+    ref: str | None
+    profile: str
+    # A Network of the Engine, by hash; None for none.
+    network: str | None
+    threads: int
+    hash: Hash
+    options: str
+    # Not a setting of the stack: the Build profile's, or its Engine's, which the time
+    # control is at.
+    reference_nps: int
+
+
+class EffectiveSettings(RootModel[MatchEffectiveSettings | SpsaEffectiveSettings]):
+    """A draft's settings as resolved."""
+
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_serialization_defaults_required=True
+    )
 
 
 class SettingLayer(Model):
@@ -1348,14 +1444,14 @@ class DevSide(_SideOfDraft):
     ref: Ref
 
 
-class _DraftFields(Model):
+_TEST_TYPE_TAGS = frozenset(test_type.value for test_type in TestType)
+
+
+class _CommonDraftFields(Model):
     model_config = ConfigDict(extra="forbid")
 
-    type: TestType = TestType.FIXED_GAMES
-    base: DraftSide
-    # A Preset of Dev's Engine, by name.
+    # A Preset of Dev's Engine (or the Engine in SPSA), by name.
     preset: PresetName | None = None
-    overrides: SidedSettings = Field(default_factory=SidedSettings)
     clone_of: PositiveInt | None = Field(
         default=None,
         description="Source test ID for a clone. Its priority and throughput start from "
@@ -1363,22 +1459,81 @@ class _DraftFields(Model):
     )
 
 
-class TestDraft(_DraftFields):
-    """A test to preview. Every setting not overridden is resolved from the defaults:
-    the instance's for the type, then each side's Engine's, then the Preset of Dev's
-    Engine, if one is chosen. An Override equal to the default stays an Override."""
+class MatchTestDraft(_CommonDraftFields):
+    """A Fixed-games or SPRT test to preview."""
 
+    type: Literal[TestType.FIXED_GAMES, TestType.SPRT] = TestType.FIXED_GAMES
     dev: DraftSide
+    base: DraftSide
+    overrides: SidedSettings = Field(default_factory=SidedSettings)
 
 
-class TestCreate(_DraftFields):
-    """A test to create: a draft with its Dev Revision, which comes from the author's
-    fork if they saved one that has it, and the author's own words, which no layer
-    gives."""
+class SpsaTestDraft(_CommonDraftFields):
+    """An SPSA test to preview, using one shared Engine configuration."""
 
+    type: Literal[TestType.SPSA]
+    engine: str
+    ref: Ref | None = None
+    bench: Bench | None = None
+    overrides: SharedSettings = Field(default_factory=SharedSettings)
+
+
+class TestDraft(RootModel[Annotated[MatchTestDraft | SpsaTestDraft, Field(discriminator="type")]]):
+    """A test to preview. Every setting not overridden is resolved from the defaults:
+    the instance's for the type, then the Engine's, then the Preset of Dev's Engine (or
+    the Engine in SPSA), if one is chosen. An Override equal to the default stays an
+    Override."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _validate(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        if isinstance(value, Mapping) and "type" not in value:
+            value = {**value, "type": TestType.FIXED_GAMES}
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            raise _without_branch_tag(cls.__name__, exc, _TEST_TYPE_TAGS) from None
+
+
+class MatchTestCreate(_CommonDraftFields):
+    """A Fixed-games or SPRT test to create."""
+
+    type: Literal[TestType.FIXED_GAMES, TestType.SPRT] = TestType.FIXED_GAMES
     dev: DevSide
+    base: DraftSide
+    overrides: SidedSettings = Field(default_factory=SidedSettings)
     title: TestTitle = ""
     description: TestDescription = ""
+
+
+class SpsaTestCreate(_CommonDraftFields):
+    """An SPSA test to create, using one shared Engine configuration."""
+
+    type: Literal[TestType.SPSA]
+    engine: str
+    ref: Ref
+    bench: Bench | None = None
+    overrides: SharedSettings = Field(default_factory=SharedSettings)
+    title: TestTitle = ""
+    description: TestDescription = ""
+
+
+class TestCreate(
+    RootModel[Annotated[MatchTestCreate | SpsaTestCreate, Field(discriminator="type")]]
+):
+    """A test to create: a draft with its Dev Revision (or Revision for SPSA), which
+    comes from the author's fork if they saved one that has it, and the author's own
+    words, which no layer gives."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _validate(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        if isinstance(value, Mapping) and "type" not in value:
+            value = {**value, "type": TestType.FIXED_GAMES}
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            raise _without_branch_tag(cls.__name__, exc, _TEST_TYPE_TAGS) from None
 
 
 class ClonedSide(Model):
@@ -1391,24 +1546,43 @@ class ClonedSide(Model):
     bench: int | None
 
 
-class TestClone(Model):
-    """A test's draft, to create again: its type, Revisions, Preset, Overrides other
-    than priority and throughput, and its author's words. `original` holds each of
-    the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
-    NPS, as created.
-    `changed` lists, in that order, those the draft resolves otherwise now."""
-
+class _CloneFields(Model):
     model_config = LAYER_HOLDER_CONFIG
 
-    type: TestType
-    dev: ClonedSide
-    base: ClonedSide
     preset: str | None
-    overrides: SidedSettings
     title: str
     description: str
     original: dict[str, JsonValue | None]
     changed: list[str]
+
+
+class MatchTestClone(_CloneFields):
+    """A Fixed-games or SPRT test's draft, to create again."""
+
+    type: Literal[TestType.FIXED_GAMES, TestType.SPRT]
+    dev: ClonedSide
+    base: ClonedSide
+    overrides: SidedSettings
+
+
+class SpsaTestClone(_CloneFields):
+    """An SPSA test's draft, to create again, with one shared Engine configuration."""
+
+    type: Literal[TestType.SPSA]
+    engine: str
+    ref: str
+    bench: int | None
+    overrides: SharedSettings
+
+
+class TestClone(RootModel[Annotated[MatchTestClone | SpsaTestClone, Field(discriminator="type")]]):
+    """A test's draft, to create again: its type, Revisions, Preset, Overrides other
+    than priority and throughput, and its author's words. `original` holds each of
+    the original's settings by path (`tc`, `dev.threads`, `base.ref`, or `threads`
+    for SPSA), and its Reference NPS, as created.
+    `changed` lists, in that order, those the draft resolves otherwise now."""
+
+    model_config = LAYER_HOLDER_CONFIG
 
 
 class TestUpdate(Model):

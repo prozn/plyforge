@@ -50,6 +50,10 @@ from plyforge.api.schemas import (
     Estimate,
     GameEndings,
     Interval,
+    MatchEffectiveSettings,
+    MatchTestClone,
+    MatchTestCreate,
+    MatchTestDraft,
     Notice,
     PagingQuery,
     ResultsPoint,
@@ -58,11 +62,15 @@ from plyforge.api.schemas import (
     SprtEta,
     SprtSettings,
     SprtStats,
+    SpsaEffectiveSettings,
     SpsaParameterProgress,
     SpsaParameterSettings,
     SpsaProgress,
     SpsaSample,
     SpsaSettings,
+    SpsaTestClone,
+    SpsaTestCreate,
+    SpsaTestDraft,
     Test,
     TestBook,
     TestClone,
@@ -74,6 +82,7 @@ from plyforge.api.schemas import (
     TestFiltersQuery,
     TestHistory,
     TestNetwork,
+    TestOverrides,
     TestPage,
     TestPgns,
     TestPreview,
@@ -93,6 +102,7 @@ from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
     SCHEDULING_SETTINGS,
+    SHARED_SETTINGS,
     SIDED_SETTINGS,
     DefaultLayers,
     EngineLayer,
@@ -363,7 +373,11 @@ def view_of(
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
         sources={path: Source(source) for path, source in test.setting_sources.items()},
-        overrides=SIDED_SETTINGS.validate_python(test.overrides),
+        overrides=TestOverrides(
+            SHARED_SETTINGS.validate_python(test.overrides)
+            if test.type == models.TestType.SPSA
+            else SIDED_SETTINGS.validate_python(test.overrides)
+        ),
         preset=test.preset,
         title=test.title,
         description=test.description,
@@ -451,12 +465,18 @@ async def prune_pgns(db: AsyncSession, services: Services) -> None:
 
 
 async def _checked_bench(
-    services: Services, engine: models.Engine, side: models.Side, source: RepoSource, sha: str
+    services: Services,
+    engine: models.Engine,
+    side: models.Side | None,
+    source: RepoSource,
+    sha: str,
 ) -> int:
-    """The bench of the commit's `Bench:` line, which a side must have when its Build
-    profile checks benches and none was typed."""
+    """The bench of the commit's `Bench:` line, which a configuration must have when
+    its Build profile checks benches and none was typed."""
     bench = await commit_bench(services, engine, source, sha)
-    commit = f"The {side.value.title()} commit {sha[:12]}"
+    commit = (
+        f"The commit {sha[:12]}" if side is None else f"The {side.value.title()} commit {sha[:12]}"
+    )
     if bench is None:
         raise _bench_problem(side, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
     if bench > MAX_BENCH:
@@ -468,9 +488,10 @@ async def _checked_bench(
     return bench
 
 
-def _bench_problem(side: models.Side, type_: str, detail: str) -> Problem:
-    """A problem with a side's bench, located at the draft's Bench of that side."""
-    loc: list[str | int] = ["body", side.value, "bench"]
+def _bench_problem(side: models.Side | None, type_: str, detail: str) -> Problem:
+    """A problem with a side's bench, located at the draft's Bench of that side (or
+    `bench` for a single-configuration test)."""
+    loc: list[str | int] = ["body", "bench"] if side is None else ["body", side.value, "bench"]
     return Problem(
         HTTPStatus.UNPROCESSABLE_CONTENT,
         type_,
@@ -500,12 +521,30 @@ class _Pinned(NamedTuple):
 
 
 @dataclass(frozen=True)
+class _SideBuild:
+    """One side's resolved configuration and pinned commit for creating a test."""
+
+    engine: models.Engine
+    profile: models.BuildProfile
+    ref: str
+    pinned: _Pinned
+    bench_typed: bool
+    threads: int
+    hash: int
+    options: str
+    network: str | None
+
+
+@dataclass(frozen=True)
 class _Draft:
     """A draft with what it resolves against loaded, and how it resolved."""
 
     dev_engine: models.Engine
     base_engine: models.Engine
     resolution: Resolution
+
+
+type _DraftRequest = MatchTestDraft | SpsaTestDraft | MatchTestCreate | SpsaTestCreate
 
 
 async def _engine_layer(
@@ -531,7 +570,7 @@ async def _engine_layer(
 
 
 async def _resolution(
-    db: AsyncSession, services: Services, draft: TestDraft | TestCreate, *, strict: bool = True
+    db: AsyncSession, services: Services, draft: _DraftRequest, *, strict: bool = True
 ) -> _Draft:
     """Load what `draft` resolves against and resolve it. Strictly, as previews and
     creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
@@ -539,28 +578,43 @@ async def _resolution(
     the resolution carries its errors."""
     if draft.clone_of is not None:
         await _clone_source(db, draft.clone_of)
-    dev_engine = await find_engine(db, draft.dev.engine)
-    base_engine = await find_engine(db, draft.base.engine)
-    if strict:
-        refuse_archived(dev_engine)
-        refuse_archived(base_engine)
+    if isinstance(draft, SpsaTestDraft | SpsaTestCreate):
+        dev_engine = base_engine = await find_engine(db, draft.engine)
+        if strict:
+            refuse_archived(dev_engine)
+    else:
+        dev_engine = await find_engine(db, draft.dev.engine)
+        base_engine = await find_engine(db, draft.base.engine)
+        if strict:
+            refuse_archived(dev_engine)
+            refuse_archived(base_engine)
     preset = None
     if draft.preset is not None:
         preset = dev_engine.preset_named(draft.preset)
         if preset is None and strict:
-            message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
+            where = "" if isinstance(draft, SpsaTestDraft | SpsaTestCreate) else ", on Dev,"
+            message = f"{dev_engine.name}{where} has no Preset called {draft.preset}."
             raise Invalid(
                 [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
     dev = await _engine_layer(db, services, dev_engine, draft.type)
-    base = await _engine_layer(db, services, base_engine, draft.type)
+    base = (
+        dev
+        if base_engine is dev_engine
+        else await _engine_layer(db, services, base_engine, draft.type)
+    )
+    given_overrides = (
+        SHARED_SETTINGS.dump_python(draft.overrides, mode="json")
+        if isinstance(draft, SpsaTestDraft | SpsaTestCreate)
+        else SIDED_SETTINGS.dump_python(draft.overrides, mode="json")
+    )
     named = books_named(
         instance.settings,
         dev.defaults,
         base.defaults,
         {} if preset is None else preset.settings,
-        SIDED_SETTINGS.dump_python(draft.overrides, mode="json"),
+        given_overrides,
     )
     loaded = DefaultLayers(
         instance=instance.settings,
@@ -574,11 +628,12 @@ async def _resolution(
     )
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
-    resolution.settings["base.ref"] = _base_ref(draft, base_engine)
+    if isinstance(draft, MatchTestDraft | MatchTestCreate):
+        resolution.settings["base.ref"] = _base_ref(draft, base_engine)
     return _Draft(dev_engine, base_engine, resolution)
 
 
-def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
+def _base_ref(draft: MatchTestDraft | MatchTestCreate, base_engine: models.Engine) -> Resolved:
     """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
     other settings, no other layer gives one, and the Dev Revision is never a default."""
     stack = [StackEntry(Source.ENGINE, base_engine.name, base_engine.default_base_ref)]
@@ -606,8 +661,19 @@ def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
     return None
 
 
-def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettings:
+def _effective(
+    draft: _DraftRequest, loaded: _Draft
+) -> MatchEffectiveSettings | SpsaEffectiveSettings:
     resolution = loaded.resolution
+    if isinstance(draft, SpsaTestDraft | SpsaTestCreate):
+        spsa_values: dict[str, JsonValue] = {
+            "ref": draft.ref,
+            "reference_nps": _reference_nps(
+                loaded.dev_engine, resolution.settings["profile"].value
+            ),
+            **{path: resolved.value for path, resolved in resolution.settings.items()},
+        }
+        return SpsaEffectiveSettings.model_validate(spsa_values)
     values: dict[str, JsonValue] = {
         "dev": {"ref": draft.dev.ref},
         "base": {},
@@ -620,19 +686,16 @@ def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettin
         target = values[side] if side else values
         if isinstance(target, dict):
             target[name or path] = resolved.value
-    return EffectiveSettings.model_validate(values)
+    return MatchEffectiveSettings.model_validate(values)
 
 
-def _spsa_schedule(settings: EffectiveSettings) -> tuple[list[spsa.Parameter], spsa.Settings]:
+def _spsa_schedule(settings: SpsaEffectiveSettings) -> tuple[list[spsa.Parameter], spsa.Settings]:
     """An SPSA draft's parameters and schedule settings, which it resolved."""
-    parameters, iterations = settings.parameters, settings.iterations
-    alpha, gamma, a_ratio = settings.spsa_alpha, settings.spsa_gamma, settings.a_ratio
-    if parameters is None or iterations is None or alpha is None or gamma is None:
-        raise ValueError("an SPSA draft resolves its parameters, Iterations and exponents")
-    if a_ratio is None:
-        raise ValueError("an SPSA draft resolves its A-ratio")
-    return [spsa_parameter(p) for p in parameters], spsa.Settings(
-        iterations=iterations, alpha=alpha, gamma=gamma, a_ratio=a_ratio
+    return [spsa_parameter(p) for p in settings.parameters], spsa.Settings(
+        iterations=settings.iterations,
+        alpha=settings.spsa_alpha,
+        gamma=settings.spsa_gamma,
+        a_ratio=settings.a_ratio,
     )
 
 
@@ -642,11 +705,12 @@ async def preview_test(
 ) -> TestPreview:
     """Resolve a draft as creating it now would, without pinning its Revisions: each
     setting's effective value, the layer that gave it and every layer that gave one."""
-    draft = await _resolution(db, services, body)
+    raw = body.root
+    draft = await _resolution(db, services, raw)
     _check_priority(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
-        settings=_effective(body, draft),
+        settings=EffectiveSettings(_effective(raw, draft)),
         sources={path: resolved.source for path, resolved in settings.items()},
         stack={
             path: [
@@ -659,36 +723,86 @@ async def preview_test(
     )
 
 
-@router.post("", status_code=HTTPStatus.CREATED)
-async def create_test(
-    body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
-) -> Test:
-    """Create a test from a draft, resolved against the defaults as they are now, pinning
-    both Revisions to commits. The test keeps each setting's effective value and the
-    layer that gave it, and the Overrides as given. Only approvers may override the
-    priority the defaults give."""
-    user = auditor.actor
-    draft = await _resolution(db, services, body)
-    resolution = draft.resolution
-    _check_priority(user, resolution)
-    settings = _effective(body, draft)
-    dev_profile = profile_named(draft.dev_engine, settings.dev.profile)
-    base_profile = profile_named(draft.base_engine, settings.base.profile)
-    # Each side's commit and the bench its workers must report: the typed one, else
-    # its commit's when its Build profile checks benches, else None until the first
-    # worker's report.
-    pinned: dict[models.Side, _Pinned] = {}
-    for side, engine, profile, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, dev_profile, body.dev.ref, body.dev.bench),
-        (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
+async def _pin_sides(
+    services: Services,
+    user: models.User,
+    raw: SpsaTestCreate | MatchTestCreate,
+    draft: _Draft,
+    settings: SpsaEffectiveSettings | MatchEffectiveSettings,
+) -> tuple[
+    _SideBuild,
+    _SideBuild,
+    list[tuple[models.Side, models.Engine, str | None, tuple[str, ...]]],
+    int | None,
+]:
+    if isinstance(raw, SpsaTestCreate) and isinstance(settings, SpsaEffectiveSettings):
+        profile = profile_named(draft.dev_engine, settings.profile)
+        sha, source = await pin_revision(services, draft.dev_engine, raw.ref, fork_of=user)
+        bench = raw.bench
+        if bench is None and profile.check_bench:
+            bench = await _checked_bench(services, draft.dev_engine, None, source, sha)
+        cfg = _SideBuild(
+            engine=draft.dev_engine,
+            profile=profile,
+            ref=raw.ref,
+            pinned=_Pinned(sha, source, bench),
+            bench_typed=raw.bench is not None,
+            threads=settings.threads,
+            hash=settings.hash,
+            options=settings.options,
+            network=settings.network,
+        )
+        checks = [(models.Side.DEV, draft.dev_engine, settings.network, ("settings", "network"))]
+        return cfg, cfg, checks, None
+    if not (isinstance(raw, MatchTestCreate) and isinstance(settings, MatchEffectiveSettings)):
+        raise TypeError("draft and effective settings kinds must match")
+    sides: dict[models.Side, _SideBuild] = {}
+    for side, engine, side_settings, ref, typed_bench in (
+        (models.Side.DEV, draft.dev_engine, settings.dev, raw.dev.ref, raw.dev.bench),
+        (models.Side.BASE, draft.base_engine, settings.base, settings.base.ref, raw.base.bench),
     ):
+        profile = profile_named(engine, side_settings.profile)
         fork_of = user if side == models.Side.DEV else None
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
         bench = typed_bench
         if bench is None and profile.check_bench:
             bench = await _checked_bench(services, engine, side, source, sha)
-        pinned[side] = _Pinned(sha, source, bench)
-    dev, base = pinned[models.Side.DEV], pinned[models.Side.BASE]
+        sides[side] = _SideBuild(
+            engine=engine,
+            profile=profile,
+            ref=ref,
+            pinned=_Pinned(sha, source, bench),
+            bench_typed=typed_bench is not None,
+            threads=side_settings.threads,
+            hash=side_settings.hash,
+            options=side_settings.options,
+            network=side_settings.network,
+        )
+    dev_cfg, base_cfg = sides[models.Side.DEV], sides[models.Side.BASE]
+    checks = [
+        (models.Side.DEV, dev_cfg.engine, dev_cfg.network, ("settings", "dev", "network")),
+        (models.Side.BASE, base_cfg.engine, base_cfg.network, ("settings", "base", "network")),
+    ]
+    return dev_cfg, base_cfg, checks, settings.games
+
+
+@router.post("", status_code=HTTPStatus.CREATED)
+async def create_test(
+    body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> Test:
+    """Create a test from a draft, resolved against the defaults as they are now, pinning
+    its Revision(s) to commits. The test keeps each setting's effective value and the
+    layer that gave it, and the Overrides as given. Only approvers may override the
+    priority the defaults give."""
+    user = auditor.actor
+    raw = body.root
+    draft = await _resolution(db, services, raw)
+    resolution = draft.resolution
+    _check_priority(user, resolution)
+    settings = _effective(raw, draft)
+    dev_cfg, base_cfg, network_checks, games_count = await _pin_sides(
+        services, user, raw, draft, settings
+    )
     book = None
     if settings.book is not None:
         # Checked again after pinning the Revisions, which may take a while, so the
@@ -699,73 +813,71 @@ async def create_test(
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
-    for side, engine, network in (
-        (models.Side.DEV, draft.dev_engine, settings.dev.network),
-        (models.Side.BASE, draft.base_engine, settings.base.network),
-    ):
+    for _, engine, network, loc in network_checks:
         # As for the Book: checked again, and held until the test commits.
-        loc = ("settings", side.value, "network")
         if issues := await network_lifecycle.live_network_issues(
             db, services.networks, engine, network, loc
         ):
             raise Invalid(issues)
-    sprt = body.type == models.TestType.SPRT
+    sprt = raw.type == models.TestType.SPRT and isinstance(settings, MatchEffectiveSettings)
     test = models.Test(
-        type=body.type,
+        type=raw.type,
         state=models.TestState.PENDING,
         author_id=user.id,
         created_at=services.clock.now(),
-        dev_engine=draft.dev_engine,
-        dev_profile=dev_profile,
-        dev_profile_name=dev_profile.name,
-        dev_ref=body.dev.ref,
-        dev_sha=dev.sha,
-        dev_repo_url=dev.source.url,
-        dev_build=BuildSnapshot.of(dev_profile).to_stored(),
-        dev_bench=dev.bench,
-        dev_bench_typed=body.dev.bench is not None,
-        base_engine=draft.base_engine,
-        base_profile=base_profile,
-        base_profile_name=base_profile.name,
-        base_ref=settings.base.ref,
-        base_sha=base.sha,
-        base_repo_url=base.source.url,
-        base_build=BuildSnapshot.of(base_profile).to_stored(),
-        base_bench=base.bench,
-        base_bench_typed=body.base.bench is not None,
-        dev_threads=settings.dev.threads,
-        base_threads=settings.base.threads,
-        dev_hash=settings.dev.hash,
-        base_hash=settings.base.hash,
-        dev_options=settings.dev.options,
-        base_options=settings.base.options,
+        dev_engine=dev_cfg.engine,
+        dev_profile=dev_cfg.profile,
+        dev_profile_name=dev_cfg.profile.name,
+        dev_ref=dev_cfg.ref,
+        dev_sha=dev_cfg.pinned.sha,
+        dev_repo_url=dev_cfg.pinned.source.url,
+        dev_build=BuildSnapshot.of(dev_cfg.profile).to_stored(),
+        dev_bench=dev_cfg.pinned.bench,
+        dev_bench_typed=dev_cfg.bench_typed,
+        base_engine=base_cfg.engine,
+        base_profile=base_cfg.profile,
+        base_profile_name=base_cfg.profile.name,
+        base_ref=base_cfg.ref,
+        base_sha=base_cfg.pinned.sha,
+        base_repo_url=base_cfg.pinned.source.url,
+        base_build=BuildSnapshot.of(base_cfg.profile).to_stored(),
+        base_bench=base_cfg.pinned.bench,
+        base_bench_typed=base_cfg.bench_typed,
+        dev_threads=dev_cfg.threads,
+        base_threads=base_cfg.threads,
+        dev_hash=dev_cfg.hash,
+        base_hash=base_cfg.hash,
+        dev_options=dev_cfg.options,
+        base_options=base_cfg.options,
         syzygy=settings.syzygy,
         book=book,
-        dev_network_sha256=settings.dev.network,
-        base_network_sha256=settings.base.network,
+        dev_network_sha256=dev_cfg.network,
+        base_network_sha256=base_cfg.network,
         save_pgns=settings.save_pgns,
         priority=settings.priority,
         throughput=settings.throughput,
         tc=settings.tc,
-        pairs=None if settings.games is None else settings.games // 2,
+        pairs=None if games_count is None else games_count // 2,
         opening_seed=secrets.randbelow(2**31),
         reference_nps=settings.reference_nps,
         scale_method=settings.scale_method,
-        elo0=settings.elo0 if sprt else None,
-        elo1=settings.elo1 if sprt else None,
-        elo_model=settings.elo_model if sprt else None,
-        alpha=settings.alpha if sprt else None,
-        beta=settings.beta if sprt else None,
+        elo0=settings.elo0 if sprt and isinstance(settings, MatchEffectiveSettings) else None,
+        elo1=settings.elo1 if sprt and isinstance(settings, MatchEffectiveSettings) else None,
+        elo_model=settings.elo_model
+        if sprt and isinstance(settings, MatchEffectiveSettings)
+        else None,
+        alpha=settings.alpha if sprt and isinstance(settings, MatchEffectiveSettings) else None,
+        beta=settings.beta if sprt and isinstance(settings, MatchEffectiveSettings) else None,
         setting_sources={
             path: resolved.source.value for path, resolved in resolution.settings.items()
         },
-        overrides=stored_overrides(body.overrides, resolution),
-        preset=body.preset,
-        title=body.title,
-        description=body.description,
+        overrides=stored_overrides(raw.type, raw.overrides, resolution),
+        preset=raw.preset,
+        title=raw.title,
+        description=raw.description,
         batches=[],
     )
-    if body.type == models.TestType.SPSA:
+    if isinstance(settings, SpsaEffectiveSettings):
         parameters, schedule = _spsa_schedule(settings)
         tuning.start_spsa(test, parameters, schedule, settings.pairs_per_perturbation)
     db.add(test)
@@ -829,23 +941,35 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
             else:
                 # An edited live value cannot stand in for a missing creation value.
                 del settings[path]
-    settings.update(
-        {
-            "dev.profile": test.dev_profile_name,
-            # Every test created before Networks played without one.
-            "dev.network": test.dev_network_sha256,
-            "dev.threads": test.dev_threads,
-            "dev.hash": test.dev_hash,
-            "base.profile": test.base_profile_name,
-            "base.network": test.base_network_sha256,
-            "base.threads": test.base_threads,
-            "base.hash": test.base_hash,
-            "dev.options": test.dev_options,
-            "base.options": test.base_options,
-        }
-    )
-    if "base.ref" in test.setting_sources:
-        settings["base.ref"] = test.base_ref
+    if test.type == models.TestType.SPSA:
+        settings.update(
+            {
+                "profile": test.dev_profile_name,
+                # Every test created before Networks played without one.
+                "network": test.dev_network_sha256,
+                "threads": test.dev_threads,
+                "hash": test.dev_hash,
+                "options": test.dev_options,
+            }
+        )
+    else:
+        settings.update(
+            {
+                "dev.profile": test.dev_profile_name,
+                # Every test created before Networks played without one.
+                "dev.network": test.dev_network_sha256,
+                "dev.threads": test.dev_threads,
+                "dev.hash": test.dev_hash,
+                "base.profile": test.base_profile_name,
+                "base.network": test.base_network_sha256,
+                "base.threads": test.base_threads,
+                "base.hash": test.base_hash,
+                "dev.options": test.dev_options,
+                "base.options": test.base_options,
+            }
+        )
+        if "base.ref" in test.setting_sources:
+            settings["base.ref"] = test.base_ref
     return {**settings, "reference_nps": test.reference_nps}
 
 
@@ -891,13 +1015,46 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
     than priority and throughput, resolved against today's defaults. Flag changes
     from creation. Keep a typed Bench while its Revision names the same commit."""
     test = await _clone_source(db, test_id)
-    # Base's Revision carries over only if its author gave it; otherwise it comes from
-    # its Engine's default Base ref as it is now.
-    typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
     overrides = {
         key: value for key, value in test.overrides.items() if key not in SCHEDULING_SETTINGS
     }
-    draft = TestDraft(
+    if test.type == models.TestType.SPSA:
+        spsa_draft = SpsaTestDraft(
+            type=models.TestType.SPSA,
+            engine=test.dev_engine.slug,
+            ref=test.dev_ref,
+            preset=test.preset,
+            overrides=SHARED_SETTINGS.validate_python(overrides),
+            clone_of=test_id,
+        )
+        resolved = await _resolution(db, services, spsa_draft, strict=False)
+        current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
+        if "profile" in current:
+            current["reference_nps"] = _reference_nps(resolved.dev_engine, current["profile"])
+        original = await _settings_by_path(db, test)
+        bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
+        return TestClone(
+            SpsaTestClone(
+                type=models.TestType.SPSA,
+                engine=test.dev_engine.slug,
+                ref=test.dev_ref,
+                bench=bench,
+                preset=test.preset,
+                overrides=spsa_draft.overrides,
+                title=test.title,
+                description=test.description,
+                original=original,
+                changed=[
+                    path
+                    for path, value in original.items()
+                    if path not in current or current[path] != value
+                ],
+            )
+        )
+    # Base's Revision carries over only if its author gave it; otherwise it comes from
+    # its Engine's default Base ref as it is now.
+    typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
+    draft = MatchTestDraft(
         type=test.type,
         dev=DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref),
         base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
@@ -920,19 +1077,21 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         fork_of=None,
     )
     return TestClone(
-        type=test.type,
-        dev=ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench),
-        base=ClonedSide(engine=test.base_engine.slug, ref=draft.base.ref, bench=base_bench),
-        preset=test.preset,
-        overrides=draft.overrides,
-        title=test.title,
-        description=test.description,
-        original=original,
-        changed=[
-            path
-            for path, value in original.items()
-            if path not in current or current[path] != value
-        ],
+        MatchTestClone(
+            type=test.type,
+            dev=ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench),
+            base=ClonedSide(engine=test.base_engine.slug, ref=draft.base.ref, bench=base_bench),
+            preset=test.preset,
+            overrides=draft.overrides,
+            title=test.title,
+            description=test.description,
+            original=original,
+            changed=[
+                path
+                for path, value in original.items()
+                if path not in current or current[path] != value
+            ],
+        )
     )
 
 

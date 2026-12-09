@@ -48,16 +48,17 @@ from plyforge.api.schemas import (
     PresetUpdate,
     ResolvedRevision,
     RevisionQueryParams,
+    TestOverrides,
 )
 from plyforge.audit import CREDENTIAL_SET, of_engine
 from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.defaults import (
     INSTANCE_DEFAULTS,
     PRESET_SETTINGS,
+    SHARED_SETTINGS,
     SIDED_SETTINGS,
     TYPE_LABELS,
     PresetSettings,
-    SidedSettings,
     engine_issues,
     layer_changes,
     names_profile,
@@ -868,16 +869,20 @@ def _check_priority_kept(
 @router.get("/{slug}/defaults/{test_type}")
 async def get_engine_defaults(
     test_type: models.TestType, _: Viewer, engine: PathEngine
-) -> SidedSettings:
+) -> TestOverrides:
     """The Engine's test defaults for a test type. Its test-wide values apply to tests
-    with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
-    passes the instance's default through."""
+    with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+    plays, or flat per-side values for SPSA. A setting left out passes the instance's
+    default through."""
     return _engine_defaults(engine, test_type)
 
 
-def _engine_defaults(engine: models.Engine, test_type: models.TestType) -> SidedSettings:
+def _engine_defaults(engine: models.Engine, test_type: models.TestType) -> TestOverrides:
     row = engine.defaults_for(test_type)
-    return SIDED_SETTINGS.validate_python({} if row is None else row.settings)
+    raw = {} if row is None else row.settings
+    if test_type == models.TestType.SPSA:
+        return TestOverrides(SHARED_SETTINGS.validate_python(raw))
+    return TestOverrides(SIDED_SETTINGS.validate_python(raw))
 
 
 @router.get("/{slug}/defaults/{test_type}/view")
@@ -897,17 +902,17 @@ async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependenc
     *,
     engine: PathEngine,
     test_type: models.TestType,
-    body: SidedSettings,
+    body: TestOverrides,
     db: Db,
     services: ServicesDep,
     auditor: CurrentAuditor,
-) -> SidedSettings:
+) -> TestOverrides:
     """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
     a default priority is an approver's. Tests already created keep their settings."""
     check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
-    after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
-    issues = engine_issues(test_type, body, engine.profile_names)
+    after: dict[str, JsonValue] = body.model_dump(mode="json")
+    issues = engine_issues(test_type, body.root, engine.profile_names)
     issues += await layer_book_issues(db, services.books, after, ("body",))
     if issues:
         raise Invalid(issues)
@@ -987,7 +992,7 @@ async def create_preset(
     _check_preset_name_free(engine, body.name)
     if body.overrides is not None:
         networks, _ = await network_lifecycle.network_refs(db, services.networks, engine.id)
-        settings, field = preset_from_overrides(body.overrides, networks), "overrides"
+        settings, field = preset_from_overrides(body.overrides.root, networks), "overrides"
     else:
         settings, field = body.settings or PresetSettings(), "settings"
     stored = await _checked_preset_settings(

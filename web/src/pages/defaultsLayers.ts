@@ -3,9 +3,11 @@ import type {
   InstanceDefaults,
   JsonValue,
   PresetSettings,
+  SharedSettings,
   SidedSettings,
   Source,
   TestClone,
+  TestOverrides,
   TestType,
 } from "@/api/generated/model";
 import {
@@ -19,10 +21,11 @@ import {
   rowsOf,
   SETTING_ROWS,
   type SettingPath,
+  SHARED_SETTING_ROWS,
   SIDE_SETTING_ROWS,
-  SIDE_SETTINGS,
   type Sides,
   sameValue,
+  sharedSettings,
   sidedSettings,
   withEngine,
   withOverride,
@@ -32,13 +35,14 @@ import { TEST_TYPE_LABELS } from "./testLabels";
 
 /**
  * The layers of the defaults stack people edit, and clones of tests, by the settings'
- * paths in the New test form (`tc`, `dev.threads`). The instance and Presets share one
- * default per setting for both sides, stored under Dev's path in the form.
+ * paths in the New test form (`tc`, `threads`, `dev.threads`). The instance, Presets,
+ * and SPSA Engine defaults share one value per setting for both sides under the flat
+ * path (`threads`).
  */
 
 export type LayerKind = "instance" | "engine" | "preset";
 
-type Layer = InstanceDefaults | SidedSettings | PresetSettings;
+type Layer = InstanceDefaults | SidedSettings | SharedSettings | PresetSettings;
 
 const PATHS = new Set<string>(SETTING_ROWS.map((row) => row.path));
 
@@ -55,19 +59,8 @@ function overrideValue(value: unknown): OverrideValue | undefined {
     : asParameters(value);
 }
 
-/** Whether a shared layer includes the side setting. */
-function hasSharedSetting(kind: LayerKind, setting: { inInstance: boolean }): boolean {
-  return kind === "preset" || (kind === "instance" && setting.inInstance);
-}
-
-/** Where a layer's own key goes: its side's setting, or Dev's for one both sides share. */
-function pathOf(kind: LayerKind, key: string): string {
-  const setting = SIDE_SETTING_ROWS.find((row) => row.path === row.sharedPath && row.key === key);
-  return setting && hasSharedSetting(kind, setting) ? setting.sharedPath : key;
-}
-
 /** A layer's values by path. */
-export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
+export function fromLayer(_kind: LayerKind, layer: Layer): Overrides {
   const values: Partial<Record<SettingPath, OverrideValue>> = {};
   const put = (path: string, value: unknown) => {
     const given = overrideValue(value);
@@ -77,7 +70,7 @@ export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
     if ((key === "dev" || key === "base") && typeof value === "object" && value !== null) {
       for (const [name, sideValue] of Object.entries(value)) put(`${key}.${name}`, sideValue);
     } else {
-      put(pathOf(kind, key), value);
+      put(key, value);
     }
   }
   return values;
@@ -85,19 +78,15 @@ export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
 
 /** Values by path as the layer saves them; a value left out passes the lower one through. */
 export function toLayer(kind: "instance", values: Overrides): InstanceDefaults;
-export function toLayer(kind: "engine", values: Overrides): SidedSettings;
+export function toLayer(kind: "engine", values: Overrides, type?: TestType): TestOverrides;
 export function toLayer(kind: "preset", values: Overrides): PresetSettings;
-export function toLayer(kind: LayerKind, values: Overrides): Layer {
-  const sided = sidedSettings(values);
-  if (kind === "engine") return sided;
-  const { dev, base, ...testWide } = sided;
-  if (kind === "preset") return { ...testWide, ...dev };
-  const instance: InstanceDefaults = testWide;
-  for (const setting of SIDE_SETTINGS) {
-    if (!setting.inInstance) continue;
-    const value = dev?.[setting.key];
-    if (value !== undefined) instance[setting.key] = value;
+export function toLayer(kind: LayerKind, values: Overrides, type?: TestType): Layer {
+  if (kind === "engine") {
+    return type === "spsa" ? sharedSettings(values) : sidedSettings(values);
   }
+  const shared = sharedSettings(values);
+  if (kind === "preset") return shared;
+  const { profile: _, network: __, options: ___, parameters: ____, ...instance } = shared;
   return instance;
 }
 
@@ -111,24 +100,30 @@ export interface LayerRow {
 
 /**
  * The settings a layer holds: the instance's and an Engine's for one test type; a
- * Preset's for either, since it applies to both. An Engine's defaults never name a
- * Network: its default Network does.
+ * Preset's for every type, since it applies to all of them. An Engine's defaults never
+ * name a Network: its default Network does.
  */
 export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
-  const rows = kind === "preset" ? SETTING_ROWS : rowsOf(type);
+  const rows =
+    kind === "preset"
+      ? SETTING_ROWS
+      : kind === "instance"
+        ? [
+            ...rowsOf(type).filter((r) => !SIDE_SETTING_ROWS.some((s) => s.path === r.path)),
+            ...SHARED_SETTING_ROWS,
+          ]
+        : rowsOf(type);
   return rows.flatMap((row) => {
     if (kind === "instance" && row.inInstance === false) return [];
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
-    if (kind === "engine" && side?.inEngine === false) return [];
-    const shared = side && kind !== "engine" ? side : undefined;
-    if (shared && (shared.path !== shared.sharedPath || !hasSharedSetting(kind, shared))) {
-      return [];
-    }
+    const shared = SHARED_SETTING_ROWS.find((candidate) => candidate.path === row.path);
+    if (kind === "preset" && side) return [];
+    if (kind === "engine" && (side?.inEngine === false || shared?.inEngine === false)) return [];
 
     const preset = kind === "preset";
-    // A Preset applies to every type, so a setting of one type says which.
-    const onlyType = row.types.length === 1 ? row.types[0] : undefined;
-    const label = shared?.sharedLabel ?? (preset ? row.label : labelOf(row, type));
+    // A Preset applies to every type, so a test-wide setting of one type says which.
+    const onlyType = row.types.length === 1 && !shared ? row.types[0] : undefined;
+    const label = preset ? row.label : labelOf(row, type);
     return [
       {
         path: row.path,
@@ -145,14 +140,13 @@ export function layerRows(kind: LayerKind, type: TestType): LayerRow[] {
  * names otherwise, such as a Preset's `name`.
  */
 export function layerFieldOf(
-  kind: LayerKind,
+  _kind: LayerKind,
   loc: readonly (string | number)[],
 ): string | undefined {
   const [first, ...rest] = loc;
   if (first !== "body") return undefined;
   const inner = rest[0] === "settings" || rest[0] === "overrides" ? rest.slice(1) : rest;
-  if (inner.length === 0) return undefined;
-  return inner.length === 1 ? pathOf(kind, String(inner[0])) : inner.join(".");
+  return inner.length === 0 ? undefined : inner.join(".");
 }
 
 /** The value a layer passes through where it gives none, and where it comes from. */
@@ -171,13 +165,15 @@ export function engineInherited(
   instance: InstanceDefaults | undefined,
   defaultProfile: string,
 ): Inherited | undefined {
-  const side = SIDE_SETTING_ROWS.find((row) => row.path === path);
+  const side =
+    SIDE_SETTING_ROWS.find((row) => row.path === path) ??
+    SHARED_SETTING_ROWS.find((row) => row.path === path);
   if (side?.editor.kind === "profile") {
     return { source: "engine", label: "Default Build profile", value: defaultProfile };
   }
   if (instance === undefined) return undefined;
   if (side && !side.inInstance) return undefined;
-  const value = fromLayer("instance", instance)[side?.sharedPath ?? path];
+  const value = fromLayer("instance", instance)[side?.key ?? path];
   return value === undefined ? undefined : { source: "instance", label: "Instance", value };
 }
 
@@ -202,14 +198,18 @@ export function cloneInputs(clone: TestClone): CloneInputs {
     const value = overrides[row.path];
     if (value !== undefined) edits = withOverride(edits, row.path, clone.type, value);
   }
-  const side = (cloned: TestClone["dev"]) => ({
+  const side = (cloned: { engine: string; ref: string | null; bench: number | null }) => ({
     engine: cloned.engine,
     ref: cloned.ref ?? "",
     bench: cloned.bench === null ? "" : String(cloned.bench),
   });
+  const sides: Sides =
+    clone.type === "spsa"
+      ? { dev: side(clone), base: { engine: null, ref: "", bench: "" } }
+      : { dev: side(clone.dev), base: side(clone.base) };
   return {
     type: clone.type,
-    sides: { dev: side(clone.dev), base: side(clone.base) },
+    sides,
     preset: clone.preset,
     edits,
     title: clone.title,
@@ -238,12 +238,14 @@ export function settleClone(
   clone: TestClone,
   inputs: Pick<CloneInputs, "sides" | "edits">,
   dev: ClonedEngine,
-  base: ClonedEngine,
+  base?: ClonedEngine,
 ): { sides: Sides; edits: Edits; preset: string | null; notes: string[] } {
   let next = {
-    sides: withSide(withSide(inputs.sides, "dev", { engine: dev.engine.slug }), "base", {
-      engine: base.engine.slug,
-    }),
+    sides: withSide(
+      base ? withSide(inputs.sides, "base", { engine: base.engine.slug }) : inputs.sides,
+      "dev",
+      { engine: dev.engine.slug },
+    ),
     edits: inputs.edits,
   };
   let preset = clone.preset;
@@ -252,16 +254,17 @@ export function settleClone(
     next = withEngine(next.sides, next.edits, "dev", dev.engine.slug);
     next.sides = withSide(next.sides, "dev", { bench: "" });
     preset = null;
-    notes.push(
-      `Dev's Engine ${clone.dev.engine} takes no new tests, so Dev plays ${dev.engine.name}.`,
-    );
+    const oldEngine = clone.type === "spsa" ? clone.engine : clone.dev.engine;
+    const prefix = clone.type === "spsa" ? `Engine ${oldEngine}` : `Dev's Engine ${oldEngine}`;
+    const target = clone.type === "spsa" ? "this test plays" : "Dev plays";
+    notes.push(`${prefix} takes no new tests, so ${target} ${dev.engine.name}.`);
   } else if (preset !== null && !dev.engine.presets.some((p) => p.name === preset)) {
     notes.push(
       `${dev.engine.name} has no Preset called ${preset} any more, so the clone uses none.`,
     );
     preset = null;
   }
-  if (!base.same) {
+  if (clone.type !== "spsa" && base && !base.same) {
     next = withEngine(next.sides, next.edits, "base", base.engine.slug);
     notes.push(
       `Base's Engine ${clone.base.engine} takes no new tests, so Base plays ${base.engine.name}.`,
@@ -282,7 +285,7 @@ export function changedSince(
 }
 
 /** The settings of a test of `type` its author overrode, even to the default's value. */
-export function overriddenPaths(type: TestType, overrides: SidedSettings): Set<SettingPath> {
+export function overriddenPaths(type: TestType, overrides: TestOverrides): Set<SettingPath> {
   const given = fromLayer("engine", overrides);
   return new Set(rowsOf(type).flatMap((row) => (given[row.path] === undefined ? [] : [row.path])));
 }

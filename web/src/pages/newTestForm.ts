@@ -6,6 +6,7 @@ import {
   ParameterKind,
   ScaleMethod,
   type SettingLayer,
+  type SharedSettings,
   type SidedSettings,
   type SideSettings,
   type SpsaParameter,
@@ -24,7 +25,14 @@ import { type FileState, shortHash } from "./fileLabels";
 
 export type Side = "dev" | "base";
 
-export type Group = "Time & games" | "Statistics" | "SPSA" | "Scheduling" | "Rules" | "Per side";
+export type Group =
+  | "Time & games"
+  | "Statistics"
+  | "SPSA"
+  | "Scheduling"
+  | "Rules"
+  | "Engine"
+  | "Per side";
 
 type Choice = { value: string; label: string };
 
@@ -113,21 +121,36 @@ export const SIDE_SETTINGS = [
   },
 ] as const;
 
-export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
-  SIDE_SETTINGS.map((setting) => ({
+function sideRowCommon(setting: (typeof SIDE_SETTINGS)[number]) {
+  return {
     ...setting,
-    side,
     editor: { kind: setting.editor, allowBlank: setting.key === "options" },
     help:
       setting.key === "options"
         ? "Space-separated name=value options; quote names or values containing spaces. Replaces the whole field. Blank means no extra options; reset to inherit. Threads, Hash and Syzygy are set separately."
         : undefined,
+  };
+}
+
+export const SHARED_SETTING_ROWS = SIDE_SETTINGS.map((setting) => ({
+  ...sideRowCommon(setting),
+  path: setting.key,
+  snapshotKey: `dev_${setting.key}` as const,
+  label: setting.sharedLabel,
+  group: "Engine" as const,
+  types: SPSA,
+}));
+
+export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
+  SIDE_SETTINGS.map((setting) => ({
+    ...sideRowCommon(setting),
+    side,
     sharedPath: `dev.${setting.key}` as const,
     path: `${side}.${setting.key}` as const,
     snapshotKey: `${side}_${setting.key}` as const,
     label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
     group: "Per side" as const,
-    types: ALL,
+    types: GAMES,
   })),
 );
 
@@ -234,6 +257,7 @@ const ROWS = [
     types: ALL,
     editor: { kind: "switch" },
   },
+  ...SHARED_SETTING_ROWS,
   ...SIDE_SETTING_ROWS,
 ] as const satisfies readonly SettingDef[];
 
@@ -322,7 +346,9 @@ export function withEngineChanged(edits: Edits, side: Side): Edits {
     [`${side}.options` as const]: ___,
     ...rest
   } = edits;
-  return rest;
+  if (side !== "dev") return rest;
+  const { profile: _p, network: _n, options: _o, ...sharedRest } = rest;
+  return sharedRest;
 }
 
 /** The Overrides a test of `type` has, by path: the edits of its settings. */
@@ -355,10 +381,10 @@ function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
+function sideOf(overrides: Overrides, side: Side | null): SideSettings | undefined {
   const values: SideSettings = {};
   for (const setting of SIDE_SETTINGS) {
-    const path = `${side}.${setting.key}` as const;
+    const path = side === null ? setting.key : (`${side}.${setting.key}` as const);
     if (setting.editor === "profile" || setting.editor === "text") {
       const value = stringAt(overrides, path);
       if (value !== undefined) values[setting.key] = value;
@@ -377,8 +403,12 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
  * The Overrides a draft of `type` sends: only those of settings the type has. A setting
  * left out inherits.
  */
-export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
-  return sidedSettings(overridesOf(edits, type));
+export function draftOverrides(edits: Edits, type: "spsa"): SharedSettings;
+export function draftOverrides(edits: Edits, type: "fixed_games" | "sprt"): SidedSettings;
+export function draftOverrides(edits: Edits, type: TestType): SidedSettings | SharedSettings;
+export function draftOverrides(edits: Edits, type: TestType): SidedSettings | SharedSettings {
+  const overrides = overridesOf(edits, type);
+  return type === "spsa" ? sharedSettings(overrides) : sidedSettings(overrides);
 }
 
 /**
@@ -411,17 +441,16 @@ export function presetNotes(overrides: Overrides, devNetworks: ReadonlySet<strin
   return notes;
 }
 
-/** Values by path as a layer's settings: test-wide ones, and each side's. */
-export function sidedSettings(given: Overrides): SidedSettings {
-  const sent: SidedSettings = {};
+type TestWideOverrides = Omit<SidedSettings, "dev" | "base">;
+
+function testWideSettings(given: Overrides): TestWideOverrides {
+  const sent: TestWideOverrides = {};
   const tc = stringAt(given, "tc");
   const games = nullableAt(given, "games");
   const eloModel = Object.values(EloModel).find((m) => m === given.elo_model);
   const scaleMethod = Object.values(ScaleMethod).find((m) => m === given.scale_method);
   const syzygy = nullableAt(given, "syzygy");
   const book = given.book;
-  const dev = sideOf(given, "dev");
-  const base = sideOf(given, "base");
   if (tc !== undefined) sent.tc = tc;
   if (games !== undefined) sent.games = games;
   const numbers = [
@@ -449,6 +478,19 @@ export function sidedSettings(given: Overrides): SidedSettings {
   if (syzygy !== undefined) sent.syzygy = syzygy;
   if (typeof book === "string" || book === null) sent.book = book;
   if (typeof given.save_pgns === "boolean") sent.save_pgns = given.save_pgns;
+  return sent;
+}
+
+/** Values by path as a shared layer's settings: test-wide ones and shared engine ones. */
+export function sharedSettings(given: Overrides): SharedSettings {
+  return { ...testWideSettings(given), ...sideOf(given, null) };
+}
+
+/** Values by path as a layer's settings: test-wide ones, and each side's. */
+export function sidedSettings(given: Overrides): SidedSettings {
+  const sent: SidedSettings = testWideSettings(given);
+  const dev = sideOf(given, "dev");
+  const base = sideOf(given, "base");
   if (dev !== undefined) sent.dev = dev;
   if (base !== undefined) sent.base = base;
   return sent;
@@ -487,8 +529,10 @@ function fileNameOf(sha256: string, files: FileNames): string {
 }
 
 /** Whether a setting is a side's Network. */
-export function isNetworkPath(path: SettingPath): path is "dev.network" | "base.network" {
-  return path === "dev.network" || path === "base.network";
+export function isNetworkPath(
+  path: SettingPath,
+): path is "network" | "dev.network" | "base.network" {
+  return path === "network" || path === "dev.network" || path === "base.network";
 }
 
 /**
@@ -511,7 +555,9 @@ export function formatValue(
   const row = SETTING_ROWS.find((r) => r.path === path);
   if (value === null) {
     if (row?.editor.kind === "nullable") return row.editor.none;
-    return row?.group === "Per side" && row.editor.kind === "number" ? "engine default" : "–";
+    return (row?.group === "Per side" || row?.group === "Engine") && row.editor.kind === "number"
+      ? "engine default"
+      : "–";
   }
   if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
   if (row?.editor.kind === "text" && row.editor.allowBlank && value === "") return "None";

@@ -38,7 +38,7 @@ import type {
   ProblemDetail,
   ResolvedRevision,
   ResolveRevisionParams,
-  SidedSettings,
+  TestOverrides,
   TestType,
   ValidationProblemDetail,
 } from "../model/index";
@@ -826,16 +826,17 @@ export const getGetEngineDefaultsUrl = (slug: string, testType: TestType) => {
 
 /**
  * The Engine's test defaults for a test type. Its test-wide values apply to tests
- * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
- * passes the instance's default through.
+ * with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+ * plays, or flat per-side values for SPSA. A setting left out passes the instance's
+ * default through.
  * @summary Get Engine Defaults
  */
 export const getEngineDefaults = async (
   slug: string,
   testType: TestType,
   options?: Parameters<typeof apiFetch>[1],
-): Promise<SidedSettings> => {
-  return apiFetch<SidedSettings>(getGetEngineDefaultsUrl(slug, testType), {
+): Promise<TestOverrides> => {
+  return apiFetch<TestOverrides>(getGetEngineDefaultsUrl(slug, testType), {
     ...options,
     method: "GET",
   });
@@ -880,8 +881,9 @@ export type GetEngineDefaultsQueryError = ValidationProblemDetail | ProblemDetai
 
 /**
  * The Engine's test defaults for a test type. Its test-wide values apply to tests
- * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
- * passes the instance's default through.
+ * with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+ * plays, or flat per-side values for SPSA. A setting left out passes the instance's
+ * default through.
  * @summary Get Engine Defaults
  */
 export function useGetEngineDefaults<
@@ -906,8 +908,9 @@ export function useGetEngineDefaults<
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Engine's test defaults for a test type. Its test-wide values apply to tests
- * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
- * passes the instance's default through.
+ * with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+ * plays, or flat per-side values for SPSA. A setting left out passes the instance's
+ * default through.
  * @summary Get Engine Defaults
  */
 export function useGetEngineDefaults<
@@ -932,8 +935,9 @@ export function useGetEngineDefaults<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Engine's test defaults for a test type. Its test-wide values apply to tests
- * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
- * passes the instance's default through.
+ * with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+ * plays, or flat per-side values for SPSA. A setting left out passes the instance's
+ * default through.
  * @summary Get Engine Defaults
  */
 export function useGetEngineDefaults<
@@ -950,8 +954,9 @@ export function useGetEngineDefaults<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Engine's test defaults for a test type. Its test-wide values apply to tests
- * with it on Dev; its `dev` and `base` values to the side it plays. A setting left out
- * passes the instance's default through.
+ * with it on Dev (or the Engine in SPSA); its `dev` and `base` values to the side it
+ * plays, or flat per-side values for SPSA. A setting left out passes the instance's
+ * default through.
  * @summary Get Engine Defaults
  */
 export function useGetEngineDefaults<
@@ -987,14 +992,14 @@ export const getSetEngineDefaultsUrl = (slug: string, testType: TestType) => {
 export const setEngineDefaults = async (
   slug: string,
   testType: TestType,
-  sidedSettings: SidedSettings,
+  testOverrides: TestOverrides,
   options?: Parameters<typeof apiFetch>[1],
-): Promise<SidedSettings> => {
-  return apiFetch<SidedSettings>(getSetEngineDefaultsUrl(slug, testType), {
+): Promise<TestOverrides> => {
+  return apiFetch<TestOverrides>(getSetEngineDefaultsUrl(slug, testType), {
     ...options,
     method: "PUT",
     headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
-    body: JSON.stringify(sidedSettings),
+    body: JSON.stringify(testOverrides),
   });
 };
 
@@ -1039,12 +1044,12 @@ export const getSetEngineDefaultsMutationOptions = <
 export type SetEngineDefaultsMutationResult = NonNullable<
   Awaited<ReturnType<typeof setEngineDefaults>>
 >;
-export type SetEngineDefaultsMutationBody = SidedSettings;
+export type SetEngineDefaultsMutationBody = TestOverrides;
 export type SetEngineDefaultsMutationError = ValidationProblemDetail | ProblemDetail;
 export type SetEngineDefaultsMutationVariables = {
   slug: string;
   testType: TestType;
-  data: SidedSettings;
+  data: TestOverrides;
 };
 
 /**

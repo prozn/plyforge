@@ -237,7 +237,7 @@ export const getCreateTestUrl = () => {
 
 /**
  * Create a test from a draft, resolved against the defaults as they are now, pinning
- * both Revisions to commits. The test keeps each setting's effective value and the
+ * its Revision(s) to commits. The test keeps each setting's effective value and the
  * layer that gave it, and the Overrides as given. Only approvers may override the
  * priority the defaults give.
  * @summary Create Test
@@ -299,7 +299,7 @@ export type CreateTestMutationVariables = { data: TestCreate };
 
 /**
  * Create a test from a draft, resolved against the defaults as they are now, pinning
- * both Revisions to commits. The test keeps each setting's effective value and the
+ * its Revision(s) to commits. The test keeps each setting's effective value and the
  * layer that gave it, and the Overrides as given. Only approvers may override the
  * priority the defaults give.
  * @summary Create Test
