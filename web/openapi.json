@@ -383,8 +383,15 @@
             "type": "string"
           },
           "ref": {
-            "title": "Ref",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
           },
           "threads": {
             "title": "Threads",
@@ -1373,7 +1380,7 @@
       },
       "DevSide": {
         "additionalProperties": false,
-        "description": "The Dev side of a test to create, whose Revision it needs.",
+        "description": "The Dev side of a test to create, or an SPSA test's one configuration, whose\nRevision it needs.",
         "properties": {
           "bench": {
             "anyOf": [
@@ -1483,6 +1490,185 @@
           "reason"
         ],
         "title": "DisableWorker",
+        "type": "object"
+      },
+      "DraftOverrides": {
+        "additionalProperties": false,
+        "description": "A test draft's Overrides: test-wide settings, and per-side ones as the type plays\nthem. A Fixed-games or SPRT test gives each side's under `dev` and `base`; an SPSA\ntest, whose one configuration plays both sides, gives them without a side, as a\nPreset does.",
+        "properties": {
+          "a_ratio": {
+            "title": "A Ratio",
+            "type": "number"
+          },
+          "alpha": {
+            "exclusiveMaximum": 0.5,
+            "minimum": 0.001,
+            "title": "Alpha",
+            "type": "number"
+          },
+          "base": {
+            "$ref": "#/components/schemas/SideSettings"
+          },
+          "beta": {
+            "exclusiveMaximum": 0.5,
+            "minimum": 0.001,
+            "title": "Beta",
+            "type": "number"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
+          },
+          "dev": {
+            "$ref": "#/components/schemas/SideSettings"
+          },
+          "elo0": {
+            "maximum": 200.0,
+            "minimum": -200.0,
+            "title": "Elo0",
+            "type": "number"
+          },
+          "elo1": {
+            "maximum": 200.0,
+            "minimum": -200.0,
+            "title": "Elo1",
+            "type": "number"
+          },
+          "elo_model": {
+            "$ref": "#/components/schemas/EloModel"
+          },
+          "games": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 2.0,
+                "multipleOf": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Games"
+          },
+          "hash": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Hash",
+            "type": "integer"
+          },
+          "iterations": {
+            "maximum": 500000.0,
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "options": {
+            "title": "Options",
+            "type": "string"
+          },
+          "pairs_per_perturbation": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Per Perturbation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/SpsaParameter"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Parameters",
+            "type": "array"
+          },
+          "priority": {
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "profile": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[\\w.-]+$",
+            "title": "Profile",
+            "type": "string"
+          },
+          "save_pgns": {
+            "title": "Save Pgns",
+            "type": "boolean"
+          },
+          "scale_method": {
+            "$ref": "#/components/schemas/ScaleMethod"
+          },
+          "spsa_alpha": {
+            "title": "Spsa Alpha",
+            "type": "number"
+          },
+          "spsa_gamma": {
+            "title": "Spsa Gamma",
+            "type": "number"
+          },
+          "syzygy": {
+            "anyOf": [
+              {
+                "maximum": 7.0,
+                "minimum": 3.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Syzygy"
+          },
+          "tc": {
+            "maxLength": 64,
+            "pattern": "^(?:(?:(\\d+)/)?(\\d+(?:\\.\\d+)?)(?:\\+(\\d+(?:\\.\\d+)?))?|(MT|N|D)=([1-9]\\d*))$",
+            "title": "Tc",
+            "type": "string"
+          },
+          "threads": {
+            "maximum": 1024.0,
+            "minimum": 1.0,
+            "title": "Threads",
+            "type": "integer"
+          },
+          "throughput": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Throughput",
+            "type": "integer"
+          }
+        },
+        "title": "DraftOverrides",
         "type": "object"
       },
       "DraftSide": {
@@ -5173,10 +5359,17 @@
         "type": "object"
       },
       "TestClone": {
-        "description": "A test's draft, to create again: its type, Revisions, Preset, Overrides other\nthan priority and throughput, and its author's words. `original` holds each of\nthe original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference\nNPS, as created.\n`changed` lists, in that order, those the draft resolves otherwise now.",
+        "description": "A test's draft, to create again: its type, Revisions, Preset, Overrides other\nthan priority and throughput, and its author's words, in the shape a draft of its\ntype takes. `original` holds each of the original's settings by path as a preview\ngives them (`tc`, `dev.threads`, `base.ref`, or `threads` for an SPSA test), and\nits Reference NPS, as created.\n`changed` lists, in that order, those the draft resolves otherwise now.",
         "properties": {
           "base": {
-            "$ref": "#/components/schemas/ClonedSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClonedSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "changed": {
             "items": {
@@ -5190,7 +5383,14 @@
             "type": "string"
           },
           "dev": {
-            "$ref": "#/components/schemas/ClonedSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClonedSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "original": {
             "additionalProperties": {
@@ -5207,7 +5407,7 @@
             "type": "object"
           },
           "overrides": {
-            "$ref": "#/components/schemas/SidedSettings"
+            "$ref": "#/components/schemas/DraftOverrides"
           },
           "preset": {
             "anyOf": [
@@ -5224,6 +5424,16 @@
             "title": "Title",
             "type": "string"
           },
+          "tuned": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClonedSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "type": {
             "$ref": "#/components/schemas/TestType"
           }
@@ -5232,6 +5442,7 @@
           "type",
           "dev",
           "base",
+          "tuned",
           "preset",
           "overrides",
           "title",
@@ -5266,10 +5477,17 @@
       },
       "TestCreate": {
         "additionalProperties": false,
-        "description": "A test to create: a draft with its Dev Revision, which comes from the author's\nfork if they saved one that has it, and the author's own words, which no layer\ngives.",
+        "description": "A test to create: a draft with its Dev Revision, or an SPSA test's one\nconfiguration's, which comes from the author's fork if they saved one that has it,\nand the author's own words, which no layer gives.",
         "properties": {
           "base": {
-            "$ref": "#/components/schemas/DraftSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "clone_of": {
             "anyOf": [
@@ -5291,10 +5509,17 @@
             "type": "string"
           },
           "dev": {
-            "$ref": "#/components/schemas/DevSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "overrides": {
-            "$ref": "#/components/schemas/SidedSettings"
+            "$ref": "#/components/schemas/DraftOverrides"
           },
           "preset": {
             "anyOf": [
@@ -5316,15 +5541,21 @@
             "title": "Title",
             "type": "string"
           },
+          "tuned": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "type": {
             "$ref": "#/components/schemas/TestType",
             "default": "fixed_games"
           }
         },
-        "required": [
-          "base",
-          "dev"
-        ],
         "title": "TestCreate",
         "type": "object"
       },
@@ -5386,10 +5617,17 @@
       },
       "TestDraft": {
         "additionalProperties": false,
-        "description": "A test to preview. Every setting not overridden is resolved from the defaults:\nthe instance's for the type, then each side's Engine's, then the Preset of Dev's\nEngine, if one is chosen. An Override equal to the default stays an Override.",
+        "description": "A test to preview. Every setting not overridden is resolved from the defaults:\nthe instance's for the type, then each side's Engine's, then the Preset of Dev's\nEngine, if one is chosen. An Override equal to the default stays an Override.\n\nA Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under\n`dev` and `base`. An SPSA test tunes one Engine configuration, which plays both\nsides: it gives `tuned`, and that configuration's Overrides without a side, such as\n`threads`, as a Preset does; its Engine's Dev defaults apply to it.",
         "properties": {
           "base": {
-            "$ref": "#/components/schemas/DraftSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "clone_of": {
             "anyOf": [
@@ -5405,10 +5643,17 @@
             "title": "Clone Of"
           },
           "dev": {
-            "$ref": "#/components/schemas/DraftSide"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "overrides": {
-            "$ref": "#/components/schemas/SidedSettings"
+            "$ref": "#/components/schemas/DraftOverrides"
           },
           "preset": {
             "anyOf": [
@@ -5424,15 +5669,21 @@
             ],
             "title": "Preset"
           },
+          "tuned": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "type": {
             "$ref": "#/components/schemas/TestType",
             "default": "fixed_games"
           }
         },
-        "required": [
-          "base",
-          "dev"
-        ],
         "title": "TestDraft",
         "type": "object"
       },
@@ -5646,7 +5897,7 @@
         "type": "object"
       },
       "TestPreview": {
-        "description": "What creating a draft now would give: each setting's effective value, the layer\nthat gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest\nfirst.",
+        "description": "What creating a draft now would give: each setting's effective value, the layer\nthat gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one\nconfiguration), and every layer that gave one, lowest first.",
         "properties": {
           "notices": {
             "items": {
@@ -11366,7 +11617,7 @@
         ]
       },
       "post": {
-        "description": "Create a test from a draft, resolved against the defaults as they are now, pinning\nboth Revisions to commits. The test keeps each setting's effective value and the\nlayer that gave it, and the Overrides as given. Only approvers may override the\npriority the defaults give.",
+        "description": "Create a test from a draft, resolved against the defaults as they are now, pinning\nboth Revisions to commits; an SPSA test's one configuration resolves and pins once,\nfor both sides. The test keeps each setting's effective value and the layer that\ngave it, and the Overrides as given, each side's under `dev` and `base`. Only\napprovers may override the priority the defaults give.",
         "operationId": "create_test",
         "requestBody": {
           "content": {

@@ -205,7 +205,7 @@ export interface BaseValues {
   network: string | null;
   options: string;
   profile: string;
-  ref: string;
+  ref: string | null;
   threads: number;
 }
 
@@ -575,7 +575,8 @@ export const DeliveryState = {
 } as const;
 
 /**
- * The Dev side of a test to create, whose Revision it needs.
+ * The Dev side of a test to create, or an SPSA test's one configuration, whose
+ * Revision it needs.
  */
 export interface DevSide {
   bench?: number | null;
@@ -620,14 +621,27 @@ export interface DisableWorker {
 }
 
 /**
- * A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
- * which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
- * Dev's is never a default, and a draft previews without one.
+ * Settings each side of a test has its own value of.
  */
-export interface DraftSide {
-  bench?: number | null;
-  engine: string;
-  ref?: string | null;
+export interface SideSettings {
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
+  network?: string | null;
+  options?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
 }
 
 export type EloModel = (typeof EloModel)[keyof typeof EloModel];
@@ -673,6 +687,98 @@ export const ScaleMethod = {
   dev: "dev",
   mean: "mean",
 } as const;
+
+/**
+ * A test draft's Overrides: test-wide settings, and per-side ones as the type plays
+ * them. A Fixed-games or SPRT test gives each side's under `dev` and `base`; an SPSA
+ * test, whose one configuration plays both sides, gives them without a side, as a
+ * Preset does.
+ */
+export interface DraftOverrides {
+  a_ratio?: number;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  alpha?: number;
+  base?: SideSettings;
+  /**
+   * @minimum 0.001
+   * @exclusiveMaximum 0.5
+   */
+  beta?: number;
+  book?: string | null;
+  dev?: SideSettings;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo0?: number;
+  /**
+   * @minimum -200
+   * @maximum 200
+   */
+  elo1?: number;
+  elo_model?: EloModel;
+  games?: number | null;
+  /**
+   * @minimum 1
+   * @maximum 65536
+   */
+  hash?: number;
+  /** @maximum 500000 */
+  iterations?: number;
+  network?: string | null;
+  options?: string;
+  pairs_per_perturbation?: number | null;
+  /**
+   * @minItems 1
+   * @maxItems 256
+   */
+  parameters?: SpsaParameter[];
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[\w.-]+$
+   */
+  profile?: string;
+  save_pgns?: boolean;
+  scale_method?: ScaleMethod;
+  spsa_alpha?: number;
+  spsa_gamma?: number;
+  syzygy?: number | null;
+  /**
+   * @maxLength 64
+   * @pattern ^(?:(?:(\d+)/)?(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?|(MT|N|D)=([1-9]\d*))$
+   */
+  tc?: string;
+  /**
+   * @minimum 1
+   * @maximum 1024
+   */
+  threads?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+/**
+ * A side of a draft: its Engine by slug, its Revision, and optionally its Bench,
+ * which no layer ever gives. Base's Revision defaults to its Engine's default Base ref;
+ * Dev's is never a default, and a draft previews without one.
+ */
+export interface DraftSide {
+  bench?: number | null;
+  engine: string;
+  ref?: string | null;
+}
 
 /**
  * A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
@@ -988,30 +1094,6 @@ export interface InstanceDefaults {
    * @maximum 10000
    */
   throughput?: number;
-}
-
-/**
- * Settings each side of a test has its own value of.
- */
-export interface SideSettings {
-  /**
-   * @minimum 1
-   * @maximum 65536
-   */
-  hash?: number;
-  network?: string | null;
-  options?: string;
-  /**
-   * @minLength 1
-   * @maxLength 64
-   * @pattern ^[\w.-]+$
-   */
-  profile?: string;
-  /**
-   * @minimum 1
-   * @maximum 1024
-   */
-  threads?: number;
 }
 
 /**
@@ -1841,20 +1923,22 @@ export type TestCloneOriginal = { [key: string]: JsonValue | null };
 
 /**
  * A test's draft, to create again: its type, Revisions, Preset, Overrides other
- * than priority and throughput, and its author's words. `original` holds each of
- * the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
- * NPS, as created.
+ * than priority and throughput, and its author's words, in the shape a draft of its
+ * type takes. `original` holds each of the original's settings by path as a preview
+ * gives them (`tc`, `dev.threads`, `base.ref`, or `threads` for an SPSA test), and
+ * its Reference NPS, as created.
  * `changed` lists, in that order, those the draft resolves otherwise now.
  */
 export interface TestClone {
-  base: ClonedSide;
+  base: ClonedSide | null;
   changed: string[];
   description: string;
-  dev: ClonedSide;
+  dev: ClonedSide | null;
   original: TestCloneOriginal;
-  overrides: SidedSettings;
+  overrides: DraftOverrides;
   preset: string | null;
   title: string;
+  tuned: ClonedSide | null;
   type: TestType;
 }
 
@@ -1865,21 +1949,22 @@ export interface TestControlData {
 }
 
 /**
- * A test to create: a draft with its Dev Revision, which comes from the author's
- * fork if they saved one that has it, and the author's own words, which no layer
- * gives.
+ * A test to create: a draft with its Dev Revision, or an SPSA test's one
+ * configuration's, which comes from the author's fork if they saved one that has it,
+ * and the author's own words, which no layer gives.
  */
 export interface TestCreate {
-  base: DraftSide;
+  base?: DraftSide | null;
   /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
   clone_of?: number | null;
   /** @maxLength 10000 */
   description?: string;
-  dev: DevSide;
-  overrides?: SidedSettings;
+  dev?: DevSide | null;
+  overrides?: DraftOverrides;
   preset?: string | null;
   /** @maxLength 120 */
   title?: string;
+  tuned?: DevSide | null;
   type?: TestType;
 }
 
@@ -1908,14 +1993,20 @@ export interface TestDeleted {
  * A test to preview. Every setting not overridden is resolved from the defaults:
  * the instance's for the type, then each side's Engine's, then the Preset of Dev's
  * Engine, if one is chosen. An Override equal to the default stays an Override.
+ *
+ * A Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under
+ * `dev` and `base`. An SPSA test tunes one Engine configuration, which plays both
+ * sides: it gives `tuned`, and that configuration's Overrides without a side, such as
+ * `threads`, as a Preset does; its Engine's Dev defaults apply to it.
  */
 export interface TestDraft {
-  base: DraftSide;
+  base?: DraftSide | null;
   /** Source test ID for a clone. Its priority and throughput start from instance defaults unless the draft gives fresh Overrides. */
   clone_of?: number | null;
-  dev: DraftSide;
-  overrides?: SidedSettings;
+  dev?: DraftSide | null;
+  overrides?: DraftOverrides;
   preset?: string | null;
+  tuned?: DraftSide | null;
   type?: TestType;
 }
 
@@ -1966,8 +2057,8 @@ export type TestPreviewStack = { [key: string]: SettingLayer[] };
 
 /**
  * What creating a draft now would give: each setting's effective value, the layer
- * that gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest
- * first.
+ * that gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one
+ * configuration), and every layer that gave one, lowest first.
  */
 export interface TestPreview {
   notices: Notice[];

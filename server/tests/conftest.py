@@ -153,9 +153,21 @@ def draft(settings: Mapping[str, object]) -> dict[str, object]:
 
 
 def spsa_draft(**settings: object) -> dict[str, object]:
-    """An SPSA draft of `patch` against `main` on the stub engine, from flat settings
-    as `draft` takes them."""
-    return draft({"type": "spsa", "dev_ref": "patch", "base_ref": "main", **settings})
+    """An SPSA draft tuning one configuration, which plays both sides: `engine`, `ref`
+    and `bench` (the stub engine's `patch`, unless they say otherwise), `preset` and
+    `title` as given, and the rest as Overrides, the per-side ones such as `threads`
+    without a side."""
+    tuned = {
+        "engine": settings.pop("engine", "stub"),
+        "ref": settings.pop("ref", "patch"),
+        "bench": settings.pop("bench", None),
+    }
+    body: dict[str, object] = {"type": "spsa", "tuned": tuned}
+    for key in ("preset", "title"):
+        if key in settings:
+            body[key] = settings.pop(key)
+    body["overrides"] = settings
+    return body
 
 
 async def edit_instance_defaults(
@@ -510,17 +522,19 @@ class RawWorker:
 
     async def request_batch(self, *, bench: bool = True) -> dict | None:
         """Ask for a Batch and, unless `bench` is False, bench it as a worker does before
-        playing: at the stub engine's benches (`patch` against `main`) and 1M nps."""
+        playing: at the stub engine's bench of each side's Revision, `patch` or `main`,
+        and 1M nps."""
         response = await self.client.post("/worker/batch")
         assert response.status_code == HTTPStatus.OK, response.text
         batch = response.json()["batch"]
         if batch is not None and bench:
             slots = batch["concurrency"]
+            benches = {"patch": PATCH_BENCH, "main": DEFAULT_BENCH}
             reply = await self.client.post(
                 f"/worker/batch/{batch['id']}/bench",
                 json={
-                    "dev": {"nodes": [PATCH_BENCH] * slots, "nps": [1e6] * slots},
-                    "base": {"nodes": [DEFAULT_BENCH] * slots, "nps": [1e6] * slots},
+                    side: {"nodes": [benches[batch[side]["ref"]]] * slots, "nps": [1e6] * slots}
+                    for side in ("dev", "base")
                 },
             )
             assert reply.status_code == HTTPStatus.OK, reply.text

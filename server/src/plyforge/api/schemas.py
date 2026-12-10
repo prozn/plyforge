@@ -21,6 +21,7 @@ from pydantic import (
 from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
+    DraftOverrides,
     Hash,
     InstanceDefaults,
     PresetSettings,
@@ -1255,8 +1256,9 @@ class DevValues(SideValues):
 
 
 class BaseValues(SideValues):
-    # The Revision as typed, or its Engine's default Base ref.
-    ref: str
+    # The Revision as typed, or its Engine's default Base ref; for an SPSA test, its one
+    # configuration's, so None in a preview of a draft without one.
+    ref: str | None
 
 
 class EffectiveSettings(Model):
@@ -1285,6 +1287,7 @@ class EffectiveSettings(Model):
     save_pgns: bool
     priority: int
     throughput: int
+    # Each side's settings; for an SPSA test, its one configuration's on both.
     dev: DevValues
     base: BaseValues
     # Not a setting of the stack: the Dev Build profile's, or its Engine's, which the
@@ -1317,8 +1320,8 @@ class Notice(Model):
 
 class TestPreview(Model):
     """What creating a draft now would give: each setting's effective value, the layer
-    that gave it by path (`tc`, `dev.threads`), and every layer that gave one, lowest
-    first."""
+    that gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one
+    configuration), and every layer that gave one, lowest first."""
 
     settings: EffectiveSettings
     sources: dict[str, Source]
@@ -1343,7 +1346,8 @@ class DraftSide(_SideOfDraft):
 
 
 class DevSide(_SideOfDraft):
-    """The Dev side of a test to create, whose Revision it needs."""
+    """The Dev side of a test to create, or an SPSA test's one configuration, whose
+    Revision it needs."""
 
     ref: Ref
 
@@ -1352,10 +1356,11 @@ class _DraftFields(Model):
     model_config = ConfigDict(extra="forbid")
 
     type: TestType = TestType.FIXED_GAMES
-    base: DraftSide
-    # A Preset of Dev's Engine, by name.
+    # Fixed-games and SPRT tests only.
+    base: DraftSide | None = None
+    # A Preset of Dev's Engine, or of an SPSA test's, by name.
     preset: PresetName | None = None
-    overrides: SidedSettings = Field(default_factory=SidedSettings)
+    overrides: DraftOverrides = Field(default_factory=DraftOverrides)
     clone_of: PositiveInt | None = Field(
         default=None,
         description="Source test ID for a clone. Its priority and throughput start from "
@@ -1366,17 +1371,28 @@ class _DraftFields(Model):
 class TestDraft(_DraftFields):
     """A test to preview. Every setting not overridden is resolved from the defaults:
     the instance's for the type, then each side's Engine's, then the Preset of Dev's
-    Engine, if one is chosen. An Override equal to the default stays an Override."""
+    Engine, if one is chosen. An Override equal to the default stays an Override.
 
-    dev: DraftSide
+    A Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under
+    `dev` and `base`. An SPSA test tunes one Engine configuration, which plays both
+    sides: it gives `tuned`, and that configuration's Overrides without a side, such as
+    `threads`, as a Preset does; its Engine's Dev defaults apply to it."""
+
+    # Fixed-games and SPRT tests only.
+    dev: DraftSide | None = None
+    # SPSA tests only.
+    tuned: DraftSide | None = None
 
 
 class TestCreate(_DraftFields):
-    """A test to create: a draft with its Dev Revision, which comes from the author's
-    fork if they saved one that has it, and the author's own words, which no layer
-    gives."""
+    """A test to create: a draft with its Dev Revision, or an SPSA test's one
+    configuration's, which comes from the author's fork if they saved one that has it,
+    and the author's own words, which no layer gives."""
 
-    dev: DevSide
+    # Fixed-games and SPRT tests only.
+    dev: DevSide | None = None
+    # SPSA tests only.
+    tuned: DevSide | None = None
     title: TestTitle = ""
     description: TestDescription = ""
 
@@ -1393,18 +1409,22 @@ class ClonedSide(Model):
 
 class TestClone(Model):
     """A test's draft, to create again: its type, Revisions, Preset, Overrides other
-    than priority and throughput, and its author's words. `original` holds each of
-    the original's settings by path (`tc`, `dev.threads`, `base.ref`), and its Reference
-    NPS, as created.
+    than priority and throughput, and its author's words, in the shape a draft of its
+    type takes. `original` holds each of the original's settings by path as a preview
+    gives them (`tc`, `dev.threads`, `base.ref`, or `threads` for an SPSA test), and
+    its Reference NPS, as created.
     `changed` lists, in that order, those the draft resolves otherwise now."""
 
     model_config = LAYER_HOLDER_CONFIG
 
     type: TestType
-    dev: ClonedSide
-    base: ClonedSide
+    # Fixed-games and SPRT tests; None for an SPSA test.
+    dev: ClonedSide | None
+    base: ClonedSide | None
+    # An SPSA test's one configuration; None for other types.
+    tuned: ClonedSide | None
     preset: str | None
-    overrides: SidedSettings
+    overrides: DraftOverrides
     title: str
     description: str
     original: dict[str, JsonValue | None]

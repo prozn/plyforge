@@ -92,7 +92,9 @@ from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
     DEFAULT_PRIORITY,
+    DRAFT_OVERRIDES,
     SCHEDULING_SETTINGS,
+    SHARED_TYPES,
     SIDED_SETTINGS,
     DefaultLayers,
     EngineLayer,
@@ -104,7 +106,10 @@ from plyforge.defaults import (
     StackEntry,
     book_issues,
     books_named,
+    draft_shape_issues,
     resolve,
+    shared,
+    sided_paths,
     spsa_parameter,
     stored_overrides,
 )
@@ -451,26 +456,27 @@ async def prune_pgns(db: AsyncSession, services: Services) -> None:
 
 
 async def _checked_bench(
-    services: Services, engine: models.Engine, side: models.Side, source: RepoSource, sha: str
+    services: Services, engine: models.Engine, at: str, source: RepoSource, sha: str
 ) -> int:
     """The bench of the commit's `Bench:` line, which a side must have when its Build
-    profile checks benches and none was typed."""
+    profile checks benches and none was typed. `at` is where the draft gives the side:
+    `dev`, `base`, or `tuned` for an SPSA test's one configuration."""
     bench = await commit_bench(services, engine, source, sha)
-    commit = f"The {side.value.title()} commit {sha[:12]}"
+    commit = f"The commit {sha[:12]}" if at == "tuned" else f"The {at.title()} commit {sha[:12]}"
     if bench is None:
-        raise _bench_problem(side, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
+        raise _bench_problem(at, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
     if bench > MAX_BENCH:
         raise _bench_problem(
-            side,
+            at,
             "bench-out-of-range",
             f"{commit} says Bench: {bench}, more than {MAX_BENCH}. Type its bench.",
         )
     return bench
 
 
-def _bench_problem(side: models.Side, type_: str, detail: str) -> Problem:
+def _bench_problem(at: str, type_: str, detail: str) -> Problem:
     """A problem with a side's bench, located at the draft's Bench of that side."""
-    loc: list[str | int] = ["body", side.value, "bench"]
+    loc: list[str | int] = ["body", at, "bench"]
     return Problem(
         HTTPStatus.UNPROCESSABLE_CONTENT,
         type_,
@@ -491,21 +497,76 @@ def _priority_forbidden(loc: list[str | int]) -> Problem:
 
 
 class _Pinned(NamedTuple):
-    """One side's Revision pinned to a commit, where it came from, and the bench its
-    workers must report."""
+    """One side's Revision as given, pinned to a commit, where it came from, and the
+    bench its workers must report."""
 
+    ref: str
     sha: str
     source: RepoSource
     bench: int | None
+
+
+class _Given(NamedTuple):
+    """What a draft gives of each side, none of which is a default. An SPSA draft's one
+    configuration gives both."""
+
+    dev_engine: str
+    dev_ref: str | None
+    dev_bench: int | None
+    base_engine: str
+    # None for its Engine's default Base ref.
+    base_ref: str | None
+    base_bench: int | None
+    # Where the draft gives Dev, for problems located at it: `dev`, or `tuned`.
+    dev_at: str
+
+
+def _given(draft: TestDraft | TestCreate) -> _Given:
+    """Each side as the draft gives it. Refuses sides and Overrides given otherwise
+    than its type plays them: an SPSA test's one configuration as `tuned`, every other
+    type's as `dev` and `base`."""
+    shared_sides = draft.type in SHARED_TYPES
+    dev, base, tuned = draft.dev, draft.base, draft.tuned
+    issues: list[ValidationIssue] = []
+    for name, side in (("tuned", tuned), ("dev", dev), ("base", base)):
+        wanted = (name == "tuned") == shared_sides
+        if wanted and side is None:
+            issues.append(ValidationIssue(loc=["body", name], msg="Field required", type="missing"))
+        elif not wanted and side is not None:
+            msg = (
+                "An SPSA test tunes one configuration, which plays both sides: give it as tuned."
+                if shared_sides
+                else "Only an SPSA test has one configuration for both sides: give dev and base."
+            )
+            issues.append(ValidationIssue(loc=["body", name], msg=msg, type="not_applicable"))
+    issues += draft_shape_issues(draft.type, draft.overrides)
+    if not issues and shared_sides and tuned is not None:
+        return _Given(
+            tuned.engine, tuned.ref, tuned.bench, tuned.engine, tuned.ref, tuned.bench, "tuned"
+        )
+    if not issues and dev is not None and base is not None:
+        return _Given(dev.engine, dev.ref, dev.bench, base.engine, base.ref, base.bench, "dev")
+    raise Invalid(issues)
 
 
 @dataclass(frozen=True)
 class _Draft:
     """A draft with what it resolves against loaded, and how it resolved."""
 
+    type: models.TestType
+    given: _Given
     dev_engine: models.Engine
     base_engine: models.Engine
     resolution: Resolution
+
+    @property
+    def shared(self) -> bool:
+        """Whether its one configuration plays both sides, as an SPSA test's does."""
+        return self.type in SHARED_TYPES
+
+    def by_side(self) -> dict[str, Resolved]:
+        """Its settings by path, each per-side one at `dev.` and `base.` paths."""
+        return sided_paths(self.type, self.resolution.settings)
 
 
 async def _engine_layer(
@@ -537,10 +598,12 @@ async def _resolution(
     creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
     invalid settings; otherwise a missing Preset passes the Engines' values through and
     the resolution carries its errors."""
+    given = _given(draft)
+    shared_sides = draft.type in SHARED_TYPES
     if draft.clone_of is not None:
         await _clone_source(db, draft.clone_of)
-    dev_engine = await find_engine(db, draft.dev.engine)
-    base_engine = await find_engine(db, draft.base.engine)
+    dev_engine = await find_engine(db, given.dev_engine)
+    base_engine = dev_engine if shared_sides else await find_engine(db, given.base_engine)
     if strict:
         refuse_archived(dev_engine)
         refuse_archived(base_engine)
@@ -548,19 +611,21 @@ async def _resolution(
     if draft.preset is not None:
         preset = dev_engine.preset_named(draft.preset)
         if preset is None and strict:
-            message = f"{dev_engine.name}, on Dev, has no Preset called {draft.preset}."
+            on = "" if shared_sides else ", on Dev,"
+            message = f"{dev_engine.name}{on} has no Preset called {draft.preset}."
             raise Invalid(
                 [ValidationIssue(loc=["body", "preset"], msg=message, type="value_error")]
             )
     instance = await db.get_one(models.InstanceDefaults, draft.type)
     dev = await _engine_layer(db, services, dev_engine, draft.type)
-    base = await _engine_layer(db, services, base_engine, draft.type)
+    # An SPSA test's one configuration resolves against its Engine's Dev defaults.
+    base = dev if shared_sides else await _engine_layer(db, services, base_engine, draft.type)
     named = books_named(
         instance.settings,
         dev.defaults,
         base.defaults,
         {} if preset is None else preset.settings,
-        SIDED_SETTINGS.dump_python(draft.overrides, mode="json"),
+        DRAFT_OVERRIDES.dump_python(draft.overrides, mode="json"),
     )
     loaded = DefaultLayers(
         instance=instance.settings,
@@ -574,16 +639,18 @@ async def _resolution(
     )
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
-    resolution.settings["base.ref"] = _base_ref(draft, base_engine)
-    return _Draft(dev_engine, base_engine, resolution)
+    if not shared_sides:
+        resolution.settings["base.ref"] = _base_ref(given.base_ref, base_engine)
+    return _Draft(draft.type, given, dev_engine, base_engine, resolution)
 
 
-def _base_ref(draft: TestDraft | TestCreate, base_engine: models.Engine) -> Resolved:
+def _base_ref(ref: str | None, base_engine: models.Engine) -> Resolved:
     """The Base Revision: the draft's, or its Engine's default Base ref. Unlike the
-    other settings, no other layer gives one, and the Dev Revision is never a default."""
+    other settings, no other layer gives one, and the Dev Revision is never a default.
+    An SPSA test has none: its one configuration's Revision plays both sides."""
     stack = [StackEntry(Source.ENGINE, base_engine.name, base_engine.default_base_ref)]
-    if draft.base.ref is not None:
-        stack.append(StackEntry(Source.OVERRIDE, "Override", draft.base.ref))
+    if ref is not None:
+        stack.append(StackEntry(Source.OVERRIDE, "Override", ref))
     return Resolved(stack[-1].value, stack[-1].source, tuple(stack))
 
 
@@ -606,16 +673,16 @@ def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
     return None
 
 
-def _effective(draft: TestDraft | TestCreate, loaded: _Draft) -> EffectiveSettings:
-    resolution = loaded.resolution
+def _effective(loaded: _Draft) -> EffectiveSettings:
+    settings = loaded.by_side()
+    given = loaded.given
     values: dict[str, JsonValue] = {
-        "dev": {"ref": draft.dev.ref},
-        "base": {},
-        "reference_nps": _reference_nps(
-            loaded.dev_engine, resolution.settings["dev.profile"].value
-        ),
+        "dev": {"ref": given.dev_ref},
+        # Base's Revision resolves with the settings, but for an SPSA test's.
+        "base": {"ref": given.base_ref} if loaded.shared else {},
+        "reference_nps": _reference_nps(loaded.dev_engine, settings["dev.profile"].value),
     }
-    for path, resolved in resolution.settings.items():
+    for path, resolved in settings.items():
         side, _, name = path.rpartition(".")
         target = values[side] if side else values
         if isinstance(target, dict):
@@ -646,7 +713,7 @@ async def preview_test(
     _check_priority(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
-        settings=_effective(body, draft),
+        settings=_effective(draft),
         sources={path: resolved.source for path, resolved in settings.items()},
         stack={
             path: [
@@ -659,36 +726,56 @@ async def preview_test(
     )
 
 
+async def _pin_sides(
+    services: Services,
+    user: models.User,
+    draft: _Draft,
+    settings: EffectiveSettings,
+    profiles: tuple[models.BuildProfile, models.BuildProfile],
+) -> tuple[_Pinned, _Pinned]:
+    """Each side's commit and the bench its workers must report: the typed one, else
+    its commit's when its Build profile checks benches, else None until the first
+    worker's report. An SPSA test's one configuration pins once, for both sides."""
+    given = draft.given
+    dev_profile, base_profile = profiles
+    sides = [(models.Side.DEV, draft.dev_engine, dev_profile, given.dev_ref, given.dev_bench)]
+    if not draft.shared:
+        sides.append(
+            (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, given.base_bench)
+        )
+    pinned: dict[models.Side, _Pinned] = {}
+    for side, engine, profile, ref, typed_bench in sides:
+        if ref is None:
+            raise ValueError("a test to create has each side's Revision")
+        fork_of = user if side == models.Side.DEV else None
+        sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
+        bench = typed_bench
+        if bench is None and profile.check_bench:
+            at = given.dev_at if side == models.Side.DEV else side.value
+            bench = await _checked_bench(services, engine, at, source, sha)
+        pinned[side] = _Pinned(ref, sha, source, bench)
+    dev = pinned[models.Side.DEV]
+    return dev, pinned.get(models.Side.BASE, dev)
+
+
 @router.post("", status_code=HTTPStatus.CREATED)
 async def create_test(
     body: TestCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Test:
     """Create a test from a draft, resolved against the defaults as they are now, pinning
-    both Revisions to commits. The test keeps each setting's effective value and the
-    layer that gave it, and the Overrides as given. Only approvers may override the
-    priority the defaults give."""
+    both Revisions to commits; an SPSA test's one configuration resolves and pins once,
+    for both sides. The test keeps each setting's effective value and the layer that
+    gave it, and the Overrides as given, each side's under `dev` and `base`. Only
+    approvers may override the priority the defaults give."""
     user = auditor.actor
     draft = await _resolution(db, services, body)
     resolution = draft.resolution
     _check_priority(user, resolution)
-    settings = _effective(body, draft)
+    settings = _effective(draft)
+    given = draft.given
     dev_profile = profile_named(draft.dev_engine, settings.dev.profile)
     base_profile = profile_named(draft.base_engine, settings.base.profile)
-    # Each side's commit and the bench its workers must report: the typed one, else
-    # its commit's when its Build profile checks benches, else None until the first
-    # worker's report.
-    pinned: dict[models.Side, _Pinned] = {}
-    for side, engine, profile, ref, typed_bench in (
-        (models.Side.DEV, draft.dev_engine, dev_profile, body.dev.ref, body.dev.bench),
-        (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, body.base.bench),
-    ):
-        fork_of = user if side == models.Side.DEV else None
-        sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
-        bench = typed_bench
-        if bench is None and profile.check_bench:
-            bench = await _checked_bench(services, engine, side, source, sha)
-        pinned[side] = _Pinned(sha, source, bench)
-    dev, base = pinned[models.Side.DEV], pinned[models.Side.BASE]
+    dev, base = await _pin_sides(services, user, draft, settings, (dev_profile, base_profile))
     book = None
     if settings.book is not None:
         # Checked again after pinning the Revisions, which may take a while, so the
@@ -699,12 +786,13 @@ async def create_test(
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
-    for side, engine, network in (
-        (models.Side.DEV, draft.dev_engine, settings.dev.network),
-        (models.Side.BASE, draft.base_engine, settings.base.network),
-    ):
+    networks = [(("settings", "dev", "network"), draft.dev_engine, settings.dev.network)]
+    if draft.shared:
+        networks = [(("settings", "network"), draft.dev_engine, settings.dev.network)]
+    else:
+        networks.append((("settings", "base", "network"), draft.base_engine, settings.base.network))
+    for loc, engine, network in networks:
         # As for the Book: checked again, and held until the test commits.
-        loc = ("settings", side.value, "network")
         if issues := await network_lifecycle.live_network_issues(
             db, services.networks, engine, network, loc
         ):
@@ -718,21 +806,21 @@ async def create_test(
         dev_engine=draft.dev_engine,
         dev_profile=dev_profile,
         dev_profile_name=dev_profile.name,
-        dev_ref=body.dev.ref,
+        dev_ref=dev.ref,
         dev_sha=dev.sha,
         dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),
         dev_bench=dev.bench,
-        dev_bench_typed=body.dev.bench is not None,
+        dev_bench_typed=given.dev_bench is not None,
         base_engine=draft.base_engine,
         base_profile=base_profile,
         base_profile_name=base_profile.name,
-        base_ref=settings.base.ref,
+        base_ref=base.ref,
         base_sha=base.sha,
         base_repo_url=base.source.url,
         base_build=BuildSnapshot.of(base_profile).to_stored(),
         base_bench=base.bench,
-        base_bench_typed=body.base.bench is not None,
+        base_bench_typed=given.base_bench is not None,
         dev_threads=settings.dev.threads,
         base_threads=settings.base.threads,
         dev_hash=settings.dev.hash,
@@ -756,10 +844,8 @@ async def create_test(
         elo_model=settings.elo_model if sprt else None,
         alpha=settings.alpha if sprt else None,
         beta=settings.beta if sprt else None,
-        setting_sources={
-            path: resolved.source.value for path, resolved in resolution.settings.items()
-        },
-        overrides=stored_overrides(body.overrides, resolution),
+        setting_sources={path: resolved.source.value for path, resolved in draft.by_side().items()},
+        overrides=stored_overrides(body.type, body.overrides, resolution),
         preset=body.preset,
         title=body.title,
         description=body.description,
@@ -829,23 +915,29 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
             else:
                 # An edited live value cannot stand in for a missing creation value.
                 del settings[path]
-    settings.update(
-        {
-            "dev.profile": test.dev_profile_name,
-            # Every test created before Networks played without one.
-            "dev.network": test.dev_network_sha256,
-            "dev.threads": test.dev_threads,
-            "dev.hash": test.dev_hash,
-            "base.profile": test.base_profile_name,
-            "base.network": test.base_network_sha256,
-            "base.threads": test.base_threads,
-            "base.hash": test.base_hash,
-            "dev.options": test.dev_options,
-            "base.options": test.base_options,
+    dev: dict[str, JsonValue] = {
+        "profile": test.dev_profile_name,
+        # Every test created before Networks played without one.
+        "network": test.dev_network_sha256,
+        "threads": test.dev_threads,
+        "hash": test.dev_hash,
+        "options": test.dev_options,
+    }
+    if test.type in SHARED_TYPES:
+        # As a draft of its one configuration gives them.
+        settings.update(dev)
+    else:
+        base: dict[str, JsonValue] = {
+            "profile": test.base_profile_name,
+            "network": test.base_network_sha256,
+            "threads": test.base_threads,
+            "hash": test.base_hash,
+            "options": test.base_options,
         }
-    )
-    if "base.ref" in test.setting_sources:
-        settings["base.ref"] = test.base_ref
+        settings.update({f"dev.{name}": value for name, value in dev.items()})
+        settings.update({f"base.{name}": value for name, value in base.items()})
+        if "base.ref" in test.setting_sources:
+            settings["base.ref"] = test.base_ref
     return {**settings, "reference_nps": test.reference_nps}
 
 
@@ -891,38 +983,48 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
     than priority and throughput, resolved against today's defaults. Flag changes
     from creation. Keep a typed Bench while its Revision names the same commit."""
     test = await _clone_source(db, test_id)
+    shared_sides = test.type in SHARED_TYPES
     # Base's Revision carries over only if its author gave it; otherwise it comes from
     # its Engine's default Base ref as it is now.
     typed_base = test.setting_sources.get("base.ref") == Source.OVERRIDE.value
+    base_ref_given = test.base_ref if typed_base else None
     overrides = {
         key: value for key, value in test.overrides.items() if key not in SCHEDULING_SETTINGS
     }
+    dev_side = DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref)
     draft = TestDraft(
         type=test.type,
-        dev=DraftSide(engine=test.dev_engine.slug, ref=test.dev_ref),
-        base=DraftSide(engine=test.base_engine.slug, ref=test.base_ref if typed_base else None),
+        tuned=dev_side if shared_sides else None,
+        dev=None if shared_sides else dev_side,
+        base=None if shared_sides else DraftSide(engine=test.base_engine.slug, ref=base_ref_given),
         preset=test.preset,
-        overrides=SIDED_SETTINGS.validate_python(overrides),
+        overrides=DRAFT_OVERRIDES.validate_python(shared(overrides) if shared_sides else overrides),
         clone_of=test_id,
     )
     resolved = await _resolution(db, services, draft, strict=False)
     current = {path: entry.value for path, entry in resolved.resolution.settings.items()}
-    if "dev.profile" in current:
-        current["reference_nps"] = _reference_nps(resolved.dev_engine, current["dev.profile"])
+    profile_path = "profile" if shared_sides else "dev.profile"
+    if profile_path in current:
+        current["reference_nps"] = _reference_nps(resolved.dev_engine, current[profile_path])
     original = await _settings_by_path(db, test)
-    base_ref = current["base.ref"]
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
-    base_bench = await _kept_bench(
-        services,
-        test,
-        models.Side.BASE,
-        base_ref if isinstance(base_ref, str) else test.base_ref,
-        fork_of=None,
-    )
+    dev_cloned = ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench)
+    base_cloned = None
+    if not shared_sides:
+        base_ref = current["base.ref"]
+        base_bench = await _kept_bench(
+            services,
+            test,
+            models.Side.BASE,
+            base_ref if isinstance(base_ref, str) else test.base_ref,
+            fork_of=None,
+        )
+        base_cloned = ClonedSide(engine=test.base_engine.slug, ref=base_ref_given, bench=base_bench)
     return TestClone(
         type=test.type,
-        dev=ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench),
-        base=ClonedSide(engine=test.base_engine.slug, ref=draft.base.ref, bench=base_bench),
+        dev=None if shared_sides else dev_cloned,
+        base=base_cloned,
+        tuned=dev_cloned if shared_sides else None,
         preset=test.preset,
         overrides=draft.overrides,
         title=test.title,

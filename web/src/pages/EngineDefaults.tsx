@@ -79,13 +79,20 @@ function EngineDefaultsEditor({
   });
   if (!defaults.data) return null;
   const { settings, inherited } = defaults.data;
-  const saved = fromLayer("engine", settings);
+  const rows = layerRows("engine", type);
+  // Only the settings the type has: an SPSA test's one configuration takes Dev's, so
+  // Base values saved before then go with the next save.
+  const saved = Object.fromEntries(
+    Object.entries(fromLayer("engine", settings)).filter(([path]) =>
+      rows.some((row) => row.path === path),
+    ),
+  );
   const profile = defaultProfile(engine);
   return (
     <LayerEditor
       key={JSON.stringify(saved)}
       kind="engine"
-      rows={layerRows("engine", type)}
+      rows={rows}
       saved={saved}
       own={{ source: "engine", label: engine.name }}
       inherited={(path) => engineInherited(path, inherited, profile)}

@@ -12,6 +12,27 @@ export async function createTest(
   page: Page,
   draft: Pick<TestCreate, "type" | "overrides"> = {},
 ): Promise<number> {
+  await registerStub(page);
+  const side = { engine: "stub", ref: "main" };
+  // An SPSA test tunes one configuration, which plays both sides.
+  const sides = draft.type === "spsa" ? { tuned: side } : { dev: side, base: side };
+  const test = await page.request.post("/api/v1/tests", {
+    headers: CSRF,
+    data: {
+      ...sides,
+      ...(draft.type ? { type: draft.type } : {}),
+      overrides: draft.overrides ?? { tc: "10+0.1", games: 100 },
+    },
+  });
+  expect(test.ok()).toBe(true);
+  return (await test.json()).id;
+}
+
+/**
+ * Registers the stub engine if this instance doesn't have it yet, so a spec runs on its
+ * own. The page must be signed in.
+ */
+export async function registerStub(page: Page): Promise<void> {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
   if (!repoUrl) throw new Error("PLYFORGE_E2E_REPO_URL is not set; run `just e2e`");
   const api = page.request;
@@ -23,15 +44,4 @@ export async function createTest(
     });
     expect(engine.ok()).toBe(true);
   }
-  const test = await api.post("/api/v1/tests", {
-    headers: CSRF,
-    data: {
-      dev: { engine: "stub", ref: "main" },
-      base: { engine: "stub", ref: "main" },
-      ...(draft.type ? { type: draft.type } : {}),
-      overrides: draft.overrides ?? { tc: "10+0.1", games: 100 },
-    },
-  });
-  expect(test.ok()).toBe(true);
-  return (await test.json()).id;
 }
