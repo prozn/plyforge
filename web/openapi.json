@@ -5617,7 +5617,7 @@
       },
       "TestDraft": {
         "additionalProperties": false,
-        "description": "A test to preview. Every setting not overridden is resolved from the defaults:\nthe instance's for the type, then each side's Engine's, then the Preset of Dev's\nEngine, if one is chosen. An Override equal to the default stays an Override.\n\nA Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under\n`dev` and `base`. An SPSA test tunes one Engine configuration, which plays both\nsides: it gives `tuned`, and that configuration's Overrides without a side, such as\n`threads`, as a Preset does; its Engine's Dev defaults apply to it.",
+        "description": "A test to preview. Every setting not overridden is resolved from the defaults:\nthe instance's for the type, then each side's Engine's, then the Preset of Dev's\nEngine, if one is chosen. An Override equal to the default stays an Override.\n\nA Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under\n`dev` and `base`. An SPSA test's Tuned configuration plays both\nsides: it gives `tuned`, and that configuration's Overrides without a side, such as\n`threads`, as a Preset does; its Engine's Dev defaults apply to it.",
         "properties": {
           "base": {
             "anyOf": [

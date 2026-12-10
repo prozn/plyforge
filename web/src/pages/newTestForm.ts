@@ -23,7 +23,7 @@ import { type FileState, shortHash } from "./fileLabels";
  * rules and limits; the form knows only which settings each test type has, so that the
  * edits of another type's settings wait, unsent, until the type comes back.
  *
- * An SPSA test tunes one Engine configuration, which plays both sides. The form keeps
+ * An SPSA test's Tuned configuration plays both sides. The form keeps
  * that configuration as Dev, at Dev's paths (`dev.threads`), and translates at the
  * edges: the draft gives it as `tuned` with its Overrides without a side (`threads`),
  * as do the preview, the server's messages and a clone.
@@ -286,7 +286,7 @@ export function labelOf(row: SettingRow, type: TestType): string {
 
 /** A group's heading as the form shows it: an SPSA test has one configuration. */
 export function groupLabel(group: Group, type: TestType): string {
-  return group === "Per side" && type === "spsa" ? "Configuration" : group;
+  return group === "Per side" && type === "spsa" ? "Tuned configuration" : group;
 }
 
 const SIDE_KEYS: ReadonlySet<string> = new Set(SIDE_SETTINGS.map((setting) => setting.key));

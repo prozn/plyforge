@@ -669,7 +669,7 @@ function SideCard({
   onChange: (change: Partial<SideInputs>) => void;
   errors: Record<string, string[]>;
 }) {
-  const name = shared ? "Configuration" : side === "dev" ? "Dev" : "Base";
+  const name = shared ? "Tuned configuration" : side === "dev" ? "Dev" : "Base";
   // Field labels: "Dev Engine", or for one configuration just "Engine".
   const labelled = (field: string) => (shared ? field : `${name} ${field.toLowerCase()}`);
   // Looked up as typed for the commit's Bench: line; Base's defaults to its Engine's.

@@ -5,8 +5,8 @@ through four layers, per setting: the instance's defaults for the test type, the
 Engine's defaults for the test type, then the chosen Preset, then the author's
 Overrides. A layer that leaves a setting out passes the lower value through. Test-wide
 settings resolve against Dev's Engine; per-side settings against each side's own
-Engine, and a Preset's per-side value applies to both sides. An SPSA test tunes one
-Engine configuration, which plays both sides, so its per-side settings resolve once,
+Engine, and a Preset's per-side value applies to both sides. An SPSA test's Tuned
+configuration plays both sides, so its per-side settings resolve once,
 against its Engine's Dev defaults, at paths without a side (`threads`).
 
 The rules of each setting live here, in `SETTINGS` and the layer shapes, so a new
@@ -327,7 +327,7 @@ SETTINGS = (
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 SIDE_SETTING_NAMES = tuple(setting.name for setting in SETTINGS if setting.scope == Scope.SIDE)
-# The types whose one Engine configuration plays both sides.
+# The types whose Tuned configuration plays both sides.
 SHARED_TYPES = SPSA_ONLY
 
 
@@ -717,8 +717,8 @@ def sided(test_type: TestType, overrides: Mapping[str, JsonValue]) -> dict[str, 
     keeps them: an SPSA test's one configuration's for both sides."""
     if test_type not in SHARED_TYPES:
         return dict(overrides)
-    shared = _shared_values(overrides)
-    sides: dict[str, JsonValue] = {side.value: dict(shared) for side in SIDES} if shared else {}
+    values = _shared_values(overrides)
+    sides: dict[str, JsonValue] = {side.value: dict(values) for side in SIDES} if values else {}
     return {**_test_values(overrides), **sides}
 
 

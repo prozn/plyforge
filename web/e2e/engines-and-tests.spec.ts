@@ -103,7 +103,7 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await expect(page.getByTestId("audit-entry").first()).toContainText(`#${testId}, queued`);
 });
 
-test("an SPSA test tunes one Engine configuration, which its clone keeps", async ({ page }) => {
+test("an SPSA test has one Tuned configuration, which its clone keeps", async ({ page }) => {
   await signIn(page);
   await registerStub(page);
   const defaults = "/api/v1/engines/stub/defaults/spsa";

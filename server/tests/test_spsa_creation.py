@@ -10,10 +10,12 @@ give A = 21, and a parameter with c_end = 2 and r_end = 0.25 then has c = 2 · �
 and a = 0.25 · 2² · √121 = 11.
 """
 
+import hashlib
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from test_networks import upload
 from test_spsa_perturbations import progress
 
 from conftest import PATCH_BENCH, draft, edit_instance_defaults, spsa_draft
@@ -418,3 +420,40 @@ async def test_an_engines_spsa_defaults_give_its_one_configuration_under_dev(
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
     assert [e["loc"] for e in refused.json()["errors"]] == [["body", "base"]]
     assert sprt.status_code == HTTPStatus.OK, sprt.text
+
+
+async def test_a_network_the_configurations_profile_leaves_unused_stays_out_of_its_clone(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """The one configuration's Build profile bundles its own network, so the Network
+    Override goes unused on both sides, and its clone doesn't bring it back."""
+    await instance.register_stub_engine(stub_engine)
+    client = instance.client
+    weights = b"tuned weights"
+    uploaded = await upload(client, weights)
+    assert uploaded.status_code == HTTPStatus.CREATED, uploaded.text
+    bundled = await client.post(
+        "/api/v1/engines/stub/profiles", json={"name": "bundled", "network_make_variable": None}
+    )
+    assert bundled.status_code == HTTPStatus.CREATED, bundled.text
+    body = spsa_draft(
+        parameters=[FUTILITY], profile="bundled", network=hashlib.sha256(weights).hexdigest()
+    )
+
+    preview = await client.post("/api/v1/tests/preview", json=body)
+    created = await client.post("/api/v1/tests", json=body)
+
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    assert [(n["loc"], n["msg"]) for n in preview.json()["notices"]] == [
+        (
+            ["settings", "network"],
+            "The Build profile bundled sets no network make variable, "
+            "so the test builds without a Network.",
+        )
+    ]
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    test = created.json()
+    assert (test["dev_network"], test["base_network"]) == (None, None)
+    clone = await client.get(f"/api/v1/tests/{test['id']}/clone")
+    assert clone.status_code == HTTPStatus.OK, clone.text
+    assert clone.json()["overrides"] == {"parameters": [FUTILITY], "profile": "bundled"}

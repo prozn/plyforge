@@ -786,11 +786,13 @@ async def create_test(
             raise Invalid(issues)
         found = await books_by_sha256(db, [settings.book])
         book = BookSnapshot.of(found[settings.book]).to_stored()
-    networks = [(("settings", "dev", "network"), draft.dev_engine, settings.dev.network)]
     if draft.shared:
         networks = [(("settings", "network"), draft.dev_engine, settings.dev.network)]
     else:
-        networks.append((("settings", "base", "network"), draft.base_engine, settings.base.network))
+        networks = [
+            (("settings", "dev", "network"), draft.dev_engine, settings.dev.network),
+            (("settings", "base", "network"), draft.base_engine, settings.base.network),
+        ]
     for loc, engine, network in networks:
         # As for the Book: checked again, and held until the test commits.
         if issues := await network_lifecycle.live_network_issues(

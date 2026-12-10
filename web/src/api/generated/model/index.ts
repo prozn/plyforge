@@ -1995,7 +1995,7 @@ export interface TestDeleted {
  * Engine, if one is chosen. An Override equal to the default stays an Override.
  *
  * A Fixed-games or SPRT test gives `dev` and `base`, and each side's Overrides under
- * `dev` and `base`. An SPSA test tunes one Engine configuration, which plays both
+ * `dev` and `base`. An SPSA test's Tuned configuration plays both
  * sides: it gives `tuned`, and that configuration's Overrides without a side, such as
  * `threads`, as a Preset does; its Engine's Dev defaults apply to it.
  */
