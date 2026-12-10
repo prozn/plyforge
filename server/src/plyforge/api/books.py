@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from plyforge import book_lifecycle, models
 from plyforge.api.deps import CurrentAuditor, Db, ServicesDep, Viewer
+from plyforge.api.paging import paged_entities
 from plyforge.api.schemas import Book, BookDefault, BookPage, BookTest, BookUpload, PagingQuery
 from plyforge.api.uploads import received
 from plyforge.audit import of_book
@@ -124,18 +125,16 @@ async def _cap(db: Db) -> int:
 @router.get("")
 async def list_books(_: Viewer, db: Db, services: ServicesDep, paging: PagingQuery) -> BookPage:
     """Every Book on the instance, by name."""
-    total = await db.scalar(select(func.count()).select_from(models.Book))
-    books = await db.scalars(
-        select(models.Book)
-        .order_by(func.lower(models.Book.name))
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return BookPage(
-        items=await _views(db, services.books, books.all()),
-        total=total or 0,
-        limit=paging.limit,
-        offset=paging.offset,
+
+    async def _to_items(books: Sequence[models.Book]) -> list[Book]:
+        return await _views(db, services.books, books)
+
+    return await paged_entities(
+        db,
+        select(models.Book).order_by(func.lower(models.Book.name)),
+        paging,
+        BookPage,
+        _to_items,
     )
 
 

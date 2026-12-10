@@ -3,10 +3,11 @@
 from http import HTTPStatus
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from plyforge import models
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, SessionAuditor
+from plyforge.api.paging import paged
 from plyforge.api.schemas import (
     NewWorkerToken,
     PagingQuery,
@@ -51,19 +52,12 @@ async def create_worker_token(
 async def list_worker_tokens(user: CurrentUser, db: Db, paging: PagingQuery) -> WorkerTokenPage:
     """The signed-in member's worker tokens that still connect workers."""
     mine = (models.WorkerToken.user_id == user.id) & models.WorkerToken.revoked_at.is_(None)
-    total = await db.scalar(select(func.count()).where(mine)) or 0
-    tokens = await db.scalars(
-        select(models.WorkerToken)
-        .where(mine)
-        .order_by(models.WorkerToken.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return WorkerTokenPage(
-        items=[WorkerToken.model_validate(t) for t in tokens],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
+    return await paged(
+        db,
+        select(models.WorkerToken).where(mine).order_by(models.WorkerToken.id),
+        paging,
+        WorkerTokenPage,
+        WorkerToken.model_validate,
     )
 
 
