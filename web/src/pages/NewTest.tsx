@@ -76,7 +76,7 @@ import {
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
 import { TestTypeToggle } from "./TestTypeToggle";
-import { lockedSettings } from "./testLabels";
+import { lockedSettings } from "./testSettings";
 import { useBooks } from "./useBooks";
 import { useNetworks } from "./useNetworks";
 

@@ -6,7 +6,6 @@ import {
   eloLabel,
   formatDuration,
   gamesLabel,
-  lockedSettings,
   mayRetry,
   networkLabel,
   pgnsLabel,
@@ -94,16 +93,6 @@ describe("controlActions", () => {
 
   it("offers another member nothing", () => {
     expect(controlActions(test, { username: "carol", role: "member" })).toEqual([]);
-  });
-});
-
-describe("lockedSettings", () => {
-  it("locks priority and throughput for a member", () => {
-    expect([...lockedSettings({ role: "member" })]).toEqual(["priority", "throughput"]);
-  });
-
-  it.each(["approver", "admin"] as const)("locks nothing for an %s", (role) => {
-    expect(lockedSettings({ role }).size).toBe(0);
   });
 });
 

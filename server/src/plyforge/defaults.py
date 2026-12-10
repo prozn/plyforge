@@ -18,7 +18,7 @@ import enum
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
-from typing import Annotated, TypedDict, get_type_hints
+from typing import Annotated, Literal, TypedDict, get_type_hints
 
 from pydantic import (
     AfterValidator,
@@ -273,8 +273,10 @@ PRESET_SETTINGS = TypeAdapter(PresetSettings)
 # The priority a test gets unless an approver gives another.
 DEFAULT_PRIORITY = 0
 
-# Clones take these settings from instance defaults unless the author overrides them.
-SCHEDULING_SETTINGS = ("priority", "throughput")
+# The approvers' settings. Clones take them from instance defaults unless the author
+# overrides them.
+type SchedulingSetting = Literal["priority", "throughput"]
+SCHEDULING_SETTINGS: tuple[SchedulingSetting, ...] = ("priority", "throughput")
 
 
 class Scope(enum.StrEnum):

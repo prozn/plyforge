@@ -11,10 +11,11 @@ import {
   type Test,
   type TestNetwork,
   type TestType,
+  type User,
 } from "@/api/generated/model";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { type FileState, shortHash } from "./fileLabels";
-import { bookLabel, networkLabel } from "./testLabels";
+import { bookLabel, maySetScheduling, networkLabel } from "./testLabels";
 
 /**
  * The shared registry of test settings: every test-wide and per-side setting the defaults
@@ -140,6 +141,8 @@ interface SettingDef {
   inInstance?: boolean;
   // More on the setting, shown on hovering its label.
   help?: string;
+  // Only approvers may change it, in a draft, a live test or a layer of the defaults.
+  approversOnly?: boolean;
   // How the audit log names this setting mid-sentence.
   auditLabel: string;
   // Validates and narrows a raw value for this setting (used by layers and drafts).
@@ -443,6 +446,7 @@ function testWideSetting<K extends TestWideKey, S extends keyof Test = keyof Tes
   editor: Editor;
   inInstance?: boolean;
   help?: string;
+  approversOnly?: boolean;
   auditLabel: string;
   parse: (value: unknown) => SidedSettings[K];
   format?: (value: unknown, ctx: FormatContext) => string | undefined;
@@ -623,6 +627,7 @@ const TEST_WIDE_ROWS = [
     group: "Scheduling",
     types: ALL,
     editor: { kind: "number" },
+    approversOnly: true,
     auditLabel: "priority",
     parse: parseNumber,
     report: { snapshotKey: "priority", section: "scheduling", testId: "priority" },
@@ -633,6 +638,7 @@ const TEST_WIDE_ROWS = [
     group: "Scheduling",
     types: ALL,
     editor: { kind: "number" },
+    approversOnly: true,
     auditLabel: "throughput",
     parse: parseNumber,
     report: { snapshotKey: "throughput", section: "scheduling", testId: "throughput" },
@@ -821,6 +827,20 @@ export const SETTING_ROWS: readonly SettingRow[] = ROWS;
 export const SETTING_BY_PATH: ReadonlyMap<string, SettingRow> = new Map(
   SETTING_ROWS.map((row) => [row.path, row]),
 );
+
+const APPROVERS_ONLY: ReadonlySet<string> = new Set(
+  SETTING_ROWS.filter((row) => row.approversOnly).map((row) => row.path),
+);
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The settings the viewer may see but not change, in a draft or at any layer of the
+ * defaults: the approvers' own, priority and throughput, unless they are one. All of
+ * them for a visitor who isn't signed in.
+ */
+export function lockedSettings(viewer: Pick<User, "role"> | null): ReadonlySet<string> {
+  return viewer !== null && maySetScheduling(viewer) ? NONE : APPROVERS_ONLY;
+}
 
 const AUDIT_FORMATTERS: ReadonlyMap<string, (value: unknown) => string | undefined> = new Map([
   ...SETTING_ROWS.flatMap((row) =>

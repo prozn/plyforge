@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormError } from "./AuthCard";
 import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
-import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
+import { type LayerAccess, LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
 import { useBooks } from "./useBooks";
@@ -39,16 +39,7 @@ function profileNames(engine: Engine): string[] {
  * The Engine's test defaults for each test type, over the instance's: test-wide values
  * apply to tests with it on Dev, and each side's to the side it plays.
  */
-export function EngineDefaults({
-  engine,
-  editable,
-  locked,
-}: {
-  engine: Engine;
-  editable: boolean;
-  // Settings the viewer sees but may not change.
-  locked?: ReadonlySet<string>;
-}) {
+export function EngineDefaults({ engine, access }: { engine: Engine; access: LayerAccess }) {
   const [type, setType] = useState<TestType>("sprt");
   return (
     <div className="grid gap-3">
@@ -57,13 +48,7 @@ export function EngineDefaults({
         side it plays. A setting it leaves out takes the instance's.
       </p>
       <TestTypeToggle value={type} onChange={setType} />
-      <EngineDefaultsEditor
-        key={type}
-        engine={engine}
-        type={type}
-        editable={editable}
-        locked={locked}
-      />
+      <EngineDefaultsEditor key={type} engine={engine} type={type} access={access} />
     </div>
   );
 }
@@ -71,13 +56,11 @@ export function EngineDefaults({
 function EngineDefaultsEditor({
   engine,
   type,
-  editable,
-  locked,
+  access,
 }: {
   engine: Engine;
   type: TestType;
-  editable: boolean;
-  locked?: ReadonlySet<string>;
+  access: LayerAccess;
 }) {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
@@ -115,8 +98,7 @@ function EngineDefaultsEditor({
       inherited={(path) => engineInherited(path, inherited, profile)}
       profiles={profileNames(engine)}
       books={books}
-      editable={editable}
-      locked={locked}
+      access={access}
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}
       error={mutation.error}
@@ -146,16 +128,7 @@ function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
  * The Engine's named Presets, which tests with it on Dev may apply over its defaults.
  * A Preset applies to either test type, and its per-side values to both sides.
  */
-export function Presets({
-  engine,
-  editable,
-  locked,
-}: {
-  engine: Engine;
-  editable: boolean;
-  // Settings the viewer sees but may not change.
-  locked?: ReadonlySet<string>;
-}) {
+export function Presets({ engine, access }: { engine: Engine; access: LayerAccess }) {
   const [name, setName] = useState("");
   const create = usePresetMutation((presetName: string) =>
     createPreset(engine.slug, { name: presetName, settings: {} }),
@@ -174,15 +147,9 @@ export function Presets({
         </p>
       )}
       {engine.presets.map((preset) => (
-        <PresetItem
-          key={preset.name}
-          engine={engine}
-          preset={preset}
-          editable={editable}
-          locked={locked}
-        />
+        <PresetItem key={preset.name} engine={engine} preset={preset} access={access} />
       ))}
-      {editable && (
+      {access.editable && (
         <form onSubmit={submit} className="grid gap-2">
           <div className="flex gap-2">
             <Input
@@ -206,13 +173,11 @@ export function Presets({
 function PresetItem({
   engine,
   preset,
-  editable,
-  locked,
+  access,
 }: {
   engine: Engine;
   preset: Preset;
-  editable: boolean;
-  locked?: ReadonlySet<string>;
+  access: LayerAccess;
 }) {
   const update = usePresetMutation((body: PresetUpdate) =>
     updatePreset(engine.slug, preset.name, body),
@@ -228,7 +193,7 @@ function PresetItem({
         <span className="text-muted-foreground text-xs">
           {Object.keys(saved).length} setting{Object.keys(saved).length === 1 ? "" : "s"}
         </span>
-        {editable && (
+        {access.editable && (
           <span className="ml-auto space-x-3 text-xs">
             <button
               type="button"
@@ -270,8 +235,7 @@ function PresetItem({
           profiles={profileNames(engine)}
           books={books}
           networks={networks}
-          editable={editable}
-          locked={locked}
+          access={access}
           onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
           saving={update.isPending}
           error={update.variables?.settings ? update.error : null}

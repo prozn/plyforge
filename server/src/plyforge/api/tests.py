@@ -32,6 +32,7 @@ from plyforge.api.deps import (
     TestEvents,
     Viewer,
     find_engine,
+    scheduling_forbidden,
     test_not_found,
 )
 from plyforge.api.engines import (
@@ -117,12 +118,7 @@ from plyforge.defaults import (
     stored_overrides,
 )
 from plyforge.models import AuditAction
-from plyforge.permissions import (
-    may_control,
-    may_retry,
-    may_set_scheduling,
-    scheduling_forbidden,
-)
+from plyforge.permissions import may_control, may_retry, may_set_scheduling
 from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
@@ -495,12 +491,6 @@ def _bench_problem(at: SideAt, type_: str, detail: str) -> Problem:
     )
 
 
-def _scheduling_forbidden(setting: str, loc: list[str | int]) -> Problem:
-    """Located at the priority or throughput the request gave: an Override, or a live
-    test's edit."""
-    return scheduling_forbidden(setting, loc, f"Only approvers may set a test's {setting}.")
-
-
 # Where a draft gives a side: Dev or Base, or an SPSA test's Tuned configuration, which
 # plays both.
 type SideAt = Literal["dev", "base", "tuned"]
@@ -681,7 +671,7 @@ def _check_scheduling(user: models.User, resolution: Resolution) -> None:
             continue
         below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
         if not below or below[-1].value != resolved.value:
-            raise _scheduling_forbidden(setting, ["body", "overrides", setting])
+            raise scheduling_forbidden(setting, ["body", "overrides", setting])
 
 
 def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
@@ -1376,10 +1366,10 @@ async def update_test(
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
         if not may_set_scheduling(auditor.actor):
             if body.priority is not None:
-                raise _scheduling_forbidden("priority", ["body", "priority"])
+                raise scheduling_forbidden("priority", ["body", "priority"])
             # The throughput it has, sent back unchanged, is no choice of throughput.
             if body.throughput is not None and body.throughput != test.throughput:
-                raise _scheduling_forbidden("throughput", ["body", "throughput"])
+                raise scheduling_forbidden("throughput", ["body", "throughput"])
         edited: dict[str, str] = {}
         if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority

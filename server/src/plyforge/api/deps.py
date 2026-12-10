@@ -17,6 +17,7 @@ from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
+from plyforge.defaults import SchedulingSetting
 from plyforge.events import PublicStreamLimit
 from plyforge.models import (
     ApiToken,
@@ -32,7 +33,7 @@ from plyforge.models import (
     WorkerToken,
 )
 from plyforge.permissions import has_role
-from plyforge.problems import Problem
+from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import worker_token_hash
 from plyforge_protocol import (
@@ -309,6 +310,20 @@ PathEngine = Annotated[Engine, Depends(get_path_engine)]
 
 def test_not_found(test_id: int) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
+
+
+def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Problem:
+    """Refuse a change to a test's or a layer's priority or throughput by someone who
+    may not set it, located where the request gave it, so a form shows it beside the
+    field: `priority-forbidden` or `throughput-forbidden`."""
+    type_ = f"{setting}-forbidden"
+    detail = f"Only approvers may set or change {setting}."
+    return Problem(
+        HTTPStatus.FORBIDDEN,
+        type_,
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
 
 
 type Events = ObjectReceiveStream[InstanceEvent]

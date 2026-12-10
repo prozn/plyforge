@@ -26,6 +26,7 @@ from plyforge.api.deps import (
     SessionAuditor,
     Viewer,
     require_session,
+    scheduling_forbidden,
 )
 from plyforge.api.schemas import (
     BuildProfile,
@@ -67,12 +68,7 @@ from plyforge.defaults import (
     with_profile_renamed,
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
-from plyforge.permissions import (
-    may_edit_engine,
-    may_reassign_owners,
-    may_set_scheduling,
-    scheduling_forbidden,
-)
+from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, listed
 
 if TYPE_CHECKING:
@@ -871,11 +867,7 @@ def _check_scheduling_kept(
             (setting in before) == (setting in after)
         )
         if not kept:
-            raise scheduling_forbidden(
-                setting,
-                [*at, setting],
-                f"Only approvers may set or change a default {setting}.",
-            )
+            raise scheduling_forbidden(setting, [*at, setting])
 
 
 @router.get("/{slug}/defaults/{test_type}")

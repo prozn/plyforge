@@ -128,19 +128,8 @@ export function controlActions(
 }
 
 /** Priority and throughput are the approvers'; members see them read-only. */
-function maySetScheduling(viewer: Pick<User, "role">): boolean {
+export function maySetScheduling(viewer: Pick<User, "role">): boolean {
   return moderates(viewer);
-}
-
-const SCHEDULING: ReadonlySet<string> = new Set(["priority", "throughput"]);
-const NONE: ReadonlySet<string> = new Set();
-
-/**
- * The settings the viewer may see but not change, in a draft or at any layer of the
- * defaults: priority and throughput, unless they are an approver.
- */
-export function lockedSettings(viewer: Pick<User, "role">): ReadonlySet<string> {
-  return maySetScheduling(viewer) ? NONE : SCHEDULING;
 }
 
 /**

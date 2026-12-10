@@ -1,9 +1,6 @@
 """Who may do what. Roles stack: an admin is an approver, and an approver a member."""
 
-from http import HTTPStatus
-
 from plyforge.models import Book, DisableLevel, Engine, Role, Test, User
-from plyforge.problems import Problem, ValidationIssue
 
 _RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
 
@@ -22,19 +19,6 @@ def may_set_scheduling(user: User) -> bool:
     """Priority and throughput are the approvers': a member's tests keep the values the
     defaults give, and the values an approver set."""
     return has_role(user, Role.APPROVER)
-
-
-def scheduling_forbidden(setting: str, loc: list[str | int], detail: str) -> Problem:
-    """Refuse a change to `setting`, priority or throughput, by someone who may not set
-    it, located at where the request gave it: `priority-forbidden` or
-    `throughput-forbidden`."""
-    type_ = f"{setting}-forbidden"
-    return Problem(
-        HTTPStatus.FORBIDDEN,
-        type_,
-        detail,
-        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
-    )
 
 
 def may_control(user: User, test: Test) -> bool:

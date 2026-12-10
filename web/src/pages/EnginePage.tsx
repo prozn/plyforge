@@ -50,7 +50,8 @@ import { Field } from "./Field";
 import { Networks } from "./Networks";
 import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
 import { engineDetailsPath, enginesPath } from "./settingsSections";
-import { lockedSettings, stateLabel } from "./testLabels";
+import { stateLabel } from "./testLabels";
+import { lockedSettings } from "./testSettings";
 
 const appRoute = getRouteApi("/_app");
 
@@ -109,7 +110,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
   const canEdit = me !== null && mayEditEngine(engine, me);
   const editable = canEdit && !archived;
   // An Owner who isn't an approver keeps the priority and throughput an approver set.
-  const locked = me === null ? undefined : lockedSettings(me);
+  const layers = { editable, locked: lockedSettings(me) };
   const [editing, setEditing] = useState(false);
   const archive = useEngineMutation(engine, (on: boolean) =>
     on ? archiveEngine(engine.slug) : unarchiveEngine(engine.slug),
@@ -176,10 +177,10 @@ function EngineDetails({ engine }: { engine: Engine }) {
         <Networks engine={engine} editable={editable} deletable={canEdit} />
       </Panel>
       <Panel title="Test defaults">
-        <EngineDefaults engine={engine} editable={editable} locked={locked} />
+        <EngineDefaults engine={engine} access={layers} />
       </Panel>
       <Panel title="Presets">
-        <Presets engine={engine} editable={editable} locked={locked} />
+        <Presets engine={engine} access={layers} />
       </Panel>
       <Panel title="Owners">
         <Owners engine={engine} editable={editable} />
