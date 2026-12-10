@@ -1,5 +1,6 @@
 import { ApiProblem } from "@/api/fetcher";
 import type {
+  ClonedPath,
   DraftOverrides,
   DraftSide,
   JsonValue,
@@ -99,7 +100,7 @@ export function formPath(path: string, type: TestType): string {
 
 /** Values by the server's paths, at the form's. */
 export function atFormPaths<T>(
-  values: Readonly<Record<string, T>>,
+  values: Readonly<Partial<Record<ClonedPath, T>>>,
   type: TestType,
 ): Record<string, T> {
   return Object.fromEntries(

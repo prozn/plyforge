@@ -338,6 +338,7 @@ SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 SIDE_SETTING_NAMES = tuple(setting.name for setting in SETTINGS if setting.scope == Scope.SIDE)
 # The types whose Tuned configuration plays both sides.
 SHARED_TYPES = SPSA_ONLY
+SIDES = (Side.DEV, Side.BASE)
 
 
 def _setting_paths() -> list[str]:
@@ -347,7 +348,7 @@ def _setting_paths() -> list[str]:
     paths: list[str] = []
     for setting in SETTINGS:
         if setting.scope == Scope.SIDE:
-            paths += [setting.name, *(f"{side}.{setting.name}" for side in ("dev", "base"))]
+            paths += [setting.name, *(f"{side.value}.{setting.name}" for side in SIDES)]
         else:
             paths.append(setting.name)
     return [*paths, "base.ref"]
@@ -357,9 +358,7 @@ def _setting_paths() -> list[str]:
 # setting adds its paths.
 SettingPath = enum.StrEnum("SettingPath", {path: path for path in _setting_paths()})
 # A setting of a cloned test by path, or its Reference NPS, which a clone compares too.
-ClonedPath = enum.StrEnum(
-    "ClonedPath", {path: path for path in [*_setting_paths(), "reference_nps"]}
-)
+ClonedPath = enum.StrEnum("ClonedPath", {path: path for path in [*SettingPath, "reference_nps"]})
 
 
 def resign_rule(stored: dict[str, JsonValue] | None) -> ResignAdjudication | None:
@@ -492,9 +491,6 @@ class Resolution:
     # What resolved otherwise than the layers say, without stopping the test: a
     # Preset's Build profile or Network that a side's Engine doesn't have.
     notices: list[ValidationIssue]
-
-
-SIDES = (Side.DEV, Side.BASE)
 
 
 @dataclass(frozen=True)
