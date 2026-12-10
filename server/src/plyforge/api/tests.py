@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, Self
 
 import anyio
 from fastapi import APIRouter
@@ -45,6 +45,7 @@ from plyforge.api.schemas import (
     AuditPage,
     BuildLog,
     ClonedSide,
+    DevSide,
     DraftSide,
     EffectiveSettings,
     Estimate,
@@ -511,19 +512,26 @@ class _Pinned(NamedTuple):
     bench: int | None
 
 
-class _Given(NamedTuple):
-    """What a draft gives of each side, none of which is a default. An SPSA draft's one
-    configuration gives both."""
+class _GivenSide(NamedTuple):
+    """What a draft gives of one side, none of which is a default: its Engine by slug,
+    its Revision (None for Base's Engine's default Base ref, or in a preview without
+    Dev's) and its Bench, and where the draft gives it, for problems located at it."""
 
-    dev_engine: str
-    dev_ref: str | None
-    dev_bench: int | None
-    base_engine: str
-    # None for its Engine's default Base ref.
-    base_ref: str | None
-    base_bench: int | None
-    # Where the draft gives Dev, for problems located at it: `dev`, or `tuned`.
-    dev_at: SideAt
+    engine: str
+    ref: str | None
+    bench: int | None
+    at: SideAt
+
+    @classmethod
+    def of(cls, side: DraftSide | DevSide, at: SideAt) -> Self:
+        return cls(side.engine, side.ref, side.bench, at)
+
+
+class _Given(NamedTuple):
+    """What a draft gives of each side. An SPSA draft's Tuned configuration gives both."""
+
+    dev: _GivenSide
+    base: _GivenSide
 
 
 def _given(draft: TestDraft | TestCreate) -> _Given:
@@ -546,11 +554,10 @@ def _given(draft: TestDraft | TestCreate) -> _Given:
             issues.append(ValidationIssue(loc=["body", name], msg=msg, type="not_applicable"))
     issues += draft_shape_issues(draft.type, draft.overrides)
     if not issues and shared_sides and tuned is not None:
-        return _Given(
-            tuned.engine, tuned.ref, tuned.bench, tuned.engine, tuned.ref, tuned.bench, "tuned"
-        )
+        side = _GivenSide.of(tuned, "tuned")
+        return _Given(dev=side, base=side)
     if not issues and dev is not None and base is not None:
-        return _Given(dev.engine, dev.ref, dev.bench, base.engine, base.ref, base.bench, "dev")
+        return _Given(dev=_GivenSide.of(dev, "dev"), base=_GivenSide.of(base, "base"))
     raise Invalid(issues)
 
 
@@ -607,8 +614,8 @@ async def _resolution(
     shared_sides = draft.type in SHARED_TYPES
     if draft.clone_of is not None:
         await _clone_source(db, draft.clone_of)
-    dev_engine = await find_engine(db, given.dev_engine)
-    base_engine = dev_engine if shared_sides else await find_engine(db, given.base_engine)
+    dev_engine = await find_engine(db, given.dev.engine)
+    base_engine = dev_engine if shared_sides else await find_engine(db, given.base.engine)
     if strict:
         refuse_archived(dev_engine)
         refuse_archived(base_engine)
@@ -645,7 +652,7 @@ async def _resolution(
     if strict and resolution.errors:
         raise Invalid(resolution.errors)
     if not shared_sides:
-        resolution.settings["base.ref"] = _base_ref(given.base_ref, base_engine)
+        resolution.settings["base.ref"] = _base_ref(given.base.ref, base_engine)
     return _Draft(draft.type, given, dev_engine, base_engine, resolution)
 
 
@@ -682,9 +689,9 @@ def _effective(loaded: _Draft) -> EffectiveSettings:
     settings = loaded.by_side()
     given = loaded.given
     values: dict[str, JsonValue] = {
-        "dev": {"ref": given.dev_ref},
+        "dev": {"ref": given.dev.ref},
         # Base's Revision resolves with the settings, but for an SPSA test's.
-        "base": {"ref": given.base_ref} if loaded.shared else {},
+        "base": {"ref": given.base.ref} if loaded.shared else {},
         "reference_nps": _reference_nps(loaded.dev_engine, settings["dev.profile"].value),
     }
     for path, resolved in settings.items():
@@ -743,21 +750,21 @@ async def _pin_sides(
     worker's report. An SPSA test's one configuration pins once, for both sides."""
     given = draft.given
     dev_profile, base_profile = profiles
-    sides = [(models.Side.DEV, draft.dev_engine, dev_profile, given.dev_ref, given.dev_bench)]
+    # Base's Revision as resolved: the draft's, or its Engine's default Base ref.
+    sides = [(models.Side.DEV, draft.dev_engine, dev_profile, given.dev, given.dev.ref)]
     if not draft.shared:
         sides.append(
-            (models.Side.BASE, draft.base_engine, base_profile, settings.base.ref, given.base_bench)
+            (models.Side.BASE, draft.base_engine, base_profile, given.base, settings.base.ref)
         )
     pinned: dict[models.Side, _Pinned] = {}
-    for side, engine, profile, ref, typed_bench in sides:
+    for side, engine, profile, typed, ref in sides:
         if ref is None:
             raise ValueError("a test to create has each side's Revision")
         fork_of = user if side == models.Side.DEV else None
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
-        bench = typed_bench
+        bench = typed.bench
         if bench is None and profile.check_bench:
-            at: SideAt = given.dev_at if side == models.Side.DEV else "base"
-            bench = await _checked_bench(services, engine, at, source, sha)
+            bench = await _checked_bench(services, engine, typed.at, source, sha)
         pinned[side] = _Pinned(ref, sha, source, bench)
     dev = pinned[models.Side.DEV]
     return dev, pinned.get(models.Side.BASE, dev)
@@ -818,7 +825,7 @@ async def create_test(
         dev_repo_url=dev.source.url,
         dev_build=BuildSnapshot.of(dev_profile).to_stored(),
         dev_bench=dev.bench,
-        dev_bench_typed=given.dev_bench is not None,
+        dev_bench_typed=given.dev.bench is not None,
         base_engine=draft.base_engine,
         base_profile=base_profile,
         base_profile_name=base_profile.name,
@@ -827,7 +834,7 @@ async def create_test(
         base_repo_url=base.source.url,
         base_build=BuildSnapshot.of(base_profile).to_stored(),
         base_bench=base.bench,
-        base_bench_typed=given.base_bench is not None,
+        base_bench_typed=given.base.bench is not None,
         dev_threads=settings.dev.threads,
         base_threads=settings.base.threads,
         dev_hash=settings.dev.hash,
