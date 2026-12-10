@@ -40,7 +40,7 @@ import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
 import { mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
-import { formatParameters, reportRows, type SettingPath } from "./testSettings";
+import { type FormSettingPath, formatParameters, reportRows } from "./testSettings";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
@@ -303,7 +303,7 @@ interface ConfigRow {
   value: ReactNode;
   testId?: string;
   // The settings it shows, whose sources mark it as an Override or edited.
-  paths?: (SettingPath | "base.ref")[];
+  paths?: (FormSettingPath | "base.ref")[];
 }
 
 /**

@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
 import {
+  type FormSettingPath,
   fileNames,
   formatValue,
   matchesShownPath,
   type Overrides,
-  type SettingPath,
   settingErrors,
 } from "./newTestForm";
 import { Messages, SettingEditor, SettingLabel, SourceTag } from "./SettingLine";
@@ -70,7 +70,7 @@ export function LayerEditor({
   saved: Overrides;
   // This layer's source and name, for the tags of its own values.
   own: { source: Source; label: string };
-  inherited: (path: SettingPath) => Inherited | undefined;
+  inherited: (path: FormSettingPath) => Inherited | undefined;
   profiles: string[];
   books: readonly Book[];
   // A Preset's Engine's Networks, for the Network it may name.
@@ -81,14 +81,14 @@ export function LayerEditor({
   error: Error | null;
 }) {
   const [values, setValues] = useState<Overrides>(saved);
-  const [editing, setEditing] = useState<SettingPath | null>(null);
+  const [editing, setEditing] = useState<FormSettingPath | null>(null);
   const dirty = JSON.stringify(values) !== JSON.stringify(saved);
   // The instance's defaults give every setting of their type.
   const clearable = kind !== "instance";
   const problems = layerErrors(kind, error);
   const names = fileNames(books);
   const networkNames = fileNames(networks);
-  const format = (path: SettingPath, value: Overrides[SettingPath]) =>
+  const format = (path: FormSettingPath, value: Overrides[FormSettingPath]) =>
     formatValue(path, value, names, networkNames);
   const shownPaths = new Set<string>(rows.map((row) => row.path));
   return (

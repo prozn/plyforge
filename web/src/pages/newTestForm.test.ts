@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
 import type {
   SettingLayer,
+  SettingPath,
   SidedSettings,
+  SideSettings,
   SpsaParameter,
   Test,
   TestPreview,
@@ -15,6 +17,7 @@ import {
   type Editing,
   editorOf,
   effectiveValue,
+  type FormSettingPath,
   fieldErrors,
   fileNames,
   formatAuditSettingValue,
@@ -33,7 +36,6 @@ import {
   reportRows,
   rowsOf,
   SETTING_ROWS,
-  type SettingPath,
   settingErrors,
   sourceTag,
   splitRows,
@@ -689,12 +691,20 @@ describe("an SPSA test's one configuration", () => {
 describe("setting descriptor registry", () => {
   it("registers every test-wide SidedSettings key with an audit label", () => {
     type TestWideKey = Exclude<keyof SidedSettings, "dev" | "base">;
-    type Missing = Exclude<TestWideKey, SettingPath>;
+    type Missing = Exclude<TestWideKey, FormSettingPath>;
     const noMissing: Missing extends never ? true : never = true;
     expect(noMissing).toBe(true);
     for (const row of SETTING_ROWS) {
       expect(TEST_SETTING_AUDIT_LABELS[row.path]).toBeTruthy();
     }
+  });
+
+  it("has a row for every path the server keys a setting by", () => {
+    // The server also keys an SPSA test's one configuration without a side, and Base's
+    // Revision, which the form edits apart from the settings.
+    type Missing = Exclude<SettingPath, FormSettingPath | keyof SideSettings | "base.ref">;
+    const noMissing: Missing extends never ? true : never = true;
+    expect(noMissing).toBe(true);
   });
 
   it("parses valid values and rejects mismatched shapes via parseSettingValue", () => {

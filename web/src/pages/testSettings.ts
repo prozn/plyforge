@@ -5,6 +5,7 @@ import {
   ParameterKind,
   type ResignAdjudication,
   ScaleMethod,
+  type SettingPath,
   type SidedSettings,
   type SideSettings,
   type SpsaParameter,
@@ -128,11 +129,12 @@ export interface ReportRow {
   term: string;
   value: string;
   testId?: string;
-  paths: [SettingPath];
+  paths: [FormSettingPath];
 }
 
 interface SettingDef {
-  path: string;
+  // A path the server keys settings by, so a row can't name one it doesn't.
+  path: SettingPath;
   label: string;
   group: Group;
   types: readonly TestType[];
@@ -808,11 +810,14 @@ const TEST_WIDE_ROWS = [
 // Every setting the form shows, in the order it lists them.
 const ROWS = [...TEST_WIDE_ROWS, ...SIDE_SETTING_ROWS] as const satisfies readonly SettingDef[];
 
-/** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
-export type SettingPath = (typeof ROWS)[number]["path"];
+/**
+ * A setting by its path in the form: `tc`, or `dev.threads` for a side's. The server's
+ * `SettingPath` also has an SPSA test's paths without a side (`threads`) and `base.ref`.
+ */
+export type FormSettingPath = (typeof ROWS)[number]["path"];
 
 export interface SettingRow extends SettingDef {
-  path: SettingPath;
+  path: FormSettingPath;
 }
 
 /**
@@ -820,7 +825,7 @@ export interface SettingRow extends SettingDef {
  * whatever its value, even one equal to the default; `null` is an explicit none, such as
  * "no maximum".
  */
-export type Overrides = Readonly<Partial<Record<SettingPath, OverrideValue>>>;
+export type Overrides = Readonly<Partial<Record<FormSettingPath, OverrideValue>>>;
 
 export const SETTING_ROWS: readonly SettingRow[] = ROWS;
 
@@ -864,7 +869,10 @@ export function formatAuditSettingValue(key: string, value: unknown): string | u
 }
 
 /** Validates and narrows a raw value for `path`, or undefined if it doesn't match. */
-export function parseSettingValue(path: SettingPath, value: unknown): OverrideValue | undefined {
+export function parseSettingValue(
+  path: FormSettingPath,
+  value: unknown,
+): OverrideValue | undefined {
   return SETTING_BY_PATH.get(path)?.parse(value);
 }
 
@@ -877,7 +885,7 @@ export function reportRows(test: Test, section: ReportSection): ReportRow[] {
   });
 }
 
-function labelForType(path: string, label: string, type: TestType): string {
+function labelForType(path: FormSettingPath, label: string, type: TestType): string {
   if (type === "spsa") {
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === path);
     if (side) return side.sharedLabel;
@@ -909,7 +917,7 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
 }
 
 /** Whether a setting is a side's Network. */
-export function isNetworkPath(path: SettingPath): path is "dev.network" | "base.network" {
+export function isNetworkPath(path: FormSettingPath): path is "dev.network" | "base.network" {
   return path === "dev.network" || path === "base.network";
 }
 
@@ -960,7 +968,7 @@ function formatRow(
  * side's Network from `networks`, its Engine's.
  */
 export function formatValue(
-  path: SettingPath,
+  path: FormSettingPath,
   value: JsonValue | null | undefined,
   books: FileNames = NO_FILES,
   networks: FileNames = NO_FILES,
