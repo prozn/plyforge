@@ -1,6 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type FormEvent, useId } from "react";
+import { type FormEvent, useId, useState } from "react";
 import {
   createInvite,
   createPasswordReset,
@@ -30,9 +30,13 @@ import {
 } from "@/components/ui/table";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
+import { Pager } from "./Pager";
 import { ROLE_LABELS, ROLES, roleOf } from "./userLabels";
 
 const route = getRouteApi("/_app/settings/users");
+const PENDING_PAGE = 25;
+const ACCOUNTS_PAGE = 50;
+const INVITES_PAGE = 25;
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleString();
@@ -109,7 +113,11 @@ function useInvalidateUsers() {
 }
 
 function Pending() {
-  const pending = useListUsers({ status: ["pending"], limit: 200 }).data;
+  const [offset, setOffset] = useState(0);
+  const pending = useListUsers(
+    { status: ["pending"], limit: PENDING_PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  ).data;
   const invalidate = useInvalidateUsers();
   const approve = useMutation({
     mutationFn: ({ username, role }: { username: string; role: User["role"] }) =>
@@ -160,6 +168,7 @@ function Pending() {
           </li>
         ))}
       </ul>
+      <Pager page={pending} size={PENDING_PAGE} onOffset={setOffset} />
       <FormError error={approve.error ?? reject.error} />
     </div>
   );
@@ -167,7 +176,11 @@ function Pending() {
 
 function Accounts() {
   const { me } = route.useRouteContext();
-  const users = useListUsers({ status: ["active", "deactivated"], limit: 200 }).data;
+  const [offset, setOffset] = useState(0);
+  const users = useListUsers(
+    { status: ["active", "deactivated"], limit: ACCOUNTS_PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  ).data;
   const invalidate = useInvalidateUsers();
   const change = useMutation({
     mutationFn: ({ username, body }: { username: string; body: UserUpdate }) =>
@@ -258,17 +271,25 @@ function Accounts() {
           })}
         </TableBody>
       </Table>
+      <Pager page={users} size={ACCOUNTS_PAGE} onOffset={setOffset} />
     </div>
   );
 }
 
 function Invites() {
-  const invites = useListInvites({ limit: 200 }).data;
+  const [offset, setOffset] = useState(0);
+  const invites = useListInvites(
+    { limit: INVITES_PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  ).data;
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: getListInvitesQueryKey() });
   const create = useMutation({
     mutationFn: (body: InviteCreate) => createInvite(body),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOffset(0);
+      return invalidate();
+    },
   });
   const revoke = useMutation({
     mutationFn: (id: number) => revokeInvite(id),
@@ -321,30 +342,33 @@ function Invites() {
           />
         )}
         {invites && invites.total > 0 && (
-          <ul className="divide-y rounded-md border text-sm">
-            {invites.items.map((invite) => {
-              const expired = Date.parse(invite.expires_at) <= now;
-              return (
-                <li key={invite.id} className="flex items-center gap-2 p-2">
-                  <div className="mr-auto">
-                    <p>{ROLE_LABELS[invite.role]}</p>
-                    <p className="text-muted-foreground text-xs">
-                      {expired ? "Expired" : `Expires ${formatTime(invite.expires_at)}`} · by{" "}
-                      {invite.created_by}
-                    </p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={revoke.isPending}
-                    onClick={() => revoke.mutate(invite.id)}
-                  >
-                    Revoke
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <ul className="divide-y rounded-md border text-sm">
+              {invites.items.map((invite) => {
+                const expired = Date.parse(invite.expires_at) <= now;
+                return (
+                  <li key={invite.id} className="flex items-center gap-2 p-2">
+                    <div className="mr-auto">
+                      <p>{ROLE_LABELS[invite.role]}</p>
+                      <p className="text-muted-foreground text-xs">
+                        {expired ? "Expired" : `Expires ${formatTime(invite.expires_at)}`} · by{" "}
+                        {invite.created_by}
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={revoke.isPending}
+                      onClick={() => revoke.mutate(invite.id)}
+                    >
+                      Revoke
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+            <Pager page={invites} size={INVITES_PAGE} onOffset={setOffset} newestFirst />
+          </>
         )}
       </CardContent>
     </Card>
