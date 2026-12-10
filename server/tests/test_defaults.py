@@ -1074,3 +1074,24 @@ async def test_adjudication_rules_are_validated_at_each_field(
     )
     assert bad_preset.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert bad_preset.json()["errors"][0]["loc"] == ["body", "settings", "resign", "score"]
+
+
+async def test_the_api_names_the_setting_paths_it_keys_settings_by(instance: Instance) -> None:
+    """So the generated client can tell a setting's path from a misspelt one."""
+    await instance.create_first_admin()
+    schemas = (await instance.client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    path = {"$ref": "#/components/schemas/SettingPath"}
+
+    paths = schemas["SettingPath"]["enum"]
+    # A test-wide setting, a side's, an SPSA test's one configuration's, and Base's Revision.
+    assert {"tc", "dev.threads", "base.profile", "threads", "base.ref"} <= set(paths)
+    assert "ref" not in paths
+    assert "dev.ref" not in paths
+    assert schemas["Test"]["properties"]["sources"]["propertyNames"] == path
+    preview = schemas["TestPreview"]["properties"]
+    assert preview["sources"]["propertyNames"] == path
+    assert preview["stack"]["propertyNames"] == path
+    clone = schemas["TestClone"]["properties"]
+    assert clone["original"]["propertyNames"] == {"$ref": "#/components/schemas/ClonedPath"}
+    assert clone["changed"]["items"] == {"$ref": "#/components/schemas/ClonedPath"}
+    assert schemas["ClonedPath"]["enum"] == [*paths, "reference_nps"]

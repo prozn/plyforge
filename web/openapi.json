@@ -1185,6 +1185,50 @@
         "title": "BuildProfileUpdate",
         "type": "object"
       },
+      "ClonedPath": {
+        "enum": [
+          "tc",
+          "games",
+          "elo0",
+          "elo1",
+          "elo_model",
+          "alpha",
+          "beta",
+          "iterations",
+          "spsa_alpha",
+          "spsa_gamma",
+          "a_ratio",
+          "pairs_per_perturbation",
+          "parameters",
+          "scale_method",
+          "syzygy",
+          "resign",
+          "draw",
+          "book",
+          "save_pgns",
+          "priority",
+          "throughput",
+          "profile",
+          "dev.profile",
+          "base.profile",
+          "network",
+          "dev.network",
+          "base.network",
+          "threads",
+          "dev.threads",
+          "base.threads",
+          "hash",
+          "dev.hash",
+          "base.hash",
+          "options",
+          "dev.options",
+          "base.options",
+          "base.ref",
+          "reference_nps"
+        ],
+        "title": "ClonedPath",
+        "type": "string"
+      },
       "ClonedSide": {
         "description": "A side of a cloned test as its draft gives it: its Engine by slug, its Revision\n(None for Base's when the original took its Engine's default Base ref) and its\nBench, kept only when typed and its Revision still names the same commit.",
         "properties": {
@@ -4401,6 +4445,49 @@
         "title": "SettingLayer",
         "type": "object"
       },
+      "SettingPath": {
+        "enum": [
+          "tc",
+          "games",
+          "elo0",
+          "elo1",
+          "elo_model",
+          "alpha",
+          "beta",
+          "iterations",
+          "spsa_alpha",
+          "spsa_gamma",
+          "a_ratio",
+          "pairs_per_perturbation",
+          "parameters",
+          "scale_method",
+          "syzygy",
+          "resign",
+          "draw",
+          "book",
+          "save_pgns",
+          "priority",
+          "throughput",
+          "profile",
+          "dev.profile",
+          "base.profile",
+          "network",
+          "dev.network",
+          "base.network",
+          "threads",
+          "dev.threads",
+          "base.threads",
+          "hash",
+          "dev.hash",
+          "base.hash",
+          "options",
+          "dev.options",
+          "base.options",
+          "base.ref"
+        ],
+        "title": "SettingPath",
+        "type": "string"
+      },
       "SetupRequest": {
         "properties": {
           "password": {
@@ -5349,6 +5436,9 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Source"
             },
+            "propertyNames": {
+              "$ref": "#/components/schemas/SettingPath"
+            },
             "title": "Sources",
             "type": "object"
           },
@@ -5557,7 +5647,7 @@
           },
           "changed": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ClonedPath"
             },
             "title": "Changed",
             "type": "array"
@@ -5586,6 +5676,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ClonedPath"
             },
             "title": "Original",
             "type": "object"
@@ -6097,6 +6190,9 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Source"
             },
+            "propertyNames": {
+              "$ref": "#/components/schemas/SettingPath"
+            },
             "title": "Sources",
             "type": "object"
           },
@@ -6106,6 +6202,9 @@
                 "$ref": "#/components/schemas/SettingLayer"
               },
               "type": "array"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/SettingPath"
             },
             "title": "Stack",
             "type": "object"

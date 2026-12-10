@@ -1,4 +1,5 @@
 import type {
+  ClonedPath,
   ClonedSide,
   Engine,
   InstanceDefaults,
@@ -283,7 +284,7 @@ export function settleClone(
 /** The original's value of a setting, if the clone's now differs from it. */
 export function changedSince(
   original: TestClone["original"],
-  path: string,
+  path: ClonedPath,
   current: JsonValue | null | undefined,
 ): { was: JsonValue | null } | undefined {
   if (current === undefined || !Object.hasOwn(original, path)) return undefined;

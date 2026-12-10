@@ -99,11 +99,13 @@ from plyforge.defaults import (
     SCHEDULING_SETTINGS,
     SHARED_TYPES,
     SIDED_SETTINGS,
+    ClonedPath,
     DefaultLayers,
     EngineLayer,
     PresetLayer,
     Resolution,
     Resolved,
+    SettingPath,
     Source,
     SpsaParameter,
     StackEntry,
@@ -374,7 +376,9 @@ def view_of(
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
-        sources={path: Source(source) for path, source in test.setting_sources.items()},
+        sources={
+            SettingPath(path): Source(source) for path, source in test.setting_sources.items()
+        },
         overrides=SIDED_SETTINGS.validate_python(test.overrides),
         preset=test.preset,
         title=test.title,
@@ -725,9 +729,9 @@ async def preview_test(
     settings = draft.resolution.settings
     return TestPreview(
         settings=_effective(draft),
-        sources={path: resolved.source for path, resolved in settings.items()},
+        sources={SettingPath(path): resolved.source for path, resolved in settings.items()},
         stack={
-            path: [
+            SettingPath(path): [
                 SettingLayer(source=e.source, label=e.label, value=e.value, applied=e.applied)
                 for e in resolved.stack
             ]
@@ -1047,9 +1051,9 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         overrides=draft.overrides,
         title=test.title,
         description=test.description,
-        original=original,
+        original={ClonedPath(path): value for path, value in original.items()},
         changed=[
-            path
+            ClonedPath(path)
             for path, value in original.items()
             if path not in current or current[path] != value
         ],

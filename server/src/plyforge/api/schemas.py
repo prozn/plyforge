@@ -21,12 +21,14 @@ from pydantic import (
 from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
+    ClonedPath,
     DraftOverrides,
     Hash,
     InstanceDefaults,
     PresetSettings,
     Priority,
     ProfileName,
+    SettingPath,
     SidedSettings,
     Source,
     SpsaParameter,
@@ -1002,7 +1004,7 @@ class Test(Model):
     # The defaults stack as it resolved at creation: the layer that gave each setting,
     # by path (`tc`, `dev.threads`); the author's Overrides as given, even those equal
     # to the default; and the Preset chosen. Empty for tests from before the stack.
-    sources: dict[str, Source]
+    sources: dict[SettingPath, Source]
     overrides: SidedSettings
     preset: str | None
     # The author's own words; empty if they gave none.
@@ -1332,8 +1334,8 @@ class TestPreview(Model):
     configuration), and every layer that gave one, lowest first."""
 
     settings: EffectiveSettings
-    sources: dict[str, Source]
-    stack: dict[str, list[SettingLayer]]
+    sources: dict[SettingPath, Source]
+    stack: dict[SettingPath, list[SettingLayer]]
     notices: list[Notice]
 
 
@@ -1435,8 +1437,8 @@ class TestClone(Model):
     overrides: DraftOverrides
     title: str
     description: str
-    original: dict[str, JsonValue | None]
-    changed: list[str]
+    original: dict[ClonedPath, JsonValue | None]
+    changed: list[ClonedPath]
 
 
 class TestUpdate(Model):

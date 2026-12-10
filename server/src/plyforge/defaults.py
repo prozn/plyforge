@@ -340,6 +340,28 @@ SIDE_SETTING_NAMES = tuple(setting.name for setting in SETTINGS if setting.scope
 SHARED_TYPES = SPSA_ONLY
 
 
+def _setting_paths() -> list[str]:
+    """Every path the API keys a setting by: a test-wide setting's name, a per-side one's
+    at each side (`dev.threads`) and without a side for an SPSA test's one configuration
+    (`threads`), and Base's Revision, which resolves with the settings."""
+    paths: list[str] = []
+    for setting in SETTINGS:
+        if setting.scope == Scope.SIDE:
+            paths += [setting.name, *(f"{side}.{setting.name}" for side in ("dev", "base"))]
+        else:
+            paths.append(setting.name)
+    return [*paths, "base.ref"]
+
+
+# A setting by its path, so the API's schema lists them. Built from `SETTINGS`, so a new
+# setting adds its paths.
+SettingPath = enum.StrEnum("SettingPath", {path: path for path in _setting_paths()})
+# A setting of a cloned test by path, or its Reference NPS, which a clone compares too.
+ClonedPath = enum.StrEnum(
+    "ClonedPath", {path: path for path in [*_setting_paths(), "reference_nps"]}
+)
+
+
 def resign_rule(stored: dict[str, JsonValue] | None) -> ResignAdjudication | None:
     """Rebuild a test's saved resignation adjudication rule from JSONB, or None if disabled."""
     return None if stored is None else ResignAdjudication.model_validate(stored)

@@ -1,4 +1,5 @@
 import {
+  type SettingPath as ApiSettingPath,
   type DrawAdjudication,
   EloModel,
   type JsonValue,
@@ -132,7 +133,8 @@ export interface ReportRow {
 }
 
 interface SettingDef {
-  path: string;
+  // A path the server keys settings by, so a row can't name one it doesn't.
+  path: ApiSettingPath;
   label: string;
   group: Group;
   types: readonly TestType[];
@@ -808,7 +810,10 @@ const TEST_WIDE_ROWS = [
 // Every setting the form shows, in the order it lists them.
 const ROWS = [...TEST_WIDE_ROWS, ...SIDE_SETTING_ROWS] as const satisfies readonly SettingDef[];
 
-/** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
+/**
+ * A setting by its path in the form: `tc`, or `dev.threads` for a side's. The server's
+ * `SettingPath` also has an SPSA test's paths without a side (`threads`) and `base.ref`.
+ */
 export type SettingPath = (typeof ROWS)[number]["path"];
 
 export interface SettingRow extends SettingDef {
@@ -877,7 +882,7 @@ export function reportRows(test: Test, section: ReportSection): ReportRow[] {
   });
 }
 
-function labelForType(path: string, label: string, type: TestType): string {
+function labelForType(path: SettingPath, label: string, type: TestType): string {
   if (type === "spsa") {
     const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === path);
     if (side) return side.sharedLabel;

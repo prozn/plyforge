@@ -478,6 +478,49 @@ export interface BuildProfileUpdate {
   reference_nps?: number | null;
 }
 
+export type ClonedPath = (typeof ClonedPath)[keyof typeof ClonedPath];
+
+export const ClonedPath = {
+  tc: "tc",
+  games: "games",
+  elo0: "elo0",
+  elo1: "elo1",
+  elo_model: "elo_model",
+  alpha: "alpha",
+  beta: "beta",
+  iterations: "iterations",
+  spsa_alpha: "spsa_alpha",
+  spsa_gamma: "spsa_gamma",
+  a_ratio: "a_ratio",
+  pairs_per_perturbation: "pairs_per_perturbation",
+  parameters: "parameters",
+  scale_method: "scale_method",
+  syzygy: "syzygy",
+  resign: "resign",
+  draw: "draw",
+  book: "book",
+  save_pgns: "save_pgns",
+  priority: "priority",
+  throughput: "throughput",
+  profile: "profile",
+  devprofile: "dev.profile",
+  baseprofile: "base.profile",
+  network: "network",
+  devnetwork: "dev.network",
+  basenetwork: "base.network",
+  threads: "threads",
+  devthreads: "dev.threads",
+  basethreads: "base.threads",
+  hash: "hash",
+  devhash: "dev.hash",
+  basehash: "base.hash",
+  options: "options",
+  devoptions: "dev.options",
+  baseoptions: "base.options",
+  baseref: "base.ref",
+  reference_nps: "reference_nps",
+} as const;
+
 /**
  * A side of a cloned test as its draft gives it: its Engine by slug, its Revision
  * (None for Base's when the original took its Engine's default Base ref) and its
@@ -1694,6 +1737,48 @@ export interface SettingLayer {
   value: JsonValue | null;
 }
 
+export type SettingPath = (typeof SettingPath)[keyof typeof SettingPath];
+
+export const SettingPath = {
+  tc: "tc",
+  games: "games",
+  elo0: "elo0",
+  elo1: "elo1",
+  elo_model: "elo_model",
+  alpha: "alpha",
+  beta: "beta",
+  iterations: "iterations",
+  spsa_alpha: "spsa_alpha",
+  spsa_gamma: "spsa_gamma",
+  a_ratio: "a_ratio",
+  pairs_per_perturbation: "pairs_per_perturbation",
+  parameters: "parameters",
+  scale_method: "scale_method",
+  syzygy: "syzygy",
+  resign: "resign",
+  draw: "draw",
+  book: "book",
+  save_pgns: "save_pgns",
+  priority: "priority",
+  throughput: "throughput",
+  profile: "profile",
+  devprofile: "dev.profile",
+  baseprofile: "base.profile",
+  network: "network",
+  devnetwork: "dev.network",
+  basenetwork: "base.network",
+  threads: "threads",
+  devthreads: "dev.threads",
+  basethreads: "base.threads",
+  hash: "hash",
+  devhash: "dev.hash",
+  basehash: "base.hash",
+  options: "options",
+  devoptions: "dev.options",
+  baseoptions: "base.options",
+  baseref: "base.ref",
+} as const;
+
 export interface SetupRequest {
   /**
    * @minLength 8
@@ -1838,8 +1923,6 @@ export interface SpsaSettings {
   spsa_gamma: number;
 }
 
-export type TestSources = { [key: string]: Source };
-
 /**
  * What someone may do to a test from its page, if its state allows it and they may
  * control the test. `edit` changes its priority or throughput.
@@ -1954,7 +2037,7 @@ export interface Test {
   results: TestResults;
   save_pgns: boolean;
   scale_method: ScaleMethod;
-  sources: TestSources;
+  sources: Partial<Record<SettingPath, Source>>;
   sprt: SprtSettings | null;
   spsa: SpsaSettings | null;
   spsa_progress: SpsaProgress | null;
@@ -1969,8 +2052,6 @@ export interface Test {
   workers: number;
 }
 
-export type TestCloneOriginal = { [key: string]: JsonValue | null };
-
 /**
  * A test's draft, to create again: its type, Revisions, Preset, Overrides other
  * than priority and throughput, and its author's words, in the shape a draft of its
@@ -1981,10 +2062,10 @@ export type TestCloneOriginal = { [key: string]: JsonValue | null };
  */
 export interface TestClone {
   base: ClonedSide | null;
-  changed: string[];
+  changed: ClonedPath[];
   description: string;
   dev: ClonedSide | null;
-  original: TestCloneOriginal;
+  original: Partial<Record<ClonedPath, JsonValue | null>>;
   overrides: DraftOverrides;
   preset: string | null;
   title: string;
@@ -2101,10 +2182,6 @@ export interface TestPausedEnvelope {
   type: "test.paused";
 }
 
-export type TestPreviewSources = { [key: string]: Source };
-
-export type TestPreviewStack = { [key: string]: SettingLayer[] };
-
 /**
  * What creating a draft now would give: each setting's effective value, the layer
  * that gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one
@@ -2113,8 +2190,8 @@ export type TestPreviewStack = { [key: string]: SettingLayer[] };
 export interface TestPreview {
   notices: Notice[];
   settings: EffectiveSettings;
-  sources: TestPreviewSources;
-  stack: TestPreviewStack;
+  sources: Partial<Record<SettingPath, Source>>;
+  stack: Partial<Record<SettingPath, SettingLayer[]>>;
 }
 
 /**
