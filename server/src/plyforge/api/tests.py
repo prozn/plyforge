@@ -32,6 +32,7 @@ from plyforge.api.deps import (
     TestEvents,
     Viewer,
     find_engine,
+    scheduling_forbidden,
     test_not_found,
 )
 from plyforge.api.engines import (
@@ -117,7 +118,7 @@ from plyforge.defaults import (
     stored_overrides,
 )
 from plyforge.models import AuditAction
-from plyforge.permissions import may_control, may_retry, may_set_priority
+from plyforge.permissions import may_control, may_retry, may_set_scheduling
 from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
@@ -490,17 +491,6 @@ def _bench_problem(at: SideAt, type_: str, detail: str) -> Problem:
     )
 
 
-def _priority_forbidden(loc: list[str | int]) -> Problem:
-    """Located at the priority the request gave: an Override, or a live test's edit."""
-    detail = "Only approvers may set a test's priority."
-    return Problem(
-        HTTPStatus.FORBIDDEN,
-        "priority-forbidden",
-        detail,
-        errors=[ValidationIssue(loc=loc, msg=detail, type="priority-forbidden")],
-    )
-
-
 # Where a draft gives a side: Dev or Base, or an SPSA test's Tuned configuration, which
 # plays both.
 type SideAt = Literal["dev", "base", "tuned"]
@@ -670,14 +660,18 @@ def _base_ref(ref: str | None, base_engine: models.Engine) -> Resolved:
     return Resolved(stack[-1].value, stack[-1].source, tuple(stack))
 
 
-def _check_priority(user: models.User, resolution: Resolution) -> None:
-    """Only an approver may choose a priority other than the one the defaults give."""
-    resolved = resolution.settings["priority"]
-    if resolved.source != Source.OVERRIDE or may_set_priority(user):
+def _check_scheduling(user: models.User, resolution: Resolution) -> None:
+    """Only an approver may choose a priority or throughput other than the one the
+    defaults give."""
+    if may_set_scheduling(user):
         return
-    below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
-    if not below or below[-1].value != resolved.value:
-        raise _priority_forbidden(["body", "overrides", "priority"])
+    for setting in SCHEDULING_SETTINGS:
+        resolved = resolution.settings[setting]
+        if resolved.source != Source.OVERRIDE:
+            continue
+        below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
+        if not below or below[-1].value != resolved.value:
+            raise scheduling_forbidden(setting, ["body", "overrides", setting])
 
 
 def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
@@ -726,7 +720,7 @@ async def preview_test(
     """Resolve a draft as creating it now would, without pinning its Revisions: each
     setting's effective value, the layer that gave it and every layer that gave one."""
     draft = await _resolution(db, services, body)
-    _check_priority(user, draft.resolution)
+    _check_scheduling(user, draft.resolution)
     settings = draft.resolution.settings
     return TestPreview(
         settings=_effective(draft),
@@ -782,11 +776,11 @@ async def create_test(
     both Revisions to commits; an SPSA test's one configuration resolves and pins once,
     for both sides. The test keeps each setting's effective value and the layer that
     gave it, and the Overrides as given, each side's under `dev` and `base`. Only
-    approvers may override the priority the defaults give."""
+    approvers may override the priority or throughput the defaults give."""
     user = auditor.actor
     draft = await _resolution(db, services, body)
     resolution = draft.resolution
-    _check_priority(user, resolution)
+    _check_scheduling(user, resolution)
     settings = _effective(draft)
     given = draft.given
     dev_profile = profile_named(draft.dev_engine, settings.dev.profile)
@@ -1368,10 +1362,14 @@ async def update_test(
 ) -> Test:
     """Change a pending, running or paused test's priority or throughput. Running
     Batches carry on; the change applies from the test's next Batch. Only approvers
-    may change the priority."""
+    may change either."""
     async with _controlled(db, services, auditor, test_id, models.TestAction.EDIT) as test:
-        if body.priority is not None and not may_set_priority(auditor.actor):
-            raise _priority_forbidden(["body", "priority"])
+        if not may_set_scheduling(auditor.actor):
+            if body.priority is not None:
+                raise scheduling_forbidden("priority", ["body", "priority"])
+            # The throughput it has, sent back unchanged, is no choice of throughput.
+            if body.throughput is not None and body.throughput != test.throughput:
+                raise scheduling_forbidden("throughput", ["body", "throughput"])
         edited: dict[str, str] = {}
         if body.priority is not None and body.priority != test.priority:
             test.priority = body.priority

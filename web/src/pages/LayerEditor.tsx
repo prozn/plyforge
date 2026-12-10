@@ -16,6 +16,15 @@ import {
 } from "./newTestForm";
 import { Messages, SettingEditor, SettingLabel, SourceTag } from "./SettingLine";
 
+/**
+ * What the viewer may change of a layer: nothing unless it's `editable`, and never its
+ * `locked` settings, such as a member's priority and throughput.
+ */
+export interface LayerAccess {
+  editable: boolean;
+  locked: ReadonlySet<string>;
+}
+
 /** A save's problems beside the settings they name, and the rest apart. */
 function layerErrors(
   kind: LayerKind,
@@ -40,7 +49,7 @@ function layerErrors(
  * in this layer, tagged with the layer's name, or the value it passes through from
  * below, tagged with where that comes from. Clicking a value edits it in place; ↺
  * clears it, so the layer below passes through again, where the layer may leave a
- * setting out. Edits wait for Save.
+ * setting out. Edits wait for Save. Locked settings show but don't change.
  */
 export function LayerEditor({
   kind,
@@ -51,7 +60,7 @@ export function LayerEditor({
   profiles,
   books,
   networks = [],
-  editable,
+  access,
   onSave,
   saving,
   error,
@@ -66,7 +75,7 @@ export function LayerEditor({
   books: readonly Book[];
   // A Preset's Engine's Networks, for the Network it may name.
   networks?: readonly Network[];
-  editable: boolean;
+  access: LayerAccess;
   onSave: (values: Overrides) => void;
   saving: boolean;
   error: Error | null;
@@ -93,6 +102,7 @@ export function LayerEditor({
           const shown = value === undefined ? "–" : format(row.path, value);
           const rowErrors = settingErrors(problems.fields, row.path);
           const isEditing = editing === row.path;
+          const changeable = access.editable && !access.locked.has(row.path);
           return (
             <div
               key={row.path}
@@ -115,7 +125,7 @@ export function LayerEditor({
                       setEditing(null);
                     }}
                   />
-                ) : editable ? (
+                ) : changeable ? (
                   <button
                     type="button"
                     onClick={() => setEditing(row.path)}
@@ -143,7 +153,7 @@ export function LayerEditor({
                       {tag.label}
                     </SourceTag>
                   )}
-                  {editable && clearable && given && (
+                  {changeable && clearable && given && (
                     <button
                       type="button"
                       title={below ? `Inherit ${below.label}'s value` : "Clear"}
@@ -174,7 +184,7 @@ export function LayerEditor({
             .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`)),
         ]}
       />
-      {editable && dirty && (
+      {access.editable && dirty && (
         <div className="flex gap-2">
           <Button size="sm" disabled={saving} onClick={() => onSave(values)}>
             Save

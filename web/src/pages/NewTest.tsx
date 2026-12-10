@@ -76,6 +76,7 @@ import {
 } from "./newTestForm";
 import { Messages, SettingLine } from "./SettingLine";
 import { TestTypeToggle } from "./TestTypeToggle";
+import { lockedSettings } from "./testSettings";
 import { useBooks } from "./useBooks";
 import { useNetworks } from "./useNetworks";
 
@@ -376,6 +377,8 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     cloned && shown
       ? changedSince(cloned.original, "base.ref", shown.settings.base.ref)
       : undefined;
+  // Priority and throughput are the approvers'; members take the defaults'.
+  const locked = lockedSettings(me);
   const line = (row: SettingRow) => {
     const rowErrors = settingErrors(problems.fields, row.path);
     const isEditing = editing?.path === row.path;
@@ -395,6 +398,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         subfieldErrors={rowErrors.subfields}
         notices={notices[row.path] ?? []}
         changed={changedFrom(row.path)}
+        locked={locked.has(row.path)}
         onEdit={() => setEditing({ path: row.path, wasChanged: row.path in overrides })}
         onDone={(value) => {
           if (value !== undefined) setEdits(withOverride(edits, row.path, type, value));

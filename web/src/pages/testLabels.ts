@@ -108,26 +108,26 @@ export function showsProgress(test: {
 
 type Viewer = Pick<User, "username" | "role">;
 
-/** Approvers and admins moderate the instance's work. */
-function moderates(viewer: Pick<User, "role">): boolean {
+/**
+ * Approvers and admins moderate the instance's work, and alone set its `approversOnly`
+ * settings, priority and throughput.
+ */
+export function moderates(viewer: Pick<User, "role">): boolean {
   return viewer.role === "approver" || viewer.role === "admin";
 }
 
 /**
  * The actions the viewer may take from the test page header: those its state allows,
- * which the server lists, if they wrote the test or are an approver. The server
- * enforces the same rules.
+ * which the server lists, if they wrote the test or are an approver. Edit changes only
+ * priority and throughput, so only those who may set them get it. The server enforces
+ * the same rules.
  */
 export function controlActions(
   test: Pick<Test, "author" | "actions">,
   viewer: Viewer,
 ): TestAction[] {
-  return test.author === viewer.username || moderates(viewer) ? test.actions : [];
-}
-
-/** Priority is the approvers'; members see it read-only. */
-export function maySetPriority(viewer: Pick<User, "role">): boolean {
-  return moderates(viewer);
+  if (test.author !== viewer.username && !moderates(viewer)) return [];
+  return moderates(viewer) ? test.actions : test.actions.filter((a) => a !== "edit");
 }
 
 /**

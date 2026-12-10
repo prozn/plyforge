@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
 import { Field } from "./Field";
-import { controlActions, maySetPriority } from "./testLabels";
+import { controlActions } from "./testLabels";
 
 type StateAction = Exclude<TestAction, "edit" | "delete">;
 
@@ -100,29 +100,22 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
         </p>
       )}
       {editing && actions.includes("edit") && (
-        <SchedulingForm
-          test={test}
-          priority={maySetPriority(me)}
-          onDone={() => setEditing(false)}
-          onSaved={show}
-        />
+        <SchedulingForm test={test} onDone={() => setEditing(false)} onSaved={show} />
       )}
     </div>
   );
 }
 
 /**
- * Priority and throughput, the settings a live test may change. Only approvers see
- * priority, which members leave as it is.
+ * Priority and throughput, the settings a live test may change. Only approvers get the
+ * form; everyone sees the values in the test's report.
  */
 function SchedulingForm({
   test,
-  priority,
   onDone,
   onSaved,
 }: {
   test: Test;
-  priority: boolean;
   onDone: () => void;
   onSaved: (test: Test) => void;
 }) {
@@ -138,7 +131,7 @@ function SchedulingForm({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     save.mutate({
-      ...(priority && { priority: Number(form.get("priority")) }),
+      priority: Number(form.get("priority")),
       throughput: Number(form.get("throughput")),
     });
   }
@@ -149,23 +142,21 @@ function SchedulingForm({
       className="flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
-      {priority && (
-        <Field label="Priority" hint="Workers play only the highest priority they may">
-          {(id) => (
-            <Input
-              id={id}
-              name="priority"
-              type="number"
-              min={-1000}
-              max={1000}
-              step={1}
-              required
-              defaultValue={test.priority}
-              className="w-28"
-            />
-          )}
-        </Field>
-      )}
+      <Field label="Priority" hint="Workers play only the highest priority they may">
+        {(id) => (
+          <Input
+            id={id}
+            name="priority"
+            type="number"
+            min={-1000}
+            max={1000}
+            step={1}
+            required
+            defaultValue={test.priority}
+            className="w-28"
+          />
+        )}
+      </Field>
       <Field label="Throughput" hint="Share of threads within the priority, 100 by default">
         {(id) => (
           <Input

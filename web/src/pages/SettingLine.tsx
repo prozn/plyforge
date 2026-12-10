@@ -100,7 +100,8 @@ export function SourceTag({
 /**
  * One setting: its effective value and the layer it comes from, with the whole stack on
  * hover. Clicking the value edits it in place; an edit that finishes becomes an
- * Override, even one equal to the default.
+ * Override, even one equal to the default. A `locked` setting, such as a member's
+ * priority, shows but doesn't change; an Override of it may still be reset.
  */
 export function SettingLine({
   row,
@@ -116,6 +117,7 @@ export function SettingLine({
   subfieldErrors = {},
   notices,
   changed,
+  locked = false,
   onEdit,
   onDone,
   onReset,
@@ -135,6 +137,7 @@ export function SettingLine({
   notices: string[];
   // In a clone, the original's value where the setting now differs from it.
   changed?: { was: JsonValue | null; test: number };
+  locked?: boolean;
   onEdit: () => void;
   onDone: (value: OverrideValue | undefined) => void;
   onReset: () => void;
@@ -153,6 +156,29 @@ export function SettingLine({
       ? "…"
       : format(effectiveValue(layers, row.path, overrides));
   const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
+  const content = (
+    <>
+      <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>{shown}</span>
+      {overridden && below !== undefined && (
+        <span className="text-muted-foreground ml-2">
+          {sameAsDefault ? (
+            "(same as default)"
+          ) : (
+            <span className="line-through">{format(below.value)}</span>
+          )}
+        </span>
+      )}
+      {changed && (
+        <span
+          className="ml-2 font-sans text-xs text-rose-600"
+          title={`Test #${changed.test} had ${format(changed.was)}`}
+          data-testid="clone-changed"
+        >
+          #{changed.test}: {format(changed.was)}
+        </span>
+      )}
+    </>
+  );
   return (
     <div
       className={cn(
@@ -174,6 +200,8 @@ export function SettingLine({
             subfieldErrors={subfieldErrors}
             onDone={onDone}
           />
+        ) : locked ? (
+          <span className="truncate">{content}</span>
         ) : (
           <button
             type="button"
@@ -182,27 +210,7 @@ export function SettingLine({
             aria-label={`${label}: ${shown}. Change`}
             title={editor.kind === "parameters" ? parametersTitle(value) : undefined}
           >
-            <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>
-              {shown}
-            </span>
-            {overridden && below !== undefined && (
-              <span className="text-muted-foreground ml-2">
-                {sameAsDefault ? (
-                  "(same as default)"
-                ) : (
-                  <span className="line-through">{format(below.value)}</span>
-                )}
-              </span>
-            )}
-            {changed && (
-              <span
-                className="ml-2 font-sans text-xs text-rose-600"
-                title={`Test #${changed.test} had ${format(changed.was)}`}
-                data-testid="clone-changed"
-              >
-                #{changed.test}: {format(changed.was)}
-              </span>
-            )}
+            {content}
             <span className="text-muted-foreground ml-2 text-xs opacity-0 group-hover:opacity-100">
               edit
             </span>

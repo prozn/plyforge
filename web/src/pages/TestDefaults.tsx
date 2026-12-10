@@ -8,10 +8,13 @@ import {
 import type { TestType } from "@/api/generated/model";
 import { fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { PageHeader } from "./Field";
-import { LayerEditor, usePreviewRefresh } from "./LayerEditor";
+import { type LayerAccess, LayerEditor, usePreviewRefresh } from "./LayerEditor";
 import type { Overrides } from "./newTestForm";
 import { TestTypeToggle } from "./TestTypeToggle";
 import { useBooks } from "./useBooks";
+
+// Only admins reach the instance's defaults, and they may change every setting.
+const ADMIN: LayerAccess = { editable: true, locked: new Set() };
 
 /** The instance's test defaults for each test type, for admins: the bottom of every test's
  * defaults stack. */
@@ -54,7 +57,7 @@ function InstanceDefaultsEditor({ type }: { type: TestType }) {
       inherited={() => undefined}
       profiles={[]}
       books={books}
-      editable
+      access={ADMIN}
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}
       error={mutation.error}

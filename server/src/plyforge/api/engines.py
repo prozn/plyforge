@@ -26,6 +26,7 @@ from plyforge.api.deps import (
     SessionAuditor,
     Viewer,
     require_session,
+    scheduling_forbidden,
 )
 from plyforge.api.schemas import (
     BuildProfile,
@@ -54,6 +55,7 @@ from plyforge.credentials import credential_for, same_origin, verified_read_only
 from plyforge.defaults import (
     INSTANCE_DEFAULTS,
     PRESET_SETTINGS,
+    SCHEDULING_SETTINGS,
     SIDED_SETTINGS,
     TYPE_LABELS,
     PresetSettings,
@@ -66,7 +68,7 @@ from plyforge.defaults import (
     with_profile_renamed,
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
-from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_priority
+from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, listed
 
 if TYPE_CHECKING:
@@ -706,7 +708,7 @@ async def _make_default(
 
 async def _lock(db: Db, engine: models.Engine) -> None:
     """Lock the Engine's row and reload it, with its Build profiles, defaults and
-    Presets, for a change that checks them before it writes: a priority kept as it was,
+    Presets, for a change that checks them before it writes: scheduling kept as it was,
     or a profile no defaults or Preset name. Concurrent such changes then take turns,
     each checking what the last one committed."""
     await db.execute(
@@ -849,20 +851,23 @@ async def delete_build_profile(
     return await _commit_view(db, engine)
 
 
-def _check_priority_kept(
-    user: models.User, before: Mapping[str, JsonValue], after: Mapping[str, JsonValue]
+def _check_scheduling_kept(
+    user: models.User,
+    before: Mapping[str, JsonValue],
+    after: Mapping[str, JsonValue],
+    at: tuple[str, ...],
 ) -> None:
-    """A default priority is an approver's call, as a test's priority is: others may
-    change the rest of a layer, keeping its priority, or its absence, as it is."""
-    kept = before.get("priority") == after.get("priority") and (
-        ("priority" in before) == ("priority" in after)
-    )
-    if not kept and not may_set_priority(user):
-        raise Problem(
-            HTTPStatus.FORBIDDEN,
-            "priority-forbidden",
-            "Only approvers may set or change a default priority.",
+    """A default priority or throughput is an approver's call, as a test's is: others
+    may change the rest of a layer, keeping each, or its absence, as it is. `at` is
+    where the request gave the layer's settings."""
+    if may_set_scheduling(user):
+        return
+    for setting in SCHEDULING_SETTINGS:
+        kept = before.get(setting) == after.get(setting) and (
+            (setting in before) == (setting in after)
         )
+        if not kept:
+            raise scheduling_forbidden(setting, [*at, setting])
 
 
 @router.get("/{slug}/defaults/{test_type}")
@@ -903,7 +908,8 @@ async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependenc
     auditor: CurrentAuditor,
 ) -> SidedSettings:
     """Replace the Engine's test defaults for a test type. Its Owners and approvers may;
-    a default priority is an approver's. Tests already created keep their settings."""
+    a default priority or throughput is an approver's. Tests already created keep their
+    settings."""
     check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     after: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(body, mode="json")
@@ -916,7 +922,7 @@ async def set_engine_defaults(  # noqa: PLR0913  # the request and its dependenc
         row = models.EngineDefaults(type=test_type, settings={})
         engine.defaults.append(row)
     before = row.settings
-    _check_priority_kept(auditor.actor, before, after)
+    _check_scheduling_kept(auditor.actor, before, after, ("body",))
     row.settings = after
     if changed := layer_changes(before, after):
         auditor.record(
@@ -958,7 +964,7 @@ async def _checked_preset_settings(  # noqa: PLR0913  # the Preset and what chec
 ) -> dict[str, JsonValue]:
     """A Preset's settings as stored, once its Build profile is the Engine's, its Book
     is live, its Network is a live one of the Engine's and anyone but an approver keeps
-    the priority it had (`before`)."""
+    the priority and throughput it had (`before`)."""
     stored: dict[str, JsonValue] = PRESET_SETTINGS.dump_python(settings, mode="json")
     issues = preset_issues(settings, engine.profile_names, ("body", field))
     issues += await layer_book_issues(db, services.books, stored, ("body", field))
@@ -972,7 +978,7 @@ async def _checked_preset_settings(  # noqa: PLR0913  # the Preset and what chec
     )
     if issues:
         raise Invalid(issues)
-    _check_priority_kept(user, before, stored)
+    _check_scheduling_kept(user, before, stored, ("body", field))
     return stored
 
 
@@ -981,7 +987,8 @@ async def create_preset(
     engine: PathEngine, body: PresetCreate, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> Engine:
     """Add a Preset, from its settings or from a test draft's Overrides ("Save as
-    Preset"). The Engine's Owners and approvers may; a priority is an approver's."""
+    Preset"). The Engine's Owners and approvers may; a priority or throughput is an
+    approver's."""
     check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     _check_preset_name_free(engine, body.name)

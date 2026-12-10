@@ -15,8 +15,9 @@ def may_revoke_token(user: User, owner_id: int) -> bool:
     return user.id == owner_id or has_role(user, Role.ADMIN)
 
 
-def may_set_priority(user: User) -> bool:
-    """Priority is the approvers'; a member's tests keep the default."""
+def may_set_scheduling(user: User) -> bool:
+    """Priority and throughput are the approvers': a member's tests keep the values the
+    defaults give, and the values an approver set."""
     return has_role(user, Role.APPROVER)
 
 
