@@ -152,6 +152,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "parameters": None,
         "scale_method": "base",
         "syzygy": None,
+        "resign": None,
+        "draw": None,
         "book": None,
         "save_pgns": False,
         "priority": 0,
@@ -187,6 +189,8 @@ async def test_a_mixed_engine_draft_resolves_through_every_layer(
         "beta": "instance",
         "scale_method": "instance",
         "syzygy": "instance",
+        "resign": "instance",
+        "draw": "instance",
         "book": "instance",
         "save_pgns": "instance",
         "priority": "instance",
@@ -857,3 +861,182 @@ async def test_extra_options_are_checked_on_save_at_the_field(
         json={**shipped, "options": ""},
     )
     assert forbidden.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+
+
+async def test_adjudication_rules_default_off_and_resolve_independently_through_layers(
+    instance: Instance, stub_engine: StubEngineRepo, tmp_path: Path
+) -> None:
+    await _two_engines(instance, stub_engine, tmp_path)
+    # Both rules are off by default across every test type.
+    for test_type in ("fixed_games", "sprt", "spsa"):
+        shipped = (await instance.client.get(f"/api/v1/instance/defaults/{test_type}")).json()
+        assert shipped["resign"] is None
+        assert shipped["draw"] is None
+
+    inst_resign = {"move_count": 3, "score": 600, "two_sided": False}
+    inst_draw = {"move_number": 34, "move_count": 8, "score": 20}
+    shipped = (await instance.client.get("/api/v1/instance/defaults/sprt")).json()
+    await _put(
+        instance.client,
+        "/api/v1/instance/defaults/sprt",
+        {**shipped, "resign": inst_resign, "draw": inst_draw},
+    )
+
+    # Dev's Engine overrides resign and leaves draw omitted (inherits instance).
+    # Base's Engine's test-wide settings never apply.
+    eng_resign = {"move_count": 4, "score": 500, "two_sided": True}
+    await _put(
+        instance.client,
+        "/api/v1/engines/stub/defaults/sprt",
+        {"resign": eng_resign},
+    )
+    await _put(
+        instance.client,
+        "/api/v1/engines/other/defaults/sprt",
+        {"resign": None, "draw": None},
+    )
+    inherited = await _preview(instance, MIXED_DRAFT)
+    assert inherited["settings"]["resign"] == eng_resign
+    assert inherited["sources"]["resign"] == "engine"
+    assert inherited["settings"]["draw"] == inst_draw
+    assert inherited["sources"]["draw"] == "instance"
+
+    # Preset explicitly disables resign while overriding draw; Syzygy stays independent.
+    preset_draw = {"move_number": 40, "move_count": 6, "score": 10}
+    syzygy_pieces = 5
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={
+            "name": "Adj",
+            "settings": {"resign": None, "draw": preset_draw, "syzygy": syzygy_pieces},
+        },
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+    from_preset = await _preview(instance, {**MIXED_DRAFT, "preset": "Adj"})
+    assert from_preset["settings"]["resign"] is None
+    assert from_preset["sources"]["resign"] == "preset"
+    assert from_preset["settings"]["draw"] == preset_draw
+    assert from_preset["sources"]["draw"] == "preset"
+    assert from_preset["settings"]["syzygy"] == syzygy_pieces
+
+    # Override turns resign back on and explicitly disables draw.
+    override_resign = {"move_count": 5, "score": 700, "two_sided": False}
+    overridden = await _preview(
+        instance,
+        {
+            **MIXED_DRAFT,
+            "preset": "Adj",
+            "overrides": {"resign": override_resign, "draw": None},
+        },
+    )
+    assert overridden["settings"]["resign"] == override_resign
+    assert overridden["sources"]["resign"] == "override"
+    assert overridden["settings"]["draw"] is None
+    assert overridden["sources"]["draw"] == "override"
+    assert overridden["settings"]["syzygy"] == syzygy_pieces
+    assert [(e["source"], e["value"]) for e in overridden["stack"]["resign"]] == [
+        ("instance", inst_resign),
+        ("engine", eng_resign),
+        ("preset", None),
+        ("override", override_resign),
+    ]
+    assert [(e["source"], e["value"]) for e in overridden["stack"]["draw"]] == [
+        ("instance", inst_draw),
+        ("preset", preset_draw),
+        ("override", None),
+    ]
+
+
+async def test_adjudication_rules_snapshot_carry_to_batches_and_clone(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    # Default test snapshots both rules as None and sends None on its Batch.
+    plain = await _create(instance, DRAFT)
+    assert plain["resign"] is None
+    assert plain["draw"] is None
+    assert plain["sources"]["resign"] == "instance"
+    assert plain["sources"]["draw"] == "instance"
+
+    preset_resign = {"move_count": 3, "score": 600, "two_sided": True}
+    preset_draw = {"move_number": 34, "move_count": 8, "score": 20}
+    preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "Fast", "settings": {"resign": preset_resign, "draw": preset_draw}},
+    )
+    assert preset.status_code == HTTPStatus.CREATED, preset.text
+
+    # Create a test inheriting resign from Preset and explicitly disabling draw.
+    overrides = {"draw": None}
+    test = await _create(instance, {**DRAFT, "preset": "Fast", "overrides": overrides})
+    assert test["resign"] == preset_resign
+    assert test["draw"] is None
+    assert test["sources"]["resign"] == "preset"
+    assert test["sources"]["draw"] == "override"
+
+    # Editing the Preset afterwards doesn't change the saved test.
+    updated_resign = {"move_count": 4, "score": 700, "two_sided": False}
+    patched = await instance.client.patch(
+        "/api/v1/engines/stub/presets/Fast",
+        json={"settings": {"resign": updated_resign, "draw": preset_draw}},
+    )
+    assert patched.status_code == HTTPStatus.OK, patched.text
+    saved = (await instance.client.get(f"/api/v1/tests/{test['id']}")).json()
+    assert saved["resign"] == preset_resign
+    assert saved["draw"] is None
+
+    # Worker Batch carries the test's saved rules.
+    await instance.client.post(f"/api/v1/tests/{plain['id']}/pause")
+    token = (await instance.new_worker_token())["token"]
+    async with raw_worker(instance, token, threads=1) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        assert batch["test_id"] == test["id"]
+        assert batch["resign"] == preset_resign
+        assert batch["draw"] is None
+
+    # Cloning carries over explicit Overrides and flags re-resolved Preset changes.
+    clone = (await instance.client.get(f"/api/v1/tests/{test['id']}/clone")).json()
+    assert clone["overrides"] == overrides
+    assert clone["original"]["resign"] == preset_resign
+    assert clone["original"]["draw"] is None
+    assert "resign" in clone["changed"]
+    assert "draw" not in clone["changed"]
+
+
+async def test_adjudication_rules_are_validated_at_each_field(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    refused = await instance.client.post(
+        "/api/v1/tests",
+        json={
+            **DRAFT,
+            "overrides": {
+                "resign": {"move_count": 0, "score": 0, "two_sided": False},
+                "draw": {"move_number": 0, "move_count": 0, "score": -1},
+            },
+        },
+    )
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    locs = {tuple(e["loc"]) for e in refused.json()["errors"]}
+    assert ("body", "overrides", "resign", "move_count") in locs
+    assert ("body", "overrides", "resign", "score") in locs
+    assert ("body", "overrides", "draw", "move_number") in locs
+    assert ("body", "overrides", "draw", "move_count") in locs
+    assert ("body", "overrides", "draw", "score") in locs
+
+    # Draw score of 0 cp is valid.
+    zero_draw = await _preview(
+        instance,
+        {**DRAFT, "overrides": {"draw": {"move_number": 40, "move_count": 6, "score": 0}}},
+    )
+    assert zero_draw["settings"]["draw"] == {"move_number": 40, "move_count": 6, "score": 0}
+
+    # Invalid values on a Preset report their field paths under body.settings.
+    bad_preset = await instance.client.post(
+        "/api/v1/engines/stub/presets",
+        json={"name": "BadAdj", "settings": {"resign": {"move_count": 3, "score": -10}}},
+    )
+    assert bad_preset.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert bad_preset.json()["errors"][0]["loc"] == ["body", "settings", "resign", "score"]

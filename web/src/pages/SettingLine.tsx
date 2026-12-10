@@ -1,10 +1,13 @@
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import type { Book, JsonValue, Network, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import {
+  type AdjudicationPath,
+  asDraw,
   asParameters,
+  asResign,
   defaultLayer,
   type Editor,
   effectiveValue,
@@ -111,6 +114,7 @@ export function SettingLine({
   networks,
   editing,
   errors,
+  subfieldErrors = {},
   notices,
   changed,
   onEdit,
@@ -128,6 +132,7 @@ export function SettingLine({
   networks: readonly Network[];
   editing: boolean;
   errors: string[];
+  subfieldErrors?: Readonly<Record<string, string[]>>;
   notices: string[];
   // In a clone, the original's value where the setting now differs from it.
   changed?: { was: JsonValue | null; test: number };
@@ -167,6 +172,7 @@ export function SettingLine({
             profiles={profiles}
             books={books}
             networks={networks}
+            subfieldErrors={subfieldErrors}
             onDone={onDone}
           />
         ) : (
@@ -247,6 +253,7 @@ export function SettingEditor({
   profiles,
   books,
   networks = [],
+  subfieldErrors = {},
   onDone,
 }: {
   editor: Editor;
@@ -255,10 +262,21 @@ export function SettingEditor({
   profiles: string[];
   books: readonly Book[];
   networks?: readonly Network[];
+  subfieldErrors?: Readonly<Record<string, string[]>>;
   onDone: (value: OverrideValue | undefined) => void;
 }) {
   if (editor.kind === "parameters") {
     return <ParametersEditor label={label} initial={initial} onDone={onDone} />;
+  }
+  if (editor.kind === "resign" || editor.kind === "draw") {
+    return (
+      <AdjudicationEditor
+        kind={editor.kind}
+        initial={initial}
+        subfieldErrors={subfieldErrors}
+        onDone={onDone}
+      />
+    );
   }
   return (
     <ValueEditor
@@ -292,7 +310,7 @@ function ValueEditor({
   networks,
   onDone,
 }: {
-  editor: Exclude<Editor, { kind: "parameters" }>;
+  editor: Exclude<Editor, { kind: "parameters" | "resign" | "draw" }>;
   label: string;
   initial: unknown;
   profiles: string[];
@@ -453,6 +471,242 @@ function ParametersEditor({
         One per line: name, int or float, start, min, max, c_end, r_end. Ctrl+Enter to finish.
       </p>
       {error && <Messages errors={[error]} />}
+    </div>
+  );
+}
+
+function parseNumberInput(text: string): number | undefined {
+  const trimmed = text.trim();
+  if (trimmed === "") return undefined;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+interface NumberFieldSpec {
+  key: string;
+  label: string;
+  ariaLabel: string;
+  placeholder: string;
+  width: string;
+  autoFocus?: boolean;
+}
+
+const ADJUDICATION_FIELDS: Record<AdjudicationPath, readonly NumberFieldSpec[]> = {
+  resign: [
+    {
+      key: "move_count",
+      label: "Moves",
+      ariaLabel: "Resign move count",
+      placeholder: "3",
+      width: "w-20",
+      autoFocus: true,
+    },
+    {
+      key: "score",
+      label: "Score (cp)",
+      ariaLabel: "Resign score",
+      placeholder: "600",
+      width: "w-24",
+    },
+  ],
+  draw: [
+    {
+      key: "move_number",
+      label: "Move #",
+      ariaLabel: "Draw starting move number",
+      placeholder: "34",
+      width: "w-20",
+      autoFocus: true,
+    },
+    {
+      key: "move_count",
+      label: "Moves",
+      ariaLabel: "Draw move count",
+      placeholder: "8",
+      width: "w-20",
+    },
+    {
+      key: "score",
+      label: "Score (cp)",
+      ariaLabel: "Draw score",
+      placeholder: "20",
+      width: "w-24",
+    },
+  ],
+};
+
+function NumberField({
+  spec,
+  value,
+  invalid,
+  onChange,
+  onKeyDown,
+}: {
+  spec: NumberFieldSpec;
+  value: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-1 text-xs">
+      <label htmlFor={id} className="text-muted-foreground font-sans">
+        {spec.label}
+      </label>
+      <Input
+        id={id}
+        aria-label={spec.ariaLabel}
+        aria-invalid={invalid}
+        autoFocus={spec.autoFocus}
+        type="number"
+        step="1"
+        placeholder={spec.placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        className={cn("h-7 font-mono text-[13px]", spec.width)}
+      />
+    </div>
+  );
+}
+
+function initialRuleValues(kind: AdjudicationPath, initial: unknown): Record<string, string> {
+  if (kind === "resign") {
+    const start = asResign(initial);
+    return {
+      move_count: start ? String(start.move_count) : "",
+      score: start ? String(start.score) : "",
+    };
+  }
+  const start = asDraw(initial);
+  return {
+    move_number: start ? String(start.move_number) : "",
+    move_count: start ? String(start.move_count) : "",
+    score: start ? String(start.score) : "",
+  };
+}
+
+/**
+ * Shared inline editor for fastchess `-resign` and `-draw` adjudication rules.
+ * Applies structured values on Apply/Enter, explicitly disables on Off (`null`), and
+ * cancels on Cancel/Escape.
+ */
+function AdjudicationEditor({
+  kind,
+  initial,
+  subfieldErrors,
+  onDone,
+}: {
+  kind: AdjudicationPath;
+  initial: unknown;
+  subfieldErrors: Readonly<Record<string, string[]>>;
+  onDone: (value: OverrideValue | undefined) => void;
+}) {
+  const fields = ADJUDICATION_FIELDS[kind];
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    initialRuleValues(kind, initial),
+  );
+  const [twoSided, setTwoSided] = useState(() =>
+    kind === "resign" ? (asResign(initial)?.two_sided ?? false) : false,
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = () => {
+    const parsed: Record<string, number> = {};
+    for (const field of fields) {
+      const value = parseNumberInput(values[field.key] ?? "");
+      if (value === undefined) {
+        setError(
+          kind === "resign"
+            ? "Enter a consecutive move count and score threshold."
+            : "Enter a starting move number, consecutive move count, and score threshold.",
+        );
+        return;
+      }
+      parsed[field.key] = value;
+    }
+    if (kind === "resign") {
+      onDone({
+        move_count: parsed.move_count ?? 0,
+        score: parsed.score ?? 0,
+        two_sided: twoSided,
+      });
+    } else {
+      onDone({
+        move_number: parsed.move_number ?? 0,
+        move_count: parsed.move_count ?? 0,
+        score: parsed.score ?? 0,
+      });
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      apply();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onDone(undefined);
+    }
+  };
+
+  return (
+    <div className="grid min-w-0 gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {fields.map((spec) => (
+          <NumberField
+            key={spec.key}
+            spec={spec}
+            value={values[spec.key] ?? ""}
+            invalid={subfieldErrors[spec.key] !== undefined}
+            onChange={(next) => {
+              setValues({ ...values, [spec.key]: next });
+              setError(null);
+            }}
+            onKeyDown={onKeyDown}
+          />
+        ))}
+        {kind === "resign" && (
+          <label className="flex items-center gap-1 font-sans text-xs">
+            <input
+              type="checkbox"
+              aria-label="Resign two-sided"
+              checked={twoSided}
+              onChange={(event) => setTwoSided(event.target.checked)}
+            />
+            <span>Two-sided</span>
+          </label>
+        )}
+        <button
+          type="button"
+          onClick={apply}
+          className="text-foreground shrink-0 font-sans text-xs font-medium hover:text-amber-600"
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          onClick={() => onDone(null)}
+          className="text-muted-foreground shrink-0 font-sans text-xs hover:text-amber-600"
+        >
+          Off
+        </button>
+        <button
+          type="button"
+          onClick={() => onDone(undefined)}
+          className="text-muted-foreground shrink-0 font-sans text-xs hover:text-foreground"
+        >
+          Cancel
+        </button>
+      </div>
+      <div className="font-sans">
+        {error && <Messages errors={[error]} />}
+        {fields.map((spec) => (
+          <Messages key={spec.key} errors={subfieldErrors[spec.key]} />
+        ))}
+        {kind === "resign" && <Messages errors={subfieldErrors.two_sided} />}
+      </div>
     </div>
   );
 }

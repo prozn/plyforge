@@ -28,6 +28,8 @@ const preview: TestPreview = {
     parameters: null,
     scale_method: "base",
     syzygy: null,
+    resign: null,
+    draw: null,
     book: null,
     save_pgns: false,
     priority: 0,
@@ -374,5 +376,60 @@ describe("extra UCI options", () => {
     expect(tag()?.textContent).toBe("Override");
     act(() => button("Reset Dev extra UCI options")?.click());
     expect(onReset).toHaveBeenCalledOnce();
+  });
+});
+
+describe("adjudication editors", () => {
+  const setInput = (label: string, value: string) => {
+    const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw new Error(`no input ${label}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("edits resign adjudication in place, supports two-sided and explicit off", () => {
+    const onDone = vi.fn();
+    render({ row: row("resign"), editing: true, onDone });
+    act(() => {
+      setInput("Resign move count", "3");
+      setInput("Resign score", "600");
+      container.querySelector<HTMLInputElement>('input[aria-label="Resign two-sided"]')?.click();
+    });
+    act(() => {
+      const apply = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Apply",
+      );
+      apply?.click();
+    });
+    expect(onDone).toHaveBeenLastCalledWith({ move_count: 3, score: 600, two_sided: true });
+
+    act(() => {
+      const off = [...container.querySelectorAll("button")].find((b) => b.textContent === "Off");
+      off?.click();
+    });
+    expect(onDone).toHaveBeenLastCalledWith(null);
+  });
+
+  it("edits draw adjudication in place and supports explicit off", () => {
+    const onDone = vi.fn();
+    render({ row: row("draw"), editing: true, onDone });
+    act(() => {
+      setInput("Draw starting move number", "34");
+      setInput("Draw move count", "8");
+      setInput("Draw score", "20");
+    });
+    act(() => {
+      const apply = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === "Apply",
+      );
+      apply?.click();
+    });
+    expect(onDone).toHaveBeenLastCalledWith({ move_number: 34, move_count: 8, score: 20 });
+
+    act(() => {
+      const off = [...container.querySelectorAll("button")].find((b) => b.textContent === "Off");
+      off?.click();
+    });
+    expect(onDone).toHaveBeenLastCalledWith(null);
   });
 });

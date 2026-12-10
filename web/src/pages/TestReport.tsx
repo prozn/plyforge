@@ -360,6 +360,18 @@ function Configuration({ test }: { test: Test }) {
       value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
       paths: ["syzygy"],
     },
+    {
+      term: "Resign",
+      value: formatValue("resign", test.resign),
+      testId: "resign",
+      paths: ["resign"],
+    },
+    {
+      term: "Draw",
+      value: formatValue("draw", test.draw),
+      testId: "draw",
+      paths: ["draw"],
+    },
     { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
     { term: "Save PGNs", value: formatValue("save_pgns", test.save_pgns), paths: ["save_pgns"] },
     ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {

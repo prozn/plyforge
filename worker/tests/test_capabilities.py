@@ -9,7 +9,7 @@ from fake_batch import batch
 from fake_toolchain import BASICS, FakeTools
 from pydantic import ValidationError
 
-from plyforge_protocol import Capabilities, OperatingSystem
+from plyforge_protocol import Capabilities, DrawAdjudication, OperatingSystem, ResignAdjudication
 from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_pieces
 from plyforge_worker.games import fastchess_command
 
@@ -63,6 +63,61 @@ def test_a_test_needing_syzygy_adjudicates_with_the_workers_tables() -> None:
 
     assert "-tb" not in plain
     assert needed[needed.index("-tb") : needed.index("-tb") + 4] == ["-tb", "/tb", "-tbpieces", "6"]
+
+
+def _flag_args(command: list[str], flag: str, count: int) -> list[str]:
+    start = command.index(flag)
+    return command[start : start + count]
+
+
+def test_resign_and_draw_adjudication_flags_are_passed_only_when_enabled() -> None:
+    resign = ResignAdjudication(move_count=3, score=600, two_sided=False)
+    resign_two_sided = ResignAdjudication(move_count=4, score=500, two_sided=True)
+    draw = DrawAdjudication(move_number=34, move_count=8, score=20)
+    draw_zero = DrawAdjudication(move_number=40, move_count=6, score=0)
+
+    neither = fastchess_command(Path("fc"), batch(), (Path("d"), Path("b")), "1+0")
+    assert "-resign" not in neither
+    assert "-draw" not in neither
+
+    only_resign = fastchess_command(Path("fc"), batch(resign=resign), (Path("d"), Path("b")), "1+0")
+    assert _flag_args(only_resign, "-resign", 4) == [
+        "-resign",
+        "movecount=3",
+        "score=600",
+        "twosided=false",
+    ]
+    assert "-draw" not in only_resign
+
+    only_draw = fastchess_command(Path("fc"), batch(draw=draw_zero), (Path("d"), Path("b")), "1+0")
+    assert _flag_args(only_draw, "-draw", 4) == [
+        "-draw",
+        "movenumber=40",
+        "movecount=6",
+        "score=0",
+    ]
+    assert "-resign" not in only_draw
+
+    both_with_syzygy = fastchess_command(
+        Path("fc"),
+        batch(resign=resign_two_sided, draw=draw, syzygy=5),
+        (Path("d"), Path("b")),
+        "1+0",
+        "/tb",
+    )
+    assert _flag_args(both_with_syzygy, "-resign", 4) == [
+        "-resign",
+        "movecount=4",
+        "score=500",
+        "twosided=true",
+    ]
+    assert _flag_args(both_with_syzygy, "-draw", 4) == [
+        "-draw",
+        "movenumber=34",
+        "movecount=8",
+        "score=20",
+    ]
+    assert _flag_args(both_with_syzygy, "-tb", 4) == ["-tb", "/tb", "-tbpieces", "5"]
 
 
 def test_single_threaded_games_are_pinned_to_the_cpu_list() -> None:

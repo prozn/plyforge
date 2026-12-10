@@ -53,6 +53,7 @@ import {
   groupLabel,
   isNetworkPath,
   labelOf,
+  matchesShownPath,
   type Overrides,
   overridesOf,
   presetNotes,
@@ -64,6 +65,7 @@ import {
   type Side,
   type SideInputs,
   type Sides,
+  settingErrors,
   splitRows,
   stackWith,
   testDraft,
@@ -355,7 +357,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   ]);
   // Messages naming a field the form doesn't show go with the others.
   const elsewhere = Object.entries(problems.fields)
-    .filter(([field]) => !shownPaths.has(field))
+    .filter(([field]) => !matchesShownPath(field, shownPaths))
     .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`));
   // The effective value of a setting as shown, for a clone to compare with its original.
   const effective = (path: SettingPath) =>
@@ -374,29 +376,34 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     cloned && shown
       ? changedSince(cloned.original, "base.ref", shown.settings.base.ref)
       : undefined;
-  const line = (row: SettingRow) => (
-    <SettingLine
-      key={row.path}
-      row={row}
-      editor={editorOf(row, type)}
-      label={labelOf(row, type)}
-      preview={shown}
-      overrides={overrides}
-      profiles={profilesFor(row.path, devEngine, baseEngine)}
-      books={books}
-      networks={networksFor(row.path, devNetworks, baseNetworks)}
-      editing={editing?.path === row.path}
-      errors={problems.fields[row.path] ?? []}
-      notices={notices[row.path] ?? []}
-      changed={changedFrom(row.path)}
-      onEdit={() => setEditing({ path: row.path, wasChanged: row.path in overrides })}
-      onDone={(value) => {
-        if (value !== undefined) setEdits(withOverride(edits, row.path, type, value));
-        setEditing(null);
-      }}
-      onReset={() => setEdits(withoutOverride(edits, row.path, type))}
-    />
-  );
+  const line = (row: SettingRow) => {
+    const rowErrors = settingErrors(problems.fields, row.path);
+    const isEditing = editing?.path === row.path;
+    return (
+      <SettingLine
+        key={row.path}
+        row={row}
+        editor={editorOf(row, type)}
+        label={labelOf(row, type)}
+        preview={shown}
+        overrides={overrides}
+        profiles={profilesFor(row.path, devEngine, baseEngine)}
+        books={books}
+        networks={networksFor(row.path, devNetworks, baseNetworks)}
+        editing={isEditing}
+        errors={isEditing ? rowErrors.row : rowErrors.all}
+        subfieldErrors={rowErrors.subfields}
+        notices={notices[row.path] ?? []}
+        changed={changedFrom(row.path)}
+        onEdit={() => setEditing({ path: row.path, wasChanged: row.path in overrides })}
+        onDone={(value) => {
+          if (value !== undefined) setEdits(withOverride(edits, row.path, type, value));
+          setEditing(null);
+        }}
+        onReset={() => setEdits(withoutOverride(edits, row.path, type))}
+      />
+    );
+  };
 
   return (
     <>

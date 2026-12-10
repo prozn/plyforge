@@ -16,6 +16,7 @@ import {
   formPath,
   formPreview,
   labelOf,
+  matchesShownPath,
   overridesOf,
   parseEdit,
   parseParameters,
@@ -23,6 +24,7 @@ import {
   referenceNpsNote,
   rowsOf,
   SETTING_ROWS,
+  settingErrors,
   sourceTag,
   splitRows,
   stackTitle,
@@ -214,6 +216,8 @@ describe("the draft's Overrides", () => {
       if (row.editor.kind === "parameters") {
         return [{ name: "P", kind: "int", start: 1, min: 0, max: 2, c_end: 1, r_end: 1 }];
       }
+      if (row.editor.kind === "resign") return { move_count: 3, score: 600, two_sided: false };
+      if (row.editor.kind === "draw") return { move_number: 34, move_count: 8, score: 20 };
       return row.editor.kind === "text" || row.editor.kind === "profile" ? "x" : 2;
     };
     const edits = withOverride(
@@ -224,7 +228,7 @@ describe("the draft's Overrides", () => {
     );
     const paths = (["sprt", "spsa"] as const).flatMap((type) =>
       Object.entries(draftOverrides(edits, type)).flatMap(([key, value]) =>
-        typeof value === "object" && value !== null && !Array.isArray(value)
+        (key === "dev" || key === "base") && typeof value === "object" && value !== null
           ? Object.keys(value).map((name) => `${key}.${name}`)
           : [formPath(key, type)],
       ),
@@ -243,6 +247,24 @@ describe("the draft's Overrides", () => {
       "On",
       "Off",
     ]);
+  });
+
+  it("send resign and draw adjudication rules or explicit off, and format them", () => {
+    const resign = { move_count: 3, score: 600, two_sided: true };
+    const draw = { move_number: 34, move_count: 8, score: 20 };
+    expect(draftOverrides(withOverride({}, "resign", "sprt", resign), "sprt")).toEqual({ resign });
+    expect(draftOverrides(withOverride({}, "resign", "sprt", null), "sprt")).toEqual({
+      resign: null,
+    });
+    expect(draftOverrides(withOverride({}, "draw", "spsa", draw), "spsa")).toEqual({ draw });
+    expect(draftOverrides(withOverride({}, "draw", "spsa", null), "spsa")).toEqual({ draw: null });
+    expect(formatValue("resign", null)).toBe("Off");
+    expect(formatValue("resign", { move_count: 1, score: 500, two_sided: false })).toBe(
+      "1 move, 500 cp",
+    );
+    expect(formatValue("resign", resign)).toBe("3 moves, 600 cp, two-sided");
+    expect(formatValue("draw", null)).toBe("Off");
+    expect(formatValue("draw", draw)).toBe("move 34, 8 moves, 20 cp");
   });
 
   it("send a Book by hash, and no Book as an explicit none", () => {
@@ -609,5 +631,42 @@ describe("an SPSA test's one configuration", () => {
       "dev.ref": ["Field required."],
       tc: ["Bad clock."],
     });
+  });
+
+  it("attaches structured sub-field errors to adjudication and SPSA parameter rows", () => {
+    const problem = new ApiProblem({
+      type: "validation-error",
+      title: "Unprocessable Content",
+      status: 422,
+      errors: [
+        { loc: ["body", "overrides", "resign", "move_count"], msg: "Must be >= 1", type: "x" },
+        { loc: ["body", "overrides", "draw", "score"], msg: "Must be >= 0", type: "x" },
+        { loc: ["settings", "parameters", 0], msg: "Underivable schedule", type: "x" },
+        { loc: ["body", "overrides", "parameters", 1, "name"], msg: "Reserved option", type: "x" },
+      ],
+    });
+    const { fields } = fieldErrors(problem, "spsa");
+    expect(settingErrors(fields, "resign")).toEqual({
+      row: [],
+      subfields: { move_count: ["Must be >= 1."] },
+      all: ["Move count: Must be >= 1."],
+    });
+    expect(settingErrors(fields, "draw")).toEqual({
+      row: [],
+      subfields: { score: ["Must be >= 0."] },
+      all: ["Score: Must be >= 0."],
+    });
+    expect(settingErrors(fields, "parameters")).toEqual({
+      row: [],
+      subfields: {
+        "0": ["Underivable schedule."],
+        "1.name": ["Reserved option."],
+      },
+      all: ["Line 1: Underivable schedule.", "Line 2 (name): Reserved option."],
+    });
+    const shown = new Set(["resign", "draw", "parameters"]);
+    expect(matchesShownPath("resign.move_count", shown)).toBe(true);
+    expect(matchesShownPath("parameters.1.name", shown)).toBe(true);
+    expect(matchesShownPath("other.field", shown)).toBe(false);
   });
 });

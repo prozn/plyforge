@@ -6,7 +6,14 @@ import type { Book, Network, Source } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Inherited, type LayerKind, type LayerRow, layerFieldOf } from "./defaultsLayers";
-import { fileNames, formatValue, type Overrides, type SettingPath } from "./newTestForm";
+import {
+  fileNames,
+  formatValue,
+  matchesShownPath,
+  type Overrides,
+  type SettingPath,
+  settingErrors,
+} from "./newTestForm";
 import { Messages, SettingEditor, SettingLabel, SourceTag } from "./SettingLine";
 
 /** A save's problems beside the settings they name, and the rest apart. */
@@ -74,6 +81,7 @@ export function LayerEditor({
   const networkNames = fileNames(networks);
   const format = (path: SettingPath, value: Overrides[SettingPath]) =>
     formatValue(path, value, names, networkNames);
+  const shownPaths = new Set<string>(rows.map((row) => row.path));
   return (
     <div className="grid gap-2">
       <div className="rounded-lg border py-1" data-testid={`layer-${kind}`}>
@@ -83,6 +91,8 @@ export function LayerEditor({
           const value = given ? values[row.path] : below?.value;
           const tag = given ? own : below;
           const shown = value === undefined ? "–" : format(row.path, value);
+          const rowErrors = settingErrors(problems.fields, row.path);
+          const isEditing = editing === row.path;
           return (
             <div
               key={row.path}
@@ -91,7 +101,7 @@ export function LayerEditor({
             >
               <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
                 <SettingLabel label={row.label} help={row.help} />
-                {editing === row.path ? (
+                {isEditing ? (
                   <SettingEditor
                     editor={row.editor}
                     label={row.label}
@@ -99,6 +109,7 @@ export function LayerEditor({
                     profiles={profiles}
                     books={books}
                     networks={networks}
+                    subfieldErrors={rowErrors.subfields}
                     onDone={(edited) => {
                       if (edited !== undefined) setValues({ ...values, [row.path]: edited });
                       setEditing(null);
@@ -149,7 +160,7 @@ export function LayerEditor({
                 </span>
               </div>
               <div className="font-sans">
-                <Messages errors={problems.fields[row.path]} />
+                <Messages errors={isEditing ? rowErrors.row : rowErrors.all} />
               </div>
             </div>
           );
@@ -159,7 +170,7 @@ export function LayerEditor({
         errors={[
           ...problems.rest,
           ...Object.entries(problems.fields)
-            .filter(([field]) => !rows.some((row) => row.path === field))
+            .filter(([field]) => !matchesShownPath(field, shownPaths))
             .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`)),
         ]}
       />

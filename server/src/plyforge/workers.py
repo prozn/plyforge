@@ -15,6 +15,7 @@ from plyforge import audit, fairness, models, pace, stats, tuning
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.credentials import credential_for
+from plyforge.defaults import draw_rule, resign_rule
 from plyforge.eligibility import Requirements, concurrency, pins_of, unmet
 from plyforge.problems import Problem
 from plyforge.security import keyed_hash, new_token
@@ -529,6 +530,8 @@ async def _lease(
         dev_options=test.dev_options,
         base_options=test.base_options,
         syzygy=test.syzygy,
+        resign=resign_rule(test.resign),
+        draw=draw_rule(test.draw),
         tc=test.tc,
         dev=_build_spec(test.dev_engine, models.Side.DEV, test),
         base=_build_spec(test.base_engine, models.Side.BASE, test),

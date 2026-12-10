@@ -37,6 +37,8 @@ from plyforge.stats import EloModel  # noqa: TC001  # Pydantic reads the TypedDi
 from plyforge.time_control import checked_time_control
 from plyforge_protocol import (
     RESERVED_OPTION_NAMES,
+    DrawAdjudication,  # Pydantic reads the TypedDicts' annotations at runtime
+    ResignAdjudication,  # Pydantic reads the TypedDicts' annotations at runtime
     SyzygyPieces,  # Pydantic reads the TypedDicts' annotations at runtime
 )
 from plyforge_protocol.time_control import TIME_CONTROL
@@ -207,6 +209,9 @@ class TestWideSettings(TypedDict, total=False):
     scale_method: ScaleMethod
     # The pieces of Syzygy tables a worker needs; null for none.
     syzygy: SyzygyPieces | None
+    # Resignation and evaluation-based draw adjudication; null when disabled.
+    resign: ResignAdjudication | None
+    draw: DrawAdjudication | None
     # The Book the games open from; null plays every game from the start position.
     book: BookHash | None
     # Whether workers upload the games they play, for download from the test's page.
@@ -315,6 +320,8 @@ SETTINGS = (
     Setting("parameters", Scope.TEST, SPSA_ONLY, "Parameters", in_instance=False),
     Setting("scale_method", Scope.TEST, ALL_TYPES, "Scale method"),
     Setting("syzygy", Scope.TEST, ALL_TYPES, "Syzygy tables"),
+    Setting("resign", Scope.TEST, ALL_TYPES, "Resign adjudication"),
+    Setting("draw", Scope.TEST, ALL_TYPES, "Draw adjudication"),
     Setting("book", Scope.TEST, ALL_TYPES, "Book"),
     Setting("save_pgns", Scope.TEST, ALL_TYPES, "Save PGNs"),
     Setting("priority", Scope.TEST, ALL_TYPES, "Priority"),
@@ -329,6 +336,16 @@ SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
 SIDE_SETTING_NAMES = tuple(setting.name for setting in SETTINGS if setting.scope == Scope.SIDE)
 # The types whose Tuned configuration plays both sides.
 SHARED_TYPES = SPSA_ONLY
+
+
+def resign_rule(stored: dict[str, JsonValue] | None) -> ResignAdjudication | None:
+    """Rebuild a test's saved resignation adjudication rule from JSONB, or None if disabled."""
+    return None if stored is None else ResignAdjudication.model_validate(stored)
+
+
+def draw_rule(stored: dict[str, JsonValue] | None) -> DrawAdjudication | None:
+    """Rebuild a test's saved draw adjudication rule from JSONB, or None if disabled."""
+    return None if stored is None else DrawAdjudication.model_validate(stored)
 
 
 def applicable(test_type: TestType) -> list[Setting]:
@@ -493,7 +510,7 @@ def _value_issues(
     try:
         _adapter(name).validate_python(value)
     except ValidationError as error:
-        return [_issue(loc, f"{prefix}{e['msg']}", e["type"]) for e in error.errors()]
+        return [_issue((*loc, *e["loc"]), f"{prefix}{e['msg']}", e["type"]) for e in error.errors()]
     return []
 
 
