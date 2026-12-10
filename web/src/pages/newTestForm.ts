@@ -1,5 +1,6 @@
 import { ApiProblem } from "@/api/fetcher";
 import {
+  type DraftOverrides,
   type DraftSide,
   EloModel,
   type JsonValue,
@@ -9,6 +10,7 @@ import {
   type SidedSettings,
   type SideSettings,
   type SpsaParameter,
+  type TestDraft,
   type TestPreview,
   type TestType,
 } from "@/api/generated/model";
@@ -20,6 +22,11 @@ import { type FileState, shortHash } from "./fileLabels";
  * the preview (`tc`, `dev.threads`), with how the form edits it. The server owns the
  * rules and limits; the form knows only which settings each test type has, so that the
  * edits of another type's settings wait, unsent, until the type comes back.
+ *
+ * An SPSA test's Tuned configuration plays both sides. The form keeps
+ * that configuration as Dev, at Dev's paths (`dev.threads`), and translates at the
+ * edges: the draft gives it as `tuned` with its Overrides without a side (`threads`),
+ * as do the preview, the server's messages and a clone.
  */
 
 export type Side = "dev" | "base";
@@ -127,7 +134,8 @@ export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
     snapshotKey: `${side}_${setting.key}` as const,
     label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
     group: "Per side" as const,
-    types: ALL,
+    // An SPSA test's one configuration is Dev's.
+    types: side === "dev" ? ALL : GAMES,
   })),
 );
 
@@ -264,9 +272,53 @@ export function rowsOf(type: TestType): SettingRow[] {
   return SETTING_ROWS.filter((row) => row.types.includes(type));
 }
 
-/** A setting's label as the form shows it, such as "Maximum games" for an SPRT. */
+/**
+ * A setting's label as the form shows it, such as "Maximum games" for an SPRT, or
+ * "Threads" for an SPSA test's one configuration.
+ */
 export function labelOf(row: SettingRow, type: TestType): string {
+  if (type === "spsa") {
+    const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
+    if (side) return side.sharedLabel;
+  }
   return row.path === "games" && type === "sprt" ? "Maximum games" : row.label;
+}
+
+/** A group's heading as the form shows it: an SPSA test has one configuration. */
+export function groupLabel(group: Group, type: TestType): string {
+  return group === "Per side" && type === "spsa" ? "Tuned configuration" : group;
+}
+
+const SIDE_KEYS: ReadonlySet<string> = new Set(SIDE_SETTINGS.map((setting) => setting.key));
+
+/**
+ * Where the form keeps a setting the server names by `path`: an SPSA test's one
+ * configuration's (`threads`) at Dev's (`dev.threads`).
+ */
+export function formPath(path: string, type: TestType): string {
+  return type === "spsa" && SIDE_KEYS.has(path) ? `dev.${path}` : path;
+}
+
+/** Values by the server's paths, at the form's. */
+export function atFormPaths<T>(
+  values: Readonly<Record<string, T>>,
+  type: TestType,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(values).map(([path, value]) => [formPath(path, type), value]),
+  );
+}
+
+/** A preview of a draft of `type` by the form's paths. */
+export function formPreview<P extends Pick<TestPreview, "sources" | "stack">>(
+  preview: P,
+  type: TestType,
+): P {
+  return {
+    ...preview,
+    sources: atFormPaths(preview.sources, type),
+    stack: atFormPaths(preview.stack, type),
+  };
 }
 
 /** How the form edits a setting of a test of `type`: only an SPRT may have no maximum. */
@@ -375,10 +427,12 @@ function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
 
 /**
  * The Overrides a draft of `type` sends: only those of settings the type has. A setting
- * left out inherits.
+ * left out inherits. An SPSA test's one configuration's go without a side.
  */
-export function draftOverrides(edits: Edits, type: TestType): SidedSettings {
-  return sidedSettings(overridesOf(edits, type));
+export function draftOverrides(edits: Edits, type: TestType): DraftOverrides {
+  const { dev, base, ...testWide } = sidedSettings(overridesOf(edits, type));
+  if (type === "spsa") return { ...testWide, ...dev };
+  return { ...testWide, ...(dev && { dev }), ...(base && { base }) };
 }
 
 /**
@@ -742,12 +796,17 @@ function sentence(text: string): string {
  * `dev.ref`, `base.bench`, `preset`, `title` and so on; undefined for one the form
  * shows apart.
  */
-export function fieldOf(loc: readonly (string | number)[]): string | undefined {
+export function fieldOf(
+  loc: readonly (string | number)[],
+  type: TestType = "fixed_games",
+): string | undefined {
   const [first, second, ...rest] = loc;
-  if (first === "settings") return [second, ...rest].join(".");
+  if (first === "settings") return formPath([second, ...rest].join("."), type);
   if (first !== "body") return undefined;
-  if (second === "overrides") return rest.join(".");
+  if (second === "overrides") return formPath(rest.join("."), type);
   if (second === "dev" || second === "base") return [second, ...rest].join(".");
+  // An SPSA test's one configuration is Dev on the form.
+  if (second === "tuned") return ["dev", ...rest].join(".");
   return typeof second === "string" ? second : undefined;
 }
 
@@ -755,7 +814,10 @@ export function fieldOf(loc: readonly (string | number)[]): string | undefined {
  * The server's messages beside the fields they name, and those that name none, such as
  * a Revision that can't be found, apart.
  */
-export function fieldErrors(error: Error | null): {
+export function fieldErrors(
+  error: Error | null,
+  type: TestType = "fixed_games",
+): {
   fields: Record<string, string[]>;
   rest: string[];
 } {
@@ -766,7 +828,7 @@ export function fieldErrors(error: Error | null): {
     return { fields, rest: [error.message] };
   }
   for (const issue of error.errors) {
-    const field = fieldOf(issue.loc);
+    const field = fieldOf(issue.loc, type);
     const message = sentence(issue.msg);
     if (field === undefined || field === "") rest.push(message);
     else fields[field] = [...(fields[field] ?? []), message];
@@ -822,6 +884,42 @@ export function draftSide(inputs: SideInputs, engine: string): DraftSide {
   const ref = inputs.ref.trim();
   const bench = inputs.bench.trim();
   return { engine, ref: ref || null, bench: bench === "" ? null : Number(bench) };
+}
+
+/** What the form drafts from: its inputs, and each side's Engine as it resolved them. */
+export interface DraftInputs {
+  type: TestType;
+  sides: Sides;
+  dev: string;
+  base: string;
+  preset: string | null;
+  edits: Edits;
+  cloneOf?: number;
+}
+
+/**
+ * The draft the form sends: Dev and Base, or for an SPSA test its one configuration,
+ * Dev on the form, as `tuned`.
+ */
+export function testDraft(inputs: DraftInputs): TestDraft {
+  const { type, sides, preset, edits, cloneOf } = inputs;
+  const dev = draftSide(sides.dev, inputs.dev);
+  const shape =
+    type === "spsa" ? { tuned: dev } : { dev, base: draftSide(sides.base, inputs.base) };
+  return {
+    type,
+    ...shape,
+    preset,
+    overrides: draftOverrides(edits, type),
+    ...(cloneOf !== undefined && { clone_of: cloneOf }),
+  };
+}
+
+/** A draft's Engines by slug: an SPSA test's one Engine plays both sides. */
+export function draftEngines(draft: TestDraft): { dev: string; base: string } | undefined {
+  const dev = draft.tuned ?? draft.dev;
+  const base = draft.tuned ?? draft.base;
+  return dev && base ? { dev: dev.engine, base: base.engine } : undefined;
 }
 
 /**

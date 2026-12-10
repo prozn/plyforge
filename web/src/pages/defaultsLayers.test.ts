@@ -119,6 +119,7 @@ const clone: TestClone = {
   type: "sprt",
   dev: { engine: "stub", ref: "patch", bench: 1234 },
   base: { engine: "other", ref: null, bench: null },
+  tuned: null,
   preset: "LTC",
   overrides: { games: null, elo0: 0, base: { threads: 1 } },
   title: "Faster movegen",
@@ -211,7 +212,7 @@ describe("a clone settling on its Engines", () => {
   it("replaces Base's Engine the same way, without its Revision", () => {
     const replaced = { engine: engine("stub"), same: false };
     const settled = settleClone(
-      { ...clone, base: { ...clone.base, ref: "v1" } },
+      { ...clone, base: { engine: "other", ref: "v1", bench: null } },
       inputs,
       stub,
       replaced,
@@ -267,8 +268,9 @@ describe("SPSA defaults", () => {
   it("open a clone of an SPSA test with its parameters as an edit", () => {
     const clone: TestClone = {
       type: "spsa",
-      dev: { engine: "stub", ref: "patch", bench: null },
-      base: { engine: "stub", ref: null, bench: null },
+      dev: null,
+      base: null,
+      tuned: { engine: "stub", ref: "patch", bench: null },
       preset: null,
       overrides: { parameters: [futility], iterations: 500 },
       title: "",
@@ -293,5 +295,34 @@ describe("extra-options layers", () => {
     expect(fromLayer("preset", { options: "" })).toEqual({ "dev.options": "" });
     expect(toLayer("preset", {})).toEqual({});
     expect(layerRows("instance", "sprt").some((r) => r.path.endsWith(".options"))).toBe(false);
+  });
+});
+
+describe("a clone of an SPSA test", () => {
+  const spsaClone: TestClone = {
+    type: "spsa",
+    dev: null,
+    base: null,
+    tuned: { engine: "stub", ref: "patch", bench: 1234 },
+    preset: null,
+    overrides: { iterations: 100, threads: 2 },
+    title: "Tune futility",
+    description: "",
+    original: { iterations: 100, threads: 1, tc: "10+0.1" },
+    changed: ["threads"],
+  };
+  const stub = { engine: engine("stub"), same: true };
+
+  it("opens its one configuration as Dev, its settings at Dev's paths", () => {
+    const inputs = cloneInputs(spsaClone);
+    expect(inputs.sides.dev).toEqual({ engine: "stub", ref: "patch", bench: "1234" });
+    expect(draftOverrides(inputs.edits, "spsa")).toEqual(spsaClone.overrides);
+    expect(inputs.original).toEqual({ iterations: 100, "dev.threads": 1, tc: "10+0.1" });
+  });
+
+  it("settles on its one Engine, saying nothing of Base", () => {
+    const settled = settleClone(spsaClone, cloneInputs(spsaClone), stub, stub);
+    expect(settled.sides.dev.engine).toBe("stub");
+    expect(settled.notes).toEqual([]);
   });
 });

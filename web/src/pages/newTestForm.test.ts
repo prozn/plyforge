@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
-import type { SettingLayer, SpsaParameter } from "@/api/generated/model";
+import type { SettingLayer, SpsaParameter, TestPreview } from "@/api/generated/model";
 import {
   BLANK_SIDES,
   defaultLayer,
@@ -13,6 +13,9 @@ import {
   fileNames,
   formatParameters,
   formatValue,
+  formPath,
+  formPreview,
+  labelOf,
   overridesOf,
   parseEdit,
   parseParameters,
@@ -23,6 +26,7 @@ import {
   sourceTag,
   splitRows,
   stackTitle,
+  testDraft,
   withEngine,
   withOverride,
   withoutOverride,
@@ -222,7 +226,7 @@ describe("the draft's Overrides", () => {
       Object.entries(draftOverrides(edits, type)).flatMap(([key, value]) =>
         typeof value === "object" && value !== null && !Array.isArray(value)
           ? Object.keys(value).map((name) => `${key}.${name}`)
-          : [key],
+          : [formPath(key, type)],
       ),
     );
     expect([...new Set(paths)].sort()).toEqual(SETTING_ROWS.map((row) => row.path).sort());
@@ -366,7 +370,7 @@ describe("Networks", () => {
       "sprt",
       null,
     );
-    expect(draftOverrides(edits, "spsa")).toEqual({
+    expect(draftOverrides(edits, "sprt")).toEqual({
       dev: { network: live },
       base: { network: null },
     });
@@ -505,4 +509,105 @@ it("drops only the changed Engine's extra-options Override", () => {
   );
   const changed = withEngine(BLANK_SIDES, edits, "base", "other");
   expect(draftOverrides(changed.edits, "sprt")).toEqual({ dev: { options: "" } });
+});
+
+describe("an SPSA test's one configuration", () => {
+  const sides = {
+    dev: { engine: null, ref: "patch", bench: "1234" },
+    base: { engine: "other", ref: "main", bench: "" },
+  };
+  const edits = { "dev.threads": 2, "base.threads": 4, "dev.options": "Contempt=10", tc: "60+0.6" };
+
+  it("lists one of each per-side setting, named without a side", () => {
+    const sideRows = rowsOf("spsa").filter((row) => row.group === "Per side");
+    expect(sideRows.map((row) => row.path)).toEqual([
+      "dev.profile",
+      "dev.network",
+      "dev.threads",
+      "dev.hash",
+      "dev.options",
+    ]);
+    expect(sideRows.map((row) => labelOf(row, "spsa"))).toEqual([
+      "Build profile",
+      "Network",
+      "Threads",
+      "Hash",
+      "Extra UCI options",
+    ]);
+    expect(rowsOf("sprt").some((row) => row.path === "base.threads")).toBe(true);
+  });
+
+  it("goes as tuned, its Overrides without a side", () => {
+    const draft = testDraft({
+      type: "spsa",
+      sides,
+      dev: "stub",
+      base: "other",
+      preset: null,
+      edits,
+    });
+    expect(draft).toEqual({
+      type: "spsa",
+      tuned: { engine: "stub", ref: "patch", bench: 1234 },
+      preset: null,
+      overrides: { tc: "60+0.6", threads: 2, options: "Contempt=10" },
+    });
+  });
+
+  it("leaves other types with Dev and Base, each with its own Overrides", () => {
+    const draft = testDraft({
+      type: "sprt",
+      sides,
+      dev: "stub",
+      base: "other",
+      preset: "LTC",
+      edits,
+      cloneOf: 7,
+    });
+    expect(draft).toEqual({
+      type: "sprt",
+      dev: { engine: "stub", ref: "patch", bench: 1234 },
+      base: { engine: "other", ref: "main", bench: null },
+      preset: "LTC",
+      overrides: {
+        tc: "60+0.6",
+        dev: { threads: 2, options: "Contempt=10" },
+        base: { threads: 4 },
+      },
+      clone_of: 7,
+    });
+  });
+
+  it("shows the preview's settings of its one configuration as Dev's", () => {
+    const layers: SettingLayer[] = [
+      { source: "instance", label: "Instance", value: 1, applied: true },
+    ];
+    const preview: Pick<TestPreview, "sources" | "stack"> = {
+      sources: { tc: "instance", threads: "instance" },
+      stack: { tc: layers, threads: layers },
+    };
+    const shown = formPreview(preview, "spsa");
+    expect(shown.sources).toEqual({ tc: "instance", "dev.threads": "instance" });
+    expect(Object.keys(shown.stack)).toEqual(["tc", "dev.threads"]);
+  });
+
+  it("puts problems with it beside Dev's fields", () => {
+    const problem = new ApiProblem({
+      type: "validation-error",
+      title: "Unprocessable Content",
+      status: 422,
+      errors: [
+        { loc: ["settings", "threads"], msg: "Too many", type: "x" },
+        { loc: ["body", "overrides", "hash"], msg: "Too big", type: "x" },
+        { loc: ["body", "tuned", "ref"], msg: "Field required", type: "missing" },
+        { loc: ["settings", "tc"], msg: "Bad clock", type: "x" },
+      ],
+    });
+    expect(fieldErrors(problem, "spsa").fields).toEqual({
+      "dev.threads": ["Too many."],
+      "dev.hash": ["Too big."],
+      "dev.ref": ["Field required."],
+      tc: ["Bad clock."],
+    });
+  });
 });

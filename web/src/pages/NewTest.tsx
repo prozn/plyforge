@@ -27,22 +27,30 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { benchNote } from "./benchLabels";
-import { type ClonedEngine, changedSince, cloneInputs, settleClone } from "./defaultsLayers";
+import {
+  type ClonedEngine,
+  changedSince,
+  clonedDev,
+  cloneInputs,
+  settleClone,
+} from "./defaultsLayers";
 import { useEngineSaved } from "./EngineDefaults";
 import { eligibilitySummary } from "./eligibilityLabels";
 import { type LinkedEngine, mayEditEngine, startingEngine } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import {
   BLANK_SIDES,
+  draftEngines,
   draftOverrides,
-  draftSide,
   type Editing,
   type Edits,
   editorOf,
   effectiveValue,
   fieldErrors,
   fieldOf,
+  formPreview,
   grouped,
+  groupLabel,
   isNetworkPath,
   labelOf,
   type Overrides,
@@ -58,6 +66,7 @@ import {
   type Sides,
   splitRows,
   stackWith,
+  testDraft,
   withEngine,
   withOverride,
   withoutOverride,
@@ -79,7 +88,9 @@ const textareaClass =
 
 /**
  * Creating a test: its type, each side's Engine, Revision and optional Bench, a Preset of
- * Dev's Engine, and a title and description. Every other setting comes from the
+ * Dev's Engine, and a title and description. An SPSA test tunes one Engine
+ * configuration, which plays both sides, so it has one Engine, Revision and Bench, kept
+ * as Dev's. Every other setting comes from the
  * defaults stack, which the server resolves as the form changes; the author changes one
  * in place, as an Override. A clone starts from another test's draft.
  */
@@ -136,7 +147,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   // The form starts on the clone's Dev Engine, the Engine the link names or, without
   // either, the viewer's last Dev Engine. Any may be beyond the list's first page,
   // renamed or archived.
-  const starting = clone?.draft.dev.engine ?? search.engine ?? remembered?.engine;
+  const starting = (clone && clonedDev(clone.draft)?.engine) ?? search.engine ?? remembered?.engine;
   const listed = items.some((e) => e.slug === starting);
   const linked = useGetEngine(starting ?? "", {
     query: {
@@ -144,8 +155,9 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
       retry: false,
     },
   });
-  // A clone's Base Engine may be beyond the list's first page too.
-  const cloneBase = clone?.draft.base.engine;
+  // A clone's Base Engine may be beyond the list's first page too. An SPSA test's
+  // one Engine plays Base too.
+  const cloneBase = clone && (clone.draft.base ?? clonedDev(clone.draft))?.engine;
   const baseListed = items.some((e) => e.slug === cloneBase);
   const linkedBase = useGetEngine(cloneBase ?? "", {
     query: {
@@ -208,14 +220,15 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
 
   const draftWith = (given: Sides): TestDraft | null =>
     settled && devEngine && baseEngine
-      ? {
+      ? testDraft({
           type,
-          dev: draftSide(given.dev, devEngine.slug),
-          base: draftSide(given.base, baseEngine.slug),
+          sides: given,
+          dev: devEngine.slug,
+          base: baseEngine.slug,
           preset,
-          overrides: draftOverrides(edits, type),
-          ...(clone && { clone_of: clone.testId }),
-        }
+          edits,
+          ...(clone && { cloneOf: clone.testId }),
+        })
       : null;
   const draft = draftWith(sides);
   const preview = useQuery({
@@ -229,14 +242,20 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   // draft has problems or is still resolving.
   const [resolved, setResolved] = useState<{ preview: TestPreview; draft: TestDraft }>();
   useEffect(() => {
-    if (preview.data) setResolved(preview.data);
+    // By the form's paths: an SPSA test's one configuration's as Dev's.
+    if (preview.data) {
+      const { preview: resolvedPreview, draft: resolvedDraft } = preview.data;
+      const draftType = resolvedDraft.type ?? "fixed_games";
+      setResolved({ preview: formPreview(resolvedPreview, draftType), draft: resolvedDraft });
+    }
   }, [preview.data]);
   const shown = resolved?.preview;
 
   const mutation = useMutation({
     mutationFn: (submitted: TestCreate) => createTest(submitted),
     onSuccess: async (test, submitted) => {
-      remember(me.username, { engine: submitted.dev.engine, preset: submitted.preset ?? null });
+      const engine = (submitted.tuned ?? submitted.dev)?.engine ?? test.engine;
+      remember(me.username, { engine, preset: submitted.preset ?? null });
       await navigate({ to: "/tests/$testId", params: { testId: test.id } });
     },
   });
@@ -245,8 +264,8 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     mutation.isError &&
     draft !== null &&
     JSON.stringify(mutation.variables) === JSON.stringify(creating(draft, title, description));
-  const problems = fieldErrors(submittedNow ? mutation.error : preview.error);
-  const notices = noticesByField(preview.data?.preview.notices ?? []);
+  const problems = fieldErrors(submittedNow ? mutation.error : preview.error, type);
+  const notices = noticesByField(preview.data?.preview.notices ?? [], type);
   // The settings shown are the last that resolved; the current draft's didn't, or
   // haven't yet.
   const failed = preview.isError && shown !== undefined;
@@ -254,8 +273,14 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
 
   const engineSaved = useEngineSaved();
   const savePreset = useMutation({
-    mutationFn: ({ engine, name }: { engine: string; name: string }) =>
-      createPreset(engine, { name, overrides: draftOverrides(edits, type) }),
+    mutationFn: ({ engine, name }: { engine: string; name: string }) => {
+      const { dev, base, ...given } = draftOverrides(edits, type);
+      // An SPSA test's Overrides are already a Preset's settings, without a side.
+      return createPreset(
+        engine,
+        type === "spsa" ? { name, settings: given } : { name, overrides: { ...given, dev, base } },
+      );
+    },
     onSuccess: engineSaved,
   });
 
@@ -325,7 +350,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   const shownPaths = new Set([
     ...changed.map((row) => row.path),
     ...defaults.map((row) => row.path),
-    ...(["dev", "base"] as const).flatMap((side) => SIDE_FIELDS.map((f) => `${side}.${f}`)),
+    ...sidesOf(type).flatMap((side) => SIDE_FIELDS.map((f) => `${side}.${f}`)),
     ...OTHER_FIELDS,
   ]);
   // Messages naming a field the form doesn't show go with the others.
@@ -336,18 +361,18 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   const effective = (path: SettingPath) =>
     effectiveValue(stackWith(shown, path, overrides), path, overrides);
   const changedFrom = (path: SettingPath) => {
-    if (!clone) return undefined;
-    const changed = changedSince(clone.draft.original, path, effective(path));
+    if (!clone || !cloned) return undefined;
+    const changed = changedSince(cloned.original, path, effective(path));
     return changed && { ...changed, test: clone.testId };
   };
   const flagged = clone ? [...changed, ...defaults].filter((row) => changedFrom(row.path)) : [];
   const npsChanged =
-    clone && shown
-      ? changedSince(clone.draft.original, "reference_nps", shown.settings.reference_nps)
+    cloned && shown
+      ? changedSince(cloned.original, "reference_nps", shown.settings.reference_nps)
       : undefined;
   const baseRefChanged =
-    clone && shown
-      ? changedSince(clone.draft.original, "base.ref", shown.settings.base.ref)
+    cloned && shown
+      ? changedSince(cloned.original, "base.ref", shown.settings.base.ref)
       : undefined;
   const line = (row: SettingRow) => (
     <SettingLine
@@ -429,10 +454,11 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           </fieldset>
           {devEngine &&
             baseEngine &&
-            (["dev", "base"] as const).map((side) => (
+            sidesOf(type).map((side) => (
               <SideCard
                 key={side}
                 side={side}
+                shared={type === "spsa"}
                 engines={pickable}
                 engine={side === "dev" ? devEngine : baseEngine}
                 value={sides[side]}
@@ -556,7 +582,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
               {grouped(defaults).map(([group, rows]) => (
                 <div key={group}>
                   <h3 className="text-muted-foreground px-3 pt-2 pb-1 text-[11px] tracking-wide uppercase">
-                    {group}
+                    {groupLabel(group, type)}
                   </h3>
                   {rows.map(line)}
                 </div>
@@ -569,12 +595,24 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   );
 }
 
+/** The sides the form shows: an SPSA test's one configuration, as Dev. */
+function sidesOf(type: TestType): readonly Side[] {
+  return type === "spsa" ? ["dev"] : ["dev", "base"];
+}
+
 /**
- * The test to create from a draft, with the author's own words. A blank Dev Revision
- * goes as typed, for the server to say it's needed beside the field.
+ * The test to create from a draft, with the author's own words. A blank Dev Revision,
+ * or an SPSA test's, goes as typed, for the server to say it's needed beside the field.
  */
 function creating(draft: TestDraft, title: string, description: string): TestCreate {
-  return { ...draft, dev: { ...draft.dev, ref: draft.dev.ref ?? "" }, title, description };
+  const { dev, tuned, ...rest } = draft;
+  return {
+    ...rest,
+    ...(dev && { dev: { ...dev, ref: dev.ref ?? "" } }),
+    ...(tuned && { tuned: { ...tuned, ref: tuned.ref ?? "" } }),
+    title,
+    description,
+  };
 }
 
 /** The Build profiles a side's profile setting may name: those of the side's Engine. */
@@ -597,18 +635,22 @@ function networksFor(
   return path === "dev.network" ? dev : base;
 }
 
-function noticesByField(notices: TestPreview["notices"]): Record<string, string[]> {
+function noticesByField(notices: TestPreview["notices"], type: TestType): Record<string, string[]> {
   const byField: Record<string, string[]> = {};
   for (const notice of notices) {
-    const field = fieldOf(notice.loc);
+    const field = fieldOf(notice.loc, type);
     if (field) byField[field] = [...(byField[field] ?? []), notice.msg];
   }
   return byField;
 }
 
-/** A side's Engine, Revision and optional Bench, none of which is a default. */
+/**
+ * A side's Engine, Revision and optional Bench, none of which is a default; `shared`
+ * for an SPSA test's one configuration, which plays both sides.
+ */
 function SideCard({
   side,
+  shared,
   engines,
   engine,
   value,
@@ -617,6 +659,7 @@ function SideCard({
   errors,
 }: {
   side: Side;
+  shared: boolean;
   engines: Engine[];
   // The side's Engine as the form resolved it.
   engine: Engine;
@@ -626,14 +669,21 @@ function SideCard({
   onChange: (change: Partial<SideInputs>) => void;
   errors: Record<string, string[]>;
 }) {
-  const name = side === "dev" ? "Dev" : "Base";
+  const name = shared ? "Tuned configuration" : side === "dev" ? "Dev" : "Base";
+  // Field labels: "Dev Engine", or for one configuration just "Engine".
+  const labelled = (field: string) => (shared ? field : `${name} ${field.toLowerCase()}`);
   // Looked up as typed for the commit's Bench: line; Base's defaults to its Engine's.
   const lookedUp = value.ref || (side === "base" ? engine.default_base_ref : "");
   return (
     <fieldset className="bg-card grid gap-3 rounded-xl border p-3">
       <legend className="sr-only">{name}</legend>
       <div className="text-sm font-semibold">{name}</div>
-      <Field label={`${name} Engine`}>
+      {shared && (
+        <p className="text-muted-foreground text-xs">
+          One build plays both sides, each with opposite perturbations of the tuned parameters.
+        </p>
+      )}
+      <Field label={labelled("Engine")}>
         {(id) => (
           <NativeSelect
             id={id}
@@ -651,7 +701,7 @@ function SideCard({
       </Field>
       <Messages errors={errors[`${side}.engine`]} />
       <Field
-        label={`${name} Revision`}
+        label={labelled("Revision")}
         hint={side === "dev" ? "A branch, tag or commit." : "Defaults to the Engine's Base ref."}
       >
         {(id) => (
@@ -673,7 +723,7 @@ function SideCard({
         // Restarts from the side's Bench as kept when its Engine changes: Base's goes with
         // its Engine's commit, and a clone's replaced Dev Engine drops its.
         key={`${side}:${engine.slug}`}
-        label={`${name} bench`}
+        label={labelled("Bench")}
         name={`${side}_bench`}
         engine={engine.slug}
         gitRef={lookedUp}
@@ -761,9 +811,10 @@ function EligibleWorkers({
   stale: boolean;
 }) {
   const { settings } = preview;
+  const engines = draftEngines(draft);
   const eligibility = useGetEligibility({
-    engine: draft.dev.engine,
-    base_engine: draft.base.engine === draft.dev.engine ? null : draft.base.engine,
+    engine: engines?.dev ?? "",
+    base_engine: engines === undefined || engines.base === engines.dev ? null : engines.base,
     dev_profile: settings.dev.profile,
     base_profile: settings.base.profile,
     dev_threads: settings.dev.threads,

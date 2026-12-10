@@ -178,6 +178,10 @@ _Avoid_: Step
 One set of signs nudging each SPSA parameter up or down, shared by a fixed number of game pairs and applied as one update.
 _Avoid_: Flip set
 
+**Tuned configuration**:
+The one Engine, Revision, Bench and per-side settings an SPSA test tunes. It plays both sides, so an SPSA test has no separate Dev and Base configurations.
+_Avoid_: Engine config, SPSA side
+
 **Pentanomial**:
 Counting results per game pair (same opening, colours swapped) in five outcome buckets, rather than per game.
 _Avoid_: Trinomial (for the per-game model)

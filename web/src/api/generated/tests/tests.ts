@@ -237,9 +237,10 @@ export const getCreateTestUrl = () => {
 
 /**
  * Create a test from a draft, resolved against the defaults as they are now, pinning
- * both Revisions to commits. The test keeps each setting's effective value and the
- * layer that gave it, and the Overrides as given. Only approvers may override the
- * priority the defaults give.
+ * both Revisions to commits; an SPSA test's one configuration resolves and pins once,
+ * for both sides. The test keeps each setting's effective value and the layer that
+ * gave it, and the Overrides as given, each side's under `dev` and `base`. Only
+ * approvers may override the priority the defaults give.
  * @summary Create Test
  */
 export const createTest = async (
@@ -299,9 +300,10 @@ export type CreateTestMutationVariables = { data: TestCreate };
 
 /**
  * Create a test from a draft, resolved against the defaults as they are now, pinning
- * both Revisions to commits. The test keeps each setting's effective value and the
- * layer that gave it, and the Overrides as given. Only approvers may override the
- * priority the defaults give.
+ * both Revisions to commits; an SPSA test's one configuration resolves and pins once,
+ * for both sides. The test keeps each setting's effective value and the layer that
+ * gave it, and the Overrides as given, each side's under `dev` and `base`. Only
+ * approvers may override the priority the defaults give.
  * @summary Create Test
  */
 export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(

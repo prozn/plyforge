@@ -5,7 +5,9 @@ through four layers, per setting: the instance's defaults for the test type, the
 Engine's defaults for the test type, then the chosen Preset, then the author's
 Overrides. A layer that leaves a setting out passes the lower value through. Test-wide
 settings resolve against Dev's Engine; per-side settings against each side's own
-Engine, and a Preset's per-side value applies to both sides.
+Engine, and a Preset's per-side value applies to both sides. An SPSA test's Tuned
+configuration plays both sides, so its per-side settings resolve once,
+against its Engine's Dev defaults, at paths without a side (`threads`).
 
 The rules of each setting live here, in `SETTINGS` and the layer shapes, so a new
 setting extends the resolver in one place. The resolver itself is pure: its callers
@@ -250,8 +252,17 @@ class PresetSettings(TestWideSettings, SideSettings, total=False):
     """A Preset's settings. Its per-side values apply to both sides."""
 
 
+@with_config(ConfigDict(extra="forbid"))
+class DraftOverrides(SidedSettings, SideSettings, total=False):
+    """A test draft's Overrides: test-wide settings, and per-side ones as the type plays
+    them. A Fixed-games or SPRT test gives each side's under `dev` and `base`; an SPSA
+    test, whose one configuration plays both sides, gives them without a side, as a
+    Preset does."""
+
+
 INSTANCE_DEFAULTS = TypeAdapter(InstanceDefaults)
 SIDED_SETTINGS = TypeAdapter(SidedSettings)
+DRAFT_OVERRIDES = TypeAdapter(DraftOverrides)
 PRESET_SETTINGS = TypeAdapter(PresetSettings)
 
 # The priority a test gets unless an approver gives another.
@@ -315,6 +326,9 @@ SETTINGS = (
     Setting("options", Scope.SIDE, ALL_TYPES, "Extra UCI options", in_instance=False),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in SETTINGS}
+SIDE_SETTING_NAMES = tuple(setting.name for setting in SETTINGS if setting.scope == Scope.SIDE)
+# The types whose Tuned configuration plays both sides.
+SHARED_TYPES = SPSA_ONLY
 
 
 def applicable(test_type: TestType) -> list[Setting]:
@@ -442,8 +456,31 @@ class Resolution:
 SIDES = (Side.DEV, Side.BASE)
 
 
-def _side_label(side: Side) -> str:
-    return side.value.title()
+@dataclass(frozen=True)
+class _Slot:
+    """Where a test's per-side settings resolve: each side's own, or for a type in
+    `SHARED_TYPES` its one configuration, against its Engine's Dev defaults."""
+
+    side: Side
+    shared: bool = False
+
+    def path(self, name: str) -> str:
+        return name if self.shared else f"{self.side.value}.{name}"
+
+    @property
+    def name(self) -> str | None:
+        """The side by name in messages; None for a shared configuration."""
+        return None if self.shared else self.side.value.title()
+
+    def owned(self, thing: str) -> str:
+        """`thing` of the slot in messages: `Dev's Engine`, or `The Engine`."""
+        return f"The {thing}" if self.name is None else f"{self.name}'s {thing}"
+
+
+def _slots(test_type: TestType) -> tuple[_Slot, ...]:
+    if test_type in SHARED_TYPES:
+        return (_Slot(Side.DEV, shared=True),)
+    return tuple(_Slot(side) for side in SIDES)
 
 
 def _issue(loc: tuple[str | int, ...], msg: str, type_: str) -> ValidationIssue:
@@ -466,27 +503,39 @@ def _side_values(layer: RawLayer, side: Side) -> RawLayer:
 
 
 def _test_values(layer: RawLayer) -> RawLayer:
-    return {key: value for key, value in layer.items() if key not in SIDES}
+    return {
+        key: value
+        for key, value in layer.items()
+        if key not in SIDES and key not in SIDE_SETTING_NAMES
+    }
+
+
+def _shared_values(layer: RawLayer) -> RawLayer:
+    """A layer's per-side values given without a side, as a Preset or an SPSA draft's
+    Overrides give them."""
+    return {key: value for key, value in layer.items() if key in SIDE_SETTING_NAMES}
 
 
 def _layers(
-    side: Side | None, overrides: RawLayer, loaded: DefaultLayers
+    slot: _Slot | None, overrides: RawLayer, loaded: DefaultLayers
 ) -> list[tuple[Source, str, RawLayer]]:
-    """The layers that may give a setting of `side`, or a test-wide one, lowest first."""
-    if side is None:
+    """The layers that may give a setting of `slot`, or a test-wide one, lowest first."""
+    if slot is None:
         engine = loaded.dev
         engine_values = _test_values(engine.defaults)
         override_values = _test_values(overrides)
     else:
-        engine = loaded.engine(side)
+        engine = loaded.engine(slot.side)
         engine_values = {
             "options": "",
             "profile": engine.default_profile,
-            **_side_values(engine.defaults, side),
+            **_side_values(engine.defaults, slot.side),
             # Its default Network, chosen among its Networks, never in its defaults.
             "network": engine.default_network,
         }
-        override_values = _side_values(overrides, side)
+        override_values = (
+            _shared_values(overrides) if slot.shared else _side_values(overrides, slot.side)
+        )
     layers: list[tuple[Source, str, RawLayer]] = [
         (Source.INSTANCE, "Instance", loaded.instance),
         (Source.ENGINE, engine.name, engine_values),
@@ -498,7 +547,7 @@ def _layers(
 
 
 def _skipped(
-    entry: StackEntry, setting: Setting, engine: EngineLayer, side: Side
+    entry: StackEntry, setting: Setting, engine: EngineLayer, slot: _Slot
 ) -> tuple[str, str] | None:
     """Why a side passes over the entry's value, and the notice's type, or None if it
     takes it. A Build profile
@@ -507,11 +556,12 @@ def _skipped(
     Network, for none, applies to both."""
     if entry.source != Source.PRESET:
         return None
-    name = _side_label(side)
+    engine_name = f"{slot.owned('Engine')} {engine.name}"
+    to = "" if slot.name is None else f" to {slot.name}"
     if setting.name == "profile" and entry.value not in engine.profiles:
         return (
-            f"{name}'s Engine {engine.name} has no Build profile called {entry.value}, "
-            f"so {entry.label}'s doesn't apply to {name}.",
+            f"{engine_name} has no Build profile called {entry.value}, "
+            f"so {entry.label}'s doesn't apply{to}.",
             "preset_profile_skipped",
         )
     if (
@@ -520,8 +570,8 @@ def _skipped(
         and entry.value not in engine.networks
     ):
         return (
-            f"{name}'s Engine {engine.name} has no Network {entry.value[:12]}, "
-            f"so {entry.label}'s doesn't apply to {name}.",
+            f"{engine_name} has no Network {entry.value[:12]}, "
+            f"so {entry.label}'s doesn't apply{to}.",
             "preset_network_skipped",
         )
     return None
@@ -529,7 +579,7 @@ def _skipped(
 
 def resolve(
     test_type: TestType,
-    overrides: SidedSettings,
+    overrides: DraftOverrides,
     loaded: DefaultLayers,
     *,
     use_instance_scheduling: bool = False,
@@ -542,30 +592,31 @@ def resolve(
     errors: list[ValidationIssue] = []
     notices: list[ValidationIssue] = []
     invalid: set[str] = set()
-    given: RawLayer = SIDED_SETTINGS.dump_python(overrides, mode="json")
+    given: RawLayer = DRAFT_OVERRIDES.dump_python(overrides, mode="json")
+    slots = _slots(test_type)
     for setting in applicable(test_type):
         instance_scheduling = use_instance_scheduling and setting.name in SCHEDULING_SETTINGS
-        sides: tuple[Side | None, ...] = SIDES if setting.scope == Scope.SIDE else (None,)
-        for side in sides:
-            path = setting.name if side is None else f"{side.value}.{setting.name}"
+        targets: tuple[_Slot | None, ...] = slots if setting.scope == Scope.SIDE else (None,)
+        for slot in targets:
+            path = setting.name if slot is None else slot.path(setting.name)
             loc: tuple[str | int, ...] = ("settings", *path.split("."))
             stack = [
                 StackEntry(source, label, values[setting.name])
-                for source, label, values in _layers(side, given, loaded)
+                for source, label, values in _layers(slot, given, loaded)
                 if setting.name in values
                 and (not instance_scheduling or source in (Source.INSTANCE, Source.OVERRIDE))
             ]
-            if side is not None:
-                engine = loaded.engine(side)
+            if slot is not None:
+                engine = loaded.engine(slot.side)
                 for index, entry in enumerate(stack):
-                    if (skipped := _skipped(entry, setting, engine, side)) is not None:
+                    if (skipped := _skipped(entry, setting, engine, slot)) is not None:
                         stack[index] = StackEntry(entry.source, entry.label, entry.value, False)
                         notices.append(_issue(loc, *skipped))
             applied = [entry for entry in stack if entry.applied]
             if (
                 setting.name == "network"
-                and side is not None
-                and (unused := _network_unused(side, stack, applied, settings, loaded)) is not None
+                and slot is not None
+                and (unused := _network_unused(slot, stack, applied, settings, loaded)) is not None
             ):
                 settings[path], notice = unused
                 notices += notice
@@ -580,21 +631,21 @@ def resolve(
                 for issue in _value_issues(setting.name, entry.value, loc, f"{entry.label}: ")
             ]
             winner = applied[-1]
-            if setting.name == "profile" and side is not None:
-                engine = loaded.engine(side)
+            if setting.name == "profile" and slot is not None:
+                engine = loaded.engine(slot.side)
                 if winner.value not in engine.profiles:
                     found.append(
                         _issue(
                             loc,
-                            f"{_side_label(side)}'s Engine {engine.name} has no Build "
+                            f"{slot.owned('Engine')} {engine.name} has no Build "
                             f"profile called {winner.value} ({winner.label}).",
                             "profile_not_found",
                         )
                     )
             if setting.name == "book" and not found:
                 found += book_issues(winner.value, loaded.books, loc, f"{winner.label}: ")
-            if setting.name == "network" and side is not None and not found:
-                engine = loaded.engine(side)
+            if setting.name == "network" and slot is not None and not found:
+                engine = loaded.engine(slot.side)
                 found += network_issues(
                     winner.value, engine.networks, engine.name, loc, f"{winner.label}: "
                 )
@@ -608,7 +659,7 @@ def resolve(
 
 
 def _network_unused(
-    side: Side,
+    slot: _Slot,
     stack: list[StackEntry],
     applied: list[StackEntry],
     settings: Mapping[str, Resolved],
@@ -617,43 +668,104 @@ def _network_unused(
     """No Network, from the side's Build profile, if that profile sets no network make
     variable, with a notice if the `applied` entries of its stack would have given one;
     None if it sets one."""
-    profile = settings.get(f"{side.value}.profile")
-    if profile is None or profile.value not in loaded.engine(side).networkless_profiles:
+    profile = settings.get(slot.path("profile"))
+    if profile is None or profile.value not in loaded.engine(slot.side).networkless_profiles:
         return None
     passed_over = tuple(StackEntry(e.source, e.label, e.value, False) for e in stack)
     notices = []
     if applied and applied[-1].value is not None:
-        name = _side_label(side)
+        builds = "the test builds" if slot.name is None else f"{slot.name} builds"
         notices.append(
             _issue(
-                ("settings", side.value, "network"),
-                f"{name}'s Build profile {profile.value} sets no network make variable, "
-                f"so {name} builds without a Network.",
+                ("settings", *slot.path("network").split(".")),
+                f"{slot.owned('Build profile')} {profile.value} sets no network make "
+                f"variable, so {builds} without a Network.",
                 "network_unused",
             )
         )
     return Resolved(None, profile.source, passed_over), notices
 
 
-def stored_overrides(overrides: SidedSettings, resolution: Resolution) -> dict[str, JsonValue]:
-    """The Overrides as a test keeps them for its clones: without a side's Network that
-    its Build profile left unused, so a clone never brings back a Network the test
-    didn't play with."""
-    stored: dict[str, JsonValue] = SIDED_SETTINGS.dump_python(overrides, mode="json")
-    for side in SIDES:
-        resolved = resolution.settings.get(f"{side.value}.network")
-        values = stored.get(side.value)
-        if (
-            resolved is not None
-            and isinstance(values, dict)
-            and any(e.source == Source.OVERRIDE and not e.applied for e in resolved.stack)
+def draft_shape_issues(test_type: TestType, overrides: DraftOverrides) -> list[ValidationIssue]:
+    """Per-side Overrides given otherwise than the type plays them: an SPSA test's
+    without a side, every other type's under `dev` or `base`."""
+    at = ("body", "overrides")
+    if test_type in SHARED_TYPES:
+        return [
+            _issue(
+                (*at, side.value),
+                "An SPSA test's one configuration plays both sides: give its per-side "
+                "settings without dev or base.",
+                "not_applicable",
+            )
+            for side in SIDES
+            if side.value in overrides
+        ]
+    return [
+        _issue(
+            (*at, name),
+            f"{SETTINGS_BY_NAME[name].label} is per side: give it under dev or base.",
+            "not_applicable",
+        )
+        for name in SIDE_SETTING_NAMES
+        if name in overrides
+    ]
+
+
+def sided(test_type: TestType, overrides: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """A draft's Overrides with each side's values under `dev` and `base`, as a test
+    keeps them: an SPSA test's one configuration's for both sides."""
+    if test_type not in SHARED_TYPES:
+        return dict(overrides)
+    values = _shared_values(overrides)
+    sides: dict[str, JsonValue] = {side.value: dict(values) for side in SIDES} if values else {}
+    return {**_test_values(overrides), **sides}
+
+
+def shared(overrides: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """A test's kept Overrides as an SPSA draft gives them: Dev's per-side values,
+    which its one configuration played on both sides, without a side."""
+    return {**_test_values(overrides), **_side_values(overrides, Side.DEV)}
+
+
+def sided_paths[T](test_type: TestType, values: Mapping[str, T]) -> dict[str, T]:
+    """Values by path with each per-side one at `dev.` and `base.` paths, as a test keeps
+    them: an SPSA test's one configuration's at both."""
+    if test_type not in SHARED_TYPES:
+        return dict(values)
+    paths: dict[str, T] = {}
+    for path, value in values.items():
+        if path in SIDE_SETTING_NAMES:
+            paths.update({f"{side.value}.{path}": value for side in SIDES})
+        else:
+            paths[path] = value
+    return paths
+
+
+def stored_overrides(
+    test_type: TestType, overrides: DraftOverrides, resolution: Resolution
+) -> dict[str, JsonValue]:
+    """The Overrides as a test keeps them for its clones, each side's under `dev` and
+    `base`: without a side's Network that its Build profile left unused, so a clone
+    never brings back a Network the test didn't play with."""
+    stored: dict[str, JsonValue] = DRAFT_OVERRIDES.dump_python(overrides, mode="json")
+    for slot in _slots(test_type):
+        resolved = resolution.settings.get(slot.path("network"))
+        if resolved is None or not any(
+            e.source == Source.OVERRIDE and not e.applied for e in resolved.stack
         ):
+            continue
+        if slot.shared:
+            stored.pop("network", None)
+            continue
+        values = stored.get(slot.side.value)
+        if isinstance(values, dict):
             kept = {name: value for name, value in values.items() if name != "network"}
             if kept:
-                stored[side.value] = kept
+                stored[slot.side.value] = kept
             else:
-                del stored[side.value]
-    return stored
+                del stored[slot.side.value]
+    return sided(test_type, stored)
 
 
 def books_named(*layers: RawLayer) -> set[str]:
@@ -748,8 +860,8 @@ def resolved_issues(
             names = {
                 p["name"].lower() for p in _PARAMETER_LIST.validate_python(values["parameters"])
             }
-            for side in SIDES:
-                path = f"{side.value}.options"
+            for slot in _slots(test_type):
+                path = slot.path("options")
                 text = values.get(path)
                 if path in skip or not isinstance(text, str):
                     continue
@@ -757,7 +869,7 @@ def resolved_issues(
                 if clashes:
                     issues.append(
                         _issue(
-                            (*at, side.value, "options"),
+                            (*at, *path.split(".")),
                             f"Fixed options clash with a tuned parameter: {', '.join(clashes)}. "
                             "Remove them from extra UCI options.",
                             "value_error",
@@ -864,6 +976,15 @@ def engine_issues(
     gives."""
     at = ("body",)
     issues = _not_applicable(test_type, defaults, at)
+    if test_type in SHARED_TYPES and Side.BASE in defaults:
+        issues.append(
+            _issue(
+                (*at, Side.BASE.value),
+                "An SPSA test's one configuration plays both sides, from the Engine's "
+                "Dev defaults: give them under dev.",
+                "not_applicable",
+            )
+        )
     for side in SIDES:
         values = defaults.get(side, {})
         profile = values.get("profile")

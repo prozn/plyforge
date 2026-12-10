@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "./admin";
-import { CSRF } from "./fixtures";
+import { CSRF, registerStub } from "./fixtures";
 
 test("a member registers an Engine and creates a Fixed-games test", async ({ page }) => {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
@@ -101,4 +101,65 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await page.getByRole("link", { name: "Audit log" }).click();
   await page.getByLabel("What").selectOption("test.deleted");
   await expect(page.getByTestId("audit-entry").first()).toContainText(`#${testId}, queued`);
+});
+
+test("an SPSA test has one Tuned configuration, which its clone keeps", async ({ page }) => {
+  await signIn(page);
+  await registerStub(page);
+  const defaults = "/api/v1/engines/stub/defaults/spsa";
+  const parameter = { name: "Aggression", kind: "int", start: 100, min: 0, max: 200 };
+  await expect(
+    await page.request.put(defaults, {
+      headers: CSRF,
+      data: { parameters: [{ ...parameter, c_end: 10, r_end: 0.002 }] },
+    }),
+  ).toBeOK();
+
+  await page.goto("/tests/new");
+  await page.getByRole("button", { name: "SPSA", exact: true }).click();
+  // One Engine, Revision and Bench, and one of each per-side setting.
+  await expect(page.getByLabel("Engine", { exact: true })).toHaveValue("stub");
+  await expect(page.getByLabel("Dev Engine")).toHaveCount(0);
+  await expect(page.getByLabel("Base Revision")).toHaveCount(0);
+  await expect(page.getByLabel("Bench", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("setting-base.hash")).toHaveCount(0);
+  await page.getByLabel("Revision", { exact: true }).fill("main");
+  const hash = page.getByTestId("setting-dev.hash");
+  await hash.getByRole("button", { name: /^Hash: .*Change$/ }).click();
+  await page.getByLabel("Hash", { exact: true }).fill("32");
+  await page.getByLabel("Hash", { exact: true }).press("Enter");
+  await expect(hash.getByTestId("source-tag")).toHaveText("Override");
+  await page.getByRole("button", { name: "Create test" }).click();
+
+  // Both sides play the one configuration.
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  const created = new URL(page.url()).pathname;
+  const revision = /^main \([0-9a-f]{8}\)$/;
+  await expect(page.getByTestId("dev-revision")).toHaveText(revision);
+  await expect(page.getByTestId("base-revision")).toHaveText(revision);
+  const test = await (await page.request.get(`/api/v1${created}`)).json();
+  expect([test.dev_hash, test.base_hash]).toEqual([32, 32]);
+
+  // Its clone opens the one-configuration form, with its Revision and Override.
+  await page.getByRole("link", { name: "Clone", exact: true }).click();
+  await expect(page.getByTestId("clone-note")).toBeVisible();
+  await expect(page.getByRole("button", { name: "SPSA", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByLabel("Revision", { exact: true })).toHaveValue("main");
+  await expect(page.getByLabel("Base Revision")).toHaveCount(0);
+  await expect(hash.getByTestId("source-tag")).toHaveText("Override");
+  await expect(page.getByTestId("clone-changed")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create test" }).click();
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
+  const cloned = new URL(page.url()).pathname;
+  expect(cloned).not.toBe(created);
+  const again = await (await page.request.get(`/api/v1${cloned}`)).json();
+  expect([again.dev_hash, again.base_hash]).toEqual([32, 32]);
+
+  for (const path of [created, cloned]) {
+    await expect(await page.request.delete(`/api/v1${path}`, { headers: CSRF })).toBeOK();
+  }
+  await expect(await page.request.put(defaults, { headers: CSRF, data: {} })).toBeOK();
 });

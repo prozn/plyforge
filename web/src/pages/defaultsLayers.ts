@@ -1,4 +1,5 @@
 import type {
+  ClonedSide,
   Engine,
   InstanceDefaults,
   JsonValue,
@@ -10,6 +11,7 @@ import type {
 } from "@/api/generated/model";
 import {
   asParameters,
+  atFormPaths,
   type Editor,
   type Edits,
   editorOf,
@@ -189,31 +191,41 @@ export interface CloneInputs {
   edits: Edits;
   title: string;
   description: string;
+  // The original's settings by the form's paths.
+  original: TestClone["original"];
+}
+
+/** A clone's Dev Engine: an SPSA test's one configuration's. */
+export function clonedDev(clone: TestClone): ClonedSide | null {
+  return clone.tuned ?? clone.dev;
 }
 
 /**
  * The form's inputs for a clone: its Revisions and typed Benches, and its Overrides as
- * edits of its type, even those of settings its type lacks, which wait unsent.
+ * edits of its type, even those of settings its type lacks, which wait unsent. An SPSA
+ * test's one configuration opens as Dev, with Base following its Engine.
  */
 export function cloneInputs(clone: TestClone): CloneInputs {
-  const overrides = fromLayer("engine", clone.overrides);
+  // An SPSA test's per-side Overrides come without a side, as a Preset's do.
+  const overrides = fromLayer(clone.type === "spsa" ? "preset" : "engine", clone.overrides);
   let edits: Edits = {};
   for (const row of SETTING_ROWS) {
     const value = overrides[row.path];
     if (value !== undefined) edits = withOverride(edits, row.path, clone.type, value);
   }
-  const side = (cloned: TestClone["dev"]) => ({
-    engine: cloned.engine,
-    ref: cloned.ref ?? "",
-    bench: cloned.bench === null ? "" : String(cloned.bench),
+  const side = (cloned: ClonedSide | null) => ({
+    engine: cloned?.engine ?? null,
+    ref: cloned?.ref ?? "",
+    bench: cloned?.bench == null ? "" : String(cloned.bench),
   });
   return {
     type: clone.type,
-    sides: { dev: side(clone.dev), base: side(clone.base) },
+    sides: { dev: side(clonedDev(clone)), base: side(clone.base) },
     preset: clone.preset,
     edits,
     title: clone.title,
     description: clone.description,
+    original: atFormPaths(clone.original, clone.type),
   };
 }
 
@@ -240,9 +252,10 @@ export function settleClone(
   dev: ClonedEngine,
   base: ClonedEngine,
 ): { sides: Sides; edits: Edits; preset: string | null; notes: string[] } {
+  // An SPSA test's Base follows its one Engine.
   let next = {
     sides: withSide(withSide(inputs.sides, "dev", { engine: dev.engine.slug }), "base", {
-      engine: base.engine.slug,
+      engine: clone.base ? base.engine.slug : null,
     }),
     edits: inputs.edits,
   };
@@ -252,8 +265,11 @@ export function settleClone(
     next = withEngine(next.sides, next.edits, "dev", dev.engine.slug);
     next.sides = withSide(next.sides, "dev", { bench: "" });
     preset = null;
+    const was = clonedDev(clone)?.engine;
     notes.push(
-      `Dev's Engine ${clone.dev.engine} takes no new tests, so Dev plays ${dev.engine.name}.`,
+      clone.base
+        ? `Dev's Engine ${was} takes no new tests, so Dev plays ${dev.engine.name}.`
+        : `The Engine ${was} takes no new tests, so the clone tunes ${dev.engine.name}.`,
     );
   } else if (preset !== null && !dev.engine.presets.some((p) => p.name === preset)) {
     notes.push(
@@ -261,7 +277,7 @@ export function settleClone(
     );
     preset = null;
   }
-  if (!base.same) {
+  if (clone.base && !base.same) {
     next = withEngine(next.sides, next.edits, "base", base.engine.slug);
     notes.push(
       `Base's Engine ${clone.base.engine} takes no new tests, so Base plays ${base.engine.name}.`,
