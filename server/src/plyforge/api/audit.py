@@ -8,6 +8,7 @@ from sqlalchemy import ColumnElement, func, or_, select
 from plyforge import models
 from plyforge.accounts import named
 from plyforge.api.deps import ApproverUser, Db
+from plyforge.api.paging import paged
 from plyforge.api.schemas import AuditEntry, AuditFiltersQuery, AuditPage
 from plyforge.problems import RESPONSES
 
@@ -39,19 +40,14 @@ async def entries_page(
 ) -> AuditPage:
     """One page of the entries meeting `conditions`, newest first: by when they happened,
     which can differ from the order concurrent requests committed them in."""
-    total = await db.scalar(select(func.count()).select_from(models.AuditEntry).where(*conditions))
-    entries = await db.scalars(
+    return await paged(
+        db,
         select(models.AuditEntry)
         .where(*conditions)
-        .order_by(models.AuditEntry.at.desc(), models.AuditEntry.id.desc())
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return AuditPage(
-        items=[entry_view(e) for e in entries],
-        total=total or 0,
-        limit=paging.limit,
-        offset=paging.offset,
+        .order_by(models.AuditEntry.at.desc(), models.AuditEntry.id.desc()),
+        paging,
+        AuditPage,
+        entry_view,
     )
 
 

@@ -23,6 +23,7 @@ from plyforge.api.deps import (
     Viewer,
 )
 from plyforge.api.engines import check_editor, check_editor_of_live_engine
+from plyforge.api.paging import paged_entities
 from plyforge.api.schemas import (
     DefaultNetwork,
     DefaultNetworkChoice,
@@ -100,19 +101,16 @@ async def list_networks(
     if filters.deleted is not None:
         deleted = models.Network.deleted_at.is_not(None)
         conditions.append(deleted if filters.deleted else ~deleted)
-    total = await db.scalar(select(func.count()).select_from(models.Network).where(*conditions))
-    networks = await db.scalars(
-        select(models.Network)
-        .where(*conditions)
-        .order_by(func.lower(models.Network.name))
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    return NetworkPage(
-        items=await _views(db, services.networks, engine.id, networks.all()),
-        total=total or 0,
-        limit=filters.limit,
-        offset=filters.offset,
+
+    async def _to_items(networks: Sequence[models.Network]) -> list[Network]:
+        return await _views(db, services.networks, engine.id, networks)
+
+    return await paged_entities(
+        db,
+        select(models.Network).where(*conditions).order_by(func.lower(models.Network.name)),
+        filters,
+        NetworkPage,
+        _to_items,
     )
 
 

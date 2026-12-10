@@ -4,11 +4,12 @@ from datetime import timedelta
 from http import HTTPStatus
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from plyforge import models
 from plyforge.accounts import new_link_token, public_link
 from plyforge.api.deps import AdminAuditor, AdminUser, Db, ServicesDep
+from plyforge.api.paging import paged
 from plyforge.api.schemas import Invite, InviteCreate, InvitePage, NewInvite, PagingQuery
 from plyforge.audit import of_invite
 from plyforge.problems import RESPONSES, Problem
@@ -58,19 +59,12 @@ async def create_invite(
 async def list_invites(_: AdminUser, db: Db, paging: PagingQuery) -> InvitePage:
     """The Invites nobody has used, newest first, including expired ones."""
     unused = models.Invite.used_at.is_(None)
-    total = await db.scalar(select(func.count()).where(unused)) or 0
-    invites = await db.scalars(
-        select(models.Invite)
-        .where(unused)
-        .order_by(models.Invite.id.desc())
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return InvitePage(
-        items=[_invite_view(i) for i in invites],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
+    return await paged(
+        db,
+        select(models.Invite).where(unused).order_by(models.Invite.id.desc()),
+        paging,
+        InvitePage,
+        _invite_view,
     )
 
 

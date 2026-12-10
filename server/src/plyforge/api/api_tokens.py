@@ -4,11 +4,12 @@ from datetime import timedelta
 from http import HTTPStatus
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from plyforge import models
 from plyforge.accounts import named
 from plyforge.api.deps import CurrentUser, Db, ServicesDep, SessionAuditor
+from plyforge.api.paging import paged
 from plyforge.api.schemas import (
     ApiToken,
     ApiTokenCreate,
@@ -66,19 +67,12 @@ async def list_api_tokens(user: CurrentUser, db: Db, filters: ApiTokenFiltersQue
                 HTTPStatus.NOT_FOUND, "user-not-found", f"There is no account {filters.username}."
             )
     theirs = (models.ApiToken.user_id == owner_id) & models.ApiToken.revoked_at.is_(None)
-    total = await db.scalar(select(func.count()).where(theirs)) or 0
-    tokens = await db.scalars(
-        select(models.ApiToken)
-        .where(theirs)
-        .order_by(models.ApiToken.id)
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    return ApiTokenPage(
-        items=[ApiToken.model_validate(t) for t in tokens],
-        total=total,
-        limit=filters.limit,
-        offset=filters.offset,
+    return await paged(
+        db,
+        select(models.ApiToken).where(theirs).order_by(models.ApiToken.id),
+        filters,
+        ApiTokenPage,
+        ApiToken.model_validate,
     )
 
 

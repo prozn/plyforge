@@ -2,17 +2,19 @@
 worker page, built from the workers, their Batches and Blocks."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from http import HTTPStatus
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Row, Select, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, lazyload
 
 from plyforge import models, pace
 from plyforge.api.contribution import GAMES, contribution_by, cpu_hours
+from plyforge.api.paging import paged_tuples
 from plyforge.api.redaction import short_commit_ref
 from plyforge.api.schemas import (
     Block,
@@ -306,18 +308,20 @@ async def section_page(
         page = active[filters.offset : filters.offset + filters.limit]
         return WorkerPage(items=page, total=len(active), limit=filters.limit, offset=filters.offset)
     query = query.where(models.Worker.last_seen_at <= since)
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = await db.execute(
-        query.order_by(models.Worker.last_seen_at.desc(), models.Worker.id)
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    listed = [_Listed(*row) for row in rows]
-    return WorkerPage(
-        items=await _rows(db, listed, now, active=False, public=user is None),
-        total=total or 0,
-        limit=filters.limit,
-        offset=filters.offset,
+
+    async def _to_items(
+        rows: Sequence[Row[models.Worker, str, models.WorkerToken, str | None]],
+    ) -> list[WorkerRow]:
+        return await _rows(
+            db, [_Listed(*row) for row in rows], now, active=False, public=user is None
+        )
+
+    return await paged_tuples(
+        db,
+        query.order_by(models.Worker.last_seen_at.desc(), models.Worker.id),
+        filters,
+        WorkerPage,
+        _to_items,
     )
 
 
@@ -331,24 +335,24 @@ async def _disabled_page(
 ) -> WorkerPage:
     """One page of the Disabled section: every disabled worker, seen lately or not, by
     name."""
-    query = query.where(models.Worker.disabled_at.is_not(None))
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = await db.execute(
-        query.order_by(
+
+    async def _to_items(
+        rows: Sequence[Row[models.Worker, str, models.WorkerToken, str | None]],
+    ) -> list[WorkerRow]:
+        listed = [_Listed(*row) for row in rows]
+        activity = await _activity(db, [entry.worker.id for entry in listed], now, public=public)
+        since = await inactive_since(db, now)
+        disabled = [_row(e, activity, active=e.worker.last_seen_at > since) for e in listed]
+        return [worker.public_view() for worker in disabled] if public else disabled
+
+    return await paged_tuples(
+        db,
+        query.where(models.Worker.disabled_at.is_not(None)).order_by(
             func.lower(models.User.username if public else models.Worker.name), models.Worker.id
-        )
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    listed = [_Listed(*row) for row in rows]
-    activity = await _activity(db, [entry.worker.id for entry in listed], now, public=public)
-    since = await inactive_since(db, now)
-    disabled = [_row(e, activity, active=e.worker.last_seen_at > since) for e in listed]
-    return WorkerPage(
-        items=[worker.public_view() for worker in disabled] if public else disabled,
-        total=total or 0,
-        limit=filters.limit,
-        offset=filters.offset,
+        ),
+        filters,
+        WorkerPage,
+        _to_items,
     )
 
 

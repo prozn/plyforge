@@ -28,6 +28,7 @@ from plyforge.api.deps import (
     require_session,
     scheduling_forbidden,
 )
+from plyforge.api.paging import paged_entities
 from plyforge.api.schemas import (
     BuildProfile,
     BuildProfileCreate,
@@ -72,7 +73,7 @@ from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_s
 from plyforge.problems import RESPONSES, Invalid, Problem, listed
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -389,23 +390,18 @@ async def list_engines(viewer: Viewer, db: Db, filters: EngineFiltersQuery) -> E
     if filters.archived is not None:
         archived = models.Engine.archived_at.is_not(None)
         conditions.append(archived if filters.archived else ~archived)
-    total = await db.scalar(select(func.count()).select_from(models.Engine).where(*conditions))
-    engines = list(
-        await db.scalars(
-            select(models.Engine)
-            .where(*conditions)
-            .order_by(func.lower(models.Engine.name))
-            .limit(filters.limit)
-            .offset(filters.offset)
-        )
-    )
-    counts = await _test_counts(db, [e.id for e in engines])
-    items = [_view(e, counts.get(e.id, NO_TESTS)) for e in engines]
-    return EnginePage(
-        items=[engine.public_view() for engine in items] if viewer is None else items,
-        total=total or 0,
-        limit=filters.limit,
-        offset=filters.offset,
+
+    async def _to_items(engines: Sequence[models.Engine]) -> list[Engine]:
+        counts = await _test_counts(db, [e.id for e in engines])
+        items = [_view(e, counts.get(e.id, NO_TESTS)) for e in engines]
+        return [engine.public_view() for engine in items] if viewer is None else items
+
+    return await paged_entities(
+        db,
+        select(models.Engine).where(*conditions).order_by(func.lower(models.Engine.name)),
+        filters,
+        EnginePage,
+        _to_items,
     )
 
 

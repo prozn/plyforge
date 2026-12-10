@@ -3,7 +3,7 @@
 import math
 import secrets
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
 from pydantic import JsonValue
-from sqlalchemy import ColumnElement, Select, delete, func, or_, select
+from sqlalchemy import ColumnElement, Row, Select, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -42,6 +42,7 @@ from plyforge.api.engines import (
     profile_named,
     refuse_archived,
 )
+from plyforge.api.paging import paged_tuples
 from plyforge.api.schemas import (
     AuditPage,
     BuildLog,
@@ -1104,22 +1105,17 @@ async def list_tests(
     viewer: Viewer, db: Db, services: ServicesDep, filters: TestFiltersQuery
 ) -> TestPage:
     now = services.clock.now()
-    matching = _matching(filters)
-    total = await db.scalar(select(func.count()).select_from(models.Test).where(*matching)) or 0
-    rows = await db.execute(
-        _tests_with_authors()
-        .where(*matching)
-        .order_by(models.Test.id.desc())
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    found = rows.unique().all()
-    trends = await llr_trends(db, [test for test, _ in found])
-    return TestPage(
-        items=[view_of(test, author, now, trends, public=viewer is None) for test, author in found],
-        total=total,
-        limit=filters.limit,
-        offset=filters.offset,
+
+    async def _to_items(found: Sequence[Row[models.Test, str]]) -> list[Test]:
+        trends = await llr_trends(db, [test for test, _ in found])
+        return [view_of(test, author, now, trends, public=viewer is None) for test, author in found]
+
+    return await paged_tuples(
+        db,
+        _tests_with_authors().where(*_matching(filters)).order_by(models.Test.id.desc()),
+        filters,
+        TestPage,
+        _to_items,
     )
 
 

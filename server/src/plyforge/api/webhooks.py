@@ -5,14 +5,16 @@ Discord or Slack URL is itself a secret, and a signing secret is shown on creati
 the same reason the audit log never holds a webhook's URL, only that it was changed."""
 
 import uuid
+from collections.abc import Sequence
 from http import HTTPStatus
 
 from fastapi import APIRouter
 from pydantic import JsonValue
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from plyforge import models
 from plyforge.api.deps import AdminSessionAuditor, Db, ServicesDep
+from plyforge.api.paging import paged, paged_entities
 from plyforge.api.schemas import (
     NewWebhook,
     PagingQuery,
@@ -85,15 +87,16 @@ async def _view(db: Db, webhook: models.Webhook) -> Webhook:
 @router.get("")
 async def list_webhooks(_: AdminSessionAuditor, db: Db, paging: PagingQuery) -> WebhookPage:
     """Every webhook, oldest first."""
-    total = await db.scalar(select(func.count()).select_from(models.Webhook)) or 0
-    webhooks = await db.scalars(
-        select(models.Webhook).order_by(models.Webhook.id).limit(paging.limit).offset(paging.offset)
-    )
-    return WebhookPage(
-        items=[await _view(db, w) for w in webhooks.all()],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
+
+    async def _to_items(webhooks: Sequence[models.Webhook]) -> list[Webhook]:
+        return [await _view(db, w) for w in webhooks]
+
+    return await paged_entities(
+        db,
+        select(models.Webhook).order_by(models.Webhook.id),
+        paging,
+        WebhookPage,
+        _to_items,
     )
 
 
@@ -230,19 +233,12 @@ async def list_webhook_deliveries(
     """The webhook's delivery log: its deliveries of the last 14 days, newest first."""
     await _find(db, webhook_id)
     mine = models.WebhookDelivery.webhook_id == webhook_id
-    total = await db.scalar(select(func.count()).where(mine)) or 0
-    deliveries = await db.scalars(
-        select(models.WebhookDelivery)
-        .where(mine)
-        .order_by(models.WebhookDelivery.id.desc())
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
-    return WebhookDeliveryPage(
-        items=[_delivery_view(d) for d in deliveries.all()],
-        total=total,
-        limit=paging.limit,
-        offset=paging.offset,
+    return await paged(
+        db,
+        select(models.WebhookDelivery).where(mine).order_by(models.WebhookDelivery.id.desc()),
+        paging,
+        WebhookDeliveryPage,
+        _delivery_view,
     )
 
 

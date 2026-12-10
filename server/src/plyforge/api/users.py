@@ -16,6 +16,7 @@ from plyforge.accounts import (
     public_link,
 )
 from plyforge.api.deps import AdminAuditor, Db, ServicesDep, Viewer
+from plyforge.api.paging import paged
 from plyforge.api.schemas import (
     NewPasswordReset,
     User,
@@ -39,19 +40,12 @@ async def list_users(user: Viewer, db: Db, filters: UserFiltersQuery) -> UserPag
         conditions.append(models.User.status.in_(filters.status))
     if user is None or not has_role(user, models.Role.ADMIN):
         conditions.append(models.User.status != models.UserStatus.PENDING)
-    total = await db.scalar(select(func.count()).select_from(models.User).where(*conditions))
-    users = await db.scalars(
-        select(models.User)
-        .where(*conditions)
-        .order_by(func.lower(models.User.username))
-        .limit(filters.limit)
-        .offset(filters.offset)
-    )
-    return UserPage(
-        items=[User.model_validate(u) for u in users],
-        total=total or 0,
-        limit=filters.limit,
-        offset=filters.offset,
+    return await paged(
+        db,
+        select(models.User).where(*conditions).order_by(func.lower(models.User.username)),
+        filters,
+        UserPage,
+        User.model_validate,
     )
 
 
