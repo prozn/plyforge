@@ -108,6 +108,8 @@ from plyforge.defaults import (
     book_issues,
     books_named,
     draft_shape_issues,
+    draw_rule,
+    resign_rule,
     resolve,
     shared,
     sided_paths,
@@ -341,6 +343,8 @@ def view_of(
         dev_options=test.dev_options,
         base_options=test.base_options,
         syzygy=test.syzygy,
+        resign=resign_rule(test.resign),
+        draw=draw_rule(test.draw),
         book=None
         if test.book is None
         else TestBook.model_validate(BookSnapshot.stored(test.book), from_attributes=True),
@@ -842,6 +846,8 @@ async def create_test(
         dev_options=settings.dev.options,
         base_options=settings.base.options,
         syzygy=settings.syzygy,
+        resign=None if settings.resign is None else settings.resign.model_dump(mode="json"),
+        draw=None if settings.draw is None else settings.draw.model_dump(mode="json"),
         book=book,
         dev_network_sha256=settings.dev.network,
         base_network_sha256=settings.base.network,
@@ -916,6 +922,9 @@ async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, Js
     settings["book"] = None if test.book is None else BookSnapshot.stored(test.book).sha256
     # And every test created before Save PGNs saved none.
     settings["save_pgns"] = test.save_pgns
+    # And every test created before resignation and draw adjudication had both off.
+    settings["resign"] = test.resign
+    settings["draw"] = test.draw
     edited = [
         path
         for path in SCHEDULING_SETTINGS

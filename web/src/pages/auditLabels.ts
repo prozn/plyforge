@@ -8,6 +8,7 @@ import type {
 import { count } from "@/lib/format";
 import { isVariant, VARIANT_LABELS } from "./bookLabels";
 import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
+import { formatAdjudication, isAdjudicationPath } from "./newTestForm";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
@@ -146,6 +147,8 @@ const SETTING_LABELS: Record<string, string> = {
   beta: "β",
   scale_method: "scale method",
   syzygy: "Syzygy tables",
+  resign: "resign adjudication",
+  draw: "draw adjudication",
   book: "Book",
   network: "Network",
   save_pgns: "Save PGNs",
@@ -193,6 +196,10 @@ function settingValue(key: string, value: unknown): string {
     typeof value === "string"
   ) {
     return shortHash(value);
+  }
+  if (isAdjudicationPath(key) && value !== null) {
+    const formatted = formatAdjudication(key, value);
+    if (formatted !== undefined) return formatted;
   }
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";

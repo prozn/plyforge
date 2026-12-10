@@ -51,6 +51,8 @@ describe("layer rows", () => {
       "throughput",
       "scale_method",
       "syzygy",
+      "resign",
+      "draw",
       "book",
       "save_pgns",
       "dev.threads",
@@ -90,6 +92,8 @@ describe("validation messages on a layer", () => {
     expect(layerFieldOf("preset", ["body", "settings", "profile"])).toBe("dev.profile");
     expect(layerFieldOf("preset", ["body", "settings", "tc"])).toBe("tc");
     expect(layerFieldOf("preset", ["body", "settings", "book"])).toBe("book");
+    expect(layerFieldOf("instance", ["body", "resign", "move_count"])).toBe("resign.move_count");
+    expect(layerFieldOf("preset", ["body", "settings", "draw", "score"])).toBe("draw.score");
     expect(layerFieldOf("preset", ["body", "name"])).toBe("name");
   });
 });
@@ -295,6 +299,22 @@ describe("extra-options layers", () => {
     expect(fromLayer("preset", { options: "" })).toEqual({ "dev.options": "" });
     expect(toLayer("preset", {})).toEqual({});
     expect(layerRows("instance", "sprt").some((r) => r.path.endsWith(".options"))).toBe(false);
+  });
+});
+
+describe("adjudication layers", () => {
+  it("keep enabled rules and explicit disables distinct from omission", () => {
+    const resign = { move_count: 3, score: 600, two_sided: true };
+    const draw = { move_number: 34, move_count: 8, score: 20 };
+    expect(toLayer("engine", fromLayer("engine", { resign, draw: null }))).toEqual({
+      resign,
+      draw: null,
+    });
+    expect(toLayer("preset", fromLayer("preset", { resign: null, draw }))).toEqual({
+      resign: null,
+      draw,
+    });
+    expect(toLayer("engine", fromLayer("engine", {}))).toEqual({});
   });
 });
 

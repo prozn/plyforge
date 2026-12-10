@@ -633,6 +633,10 @@ class Test(Base):
     base_options: Mapped[str] = mapped_column(default="", server_default="")
     # The pieces of Syzygy tables a worker needs to play the test; None for none.
     syzygy: Mapped[int | None]
+    # Resignation and evaluation-based draw adjudication, as JSON dicts matching
+    # `ResignAdjudication` / `DrawAdjudication`; None when disabled.
+    resign: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    draw: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
     # The Book its games open from, as a `books.BookSnapshot` taken at creation; None
     # for no Book, as for every test created before Books.
     book: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)

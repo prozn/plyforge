@@ -2,9 +2,11 @@ import { ApiProblem } from "@/api/fetcher";
 import {
   type DraftOverrides,
   type DraftSide,
+  type DrawAdjudication,
   EloModel,
   type JsonValue,
   ParameterKind,
+  type ResignAdjudication,
   ScaleMethod,
   type SettingLayer,
   type SidedSettings,
@@ -50,7 +52,9 @@ export type Editor =
   | { kind: "book" }
   | { kind: "network" }
   | { kind: "nullable"; none: string }
-  | { kind: "parameters" };
+  | { kind: "parameters" }
+  | { kind: "resign" }
+  | { kind: "draw" };
 
 interface SettingDef {
   path: string;
@@ -234,6 +238,22 @@ const ROWS = [
     types: ALL,
     editor: { kind: "nullable", none: "none" },
   },
+  {
+    path: "resign",
+    label: "Resign adjudication",
+    group: "Rules",
+    types: ALL,
+    editor: { kind: "resign" },
+    help: "fastchess -resign: adjudicate a loss when evaluation stays at or below -score cp for move_count consecutive moves (both sides if two-sided).",
+  },
+  {
+    path: "draw",
+    label: "Draw adjudication",
+    group: "Rules",
+    types: ALL,
+    editor: { kind: "draw" },
+    help: "fastchess -draw: adjudicate a draw from move_number onward when both sides' evaluations stay within score cp of 0 for move_count consecutive moves.",
+  },
   { path: "book", label: "Book", group: "Rules", types: ALL, editor: { kind: "book" } },
   {
     path: "save_pgns",
@@ -326,7 +346,14 @@ export function editorOf(row: SettingRow, type: TestType): Editor {
   return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
 }
 
-export type OverrideValue = string | number | boolean | null | SpsaParameter[];
+export type OverrideValue =
+  | string
+  | number
+  | boolean
+  | null
+  | SpsaParameter[]
+  | ResignAdjudication
+  | DrawAdjudication;
 
 /**
  * The Overrides of a draft of one type, by path. A path that is present is an Override,
@@ -501,6 +528,10 @@ export function sidedSettings(given: Overrides): SidedSettings {
   if (eloModel !== undefined) sent.elo_model = eloModel;
   if (scaleMethod !== undefined) sent.scale_method = scaleMethod;
   if (syzygy !== undefined) sent.syzygy = syzygy;
+  const resign = given.resign === null ? null : asResign(given.resign);
+  if (resign !== undefined) sent.resign = resign;
+  const draw = given.draw === null ? null : asDraw(given.draw);
+  if (draw !== undefined) sent.draw = draw;
   if (typeof book === "string" || book === null) sent.book = book;
   if (typeof given.save_pgns === "boolean") sent.save_pgns = given.save_pgns;
   if (dev !== undefined) sent.dev = dev;
@@ -562,6 +593,10 @@ export function formatValue(
   }
   const parameters = path === "parameters" ? asParameters(value) : undefined;
   if (parameters) return parameters.map((p) => p.name).join(", ");
+  if (isAdjudicationPath(path)) {
+    const formatted = formatAdjudication(path, value);
+    if (formatted !== undefined) return formatted;
+  }
   const row = SETTING_ROWS.find((r) => r.path === path);
   if (value === null) {
     if (row?.editor.kind === "nullable") return row.editor.none;
@@ -626,6 +661,62 @@ export function asParameters(value: unknown): SpsaParameter[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const parameters = value.map(asParameter);
   return parameters.every((p) => p !== undefined) ? parameters : undefined;
+}
+
+/** A layer's value as resignation adjudication, if it has its fields. */
+export function asResign(value: unknown): ResignAdjudication | undefined {
+  if (!isRecord(value)) return undefined;
+  const { move_count, score, two_sided } = value;
+  if (typeof move_count !== "number" || typeof score !== "number") return undefined;
+  if (two_sided !== undefined && typeof two_sided !== "boolean") return undefined;
+  return { move_count, score, two_sided: two_sided ?? false };
+}
+
+/** A layer's value as draw adjudication, if it has its fields. */
+export function asDraw(value: unknown): DrawAdjudication | undefined {
+  if (!isRecord(value)) return undefined;
+  const { move_number, move_count, score } = value;
+  if (
+    typeof move_number !== "number" ||
+    typeof move_count !== "number" ||
+    typeof score !== "number"
+  ) {
+    return undefined;
+  }
+  return { move_number, move_count, score };
+}
+
+function movesLabel(count: number): string {
+  return count === 1 ? "1 move" : `${count} moves`;
+}
+
+export function formatResign(rule: ResignAdjudication): string {
+  return `${movesLabel(rule.move_count)}, ${rule.score} cp${rule.two_sided ? ", two-sided" : ""}`;
+}
+
+export function formatDraw(rule: DrawAdjudication): string {
+  return `move ${rule.move_number}, ${movesLabel(rule.move_count)}, ${rule.score} cp`;
+}
+
+export type AdjudicationPath = "resign" | "draw";
+
+export const ADJUDICATION_RULES = {
+  resign: { parse: asResign, format: formatResign },
+  draw: { parse: asDraw, format: formatDraw },
+} as const;
+
+export function isAdjudicationPath(path: string): path is AdjudicationPath {
+  return path === "resign" || path === "draw";
+}
+
+export function formatAdjudication(path: AdjudicationPath, value: unknown): string | undefined {
+  if (value === null) return "Off";
+  if (path === "resign") {
+    const rule = ADJUDICATION_RULES.resign.parse(value);
+    return rule && ADJUDICATION_RULES.resign.format(rule);
+  }
+  const rule = ADJUDICATION_RULES.draw.parse(value);
+  return rule && ADJUDICATION_RULES.draw.format(rule);
 }
 
 const PARAMETER_FIELDS = "name, int or float, start, min, max, c_end and r_end";
@@ -808,6 +899,55 @@ export function fieldOf(
   // An SPSA test's one configuration is Dev on the form.
   if (second === "tuned") return ["dev", ...rest].join(".");
   return typeof second === "string" ? second : undefined;
+}
+
+const SUBFIELD_LABELS: Readonly<Record<string, string>> = {
+  move_number: "Move number",
+  move_count: "Move count",
+  score: "Score",
+  two_sided: "Two-sided",
+};
+
+function subfieldLabel(sub: string): string {
+  const indexed = /^(\d+)(?:\.(.+))?$/.exec(sub);
+  if (indexed) {
+    const line = `Line ${Number(indexed[1]) + 1}`;
+    const rest = indexed[2];
+    return rest ? `${line} (${SUBFIELD_LABELS[rest] ?? rest})` : line;
+  }
+  return SUBFIELD_LABELS[sub] ?? sub;
+}
+
+/**
+ * The server's messages for a setting row: those on `path` itself, those on its
+ * sub-fields (such as `resign.move_count` or `parameters.0.name`) by sub-field key,
+ * and all of them formatted for display under the row when its inline editor is closed.
+ */
+export function settingErrors(
+  fields: Readonly<Record<string, string[]>>,
+  path: SettingPath,
+): { row: string[]; subfields: Record<string, string[]>; all: string[] } {
+  const row = fields[path] ?? [];
+  const prefix = `${path}.`;
+  const subfields: Record<string, string[]> = {};
+  const labeled: string[] = [];
+  for (const [field, messages] of Object.entries(fields)) {
+    if (!field.startsWith(prefix)) continue;
+    const sub = field.slice(prefix.length);
+    subfields[sub] = messages;
+    const label = subfieldLabel(sub);
+    for (const message of messages) labeled.push(`${label}: ${message}`);
+  }
+  return { row, subfields, all: [...row, ...labeled] };
+}
+
+/** Whether `field` belongs to one of `shown` setting paths (directly or as a sub-field). */
+export function matchesShownPath(field: string, shown: ReadonlySet<string>): boolean {
+  if (shown.has(field)) return true;
+  for (const path of shown) {
+    if (field.startsWith(`${path}.`)) return true;
+  }
+  return false;
 }
 
 /**

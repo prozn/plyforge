@@ -644,6 +644,27 @@ export interface SideSettings {
   threads?: number;
 }
 
+/**
+ * fastchess draw adjudication: `-draw movenumber=N movecount=N score=CP`.
+ */
+export interface DrawAdjudication {
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  move_count: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  move_number: number;
+  /**
+   * @minimum 0
+   * @maximum 100000
+   */
+  score: number;
+}
+
 export type EloModel = (typeof EloModel)[keyof typeof EloModel];
 
 export const EloModel = {
@@ -674,6 +695,23 @@ export interface SpsaParameter {
   name: string;
   r_end: number;
   start: number;
+}
+
+/**
+ * fastchess resignation adjudication: `-resign movecount=N score=CP twosided=true|false`.
+ */
+export interface ResignAdjudication {
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  move_count: number;
+  /**
+   * @minimum 1
+   * @maximum 100000
+   */
+  score: number;
+  two_sided?: boolean;
 }
 
 /**
@@ -709,6 +747,7 @@ export interface DraftOverrides {
   beta?: number;
   book?: string | null;
   dev?: SideSettings;
+  draw?: DrawAdjudication | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -747,6 +786,7 @@ export interface DraftOverrides {
    * @pattern ^[\w.-]+$
    */
   profile?: string;
+  resign?: ResignAdjudication | null;
   save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
@@ -791,6 +831,7 @@ export interface EffectiveSettings {
   beta: number | null;
   book: string | null;
   dev: DevValues;
+  draw: DrawAdjudication | null;
   elo0: number | null;
   elo1: number | null;
   elo_model: EloModel | null;
@@ -800,6 +841,7 @@ export interface EffectiveSettings {
   parameters: SpsaParameter[] | null;
   priority: number;
   reference_nps: number;
+  resign: ResignAdjudication | null;
   save_pgns: boolean;
   scale_method: ScaleMethod;
   spsa_alpha: number | null;
@@ -875,6 +917,7 @@ export interface PresetSettings {
    */
   beta?: number;
   book?: string | null;
+  draw?: DrawAdjudication | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -913,6 +956,7 @@ export interface PresetSettings {
    * @pattern ^[\w.-]+$
    */
   profile?: string;
+  resign?: ResignAdjudication | null;
   save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
@@ -1044,6 +1088,7 @@ export interface InstanceDefaults {
    */
   beta?: number;
   book?: string | null;
+  draw?: DrawAdjudication | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -1074,6 +1119,7 @@ export interface InstanceDefaults {
    * @maximum 1000
    */
   priority?: number;
+  resign?: ResignAdjudication | null;
   save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
@@ -1116,6 +1162,7 @@ export interface SidedSettings {
   beta?: number;
   book?: string | null;
   dev?: SideSettings;
+  draw?: DrawAdjudication | null;
   /**
    * @minimum -200
    * @maximum 200
@@ -1141,6 +1188,7 @@ export interface SidedSettings {
    * @maximum 1000
    */
   priority?: number;
+  resign?: ResignAdjudication | null;
   save_pgns?: boolean;
   scale_method?: ScaleMethod;
   spsa_alpha?: number;
@@ -1889,6 +1937,7 @@ export interface Test {
   dev_options: string;
   dev_profile: string;
   dev_threads: number;
+  draw: DrawAdjudication | null;
   endings: GameEndings;
   engine: string;
   eta_seconds: number | null;
@@ -1901,6 +1950,7 @@ export interface Test {
   preset: string | null;
   priority: number;
   reference_nps: number;
+  resign: ResignAdjudication | null;
   results: TestResults;
   save_pgns: boolean;
   scale_method: ScaleMethod;

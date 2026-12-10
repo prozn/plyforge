@@ -97,7 +97,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 17
+PROTOCOL_VERSION = 18
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -259,6 +259,26 @@ ToolName = Annotated[str, Field(min_length=1, max_length=32)]
 MIN_SYZYGY_PIECES = 3
 MAX_SYZYGY_PIECES = 7
 SyzygyPieces = Annotated[int, Field(ge=MIN_SYZYGY_PIECES, le=MAX_SYZYGY_PIECES)]
+
+# Adjudication rules for fastchess `-resign` and `-draw`.
+MAX_ADJUDICATION_MOVES = 1000
+MAX_ADJUDICATION_SCORE = 100_000
+
+
+class ResignAdjudication(Message):
+    """fastchess resignation adjudication: `-resign movecount=N score=CP twosided=true|false`."""
+
+    move_count: Annotated[int, Field(ge=1, le=MAX_ADJUDICATION_MOVES)]
+    score: Annotated[int, Field(ge=1, le=MAX_ADJUDICATION_SCORE)]
+    two_sided: bool = False
+
+
+class DrawAdjudication(Message):
+    """fastchess draw adjudication: `-draw movenumber=N movecount=N score=CP`."""
+
+    move_number: Annotated[int, Field(ge=1, le=MAX_ADJUDICATION_MOVES)]
+    move_count: Annotated[int, Field(ge=1, le=MAX_ADJUDICATION_MOVES)]
+    score: Annotated[int, Field(ge=0, le=MAX_ADJUDICATION_SCORE)]
 
 
 class CoreClassUse(Message):
@@ -480,6 +500,9 @@ class Batch(Message):
     base_options: str = ""
     # The Syzygy tables fastchess adjudicates with, by pieces; None for no tables.
     syzygy: SyzygyPieces | None = None
+    # Resignation and evaluation-based draw adjudication; None when disabled.
+    resign: ResignAdjudication | None = None
+    draw: DrawAdjudication | None = None
     # The test's time control at Reference NPS: a fastchess clock such as `10+0.1`, or
     # `MT=<ms>`, `N=<nodes>` or `D=<depth>` (`plyforge_protocol.time_control`).
     tc: str
@@ -760,6 +783,8 @@ __all__ = [
     "DEFAULT_NETWORK_MAKE_VARIABLE",
     "FILE_SIZE_HEADER",
     "LOG_TAIL_BYTES",
+    "MAX_ADJUDICATION_MOVES",
+    "MAX_ADJUDICATION_SCORE",
     "MAX_BENCH",
     "MAX_MAKE_TARGETS",
     "MAX_MAKE_VARIABLES",
@@ -794,6 +819,7 @@ __all__ = [
     "CoreLayout",
     "CpuFlag",
     "Disabled",
+    "DrawAdjudication",
     "Failure",
     "FileFailure",
     "Hello",
@@ -813,6 +839,7 @@ __all__ = [
     "ProblemType",
     "Report",
     "ReportReply",
+    "ResignAdjudication",
     "Sha256",
     "Side",
     "Sign",

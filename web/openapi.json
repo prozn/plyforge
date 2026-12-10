@@ -1530,6 +1530,16 @@
           "dev": {
             "$ref": "#/components/schemas/SideSettings"
           },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "elo0": {
             "maximum": 200.0,
             "minimum": -200.0,
@@ -1620,6 +1630,16 @@
             "pattern": "^[\\w.-]+$",
             "title": "Profile",
             "type": "string"
+          },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "save_pgns": {
             "title": "Save Pgns",
@@ -1713,6 +1733,37 @@
         "title": "DraftSide",
         "type": "object"
       },
+      "DrawAdjudication": {
+        "additionalProperties": false,
+        "description": "fastchess draw adjudication: `-draw movenumber=N movecount=N score=CP`.",
+        "properties": {
+          "move_count": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Move Count",
+            "type": "integer"
+          },
+          "move_number": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Move Number",
+            "type": "integer"
+          },
+          "score": {
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "move_number",
+          "move_count",
+          "score"
+        ],
+        "title": "DrawAdjudication",
+        "type": "object"
+      },
       "EffectiveSettings": {
         "description": "A draft's settings as resolved. The SPRT ones are None for other types, the SPSA\nones for other types than SPSA, and `games` for SPSA tests.",
         "properties": {
@@ -1765,6 +1816,16 @@
           },
           "dev": {
             "$ref": "#/components/schemas/DevValues"
+          },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "elo0": {
             "anyOf": [
@@ -1853,6 +1914,16 @@
             "title": "Reference Nps",
             "type": "integer"
           },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "save_pgns": {
             "title": "Save Pgns",
             "type": "boolean"
@@ -1918,6 +1989,8 @@
           "parameters",
           "scale_method",
           "syzygy",
+          "resign",
+          "draw",
           "book",
           "save_pgns",
           "priority",
@@ -2531,6 +2604,16 @@
             ],
             "title": "Book"
           },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "elo0": {
             "maximum": 200.0,
             "minimum": -200.0,
@@ -2598,6 +2681,16 @@
             "minimum": -1000.0,
             "title": "Priority",
             "type": "integer"
+          },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "save_pgns": {
             "title": "Save Pgns",
@@ -3785,6 +3878,16 @@
             ],
             "title": "Book"
           },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "elo0": {
             "maximum": 200.0,
             "minimum": -200.0,
@@ -3875,6 +3978,16 @@
             "pattern": "^[\\w.-]+$",
             "title": "Profile",
             "type": "string"
+          },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "save_pgns": {
             "title": "Save Pgns",
@@ -4086,6 +4199,35 @@
         ],
         "title": "Requirement",
         "type": "string"
+      },
+      "ResignAdjudication": {
+        "additionalProperties": false,
+        "description": "fastchess resignation adjudication: `-resign movecount=N score=CP twosided=true|false`.",
+        "properties": {
+          "move_count": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Move Count",
+            "type": "integer"
+          },
+          "score": {
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Score",
+            "type": "integer"
+          },
+          "two_sided": {
+            "default": false,
+            "title": "Two Sided",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "move_count",
+          "score"
+        ],
+        "title": "ResignAdjudication",
+        "type": "object"
       },
       "ResolvedRevision": {
         "description": "A ref pinned to the commit it names now, with the bench of the commit's last\n`Bench:` line, if it has one.",
@@ -4376,6 +4518,16 @@
           "dev": {
             "$ref": "#/components/schemas/SideSettings"
           },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "elo0": {
             "maximum": 200.0,
             "minimum": -200.0,
@@ -4437,6 +4589,16 @@
             "minimum": -1000.0,
             "title": "Priority",
             "type": "integer"
+          },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "save_pgns": {
             "title": "Save Pgns",
@@ -5069,6 +5231,16 @@
             "title": "Dev Threads",
             "type": "integer"
           },
+          "draw": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrawAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "endings": {
             "$ref": "#/components/schemas/GameEndings"
           },
@@ -5152,6 +5324,16 @@
           "reference_nps": {
             "title": "Reference Nps",
             "type": "integer"
+          },
+          "resign": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResignAdjudication"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "results": {
             "$ref": "#/components/schemas/TestResults"
@@ -5275,6 +5457,8 @@
           "dev_options",
           "base_options",
           "syzygy",
+          "resign",
+          "draw",
           "book",
           "dev_network",
           "base_network",

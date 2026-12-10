@@ -103,6 +103,8 @@ function makeTest(overrides: Partial<Test> = {}): Test {
     dev_options: "",
     base_options: "",
     syzygy: null,
+    resign: null,
+    draw: null,
     priority: 0,
     throughput: 100,
     games: 200,

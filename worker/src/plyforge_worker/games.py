@@ -283,6 +283,25 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     tablebases = []
     if batch.syzygy is not None and syzygy is not None:
         tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
+    adjudication: list[str] = []
+    if batch.resign is not None:
+        adjudication.extend(
+            [
+                "-resign",
+                f"movecount={batch.resign.move_count}",
+                f"score={batch.resign.score}",
+                f"twosided={'true' if batch.resign.two_sided else 'false'}",
+            ]
+        )
+    if batch.draw is not None:
+        adjudication.extend(
+            [
+                "-draw",
+                f"movenumber={batch.draw.move_number}",
+                f"movecount={batch.draw.move_count}",
+                f"score={batch.draw.score}",
+            ]
+        )
     pinned = []
     single_threaded = batch.dev_threads == batch.base_threads == 1
     if affinity and single_threaded and batch.concurrency <= len(affinity):
@@ -316,6 +335,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
         "-repeat",
         "-recover",
         *openings,
+        *adjudication,
         *tablebases,
         *pinned,
         *pgn,

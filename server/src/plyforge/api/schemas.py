@@ -67,10 +67,12 @@ from plyforge_protocol import (
     BuildDir,
     Compiler,
     CpuFlag,
+    DrawAdjudication,
     MakeTarget,
     MakeVariable,
     MakeVariableAssignment,
     OperatingSystem,
+    ResignAdjudication,
     SyzygyPieces,
 )
 
@@ -954,6 +956,9 @@ class Test(Model):
     base_options: str
     # The pieces of Syzygy tables a worker needs; None for none.
     syzygy: int | None
+    # Resignation and evaluation-based draw adjudication; None when disabled.
+    resign: ResignAdjudication | None
+    draw: DrawAdjudication | None
     # The Book its games open from, as it was at creation; None for none.
     book: TestBook | None
     # Each side's Network, from its own Engine; None for none, as for every test created
@@ -1282,6 +1287,8 @@ class EffectiveSettings(Model):
     parameters: list[SpsaParameter] | None = None
     scale_method: ScaleMethod
     syzygy: int | None
+    resign: ResignAdjudication | None
+    draw: DrawAdjudication | None
     # The Book by hash; None for none.
     book: str | None
     save_pgns: bool

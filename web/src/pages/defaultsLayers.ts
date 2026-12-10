@@ -10,6 +10,7 @@ import type {
   TestType,
 } from "@/api/generated/model";
 import {
+  ADJUDICATION_RULES,
   asParameters,
   atFormPaths,
   type Editor,
@@ -48,13 +49,19 @@ function isPath(path: string): path is SettingPath {
   return PATHS.has(path);
 }
 
-function overrideValue(value: unknown): OverrideValue | undefined {
-  return typeof value === "string" ||
+function overrideValue(path: SettingPath, value: unknown): OverrideValue | undefined {
+  if (
+    typeof value === "string" ||
     typeof value === "number" ||
     typeof value === "boolean" ||
     value === null
-    ? value
-    : asParameters(value);
+  ) {
+    return value;
+  }
+  if (path === "parameters") return asParameters(value);
+  if (path === "resign") return ADJUDICATION_RULES.resign.parse(value);
+  if (path === "draw") return ADJUDICATION_RULES.draw.parse(value);
+  return undefined;
 }
 
 /** Whether a shared layer includes the side setting. */
@@ -72,8 +79,9 @@ function pathOf(kind: LayerKind, key: string): string {
 export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
   const values: Partial<Record<SettingPath, OverrideValue>> = {};
   const put = (path: string, value: unknown) => {
-    const given = overrideValue(value);
-    if (isPath(path) && given !== undefined) values[path] = given;
+    if (!isPath(path)) return;
+    const given = overrideValue(path, value);
+    if (given !== undefined) values[path] = given;
   };
   for (const [key, value] of Object.entries(layer)) {
     if ((key === "dev" || key === "base") && typeof value === "object" && value !== null) {
