@@ -4,21 +4,20 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import {
-  type AdjudicationPath,
-  asDraw,
   asParameters,
-  asResign,
   defaultLayer,
   type Editor,
   effectiveValue,
   fileNames,
   formatParameters,
   formatValue,
+  type NumberFieldSpec,
   type Overrides,
   type OverrideValue,
   parseEdit,
   parseParameters,
   type SettingRow,
+  type StructuredEditorSpec,
   sameValue,
   sourceTag,
   stackTitle,
@@ -268,10 +267,10 @@ export function SettingEditor({
   if (editor.kind === "parameters") {
     return <ParametersEditor label={label} initial={initial} onDone={onDone} />;
   }
-  if (editor.kind === "resign" || editor.kind === "draw") {
+  if (editor.kind === "structured") {
     return (
-      <AdjudicationEditor
-        kind={editor.kind}
+      <StructuredEditor
+        spec={editor}
         initial={initial}
         subfieldErrors={subfieldErrors}
         onDone={onDone}
@@ -310,7 +309,7 @@ function ValueEditor({
   networks,
   onDone,
 }: {
-  editor: Exclude<Editor, { kind: "parameters" | "resign" | "draw" }>;
+  editor: Exclude<Editor, { kind: "parameters" | "structured" }>;
   label: string;
   initial: unknown;
   profiles: string[];
@@ -482,59 +481,6 @@ function parseNumberInput(text: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-interface NumberFieldSpec {
-  key: string;
-  label: string;
-  ariaLabel: string;
-  placeholder: string;
-  width: string;
-  autoFocus?: boolean;
-}
-
-const ADJUDICATION_FIELDS: Record<AdjudicationPath, readonly NumberFieldSpec[]> = {
-  resign: [
-    {
-      key: "move_count",
-      label: "Moves",
-      ariaLabel: "Resign move count",
-      placeholder: "3",
-      width: "w-20",
-      autoFocus: true,
-    },
-    {
-      key: "score",
-      label: "Score (cp)",
-      ariaLabel: "Resign score",
-      placeholder: "600",
-      width: "w-24",
-    },
-  ],
-  draw: [
-    {
-      key: "move_number",
-      label: "Move #",
-      ariaLabel: "Draw starting move number",
-      placeholder: "34",
-      width: "w-20",
-      autoFocus: true,
-    },
-    {
-      key: "move_count",
-      label: "Moves",
-      ariaLabel: "Draw move count",
-      placeholder: "8",
-      width: "w-20",
-    },
-    {
-      key: "score",
-      label: "Score (cp)",
-      ariaLabel: "Draw score",
-      placeholder: "20",
-      width: "w-24",
-    },
-  ],
-};
-
 function NumberField({
   spec,
   value,
@@ -571,74 +517,43 @@ function NumberField({
   );
 }
 
-function initialRuleValues(kind: AdjudicationPath, initial: unknown): Record<string, string> {
-  if (kind === "resign") {
-    const start = asResign(initial);
-    return {
-      move_count: start ? String(start.move_count) : "",
-      score: start ? String(start.score) : "",
-    };
-  }
-  const start = asDraw(initial);
-  return {
-    move_number: start ? String(start.move_number) : "",
-    move_count: start ? String(start.move_count) : "",
-    score: start ? String(start.score) : "",
-  };
-}
-
 /**
- * Shared inline editor for fastchess `-resign` and `-draw` adjudication rules.
+ * Shared inline editor for structured object settings (such as fastchess adjudication rules).
  * Applies structured values on Apply/Enter, explicitly disables on Off (`null`), and
  * cancels on Cancel/Escape.
  */
-function AdjudicationEditor({
-  kind,
+function StructuredEditor({
+  spec,
   initial,
   subfieldErrors,
   onDone,
 }: {
-  kind: AdjudicationPath;
+  spec: StructuredEditorSpec;
   initial: unknown;
   subfieldErrors: Readonly<Record<string, string[]>>;
   onDone: (value: OverrideValue | undefined) => void;
 }) {
-  const fields = ADJUDICATION_FIELDS[kind];
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    initialRuleValues(kind, initial),
-  );
-  const [twoSided, setTwoSided] = useState(() =>
-    kind === "resign" ? (asResign(initial)?.two_sided ?? false) : false,
-  );
+  const [start] = useState(() => spec.read(initial));
+  const [values, setValues] = useState<Record<string, string>>(start.numbers);
+  const [checked, setChecked] = useState(start.checked);
   const [error, setError] = useState<string | null>(null);
 
   const apply = () => {
     const parsed: Record<string, number> = {};
-    for (const field of fields) {
+    for (const field of spec.fields) {
       const value = parseNumberInput(values[field.key] ?? "");
       if (value === undefined) {
-        setError(
-          kind === "resign"
-            ? "Enter a consecutive move count and score threshold."
-            : "Enter a starting move number, consecutive move count, and score threshold.",
-        );
+        setError(spec.missingError);
         return;
       }
       parsed[field.key] = value;
     }
-    if (kind === "resign") {
-      onDone({
-        move_count: parsed.move_count ?? 0,
-        score: parsed.score ?? 0,
-        two_sided: twoSided,
-      });
-    } else {
-      onDone({
-        move_number: parsed.move_number ?? 0,
-        move_count: parsed.move_count ?? 0,
-        score: parsed.score ?? 0,
-      });
+    const built = spec.build(parsed, checked);
+    if (built === undefined) {
+      setError(spec.missingError);
+      return;
     }
+    onDone(built);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -654,28 +569,28 @@ function AdjudicationEditor({
   return (
     <div className="grid min-w-0 gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        {fields.map((spec) => (
+        {spec.fields.map((field) => (
           <NumberField
-            key={spec.key}
-            spec={spec}
-            value={values[spec.key] ?? ""}
-            invalid={subfieldErrors[spec.key] !== undefined}
+            key={field.key}
+            spec={field}
+            value={values[field.key] ?? ""}
+            invalid={subfieldErrors[field.key] !== undefined}
             onChange={(next) => {
-              setValues({ ...values, [spec.key]: next });
+              setValues({ ...values, [field.key]: next });
               setError(null);
             }}
             onKeyDown={onKeyDown}
           />
         ))}
-        {kind === "resign" && (
+        {spec.checkbox && (
           <label className="flex items-center gap-1 font-sans text-xs">
             <input
               type="checkbox"
-              aria-label="Resign two-sided"
-              checked={twoSided}
-              onChange={(event) => setTwoSided(event.target.checked)}
+              aria-label={spec.checkbox.ariaLabel}
+              checked={checked}
+              onChange={(event) => setChecked(event.target.checked)}
             />
-            <span>Two-sided</span>
+            <span>{spec.checkbox.label}</span>
           </label>
         )}
         <button
@@ -702,10 +617,10 @@ function AdjudicationEditor({
       </div>
       <div className="font-sans">
         {error && <Messages errors={[error]} />}
-        {fields.map((spec) => (
-          <Messages key={spec.key} errors={subfieldErrors[spec.key]} />
+        {spec.fields.map((field) => (
+          <Messages key={field.key} errors={subfieldErrors[field.key]} />
         ))}
-        {kind === "resign" && <Messages errors={subfieldErrors.two_sided} />}
+        {spec.checkbox && <Messages errors={subfieldErrors[spec.checkbox.key]} />}
       </div>
     </div>
   );

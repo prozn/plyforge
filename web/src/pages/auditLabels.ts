@@ -8,8 +8,8 @@ import type {
 import { count } from "@/lib/format";
 import { isVariant, VARIANT_LABELS } from "./bookLabels";
 import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
-import { formatAdjudication, isAdjudicationPath } from "./newTestForm";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
+import { formatAuditSettingValue, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
 /** What each entry records, as the audit log and a test's History name it. */
@@ -106,8 +106,7 @@ const BLOCK_REASONS: Record<BlockReason, string> = {
 
 // As they read mid-sentence; the first in a line is capitalised.
 const SETTING_LABELS: Record<string, string> = {
-  priority: "priority",
-  throughput: "throughput",
+  ...TEST_SETTING_AUDIT_LABELS,
   open_registration: "open registration",
   public_view: "Public view",
   allow_search_engines: "allow search engines",
@@ -138,26 +137,6 @@ const SETTING_LABELS: Record<string, string> = {
   default_network: "default Network",
   credential: "credential",
   fork: "fork",
-  tc: "time control",
-  games: "games",
-  elo0: "Elo0",
-  elo1: "Elo1",
-  elo_model: "Elo model",
-  alpha: "α",
-  beta: "β",
-  scale_method: "scale method",
-  syzygy: "Syzygy tables",
-  resign: "resign adjudication",
-  draw: "draw adjudication",
-  book: "Book",
-  network: "Network",
-  save_pgns: "Save PGNs",
-  threads: "threads",
-  profile: "Build profile",
-  "dev.threads": "Dev threads",
-  "base.threads": "Base threads",
-  "dev.profile": "Dev Build profile",
-  "base.profile": "Base Build profile",
 };
 
 /** Who made the change: an account, perhaps with a write token, or the instance. */
@@ -190,17 +169,10 @@ function capitalised(value: string): string {
 function settingValue(key: string, value: unknown): string {
   if (key === "role") return roleLabel(value);
   if (key === "engines") return pins(value);
-  // A Book or Network by its short hash: the log keeps no name, which may change.
-  if (
-    (key === "book" || key === "network" || key === "default_network") &&
-    typeof value === "string"
-  ) {
-    return shortHash(value);
-  }
-  if (isAdjudicationPath(key) && value !== null) {
-    const formatted = formatAdjudication(key, value);
-    if (formatted !== undefined) return formatted;
-  }
+  // An Engine's default Network by its short hash: the log keeps no name, which may change.
+  if (key === "default_network" && typeof value === "string") return shortHash(value);
+  const formatted = formatAuditSettingValue(key, value);
+  if (formatted !== undefined) return formatted;
   if (key === "compilers" && Array.isArray(value)) return value.map(compilerText).join(" then ");
   if (Array.isArray(value)) return value.length > 0 ? value.map(text).join(" ") : "none";
   return text(value);

@@ -33,22 +33,14 @@ import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { AuditTable } from "./AuditEntries";
 import { overriddenPaths } from "./defaultsLayers";
-import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
-import { formatParameters, formatValue, type SettingPath, SIDE_SETTING_ROWS } from "./newTestForm";
 import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
-import {
-  bookLabel,
-  mayRetry,
-  networkLabel,
-  pgnsLabel,
-  stateLabel,
-  TEST_TYPE_LABELS,
-} from "./testLabels";
+import { mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
+import { formatParameters, reportRows, type SettingPath } from "./testSettings";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
@@ -339,49 +331,12 @@ function Configuration({ test }: { test: Test }) {
     { term: "Dev bench", value: benchLabel(test.dev.bench) },
     { term: "Base bench", value: benchLabel(test.base.bench) },
     { term: "Preset", value: test.preset ?? "None" },
-    { term: "Time control", value: test.tc, paths: ["tc"] },
+    ...reportRows(test, "time"),
     { term: "Reference NPS", value: test.reference_nps.toLocaleString() },
-    {
-      term: "Scaled by",
-      value: SCALE_METHOD_LABELS[test.scale_method],
-      paths: ["scale_method"],
-    },
-    ...(test.spsa
-      ? []
-      : [
-          {
-            term: test.sprt ? "Maximum games" : "Games",
-            value: test.games?.toLocaleString() ?? "None",
-            paths: ["games" as const],
-          },
-        ]),
-    {
-      term: "Syzygy",
-      value: test.syzygy === null ? "None" : `${test.syzygy}-piece`,
-      paths: ["syzygy"],
-    },
-    {
-      term: "Resign",
-      value: formatValue("resign", test.resign),
-      testId: "resign",
-      paths: ["resign"],
-    },
-    {
-      term: "Draw",
-      value: formatValue("draw", test.draw),
-      testId: "draw",
-      paths: ["draw"],
-    },
-    { term: "Book", value: bookLabel(test.book), testId: "book", paths: ["book"] },
-    { term: "Save PGNs", value: formatValue("save_pgns", test.save_pgns), paths: ["save_pgns"] },
-    ...SIDE_SETTING_ROWS.flatMap(({ path, label, snapshotKey }) => {
-      const value = test[snapshotKey];
-      if (value == null) return [];
-      const shown = typeof value === "object" ? networkLabel(value) : formatValue(path, value);
-      return [{ term: label, value: shown, paths: [path] }];
-    }),
-    { term: "Priority", value: test.priority, testId: "priority", paths: ["priority"] },
-    { term: "Throughput", value: test.throughput, testId: "throughput", paths: ["throughput"] },
+    ...reportRows(test, "scaling"),
+    ...reportRows(test, "rules"),
+    ...reportRows(test, "sides"),
+    ...reportRows(test, "scheduling"),
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ...(test.spsa ? spsaRows(test.spsa) : []),
     { term: "Author", value: test.author },

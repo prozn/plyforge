@@ -92,6 +92,45 @@ describe("entryDetail", () => {
     expect(entryDetail(change)).toBe("Fixed-games: Book none → aaaaaaaaaaaa");
   });
 
+  it("formats resign and draw adjudication changes in defaults", () => {
+    const change = entry({
+      action: "instance.defaults_changed",
+      subject_type: "instance",
+      details: {
+        type: "sprt",
+        resign: { from: null, to: { move_count: 3, score: 600, two_sided: true } },
+        draw: { from: { move_number: 34, move_count: 8, score: 20 }, to: null },
+      },
+    });
+
+    expect(entryDetail(change)).toBe(
+      "SPRT: Resign adjudication none → 3 moves, 600 cp, two-sided, draw adjudication move 34, 8 moves, 20 cp → none",
+    );
+  });
+
+  it("distinguishes SPRT alpha from SPSA alpha in a Preset edit and shortens sided Network hashes", () => {
+    const presetEdit = entry({
+      action: "preset.edited",
+      subject_type: "engine",
+      details: {
+        preset: "LTC",
+        alpha: { from: 0.05, to: 0.01 },
+        spsa_alpha: { from: 0.602, to: 0.5 },
+      },
+    });
+    const engineEdit = entry({
+      action: "engine.defaults_changed",
+      subject_type: "engine",
+      details: {
+        type: "sprt",
+        "dev.network": { from: null, to: "ab".repeat(32) },
+      },
+    });
+
+    expect(entryDetail(presetEdit)).toBe("LTC: Α 0.05 → 0.01, SPSA α 0.602 → 0.5");
+    expect(entryDetail(engineEdit)).toBe("SPRT: Dev Network none → abababababab");
+  });
+
   it("names a Preset, with what it was given", () => {
     const created = entry({
       action: "preset.created",

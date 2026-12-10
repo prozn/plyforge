@@ -128,7 +128,8 @@ count too.
   a worker connecting, call `audit.record` with their actor; what the instance does by
   itself to a test goes through `audit.record_test_event`. A new kind of change is a
   new `AuditAction`, which needs no migration, and a label in
-  `web/src/pages/auditLabels.ts`. Details hold what changed as
+  `web/src/pages/auditLabels.ts`; audit labels and formatting for test settings live
+  with their descriptors in `web/src/pages/testSettings.ts`. Details hold what changed as
   `{"<setting>": {"from": …, "to": …}}`, and only `CREDENTIAL_SET` for a credential:
   never its value.
 
