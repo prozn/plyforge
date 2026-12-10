@@ -22,13 +22,13 @@ import { TEST_TYPE_LABELS } from "./testLabels";
 import {
   type Editor,
   editorOf,
+  type FormSettingPath,
   labelOf,
   type Overrides,
   type OverrideValue,
   parseSettingValue,
   rowsOf,
   SETTING_ROWS,
-  type SettingPath,
   SIDE_SETTING_ROWS,
   SIDE_SETTINGS,
   sameValue,
@@ -47,7 +47,7 @@ type Layer = InstanceDefaults | SidedSettings | PresetSettings;
 
 const PATHS = new Set<string>(SETTING_ROWS.map((row) => row.path));
 
-function isPath(path: string): path is SettingPath {
+function isPath(path: string): path is FormSettingPath {
   return PATHS.has(path);
 }
 
@@ -64,7 +64,7 @@ function pathOf(kind: LayerKind, key: string): string {
 
 /** A layer's values by path. */
 export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
-  const values: Partial<Record<SettingPath, OverrideValue>> = {};
+  const values: Partial<Record<FormSettingPath, OverrideValue>> = {};
   const put = (path: string, value: unknown) => {
     if (!isPath(path)) return;
     const given = parseSettingValue(path, value);
@@ -100,7 +100,7 @@ export function toLayer(kind: LayerKind, values: Overrides): Layer {
 
 /** A setting a layer holds, as its editor lists it. */
 export interface LayerRow {
-  path: SettingPath;
+  path: FormSettingPath;
   label: string;
   editor: Editor;
   help?: string | undefined;
@@ -164,7 +164,7 @@ export interface Inherited {
  * the Engine's own default Build profile.
  */
 export function engineInherited(
-  path: SettingPath,
+  path: FormSettingPath,
   instance: InstanceDefaults | undefined,
   defaultProfile: string,
 ): Inherited | undefined {
@@ -293,7 +293,7 @@ export function changedSince(
 }
 
 /** The settings of a test of `type` its author overrode, even to the default's value. */
-export function overriddenPaths(type: TestType, overrides: SidedSettings): Set<SettingPath> {
+export function overriddenPaths(type: TestType, overrides: SidedSettings): Set<FormSettingPath> {
   const given = fromLayer("engine", overrides);
   return new Set(rowsOf(type).flatMap((row) => (given[row.path] === undefined ? [] : [row.path])));
 }

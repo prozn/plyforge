@@ -15,6 +15,7 @@ import {
   type Editing,
   editorOf,
   effectiveValue,
+  type FormSettingPath,
   fieldErrors,
   fileNames,
   formatAuditSettingValue,
@@ -33,7 +34,6 @@ import {
   reportRows,
   rowsOf,
   SETTING_ROWS,
-  type SettingPath,
   settingErrors,
   sourceTag,
   splitRows,
@@ -689,7 +689,7 @@ describe("an SPSA test's one configuration", () => {
 describe("setting descriptor registry", () => {
   it("registers every test-wide SidedSettings key with an audit label", () => {
     type TestWideKey = Exclude<keyof SidedSettings, "dev" | "base">;
-    type Missing = Exclude<TestWideKey, SettingPath>;
+    type Missing = Exclude<TestWideKey, FormSettingPath>;
     const noMissing: Missing extends never ? true : never = true;
     expect(noMissing).toBe(true);
     for (const row of SETTING_ROWS) {

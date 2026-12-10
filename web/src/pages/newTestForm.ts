@@ -12,6 +12,7 @@ import type {
 import {
   type Editor,
   type FileNames,
+  type FormSettingPath,
   formatValue,
   type Group,
   NO_FILES,
@@ -19,7 +20,6 @@ import {
   type OverrideValue,
   rowsOf,
   SETTING_BY_PATH,
-  type SettingPath,
   type SettingRow,
   SIDE_SETTINGS,
   type Side,
@@ -34,6 +34,7 @@ export {
   editorOf,
   type FileName,
   type FileNames,
+  type FormSettingPath,
   fileNames,
   formatAuditSettingValue,
   formatParameters,
@@ -53,7 +54,6 @@ export {
   reportRows,
   rowsOf,
   SETTING_ROWS,
-  type SettingPath,
   type SettingRow,
   SIDE_SETTING_ROWS,
   SIDE_SETTINGS,
@@ -125,25 +125,25 @@ export function formPreview<P extends Pick<TestPreview, "sources" | "stack">>(
  * a Fixed-games test's games, which mean different things. Switching type and back
  * keeps each.
  */
-type EditKey = SettingPath | "sprt:games";
+type EditKey = FormSettingPath | "sprt:games";
 
 /** The author's Overrides of every type, as the form keeps them while the type changes. */
 export type Edits = Readonly<Partial<Record<EditKey, OverrideValue>>>;
 
-function keyOf(path: SettingPath, type: TestType): EditKey {
+function keyOf(path: FormSettingPath, type: TestType): EditKey {
   return path === "games" && type === "sprt" ? "sprt:games" : path;
 }
 
 export function withOverride(
   edits: Edits,
-  path: SettingPath,
+  path: FormSettingPath,
   type: TestType,
   value: OverrideValue,
 ): Edits {
   return { ...edits, [keyOf(path, type)]: value };
 }
 
-export function withoutOverride(edits: Edits, path: SettingPath, type: TestType): Edits {
+export function withoutOverride(edits: Edits, path: FormSettingPath, type: TestType): Edits {
   const { [keyOf(path, type)]: _, ...rest } = edits;
   return rest;
 }
@@ -164,7 +164,7 @@ export function withEngineChanged(edits: Edits, side: Side): Edits {
 
 /** The Overrides a test of `type` has, by path: the edits of its settings. */
 export function overridesOf(edits: Edits, type: TestType): Overrides {
-  const overrides: Partial<Record<SettingPath, OverrideValue>> = {};
+  const overrides: Partial<Record<FormSettingPath, OverrideValue>> = {};
   for (const row of rowsOf(type)) {
     const value = edits[keyOf(row.path, type)];
     if (value !== undefined) overrides[row.path] = value;
@@ -238,7 +238,7 @@ export function sourceTag(
 
 /** The whole stack, lowest first, for the tag's hover: one line per layer. */
 export function stackTitle(
-  path: SettingPath,
+  path: FormSettingPath,
   layers: readonly SettingLayer[],
   books: FileNames = NO_FILES,
   networks: FileNames = NO_FILES,
@@ -258,7 +258,7 @@ export function stackTitle(
  */
 export function stackWith(
   preview: TestPreview | undefined,
-  path: SettingPath,
+  path: FormSettingPath,
   overrides: Overrides,
 ): SettingLayer[] {
   const stack = preview?.stack[path] ?? [];
@@ -278,7 +278,7 @@ export function stackWith(
  */
 export function effectiveValue(
   layers: readonly SettingLayer[],
-  path: SettingPath,
+  path: FormSettingPath,
   overrides: Overrides,
 ): JsonValue | OverrideValue | undefined {
   if (layers.length > 0 && !layers.some((layer) => layer.applied)) return null;
@@ -287,7 +287,7 @@ export function effectiveValue(
 
 /** The setting being edited, and whether it was an Override when the edit began. */
 export interface Editing {
-  path: SettingPath;
+  path: FormSettingPath;
   wasChanged: boolean;
 }
 
@@ -359,7 +359,7 @@ export function fieldOf(
  * declare named sub-field error labels; other editors (such as `parameters`) fall back
  * to the raw sub-field key.
  */
-function subfieldLabel(path: SettingPath, sub: string): string {
+function subfieldLabel(path: FormSettingPath, sub: string): string {
   const editor = SETTING_BY_PATH.get(path)?.editor;
   const labelForKey = (key: string): string =>
     (editor?.kind === "structured" ? editor.errorLabel(key) : undefined) ?? key;
@@ -379,7 +379,7 @@ function subfieldLabel(path: SettingPath, sub: string): string {
  */
 export function settingErrors(
   fields: Readonly<Record<string, string[]>>,
-  path: SettingPath,
+  path: FormSettingPath,
 ): { row: string[]; subfields: Record<string, string[]>; all: string[] } {
   const row = fields[path] ?? [];
   const prefix = `${path}.`;

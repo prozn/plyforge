@@ -45,6 +45,7 @@ import {
   type Edits,
   editorOf,
   effectiveValue,
+  type FormSettingPath,
   fieldErrors,
   fieldOf,
   formPreview,
@@ -59,7 +60,6 @@ import {
   recall,
   referenceNpsNote,
   remember,
-  type SettingPath,
   type SettingRow,
   type Side,
   type SideInputs,
@@ -360,9 +360,9 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     .filter(([field]) => !matchesShownPath(field, shownPaths))
     .flatMap(([field, messages]) => messages.map((m) => `${field}: ${m}`));
   // The effective value of a setting as shown, for a clone to compare with its original.
-  const effective = (path: SettingPath) =>
+  const effective = (path: FormSettingPath) =>
     effectiveValue(stackWith(shown, path, overrides), path, overrides);
-  const changedFrom = (path: SettingPath) => {
+  const changedFrom = (path: FormSettingPath) => {
     if (!clone || !cloned) return undefined;
     const changed = changedSince(cloned.original, path, effective(path));
     return changed && { ...changed, test: clone.testId };
@@ -627,7 +627,7 @@ function creating(draft: TestDraft, title: string, description: string): TestCre
 
 /** The Build profiles a side's profile setting may name: those of the side's Engine. */
 function profilesFor(
-  path: SettingPath,
+  path: FormSettingPath,
   dev: Engine | undefined,
   base: Engine | undefined,
 ): string[] {
@@ -637,7 +637,7 @@ function profilesFor(
 
 /** The Networks a side's Network setting may name: those of the side's Engine. */
 function networksFor(
-  path: SettingPath,
+  path: FormSettingPath,
   dev: readonly Network[],
   base: readonly Network[],
 ): readonly Network[] {
