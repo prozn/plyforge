@@ -9,7 +9,6 @@ import {
   useCloneTest,
   useGetEligibility,
   useGetEngine,
-  useListEngines,
   useResolveRevision,
 } from "@/api/generated";
 import type {
@@ -78,6 +77,7 @@ import { Messages, SettingLine } from "./SettingLine";
 import { TestTypeToggle } from "./TestTypeToggle";
 import { lockedSettings } from "./testSettings";
 import { useBooks } from "./useBooks";
+import { useEnginesQuery } from "./useEngines";
 import { useNetworks } from "./useNetworks";
 
 const route = getRouteApi("/_app/tests/new");
@@ -124,7 +124,7 @@ function ClonedTest({ testId }: { testId: number }) {
 
 function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }) {
   // Archived Engines take no new tests.
-  const engines = useListEngines({ limit: 200, archived: false });
+  const engines = useEnginesQuery({ archived: false });
   const books = useBooks();
   const navigate = useNavigate();
   const search = route.useSearch();
@@ -146,10 +146,9 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   const [title, setTitle] = useState(cloned?.title ?? "");
   const [description, setDescription] = useState(cloned?.description ?? "");
 
-  const items = engines.data?.items ?? [];
+  const items = engines.data ?? [];
   // The form starts on the clone's Dev Engine, the Engine the link names or, without
-  // either, the viewer's last Dev Engine. Any may be beyond the list's first page,
-  // renamed or archived.
+  // either, the viewer's last Dev Engine. Any may have been renamed or archived.
   const starting = (clone && clonedDev(clone.draft)?.engine) ?? search.engine ?? remembered?.engine;
   const listed = items.some((e) => e.slug === starting);
   const linked = useGetEngine(starting ?? "", {
@@ -158,7 +157,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
       retry: false,
     },
   });
-  // A clone's Base Engine may be beyond the list's first page too. An SPSA test's
+  // A clone's Base Engine may have been renamed or archived too. An SPSA test's
   // one Engine plays Base too.
   const cloneBase = clone && (clone.draft.base ?? clonedDev(clone.draft))?.engine;
   const baseListed = items.some((e) => e.slug === cloneBase);
@@ -169,7 +168,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     },
   });
   const lookup: LinkedEngine = linked.data ?? (linked.isError ? "missing" : "loading");
-  // The picker holds the first page of Engines, plus linked ones beyond it.
+  // The picker holds every non-archived Engine, plus any linked one resolved by old slug.
   const extra = [linked.data, linkedBase.data].filter(
     (e): e is Engine =>
       e !== undefined && e.archived_at === null && !items.some((i) => i.slug === e.slug),

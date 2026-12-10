@@ -1,9 +1,15 @@
-import { keepPreviousData } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { useLiveTests } from "@/api/events";
-import { useGetInstanceTotals, useListEngines, useListTests, useListUsers } from "@/api/generated";
-import type { ListTestsParams, Test, VerdictFilter } from "@/api/generated/model";
+import {
+  getListTestsQueryKey,
+  listTests,
+  useGetInstanceTotals,
+  useListTests,
+} from "@/api/generated";
+import type { ListTestsParams, Test, TestPage, VerdictFilter } from "@/api/generated/model";
+import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -17,13 +23,24 @@ import {
   showsProgress,
   TEST_TYPE_LABELS,
 } from "./testLabels";
+import { useEngines } from "./useEngines";
+import { useUsers } from "./useUsers";
 
 const route = getRouteApi("/_app");
 
-// Running, paused and queued tests are few, so they are shown in full, up to the API's
-// page limit.
-const ACTIVE: ListTestsParams = { state: ["running", "paused", "pending"], limit: 200 };
+// Running, paused and queued tests are shown in full, read a page at a time.
+const ACTIVE: ListTestsParams = { state: ["running", "paused", "pending"] };
 const FINISHED_PAGE = 25;
+
+/** Every active test, wrapped as a single page so live event patches keep working. */
+export async function listAllActiveTests(signal?: AbortSignal): Promise<TestPage> {
+  const rows = await readAll((offset) =>
+    listTests({ ...ACTIVE, limit: API_PAGE_LIMIT, offset }, { signal }),
+  );
+  // Offset paging can repeat a row if a test moves between states mid-read.
+  const items = [...new Map(rows.map((test) => [test.id, test])).values()];
+  return { items, total: items.length, limit: items.length, offset: 0 };
+}
 /** Where this browser keeps a member's "Mine" toggle. */
 const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
 
@@ -33,7 +50,11 @@ export function Dashboard() {
   useLiveTests();
   // Refreshed each minute as well, since a lease running out sends no event but
   // changes a test's workers and ETA.
-  const active = useListTests(ACTIVE, { query: { refetchInterval: 60_000 } });
+  const active = useQuery({
+    queryKey: [...getListTestsQueryKey(ACTIVE), "all"],
+    queryFn: ({ signal }) => listAllActiveTests(signal),
+    refetchInterval: 60_000,
+  });
   const finished = useFinishedTests();
   if (!active.data || !finished.page) return null;
 
@@ -71,11 +92,6 @@ export function Dashboard() {
               <TestTable tests={items} />
             </Section>
           ),
-        )}
-        {active.data.total > tests.length && (
-          <p className="text-muted-foreground text-sm">
-            Showing {tests.length} of {active.data.total} running, paused and queued tests.
-          </p>
         )}
         <Section
           title="Finished"
@@ -445,8 +461,8 @@ const VERDICTS: [VerdictFilter | "", string][] = [
 
 function FinishedFilters({ finished }: { finished: Finished }) {
   const { me } = route.useRouteContext();
-  const engines = useListEngines({ limit: 200 }).data?.items ?? [];
-  const users = useListUsers({ limit: 200 }).data?.items ?? [];
+  const engines = useEngines();
+  const users = useUsers();
   const { filter, mine, setFilter, setMine } = finished;
   const select = "h-8 w-auto max-w-48 text-sm";
   return (

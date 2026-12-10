@@ -1,4 +1,3 @@
-import { useListEngines } from "@/api/generated";
 import type { TestType, Webhook, WebhookFormat } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -6,6 +5,7 @@ import { Field } from "./Field";
 import { fieldErrors } from "./newTestForm";
 import { Messages } from "./SettingLine";
 import { TEST_TYPE_LABELS } from "./testLabels";
+import { useEngines } from "./useEngines";
 import {
   DEFAULT_EVENTS,
   EVENT_LABELS,
@@ -70,7 +70,7 @@ export function WebhookFields({
   onChange: (draft: WebhookDraft) => void;
   error: Error | null;
 }) {
-  const engines = useListEngines({ limit: 200 }).data?.items ?? [];
+  const engines = useEngines();
   const set = (changes: Partial<WebhookDraft>) => onChange({ ...draft, ...changes });
   const problems = fieldErrors(error);
 
