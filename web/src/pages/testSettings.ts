@@ -15,7 +15,7 @@ import {
 } from "@/api/generated/model";
 import { SCALE_METHOD_LABELS } from "./engineSettings";
 import { type FileState, shortHash } from "./fileLabels";
-import { bookLabel, maySetScheduling, networkLabel } from "./testLabels";
+import { bookLabel, moderates, networkLabel } from "./testLabels";
 
 /**
  * The shared registry of test settings: every test-wide and per-side setting the defaults
@@ -839,7 +839,7 @@ const NONE: ReadonlySet<string> = new Set();
  * them for a visitor who isn't signed in.
  */
 export function lockedSettings(viewer: Pick<User, "role"> | null): ReadonlySet<string> {
-  return viewer !== null && maySetScheduling(viewer) ? NONE : APPROVERS_ONLY;
+  return viewer !== null && moderates(viewer) ? NONE : APPROVERS_ONLY;
 }
 
 const AUDIT_FORMATTERS: ReadonlyMap<string, (value: unknown) => string | undefined> = new Map([

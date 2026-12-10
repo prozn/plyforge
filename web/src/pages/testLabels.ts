@@ -108,8 +108,11 @@ export function showsProgress(test: {
 
 type Viewer = Pick<User, "username" | "role">;
 
-/** Approvers and admins moderate the instance's work. */
-function moderates(viewer: Pick<User, "role">): boolean {
+/**
+ * Approvers and admins moderate the instance's work, and alone set its `approversOnly`
+ * settings, priority and throughput.
+ */
+export function moderates(viewer: Pick<User, "role">): boolean {
   return viewer.role === "approver" || viewer.role === "admin";
 }
 
@@ -124,12 +127,7 @@ export function controlActions(
   viewer: Viewer,
 ): TestAction[] {
   if (test.author !== viewer.username && !moderates(viewer)) return [];
-  return maySetScheduling(viewer) ? test.actions : test.actions.filter((a) => a !== "edit");
-}
-
-/** Priority and throughput are the approvers'; members see them read-only. */
-export function maySetScheduling(viewer: Pick<User, "role">): boolean {
-  return moderates(viewer);
+  return moderates(viewer) ? test.actions : test.actions.filter((a) => a !== "edit");
 }
 
 /**
