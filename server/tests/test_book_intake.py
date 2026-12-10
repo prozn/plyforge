@@ -6,6 +6,10 @@ file can take, which need no instance.
 
 import gzip
 import hashlib
+import io
+import struct
+import tracemalloc
+import zipfile
 from compression import zstd
 from typing import TYPE_CHECKING
 
@@ -107,6 +111,157 @@ def test_an_invalid_book_is_refused_and_leaves_nothing_staged(tmp_path: Path, ca
         take(tmp_path, INVALID[case])
 
     assert list(staging(tmp_path).iterdir()) == []
+
+
+@pytest.mark.parametrize("compression", list(COMPRESSORS))
+def test_a_line_longer_than_a_megabyte_is_refused(tmp_path: Path, compression: str) -> None:
+    """Its words are run through the checks a line at a time, so a line is held whole:
+    one as long as the cap would be held in memory before the cap is reached."""
+    content = b'[Event "?"]\n1. e4 {' + b"a" * MB + b"} *\n"
+
+    with pytest.raises(BookError, match=r"^Line 2 is longer than 1 MB\.$"):
+        take(tmp_path, COMPRESSORS[compression](content))
+
+    assert list(staging(tmp_path).iterdir()) == []
+    just_under = b'[Event "?"]\n1. e4 {' + b"a" * (MB - 10) + b"} *\n"
+    assert take(tmp_path, COMPRESSORS[compression](just_under)).positions == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [
+        (b'[Event "Open\x00ings"]\n\n1. e4 *\n', 1),
+        (b'[Event "?"]\n\n1. e4 {a \x1b[31m comment} *\n', 3),
+        (EPD + START.replace(b" -\n", b' - c0 "\x07";\n'), 4),
+        (EPD + b"\x1a", 4),
+        (b'[Event "?"]\n\n1. e4 \x7f *\n', 3),
+    ],
+    ids=["NUL in a tag", "escape in a comment", "bell in an opcode", "DOS end of file", "DEL"],
+)
+def test_control_bytes_other_than_tab_cr_and_lf_are_refused(
+    tmp_path: Path, content: bytes, line: int
+) -> None:
+    """They would reach fastchess on the workers inside comments, tags and opcodes."""
+    with pytest.raises(BookError, match=rf"^Line {line} has a control byte, \\x[0-9a-f]{{2}}\.$"):
+        take(tmp_path, content)
+
+    assert list(staging(tmp_path).iterdir()) == []
+
+
+def test_tabs_and_bytes_beyond_ascii_are_kept(tmp_path: Path) -> None:
+    """A tab separates fields as a space does, and names may be UTF-8."""
+    content = b'[White\t"J\xc3\xb6rg \xc5\x81\xc3\xb3d\xc5\xba"]\n\n1. e4\te5 {\xe2\x80\xa6} *\n'
+
+    intake = take(tmp_path, content)
+
+    assert (intake.positions, intake.path.read_bytes()) == (1, content)
+
+
+def test_blank_lines_before_the_first_position_are_not_held(tmp_path: Path) -> None:
+    """Which format a Book is waits for its first line that is not blank; the blank
+    lines before it cost no memory however many there are."""
+    content = gzip.compress(b"\n" * MB + EPD)
+
+    tracemalloc.start()
+    try:
+        intake = take(tmp_path, content)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert intake.positions == EPD_POSITIONS
+    # A few chunks of 1 MB, not a record of each of the million lines.
+    assert peak < 8 * MB
+
+
+def zip_of(info: zipfile.ZipInfo, content: bytes = EPD) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(info, content)
+    return buffer.getvalue()
+
+
+def compressed_with(method: int) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo("book.epd")
+    info.compress_type = method
+    return info
+
+
+@pytest.mark.parametrize(
+    "method",
+    [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, zipfile.ZIP_ZSTANDARD],
+    ids=["bzip2", "lzma", "zstandard"],
+)
+def test_a_zip_member_compressed_with_more_than_deflate_is_refused(
+    tmp_path: Path, method: int
+) -> None:
+    """These may take far more memory to decompress than the Book they hold."""
+    with pytest.raises(BookError, match=r"^A ZIP Book is stored or compressed with Deflate"):
+        take(tmp_path, zip_of(compressed_with(method)))
+
+    assert list(staging(tmp_path).iterdir()) == []
+    assert take(tmp_path, zip_of(compressed_with(zipfile.ZIP_STORED))).positions == EPD_POSITIONS
+
+
+def test_an_encrypted_zip_member_is_refused(tmp_path: Path) -> None:
+    archive = bytearray(zipped(EPD))
+    # zipfile writes no encrypted archives: mark this one so, in its central directory.
+    directory = archive.index(b"PK\x01\x02")
+    archive[directory + 8] |= 0x1
+
+    with pytest.raises(BookError, match=r"^A ZIP Book may not be encrypted\.$"):
+        take(tmp_path, bytes(archive))
+
+    assert list(staging(tmp_path).iterdir()) == []
+
+
+def zip_of_many_entries(entries: int) -> bytes:
+    """A ZIP archive whose central directory lists its one file `entries` times."""
+    archive = zipped(EPD)
+    directory = archive.index(b"PK\x01\x02")
+    end = archive.index(b"PK\x05\x06")
+    listing = archive[directory:end] * entries
+    # The end record's entry counts and the directory's size; zipfile reads by size.
+    end_record = archive[end : end + 8] + struct.pack(
+        "<2H2LH", 0xFFFF, 0xFFFF, len(listing), directory, 0
+    )
+    return archive[:directory] + listing + end_record
+
+
+def test_a_zip_with_a_huge_number_of_entries_is_refused_before_they_are_read(
+    tmp_path: Path,
+) -> None:
+    """zipfile reads the whole central directory, and makes an object of each entry,
+    before the Book's one file can be told apart."""
+    content = zip_of_many_entries(100_000)
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(BookError, match=r"^A ZIP Book lists too many entries\.$"):
+            take(tmp_path, content)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 4 * MB
+    assert list(staging(tmp_path).iterdir()) == []
+
+
+def zstd_with_window(window_log: int, content: bytes = EPD) -> bytes:
+    """`content` as a Zstandard frame that needs a window of 2**`window_log` bytes to
+    decode. Streamed, so the frame has no content size to shrink the window to."""
+    compressor = zstd.ZstdCompressor(options={zstd.CompressionParameter.window_log: window_log})
+    return compressor.compress(content) + compressor.flush()
+
+
+def test_a_zstandard_frame_needing_a_window_over_8_mb_is_refused(tmp_path: Path) -> None:
+    """The decoder allocates the window the frame declares. 8 MB is what the format
+    asks every decoder to manage, and what levels up to 19 make without --long."""
+    with pytest.raises(BookError, match=r"^The file could not be decompressed"):
+        take(tmp_path, zstd_with_window(24))
+
+    assert list(staging(tmp_path).iterdir()) == []
+    assert take(tmp_path, zstd_with_window(23)).positions == EPD_POSITIONS
 
 
 @pytest.mark.parametrize(
