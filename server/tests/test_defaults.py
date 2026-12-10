@@ -600,23 +600,23 @@ async def test_a_fixed_games_draft_keeps_sprt_overrides_without_applying_them(
     assert created.json()["overrides"] == overrides
 
 
-async def test_an_owner_edits_defaults_keeping_an_approvers_priority(
+async def test_an_owner_edits_defaults_keeping_an_approvers_scheduling(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     bob = await instance.join("bob")
     await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
-    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", {"priority": 5})
+    scheduling = {"priority": 5, "throughput": 300}
+    await _put(instance.client, "/api/v1/engines/stub/defaults/sprt", scheduling)
+    path = "/api/v1/engines/stub/defaults/sprt"
 
-    kept = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"priority": 5, "tc": "60+0.6"})
-    dropped = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"tc": "60+0.6"})
+    kept = await bob.put(path, json={**scheduling, "tc": "60+0.6"})
+    dropped = await bob.put(path, json={"priority": 5, "tc": "60+0.6"})
 
     assert kept.status_code == HTTPStatus.OK, kept.text
     assert dropped.status_code == HTTPStatus.FORBIDDEN
-    assert (await bob.get("/api/v1/engines/stub/defaults/sprt")).json() == {
-        "priority": 5,
-        "tc": "60+0.6",
-    }
+    assert dropped.json()["type"] == "throughput-forbidden"
+    assert (await bob.get(path)).json() == {**scheduling, "tc": "60+0.6"}
 
 
 async def test_saved_defaults_flow_into_the_next_preview_for_their_writers_only(
