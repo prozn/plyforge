@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
 import type {
   SettingLayer,
+  SettingPath,
   SidedSettings,
+  SideSettings,
   SpsaParameter,
   Test,
   TestPreview,
@@ -695,6 +697,14 @@ describe("setting descriptor registry", () => {
     for (const row of SETTING_ROWS) {
       expect(TEST_SETTING_AUDIT_LABELS[row.path]).toBeTruthy();
     }
+  });
+
+  it("has a row for every path the server keys a setting by", () => {
+    // The server also keys an SPSA test's one configuration without a side, and Base's
+    // Revision, which the form edits apart from the settings.
+    type Missing = Exclude<SettingPath, FormSettingPath | keyof SideSettings | "base.ref">;
+    const noMissing: Missing extends never ? true : never = true;
+    expect(noMissing).toBe(true);
   });
 
   it("parses valid values and rejects mismatched shapes via parseSettingValue", () => {
