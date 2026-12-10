@@ -322,12 +322,12 @@ async def test_the_preview_resolves_one_configuration_for_both_sides(
     assert not [path for path in body["sources"] if path.startswith(("dev.", "base."))]
 
 
-# Each refused shape stands for its kind: a second side, and side-specific Overrides.
+# Each refused shape stands for its kind: Base stands for any separate side, which one
+# check refuses, and sided Overrides for side-specific settings.
 @pytest.mark.parametrize(
     ("change", "loc"),
     [
-        pytest.param({"base": {"engine": "stub", "ref": "main"}}, ["body", "base"], id="base"),
-        pytest.param({"dev": {"engine": "stub", "ref": "patch"}}, ["body", "dev"], id="dev"),
+        pytest.param({"base": {"engine": "stub", "ref": "main"}}, ["body", "base"], id="side"),
         pytest.param(
             {"overrides": {"parameters": [FUTILITY], "base": {"threads": 2}}},
             ["body", "overrides", "base"],

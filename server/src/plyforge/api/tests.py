@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import anyio
 from fastapi import APIRouter
@@ -456,7 +456,7 @@ async def prune_pgns(db: AsyncSession, services: Services) -> None:
 
 
 async def _checked_bench(
-    services: Services, engine: models.Engine, at: str, source: RepoSource, sha: str
+    services: Services, engine: models.Engine, at: SideAt, source: RepoSource, sha: str
 ) -> int:
     """The bench of the commit's `Bench:` line, which a side must have when its Build
     profile checks benches and none was typed. `at` is where the draft gives the side:
@@ -474,7 +474,7 @@ async def _checked_bench(
     return bench
 
 
-def _bench_problem(at: str, type_: str, detail: str) -> Problem:
+def _bench_problem(at: SideAt, type_: str, detail: str) -> Problem:
     """A problem with a side's bench, located at the draft's Bench of that side."""
     loc: list[str | int] = ["body", at, "bench"]
     return Problem(
@@ -494,6 +494,11 @@ def _priority_forbidden(loc: list[str | int]) -> Problem:
         detail,
         errors=[ValidationIssue(loc=loc, msg=detail, type="priority-forbidden")],
     )
+
+
+# Where a draft gives a side: Dev or Base, or an SPSA test's Tuned configuration, which
+# plays both.
+type SideAt = Literal["dev", "base", "tuned"]
 
 
 class _Pinned(NamedTuple):
@@ -518,7 +523,7 @@ class _Given(NamedTuple):
     base_ref: str | None
     base_bench: int | None
     # Where the draft gives Dev, for problems located at it: `dev`, or `tuned`.
-    dev_at: str
+    dev_at: SideAt
 
 
 def _given(draft: TestDraft | TestCreate) -> _Given:
@@ -751,7 +756,7 @@ async def _pin_sides(
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
         bench = typed_bench
         if bench is None and profile.check_bench:
-            at = given.dev_at if side == models.Side.DEV else side.value
+            at: SideAt = given.dev_at if side == models.Side.DEV else "base"
             bench = await _checked_bench(services, engine, at, source, sha)
         pinned[side] = _Pinned(ref, sha, source, bench)
     dev = pinned[models.Side.DEV]
