@@ -10,28 +10,29 @@ import type {
   TestType,
 } from "@/api/generated/model";
 import {
-  ADJUDICATION_RULES,
-  asParameters,
   atFormPaths,
-  type Editor,
   type Edits,
-  editorOf,
-  labelOf,
-  type Overrides,
-  type OverrideValue,
-  rowsOf,
-  SETTING_ROWS,
-  type SettingPath,
-  SIDE_SETTING_ROWS,
-  SIDE_SETTINGS,
   type Sides,
-  sameValue,
-  sidedSettings,
   withEngine,
   withOverride,
   withSide,
 } from "./newTestForm";
 import { TEST_TYPE_LABELS } from "./testLabels";
+import {
+  type Editor,
+  editorOf,
+  labelOf,
+  type Overrides,
+  type OverrideValue,
+  parseSettingValue,
+  rowsOf,
+  SETTING_ROWS,
+  type SettingPath,
+  SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
+  sameValue,
+  sidedSettings,
+} from "./testSettings";
 
 /**
  * The layers of the defaults stack people edit, and clones of tests, by the settings'
@@ -47,21 +48,6 @@ const PATHS = new Set<string>(SETTING_ROWS.map((row) => row.path));
 
 function isPath(path: string): path is SettingPath {
   return PATHS.has(path);
-}
-
-function overrideValue(path: SettingPath, value: unknown): OverrideValue | undefined {
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    value === null
-  ) {
-    return value;
-  }
-  if (path === "parameters") return asParameters(value);
-  if (path === "resign") return ADJUDICATION_RULES.resign.parse(value);
-  if (path === "draw") return ADJUDICATION_RULES.draw.parse(value);
-  return undefined;
 }
 
 /** Whether a shared layer includes the side setting. */
@@ -80,7 +66,7 @@ export function fromLayer(kind: LayerKind, layer: Layer): Overrides {
   const values: Partial<Record<SettingPath, OverrideValue>> = {};
   const put = (path: string, value: unknown) => {
     if (!isPath(path)) return;
-    const given = overrideValue(path, value);
+    const given = parseSettingValue(path, value);
     if (given !== undefined) values[path] = given;
   };
   for (const [key, value] of Object.entries(layer)) {

@@ -1,269 +1,78 @@
 import { ApiProblem } from "@/api/fetcher";
-import {
-  type DraftOverrides,
-  type DraftSide,
-  type DrawAdjudication,
-  EloModel,
-  type JsonValue,
-  ParameterKind,
-  type ResignAdjudication,
-  ScaleMethod,
-  type SettingLayer,
-  type SidedSettings,
-  type SideSettings,
-  type SpsaParameter,
-  type TestDraft,
-  type TestPreview,
-  type TestType,
+import type {
+  DraftOverrides,
+  DraftSide,
+  JsonValue,
+  SettingLayer,
+  TestDraft,
+  TestPreview,
+  TestType,
 } from "@/api/generated/model";
-import { SCALE_METHOD_LABELS } from "./engineSettings";
-import { type FileState, shortHash } from "./fileLabels";
+import {
+  type Editor,
+  type FileNames,
+  formatValue,
+  type Group,
+  NO_FILES,
+  type Overrides,
+  type OverrideValue,
+  rowsOf,
+  SETTING_BY_PATH,
+  type SettingPath,
+  type SettingRow,
+  SIDE_SETTINGS,
+  type Side,
+  sameValue,
+  sidedSettings,
+} from "./testSettings";
+
+export {
+  asParameters,
+  type CheckboxFieldSpec,
+  type Editor,
+  editorOf,
+  type FileName,
+  type FileNames,
+  fileNames,
+  formatAuditSettingValue,
+  formatParameters,
+  formatValue,
+  type Group,
+  groupLabel,
+  isNetworkPath,
+  labelOf,
+  NO_FILES,
+  type NumberFieldSpec,
+  type Overrides,
+  type OverrideValue,
+  parseParameters,
+  parseSettingValue,
+  type ReportRow,
+  type ReportSection,
+  reportRows,
+  rowsOf,
+  SETTING_ROWS,
+  type SettingPath,
+  type SettingRow,
+  SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
+  type Side,
+  type StructuredEditorSpec,
+  sameValue,
+  sidedSettings,
+  TEST_SETTING_AUDIT_LABELS,
+} from "./testSettings";
 
 /**
- * The New test form's settings: each one the defaults stack resolves, by its path in
- * the preview (`tc`, `dev.threads`), with how the form edits it. The server owns the
- * rules and limits; the form knows only which settings each test type has, so that the
- * edits of another type's settings wait, unsent, until the type comes back.
+ * The New test form's state and draft translation. Setting definitions live in
+ * `testSettings.ts`; this module handles edits across test types, preview stacks,
+ * validation error routing, side inputs, and remembered selections.
  *
  * An SPSA test's Tuned configuration plays both sides. The form keeps
  * that configuration as Dev, at Dev's paths (`dev.threads`), and translates at the
  * edges: the draft gives it as `tuned` with its Overrides without a side (`threads`),
  * as do the preview, the server's messages and a clone.
  */
-
-export type Side = "dev" | "base";
-
-export type Group = "Time & games" | "Statistics" | "SPSA" | "Scheduling" | "Rules" | "Per side";
-
-type Choice = { value: string; label: string };
-
-/**
- * How a setting is edited: free text, a number, one of a few values, on or off, a
- * side's Build profile, a live Book or none, a live Network of the side's Engine or
- * none, a number that may also be explicitly none
- * (`null`), as an SPRT's maximum games is "no maximum", or an SPSA test's parameters.
- */
-export type Editor =
-  | { kind: "text"; allowBlank?: boolean }
-  | { kind: "number" }
-  | { kind: "choice"; choices: Choice[] }
-  | { kind: "switch" }
-  | { kind: "profile" }
-  | { kind: "book" }
-  | { kind: "network" }
-  | { kind: "nullable"; none: string }
-  | { kind: "parameters" }
-  | { kind: "resign" }
-  | { kind: "draw" };
-
-interface SettingDef {
-  path: string;
-  label: string;
-  group: Group;
-  types: readonly TestType[];
-  editor: Editor;
-  // False for a setting the instance's defaults never give.
-  inInstance?: boolean;
-  // More on the setting, shown on hovering its label.
-  help?: string;
-}
-
-const ALL: readonly TestType[] = ["fixed_games", "sprt", "spsa"];
-// The types that play a number of games, rather than of Iterations.
-const GAMES: readonly TestType[] = ["fixed_games", "sprt"];
-const SPRT: readonly TestType[] = ["sprt"];
-const SPSA: readonly TestType[] = ["spsa"];
-
-const ELO_MODEL_LABELS: Record<EloModel, string> = {
-  normalized: "Normalised Elo",
-  logistic: "Logistic Elo",
-};
-
-// Each side's settings. `inEngine` is false for one an Engine's defaults never give: its
-// default Network is chosen among its Networks.
-export const SIDE_SETTINGS = [
-  {
-    key: "profile",
-    sharedLabel: "Build profile",
-    label: "Build profile",
-    editor: "profile",
-    inInstance: false,
-    inEngine: true,
-  },
-  {
-    key: "network",
-    sharedLabel: "Network",
-    label: "Network",
-    editor: "network",
-    inInstance: false,
-    inEngine: false,
-  },
-  {
-    key: "threads",
-    sharedLabel: "Threads",
-    label: "threads",
-    editor: "number",
-    inInstance: true,
-    inEngine: true,
-  },
-  {
-    key: "hash",
-    sharedLabel: "Hash",
-    label: "Hash",
-    editor: "number",
-    inInstance: true,
-    inEngine: true,
-  },
-  {
-    key: "options",
-    sharedLabel: "Extra UCI options",
-    label: "extra UCI options",
-    editor: "text",
-    inInstance: false,
-    inEngine: true,
-  },
-] as const;
-
-export const SIDE_SETTING_ROWS = (["dev", "base"] as const).flatMap((side) =>
-  SIDE_SETTINGS.map((setting) => ({
-    ...setting,
-    side,
-    editor: { kind: setting.editor, allowBlank: setting.key === "options" },
-    help:
-      setting.key === "options"
-        ? "Space-separated name=value options; quote names or values containing spaces. Replaces the whole field. Blank means no extra options; reset to inherit. Threads, Hash and Syzygy are set separately."
-        : undefined,
-    sharedPath: `dev.${setting.key}` as const,
-    path: `${side}.${setting.key}` as const,
-    snapshotKey: `${side}_${setting.key}` as const,
-    label: `${side === "dev" ? "Dev" : "Base"} ${setting.label}`,
-    group: "Per side" as const,
-    // An SPSA test's one configuration is Dev's.
-    types: side === "dev" ? ALL : GAMES,
-  })),
-);
-
-// Every setting the form shows, in the order it lists them.
-const ROWS = [
-  {
-    path: "tc",
-    label: "Time control",
-    group: "Time & games",
-    types: ALL,
-    editor: { kind: "text" },
-    help: [
-      "What both sides play every move at, at Reference NPS:",
-      "a clock, [moves/]seconds[+increment], such as 10+0.1 or 40/60;",
-      "MT=<ms>, a fixed time a move, such as MT=100;",
-      "N=<nodes>, a fixed number of nodes a move, such as N=25000;",
-      "D=<depth>, a fixed depth a move, up to 255, such as D=12.",
-      "Clocks and movetimes scale to each worker's speed; nodes and depth never do.",
-    ].join("\n"),
-  },
-  {
-    path: "games",
-    label: "Games",
-    group: "Time & games",
-    types: GAMES,
-    editor: { kind: "nullable", none: "no maximum" },
-  },
-  { path: "elo0", label: "Elo0", group: "Statistics", types: SPRT, editor: { kind: "number" } },
-  { path: "elo1", label: "Elo1", group: "Statistics", types: SPRT, editor: { kind: "number" } },
-  {
-    path: "elo_model",
-    label: "Bounds in",
-    group: "Statistics",
-    types: SPRT,
-    editor: {
-      kind: "choice",
-      choices: Object.values(EloModel).map((m) => ({ value: m, label: ELO_MODEL_LABELS[m] })),
-    },
-  },
-  { path: "alpha", label: "α", group: "Statistics", types: SPRT, editor: { kind: "number" } },
-  { path: "beta", label: "β", group: "Statistics", types: SPRT, editor: { kind: "number" } },
-  {
-    path: "iterations",
-    label: "Iterations",
-    group: "Time & games",
-    types: SPSA,
-    editor: { kind: "number" },
-  },
-  {
-    path: "parameters",
-    label: "Parameters",
-    group: "SPSA",
-    types: SPSA,
-    editor: { kind: "parameters" },
-    // An Engine's own: the instance has no parameters to tune.
-    inInstance: false,
-  },
-  { path: "spsa_alpha", label: "α", group: "SPSA", types: SPSA, editor: { kind: "number" } },
-  { path: "spsa_gamma", label: "γ", group: "SPSA", types: SPSA, editor: { kind: "number" } },
-  { path: "a_ratio", label: "A-ratio", group: "SPSA", types: SPSA, editor: { kind: "number" } },
-  {
-    path: "pairs_per_perturbation",
-    label: "Pairs per Perturbation",
-    group: "SPSA",
-    types: SPSA,
-    editor: { kind: "nullable", none: "automatic" },
-  },
-  {
-    path: "priority",
-    label: "Priority",
-    group: "Scheduling",
-    types: ALL,
-    editor: { kind: "number" },
-  },
-  {
-    path: "throughput",
-    label: "Throughput",
-    group: "Scheduling",
-    types: ALL,
-    editor: { kind: "number" },
-  },
-  {
-    path: "scale_method",
-    label: "Scale by",
-    group: "Scheduling",
-    types: ALL,
-    editor: {
-      kind: "choice",
-      choices: Object.values(ScaleMethod).map((m) => ({ value: m, label: SCALE_METHOD_LABELS[m] })),
-    },
-  },
-  {
-    path: "syzygy",
-    label: "Syzygy tables",
-    group: "Rules",
-    types: ALL,
-    editor: { kind: "nullable", none: "none" },
-  },
-  {
-    path: "resign",
-    label: "Resign adjudication",
-    group: "Rules",
-    types: ALL,
-    editor: { kind: "resign" },
-    help: "fastchess -resign: adjudicate a loss when evaluation stays at or below -score cp for move_count consecutive moves (both sides if two-sided).",
-  },
-  {
-    path: "draw",
-    label: "Draw adjudication",
-    group: "Rules",
-    types: ALL,
-    editor: { kind: "draw" },
-    help: "fastchess -draw: adjudicate a draw from move_number onward when both sides' evaluations stay within score cp of 0 for move_count consecutive moves.",
-  },
-  { path: "book", label: "Book", group: "Rules", types: ALL, editor: { kind: "book" } },
-  {
-    path: "save_pgns",
-    label: "Save PGNs",
-    group: "Rules",
-    types: ALL,
-    editor: { kind: "switch" },
-  },
-  ...SIDE_SETTING_ROWS,
-] as const satisfies readonly SettingDef[];
 
 /**
  * What a clone's changed Reference NPS means for its time control: it scales a clock or
@@ -276,37 +85,6 @@ export function referenceNpsNote(tc: string, now: number, was: number, test: num
     return `${change}; ${before}. It doesn't scale a nodes or depth time control.`;
   }
   return `${change}, which scales the time control; ${before}.`;
-}
-
-/** A setting by its path in the preview: `tc`, or `dev.threads` for a side's. */
-export type SettingPath = (typeof ROWS)[number]["path"];
-
-export interface SettingRow extends SettingDef {
-  path: SettingPath;
-}
-
-export const SETTING_ROWS: readonly SettingRow[] = ROWS;
-
-/** The settings a test of `type` has. */
-export function rowsOf(type: TestType): SettingRow[] {
-  return SETTING_ROWS.filter((row) => row.types.includes(type));
-}
-
-/**
- * A setting's label as the form shows it, such as "Maximum games" for an SPRT, or
- * "Threads" for an SPSA test's one configuration.
- */
-export function labelOf(row: SettingRow, type: TestType): string {
-  if (type === "spsa") {
-    const side = SIDE_SETTING_ROWS.find((candidate) => candidate.path === row.path);
-    if (side) return side.sharedLabel;
-  }
-  return row.path === "games" && type === "sprt" ? "Maximum games" : row.label;
-}
-
-/** A group's heading as the form shows it: an SPSA test has one configuration. */
-export function groupLabel(group: Group, type: TestType): string {
-  return group === "Per side" && type === "spsa" ? "Tuned configuration" : group;
 }
 
 const SIDE_KEYS: ReadonlySet<string> = new Set(SIDE_SETTINGS.map((setting) => setting.key));
@@ -340,27 +118,6 @@ export function formPreview<P extends Pick<TestPreview, "sources" | "stack">>(
     stack: atFormPaths(preview.stack, type),
   };
 }
-
-/** How the form edits a setting of a test of `type`: only an SPRT may have no maximum. */
-export function editorOf(row: SettingRow, type: TestType): Editor {
-  return row.path === "games" && type !== "sprt" ? { kind: "number" } : row.editor;
-}
-
-export type OverrideValue =
-  | string
-  | number
-  | boolean
-  | null
-  | SpsaParameter[]
-  | ResignAdjudication
-  | DrawAdjudication;
-
-/**
- * The Overrides of a draft of one type, by path. A path that is present is an Override,
- * whatever its value, even one equal to the default; `null` is an explicit none, such as
- * "no maximum".
- */
-export type Overrides = Readonly<Partial<Record<SettingPath, OverrideValue>>>;
 
 /**
  * Where the form keeps an Override: by its path, but an SPRT's maximum games apart from
@@ -414,44 +171,6 @@ export function overridesOf(edits: Edits, type: TestType): Overrides {
   return overrides;
 }
 
-function numberAt(overrides: Overrides, path: SettingPath): number | undefined {
-  const value = overrides[path];
-  return typeof value === "number" ? value : undefined;
-}
-
-function nullableAt(overrides: Overrides, path: SettingPath): number | null | undefined {
-  const value = overrides[path];
-  return value === null || typeof value === "number" ? value : undefined;
-}
-
-function parametersAt(overrides: Overrides, path: SettingPath): SpsaParameter[] | undefined {
-  const value = overrides[path];
-  return Array.isArray(value) ? value : undefined;
-}
-
-function stringAt(overrides: Overrides, path: SettingPath): string | undefined {
-  const value = overrides[path];
-  return typeof value === "string" ? value : undefined;
-}
-
-function sideOf(overrides: Overrides, side: Side): SideSettings | undefined {
-  const values: SideSettings = {};
-  for (const setting of SIDE_SETTINGS) {
-    const path = `${side}.${setting.key}` as const;
-    if (setting.editor === "profile" || setting.editor === "text") {
-      const value = stringAt(overrides, path);
-      if (value !== undefined) values[setting.key] = value;
-    } else if (setting.editor === "network") {
-      const value = overrides[path];
-      if (typeof value === "string" || value === null) values[setting.key] = value;
-    } else {
-      const value = numberAt(overrides, path);
-      if (value !== undefined) values[setting.key] = value;
-    }
-  }
-  return Object.keys(values).length > 0 ? values : undefined;
-}
-
 /**
  * The Overrides a draft of `type` sends: only those of settings the type has. A setting
  * left out inherits. An SPSA test's one configuration's go without a side.
@@ -490,273 +209,6 @@ export function presetNotes(overrides: Overrides, devNetworks: ReadonlySet<strin
     notes.push("Base's Network isn't one of Dev's Engine's, so the Preset leaves it out.");
   }
   return notes;
-}
-
-/** Values by path as a layer's settings: test-wide ones, and each side's. */
-export function sidedSettings(given: Overrides): SidedSettings {
-  const sent: SidedSettings = {};
-  const tc = stringAt(given, "tc");
-  const games = nullableAt(given, "games");
-  const eloModel = Object.values(EloModel).find((m) => m === given.elo_model);
-  const scaleMethod = Object.values(ScaleMethod).find((m) => m === given.scale_method);
-  const syzygy = nullableAt(given, "syzygy");
-  const book = given.book;
-  const dev = sideOf(given, "dev");
-  const base = sideOf(given, "base");
-  if (tc !== undefined) sent.tc = tc;
-  if (games !== undefined) sent.games = games;
-  const numbers = [
-    "elo0",
-    "elo1",
-    "alpha",
-    "beta",
-    "iterations",
-    "spsa_alpha",
-    "spsa_gamma",
-    "a_ratio",
-    "priority",
-    "throughput",
-  ] as const;
-  for (const key of numbers) {
-    const value = numberAt(given, key);
-    if (value !== undefined) sent[key] = value;
-  }
-  const pairs = nullableAt(given, "pairs_per_perturbation");
-  if (pairs !== undefined) sent.pairs_per_perturbation = pairs;
-  const parameters = parametersAt(given, "parameters");
-  if (parameters !== undefined) sent.parameters = parameters;
-  if (eloModel !== undefined) sent.elo_model = eloModel;
-  if (scaleMethod !== undefined) sent.scale_method = scaleMethod;
-  if (syzygy !== undefined) sent.syzygy = syzygy;
-  const resign = given.resign === null ? null : asResign(given.resign);
-  if (resign !== undefined) sent.resign = resign;
-  const draw = given.draw === null ? null : asDraw(given.draw);
-  if (draw !== undefined) sent.draw = draw;
-  if (typeof book === "string" || book === null) sent.book = book;
-  if (typeof given.save_pgns === "boolean") sent.save_pgns = given.save_pgns;
-  if (dev !== undefined) sent.dev = dev;
-  if (base !== undefined) sent.base = base;
-  return sent;
-}
-
-/** What the form shows of a Book or Network a setting names. */
-export interface FileName {
-  sha256: string;
-  name: string;
-  state: FileState;
-}
-
-/** Books, or one Engine's Networks, by hash, for showing the ones settings name. */
-export type FileNames = ReadonlyMap<string, FileName>;
-
-export const NO_FILES: FileNames = new Map();
-
-export function fileNames(files: readonly FileName[]): FileNames {
-  return new Map(files.map((file) => [file.sha256, file]));
-}
-
-const FILE_STATE_MARKS: Record<FileState, string> = {
-  live: "",
-  deleted: " (Deleted)",
-  missing: " (File missing)",
-};
-
-/**
- * A Book or Network by name, marked when tests may not choose it: deleted, or its file
- * missing. By its short hash if it isn't listed.
- */
-function fileNameOf(sha256: string, files: FileNames): string {
-  const file = files.get(sha256);
-  if (file === undefined) return shortHash(sha256);
-  return file.name + FILE_STATE_MARKS[file.state];
-}
-
-/** Whether a setting is a side's Network. */
-export function isNetworkPath(path: SettingPath): path is "dev.network" | "base.network" {
-  return path === "dev.network" || path === "base.network";
-}
-
-/**
- * A setting's value as the settings list shows it, naming a Book from `books` and a
- * side's Network from `networks`, its Engine's.
- */
-export function formatValue(
-  path: SettingPath,
-  value: JsonValue | null | undefined,
-  books: FileNames = NO_FILES,
-  networks: FileNames = NO_FILES,
-): string {
-  if (value === undefined) return "–";
-  if (path === "book") return typeof value === "string" ? fileNameOf(value, books) : "No Book";
-  if (isNetworkPath(path)) {
-    return typeof value === "string" ? fileNameOf(value, networks) : "No Network";
-  }
-  const parameters = path === "parameters" ? asParameters(value) : undefined;
-  if (parameters) return parameters.map((p) => p.name).join(", ");
-  if (isAdjudicationPath(path)) {
-    const formatted = formatAdjudication(path, value);
-    if (formatted !== undefined) return formatted;
-  }
-  const row = SETTING_ROWS.find((r) => r.path === path);
-  if (value === null) {
-    if (row?.editor.kind === "nullable") return row.editor.none;
-    return row?.group === "Per side" && row.editor.kind === "number" ? "engine default" : "–";
-  }
-  if (path === "syzygy" && typeof value === "number") return `${value}-piece`;
-  if (row?.editor.kind === "text" && row.editor.allowBlank && value === "") return "None";
-  if (typeof value === "boolean") return value ? "On" : "Off";
-  if (row?.editor.kind === "choice") {
-    const choice = row.editor.choices.find((c) => c.value === value);
-    if (choice) return choice.label;
-  }
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Whether two settings' values are the same, comparing lists item by item and objects
- * key by key, whatever order the keys come in: the database may reorder an object's.
- */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
-  }
-  if (isRecord(a) && isRecord(b)) {
-    const keys = Object.keys(a);
-    return (
-      keys.length === Object.keys(b).length &&
-      keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
-    );
-  }
-  return a === b;
-}
-
-/** A parameter's kind, if `value` names one. */
-function parameterKindOf(value: unknown): ParameterKind | undefined {
-  return Object.values(ParameterKind).find((kind) => kind === value);
-}
-
-function asParameter(value: unknown): SpsaParameter | undefined {
-  if (!isRecord(value)) return undefined;
-  const { name, kind, start, min, max, c_end, r_end } = value;
-  const parameterKind = parameterKindOf(kind);
-  if (typeof name !== "string" || parameterKind === undefined) return undefined;
-  if (
-    typeof start !== "number" ||
-    typeof min !== "number" ||
-    typeof max !== "number" ||
-    typeof c_end !== "number" ||
-    typeof r_end !== "number"
-  ) {
-    return undefined;
-  }
-  return { name, kind: parameterKind, start, min, max, c_end, r_end };
-}
-
-/** A layer's value as SPSA parameters, if it is a list of them. */
-export function asParameters(value: unknown): SpsaParameter[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const parameters = value.map(asParameter);
-  return parameters.every((p) => p !== undefined) ? parameters : undefined;
-}
-
-/** A layer's value as resignation adjudication, if it has its fields. */
-export function asResign(value: unknown): ResignAdjudication | undefined {
-  if (!isRecord(value)) return undefined;
-  const { move_count, score, two_sided } = value;
-  if (typeof move_count !== "number" || typeof score !== "number") return undefined;
-  if (two_sided !== undefined && typeof two_sided !== "boolean") return undefined;
-  return { move_count, score, two_sided: two_sided ?? false };
-}
-
-/** A layer's value as draw adjudication, if it has its fields. */
-export function asDraw(value: unknown): DrawAdjudication | undefined {
-  if (!isRecord(value)) return undefined;
-  const { move_number, move_count, score } = value;
-  if (
-    typeof move_number !== "number" ||
-    typeof move_count !== "number" ||
-    typeof score !== "number"
-  ) {
-    return undefined;
-  }
-  return { move_number, move_count, score };
-}
-
-function movesLabel(count: number): string {
-  return count === 1 ? "1 move" : `${count} moves`;
-}
-
-export function formatResign(rule: ResignAdjudication): string {
-  return `${movesLabel(rule.move_count)}, ${rule.score} cp${rule.two_sided ? ", two-sided" : ""}`;
-}
-
-export function formatDraw(rule: DrawAdjudication): string {
-  return `move ${rule.move_number}, ${movesLabel(rule.move_count)}, ${rule.score} cp`;
-}
-
-export type AdjudicationPath = "resign" | "draw";
-
-export const ADJUDICATION_RULES = {
-  resign: { parse: asResign, format: formatResign },
-  draw: { parse: asDraw, format: formatDraw },
-} as const;
-
-export function isAdjudicationPath(path: string): path is AdjudicationPath {
-  return path === "resign" || path === "draw";
-}
-
-export function formatAdjudication(path: AdjudicationPath, value: unknown): string | undefined {
-  if (value === null) return "Off";
-  if (path === "resign") {
-    const rule = ADJUDICATION_RULES.resign.parse(value);
-    return rule && ADJUDICATION_RULES.resign.format(rule);
-  }
-  const rule = ADJUDICATION_RULES.draw.parse(value);
-  return rule && ADJUDICATION_RULES.draw.format(rule);
-}
-
-const PARAMETER_FIELDS = "name, int or float, start, min, max, c_end and r_end";
-const NUMBER_FIELDS = ["start", "min", "max", "c_end", "r_end"] as const;
-
-/**
- * An SPSA test's parameters as the form edits them: one per line, as OpenBench takes
- * them, `name, int or float, start, min, max, c_end, r_end`. The server checks the
- * values; the form checks only that each line has them.
- */
-export function parseParameters(text: string): { parameters: SpsaParameter[] } | { error: string } {
-  const parameters: SpsaParameter[] = [];
-  const lines = text.split("\n");
-  for (const [index, line] of lines.entries()) {
-    if (line.trim() === "") continue;
-    const at = `Line ${index + 1}`;
-    const [name, kind, ...rest] = line.split(",").map((field) => field.trim());
-    if (name === undefined || kind === undefined || rest.length !== NUMBER_FIELDS.length) {
-      return { error: `${at}: give ${PARAMETER_FIELDS}.` };
-    }
-    const parameterKind = parameterKindOf(kind);
-    if (parameterKind === undefined)
-      return { error: `${at}: the kind is int or float, not ${kind}.` };
-    const numbers: number[] = [];
-    for (const [i, field] of NUMBER_FIELDS.entries()) {
-      const value = rest[i] === "" ? Number.NaN : Number(rest[i]);
-      if (!Number.isFinite(value)) return { error: `${at}: ${field} is not a number.` };
-      numbers.push(value);
-    }
-    const [start = 0, min = 0, max = 0, c_end = 0, r_end = 0] = numbers;
-    parameters.push({ name, kind: parameterKind, start, min, max, c_end, r_end });
-  }
-  return { parameters };
-}
-
-/** Parameters as the form edits them, one per line. */
-export function formatParameters(parameters: readonly SpsaParameter[]): string {
-  return parameters
-    .map((p) => [p.name, p.kind, p.start, p.min, p.max, p.c_end, p.r_end].join(", "))
-    .join("\n");
 }
 
 /** The layer that gives a setting its value: the last one that applies. */
@@ -901,21 +353,22 @@ export function fieldOf(
   return typeof second === "string" ? second : undefined;
 }
 
-const SUBFIELD_LABELS: Readonly<Record<string, string>> = {
-  move_number: "Move number",
-  move_count: "Move count",
-  score: "Score",
-  two_sided: "Two-sided",
-};
-
-function subfieldLabel(sub: string): string {
+/**
+ * Resolves a validation sub-field label for `path`. Currently only `structured` editors
+ * declare named sub-field error labels; other editors (such as `parameters`) fall back
+ * to the raw sub-field key.
+ */
+function subfieldLabel(path: SettingPath, sub: string): string {
+  const editor = SETTING_BY_PATH.get(path)?.editor;
+  const labelForKey = (key: string): string =>
+    (editor?.kind === "structured" ? editor.errorLabel(key) : undefined) ?? key;
   const indexed = /^(\d+)(?:\.(.+))?$/.exec(sub);
   if (indexed) {
     const line = `Line ${Number(indexed[1]) + 1}`;
     const rest = indexed[2];
-    return rest ? `${line} (${SUBFIELD_LABELS[rest] ?? rest})` : line;
+    return rest ? `${line} (${labelForKey(rest)})` : line;
   }
-  return SUBFIELD_LABELS[sub] ?? sub;
+  return labelForKey(sub);
 }
 
 /**
@@ -935,7 +388,7 @@ export function settingErrors(
     if (!field.startsWith(prefix)) continue;
     const sub = field.slice(prefix.length);
     subfields[sub] = messages;
-    const label = subfieldLabel(sub);
+    const label = subfieldLabel(path, sub);
     for (const message of messages) labeled.push(`${label}: ${message}`);
   }
   return { row, subfields, all: [...row, ...labeled] };

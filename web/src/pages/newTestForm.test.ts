@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
-import type { SettingLayer, SpsaParameter, TestPreview } from "@/api/generated/model";
+import type {
+  SettingLayer,
+  SidedSettings,
+  SpsaParameter,
+  Test,
+  TestPreview,
+} from "@/api/generated/model";
 import {
   BLANK_SIDES,
   defaultLayer,
@@ -11,6 +17,7 @@ import {
   effectiveValue,
   fieldErrors,
   fileNames,
+  formatAuditSettingValue,
   formatParameters,
   formatValue,
   formPath,
@@ -20,14 +27,18 @@ import {
   overridesOf,
   parseEdit,
   parseParameters,
+  parseSettingValue,
   presetNotes,
   referenceNpsNote,
+  reportRows,
   rowsOf,
   SETTING_ROWS,
+  type SettingPath,
   settingErrors,
   sourceTag,
   splitRows,
   stackTitle,
+  TEST_SETTING_AUDIT_LABELS,
   testDraft,
   withEngine,
   withOverride,
@@ -216,8 +227,12 @@ describe("the draft's Overrides", () => {
       if (row.editor.kind === "parameters") {
         return [{ name: "P", kind: "int", start: 1, min: 0, max: 2, c_end: 1, r_end: 1 }];
       }
-      if (row.editor.kind === "resign") return { move_count: 3, score: 600, two_sided: false };
-      if (row.editor.kind === "draw") return { move_number: 34, move_count: 8, score: 20 };
+      if (row.editor.kind === "structured") {
+        const numbers = Object.fromEntries(
+          row.editor.fields.map((f) => [f.key, Number(f.placeholder)]),
+        );
+        return row.editor.build(numbers, false);
+      }
       return row.editor.kind === "text" || row.editor.kind === "profile" ? "x" : 2;
     };
     const edits = withOverride(
@@ -668,5 +683,170 @@ describe("an SPSA test's one configuration", () => {
     expect(matchesShownPath("resign.move_count", shown)).toBe(true);
     expect(matchesShownPath("parameters.1.name", shown)).toBe(true);
     expect(matchesShownPath("other.field", shown)).toBe(false);
+  });
+});
+
+describe("setting descriptor registry", () => {
+  it("registers every test-wide SidedSettings key with an audit label", () => {
+    type TestWideKey = Exclude<keyof SidedSettings, "dev" | "base">;
+    type Missing = Exclude<TestWideKey, SettingPath>;
+    const noMissing: Missing extends never ? true : never = true;
+    expect(noMissing).toBe(true);
+    for (const row of SETTING_ROWS) {
+      expect(TEST_SETTING_AUDIT_LABELS[row.path]).toBeTruthy();
+    }
+  });
+
+  it("parses valid values and rejects mismatched shapes via parseSettingValue", () => {
+    expect(parseSettingValue("tc", "10+0.1")).toBe("10+0.1");
+    expect(parseSettingValue("tc", 42)).toBeUndefined();
+    expect(parseSettingValue("games", null)).toBeNull();
+    expect(parseSettingValue("games", 2000)).toBe(2000);
+    expect(parseSettingValue("games", "2000")).toBeUndefined();
+    expect(parseSettingValue("elo_model", "normalized")).toBe("normalized");
+    expect(parseSettingValue("elo_model", "bogus")).toBeUndefined();
+    expect(parseSettingValue("resign", null)).toBeNull();
+    expect(parseSettingValue("resign", { move_count: 3, score: 600 })).toEqual({
+      move_count: 3,
+      score: 600,
+      two_sided: false,
+    });
+    expect(parseSettingValue("resign", { move_count: "3", score: 600 })).toBeUndefined();
+    expect(parseSettingValue("dev.threads", 4)).toBe(4);
+    expect(parseSettingValue("dev.threads", null)).toBeUndefined();
+    expect(parseSettingValue("dev.network", null)).toBeNull();
+  });
+
+  it("formats audit values for Books, Networks, and adjudication rules", () => {
+    const sha = "ab".repeat(32);
+    expect(formatAuditSettingValue("book", sha)).toBe("abababababab");
+    expect(formatAuditSettingValue("network", sha)).toBe("abababababab");
+    expect(formatAuditSettingValue("dev.network", sha)).toBe("abababababab");
+    expect(formatAuditSettingValue("book", null)).toBeUndefined();
+    expect(formatAuditSettingValue("resign", { move_count: 3, score: 600, two_sided: true })).toBe(
+      "3 moves, 600 cp, two-sided",
+    );
+    expect(formatAuditSettingValue("resign", null)).toBeUndefined();
+    expect(formatAuditSettingValue("draw", { move_number: 34, move_count: 8, score: 20 })).toBe(
+      "move 34, 8 moves, 20 cp",
+    );
+  });
+
+  it("drives TestReport Configuration rows by section and test type", () => {
+    const baseTest: Test = {
+      actions: [],
+      author: "ada",
+      base: { ref: "main", sha: "b".repeat(40), bench: 100, bench_typed: false },
+      base_engine: "stub",
+      base_hash: null,
+      base_network: null,
+      base_options: "",
+      base_profile: "default",
+      base_threads: 1,
+      book: {
+        sha256: "a".repeat(64),
+        name: "UHO",
+        format: "epd",
+        variant: "standard",
+        plies: null,
+      },
+      build_failing: false,
+      created_at: "2026-01-01T00:00:00Z",
+      description: "",
+      dev: { ref: "patch", sha: "c".repeat(40), bench: 100, bench_typed: false },
+      dev_hash: 16,
+      dev_network: { sha256: "d".repeat(64), name: "nn-1" },
+      dev_options: "Contempt=5",
+      dev_profile: "default",
+      dev_threads: 2,
+      draw: { move_number: 34, move_count: 8, score: 20 },
+      endings: {
+        adjudication: 0,
+        disconnect: 0,
+        illegal_move: 0,
+        interrupted: 0,
+        normal: 0,
+        stall: 0,
+        time_forfeit: 0,
+      },
+      engine: "stub",
+      eta_seconds: null,
+      finished_at: null,
+      games: 20000,
+      id: 1,
+      llr_trend: null,
+      overrides: {},
+      pgns: { games: 0, bytes: 0, deleted: false },
+      preset: null,
+      priority: 5,
+      reference_nps: 1_000_000,
+      resign: { move_count: 3, score: 600, two_sided: true },
+      results: {
+        games: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        pentanomial: [0, 0, 0, 0, 0],
+      },
+      save_pgns: true,
+      scale_method: "base",
+      sources: {},
+      sprt: {
+        elo0: 0,
+        elo1: 2,
+        model: "normalized",
+        alpha: 0.05,
+        beta: 0.05,
+        lower: -2.94,
+        upper: 2.94,
+      },
+      spsa: null,
+      spsa_progress: null,
+      state: "pending",
+      stats: null,
+      syzygy: 5,
+      tc: "10+0.1",
+      throughput: 100,
+      title: "",
+      type: "sprt",
+      verdict: null,
+      workers: 0,
+    };
+
+    expect(reportRows(baseTest, "time")).toEqual([
+      { term: "Time control", value: "10+0.1", paths: ["tc"] },
+    ]);
+    expect(reportRows(baseTest, "scaling")).toEqual([
+      { term: "Scaled by", value: "Base", paths: ["scale_method"] },
+    ]);
+    expect(reportRows(baseTest, "rules")).toEqual([
+      { term: "Maximum games", value: "20,000", paths: ["games"] },
+      { term: "Syzygy", value: "5-piece", paths: ["syzygy"] },
+      { term: "Resign", value: "3 moves, 600 cp, two-sided", testId: "resign", paths: ["resign"] },
+      { term: "Draw", value: "move 34, 8 moves, 20 cp", testId: "draw", paths: ["draw"] },
+      { term: "Book", value: "UHO (EPD)", testId: "book", paths: ["book"] },
+      { term: "Save PGNs", value: "On", paths: ["save_pgns"] },
+    ]);
+    expect(reportRows(baseTest, "scheduling")).toEqual([
+      { term: "Priority", value: "5", testId: "priority", paths: ["priority"] },
+      { term: "Throughput", value: "100", testId: "throughput", paths: ["throughput"] },
+    ]);
+    expect(reportRows(baseTest, "sides").map((r) => [r.paths[0], r.value])).toEqual([
+      ["dev.profile", "default"],
+      ["dev.network", "nn-1 (dddddddddddd)"],
+      ["dev.threads", "2"],
+      ["dev.hash", "16"],
+      ["dev.options", "Contempt=5"],
+      ["base.profile", "default"],
+      ["base.threads", "1"],
+      ["base.options", "None"],
+    ]);
+
+    const spsaRules = reportRows(
+      { ...baseTest, type: "spsa", sprt: null, games: null, syzygy: null },
+      "rules",
+    );
+    expect(spsaRules.flatMap((r) => r.paths)).not.toContain("games");
+    expect(spsaRules.find((r) => r.paths[0] === "syzygy")?.value).toBe("None");
   });
 });
