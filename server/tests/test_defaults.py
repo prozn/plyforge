@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
     from conftest import Instance
 
+# Marked here, not only by conftest, so anyio keeps the parametrized cases.
+pytestmark = pytest.mark.anyio
+
 OTHER_BENCH = 4444444
 # The stub engine's SPRT default Elo1, the instance's SPRT cap on games, a throughput
 # edited on a live test, and an approver's priority.
@@ -471,30 +474,61 @@ async def test_engine_defaults_name_its_own_profiles_and_settings_of_their_type(
     assert (await bob.get("/api/v1/engines/stub/defaults/sprt")).json() == {}
 
 
-async def test_only_approvers_give_a_priority_at_any_layer(
+@pytest.mark.parametrize("setting", ["priority", "throughput"])
+async def test_an_owner_gives_no_scheduling_value_at_any_layer(
+    instance: Instance, stub_engine: StubEngineRepo, setting: str
+) -> None:
+    """For an Owner who isn't an approver; an approver's and an admin's go through."""
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+    vic = await instance.join("vic", role="approver")
+    await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+    value = {"priority": URGENT, "throughput": 300}[setting]
+
+    default = await bob.put("/api/v1/engines/stub/defaults/sprt", json={setting: value})
+    preset = await bob.post(
+        "/api/v1/engines/stub/presets", json={"name": "Busy", "settings": {setting: value}}
+    )
+    saved_as = await bob.post(
+        "/api/v1/engines/stub/presets", json={"name": "Busy", "overrides": {setting: value}}
+    )
+    by_approver = await vic.put("/api/v1/engines/stub/defaults/sprt", json={setting: value})
+    by_admin = await instance.client.post(
+        "/api/v1/engines/stub/presets", json={"name": "Busy", "overrides": {setting: value}}
+    )
+
+    for refused, field in [(default, None), (preset, "settings"), (saved_as, "overrides")]:
+        assert refused.status_code == HTTPStatus.FORBIDDEN
+        assert refused.json()["type"] == f"{setting}-forbidden"
+        loc = ["body", setting] if field is None else ["body", field, setting]
+        assert [e["loc"] for e in refused.json()["errors"]] == [loc]
+    assert by_approver.status_code == HTTPStatus.OK, by_approver.text
+    assert by_admin.status_code == HTTPStatus.CREATED, by_admin.text
+    # Their Preset carries its value to a member's test.
+    from_preset = await bob.post("/api/v1/tests/preview", json={**DRAFT, "preset": "Busy"})
+    assert from_preset.json()["settings"][setting] == value
+
+
+async def test_an_owner_edits_a_preset_keeping_an_approvers_throughput(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     await instance.register_stub_engine(stub_engine)
     bob = await instance.join("bob")
     await instance.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
-
-    default = await bob.put("/api/v1/engines/stub/defaults/sprt", json={"priority": URGENT})
-    preset = await bob.post(
-        "/api/v1/engines/stub/presets", json={"name": "Urgent", "settings": {"priority": URGENT}}
-    )
-    # An approver's Preset carries its priority to a member's test.
     await instance.client.post(
-        "/api/v1/engines/stub/presets", json={"name": "Urgent", "settings": {"priority": URGENT}}
+        "/api/v1/engines/stub/presets", json={"name": "Busy", "settings": {"throughput": 300}}
     )
-    from_preset = await bob.post("/api/v1/tests/preview", json={**DRAFT, "preset": "Urgent"})
-    # Overriding with the value the defaults give is no choice of priority.
-    same = await bob.post("/api/v1/tests/preview", json={**DRAFT, "overrides": {"priority": 0}})
+    path = "/api/v1/engines/stub/presets/Busy"
 
-    assert default.status_code == HTTPStatus.FORBIDDEN
-    assert default.json()["type"] == "priority-forbidden"
-    assert preset.status_code == HTTPStatus.FORBIDDEN
-    assert from_preset.json()["settings"]["priority"] == URGENT
-    assert same.status_code == HTTPStatus.OK, same.text
+    kept = await bob.patch(path, json={"settings": {"throughput": 300, "tc": "60+0.6"}})
+    changed = await bob.patch(path, json={"settings": {"throughput": 200, "tc": "60+0.6"}})
+    dropped = await bob.patch(path, json={"settings": {"tc": "60+0.6"}})
+
+    assert kept.status_code == HTTPStatus.OK, kept.text
+    assert {changed.status_code, dropped.status_code} == {HTTPStatus.FORBIDDEN}
+    assert kept.json()["presets"] == [
+        {"name": "Busy", "settings": {"throughput": 300, "tc": "60+0.6"}}
+    ]
 
 
 async def test_an_owner_saves_a_drafts_overrides_as_a_preset(

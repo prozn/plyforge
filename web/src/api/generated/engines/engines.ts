@@ -981,7 +981,8 @@ export const getSetEngineDefaultsUrl = (slug: string, testType: TestType) => {
 
 /**
  * Replace the Engine's test defaults for a test type. Its Owners and approvers may;
- * a default priority is an approver's. Tests already created keep their settings.
+ * a default priority or throughput is an approver's. Tests already created keep their
+ * settings.
  * @summary Set Engine Defaults
  */
 export const setEngineDefaults = async (
@@ -1049,7 +1050,8 @@ export type SetEngineDefaultsMutationVariables = {
 
 /**
  * Replace the Engine's test defaults for a test type. Its Owners and approvers may;
- * a default priority is an approver's. Tests already created keep their settings.
+ * a default priority or throughput is an approver's. Tests already created keep their
+ * settings.
  * @summary Set Engine Defaults
  */
 export const useSetEngineDefaults = <
@@ -1585,7 +1587,8 @@ export const getCreatePresetUrl = (slug: string) => {
 
 /**
  * Add a Preset, from its settings or from a test draft's Overrides ("Save as
- * Preset"). The Engine's Owners and approvers may; a priority is an approver's.
+ * Preset"). The Engine's Owners and approvers may; a priority or throughput is an
+ * approver's.
  * @summary Create Preset
  */
 export const createPreset = async (
@@ -1646,7 +1649,8 @@ export type CreatePresetMutationVariables = { slug: string; data: PresetCreate }
 
 /**
  * Add a Preset, from its settings or from a test draft's Overrides ("Save as
- * Preset"). The Engine's Owners and approvers may; a priority is an approver's.
+ * Preset"). The Engine's Owners and approvers may; a priority or throughput is an
+ * approver's.
  * @summary Create Preset
  */
 export const useCreatePreset = <

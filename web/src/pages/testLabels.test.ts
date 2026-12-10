@@ -6,8 +6,8 @@ import {
   eloLabel,
   formatDuration,
   gamesLabel,
+  lockedSettings,
   mayRetry,
-  maySetPriority,
   networkLabel,
   pgnsLabel,
   showsProgress,
@@ -82,11 +82,14 @@ describe("controlActions", () => {
   };
 
   it.each([
-    ["the author", { username: "bob", role: "member" }],
     ["an approver", { username: "vic", role: "approver" }],
     ["an admin", { username: "ada", role: "admin" }],
   ] as const)("offers %s every action the state allows", (_, viewer) => {
     expect(controlActions(test, viewer)).toEqual(["pause", "edit", "delete"]);
+  });
+
+  it("offers a member author all but Edit, which changes only priority and throughput", () => {
+    expect(controlActions(test, { username: "bob", role: "member" })).toEqual(["pause", "delete"]);
   });
 
   it("offers another member nothing", () => {
@@ -94,13 +97,13 @@ describe("controlActions", () => {
   });
 });
 
-describe("maySetPriority", () => {
-  it.each([
-    ["member", false],
-    ["approver", true],
-    ["admin", true],
-  ] as const)("lets a %s set priority: %s", (role, allowed) => {
-    expect(maySetPriority({ role })).toBe(allowed);
+describe("lockedSettings", () => {
+  it("locks priority and throughput for a member", () => {
+    expect([...lockedSettings({ role: "member" })]).toEqual(["priority", "throughput"]);
+  });
+
+  it.each(["approver", "admin"] as const)("locks nothing for an %s", (role) => {
+    expect(lockedSettings({ role }).size).toBe(0);
   });
 });
 

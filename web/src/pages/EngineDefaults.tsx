@@ -39,7 +39,16 @@ function profileNames(engine: Engine): string[] {
  * The Engine's test defaults for each test type, over the instance's: test-wide values
  * apply to tests with it on Dev, and each side's to the side it plays.
  */
-export function EngineDefaults({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function EngineDefaults({
+  engine,
+  editable,
+  locked,
+}: {
+  engine: Engine;
+  editable: boolean;
+  // Settings the viewer sees but may not change.
+  locked?: ReadonlySet<string>;
+}) {
   const [type, setType] = useState<TestType>("sprt");
   return (
     <div className="grid gap-3">
@@ -48,7 +57,13 @@ export function EngineDefaults({ engine, editable }: { engine: Engine; editable:
         side it plays. A setting it leaves out takes the instance's.
       </p>
       <TestTypeToggle value={type} onChange={setType} />
-      <EngineDefaultsEditor key={type} engine={engine} type={type} editable={editable} />
+      <EngineDefaultsEditor
+        key={type}
+        engine={engine}
+        type={type}
+        editable={editable}
+        locked={locked}
+      />
     </div>
   );
 }
@@ -57,10 +72,12 @@ function EngineDefaultsEditor({
   engine,
   type,
   editable,
+  locked,
 }: {
   engine: Engine;
   type: TestType;
   editable: boolean;
+  locked?: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
@@ -99,6 +116,7 @@ function EngineDefaultsEditor({
       profiles={profileNames(engine)}
       books={books}
       editable={editable}
+      locked={locked}
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}
       error={mutation.error}
@@ -128,7 +146,16 @@ function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
  * The Engine's named Presets, which tests with it on Dev may apply over its defaults.
  * A Preset applies to either test type, and its per-side values to both sides.
  */
-export function Presets({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Presets({
+  engine,
+  editable,
+  locked,
+}: {
+  engine: Engine;
+  editable: boolean;
+  // Settings the viewer sees but may not change.
+  locked?: ReadonlySet<string>;
+}) {
   const [name, setName] = useState("");
   const create = usePresetMutation((presetName: string) =>
     createPreset(engine.slug, { name: presetName, settings: {} }),
@@ -147,7 +174,13 @@ export function Presets({ engine, editable }: { engine: Engine; editable: boolea
         </p>
       )}
       {engine.presets.map((preset) => (
-        <PresetItem key={preset.name} engine={engine} preset={preset} editable={editable} />
+        <PresetItem
+          key={preset.name}
+          engine={engine}
+          preset={preset}
+          editable={editable}
+          locked={locked}
+        />
       ))}
       {editable && (
         <form onSubmit={submit} className="grid gap-2">
@@ -174,10 +207,12 @@ function PresetItem({
   engine,
   preset,
   editable,
+  locked,
 }: {
   engine: Engine;
   preset: Preset;
   editable: boolean;
+  locked?: ReadonlySet<string>;
 }) {
   const update = usePresetMutation((body: PresetUpdate) =>
     updatePreset(engine.slug, preset.name, body),
@@ -236,6 +271,7 @@ function PresetItem({
           books={books}
           networks={networks}
           editable={editable}
+          locked={locked}
           onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
           saving={update.isPending}
           error={update.variables?.settings ? update.error : null}

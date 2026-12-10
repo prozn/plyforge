@@ -56,7 +56,7 @@ A person with an active account on an instance; can create tests and engines and
 _Avoid_: User (when the role is meant), contributor
 
 **Approver**:
-A member who moderates the instance's work: controls anyone's tests, sets priority, edits any engine and disables workers.
+A member who moderates the instance's work: controls anyone's tests, sets priority and throughput, edits any engine and disables workers.
 _Avoid_: Moderator, reviewer
 
 **Admin**:

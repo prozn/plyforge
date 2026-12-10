@@ -115,19 +115,32 @@ function moderates(viewer: Pick<User, "role">): boolean {
 
 /**
  * The actions the viewer may take from the test page header: those its state allows,
- * which the server lists, if they wrote the test or are an approver. The server
- * enforces the same rules.
+ * which the server lists, if they wrote the test or are an approver. Edit changes only
+ * priority and throughput, so only those who may set them get it. The server enforces
+ * the same rules.
  */
 export function controlActions(
   test: Pick<Test, "author" | "actions">,
   viewer: Viewer,
 ): TestAction[] {
-  return test.author === viewer.username || moderates(viewer) ? test.actions : [];
+  if (test.author !== viewer.username && !moderates(viewer)) return [];
+  return maySetScheduling(viewer) ? test.actions : test.actions.filter((a) => a !== "edit");
 }
 
-/** Priority is the approvers'; members see it read-only. */
-export function maySetPriority(viewer: Pick<User, "role">): boolean {
+/** Priority and throughput are the approvers'; members see them read-only. */
+function maySetScheduling(viewer: Pick<User, "role">): boolean {
   return moderates(viewer);
+}
+
+const SCHEDULING: ReadonlySet<string> = new Set(["priority", "throughput"]);
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The settings the viewer may see but not change, in a draft or at any layer of the
+ * defaults: priority and throughput, unless they are an approver.
+ */
+export function lockedSettings(viewer: Pick<User, "role">): ReadonlySet<string> {
+  return maySetScheduling(viewer) ? NONE : SCHEDULING;
 }
 
 /**

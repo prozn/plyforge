@@ -24,6 +24,8 @@ pytestmark = pytest.mark.anyio
 
 HIGH = 5
 THROUGHPUT = 300
+# The throughput the instance's defaults give.
+DEFAULT_THROUGHPUT = 100
 TEST = {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 12}
 
 
@@ -70,7 +72,10 @@ async def _state(browser: httpx2.AsyncClient, test_id: int) -> str:
 async def _control(browser: httpx2.AsyncClient, test_id: int, action: str) -> httpx2.Response:
     """Take a control action from the test page, as its `actions` name them."""
     if action == "edit":
-        return await browser.patch(f"/api/v1/tests/{test_id}", json={"throughput": 200})
+        # The throughput it has, so the author may make the edit and only control counts.
+        return await browser.patch(
+            f"/api/v1/tests/{test_id}", json={"throughput": DEFAULT_THROUGHPUT}
+        )
     if action == "delete":
         return await browser.delete(f"/api/v1/tests/{test_id}")
     return await browser.post(f"/api/v1/tests/{test_id}/{action}")
@@ -116,19 +121,61 @@ async def test_an_approver_creates_a_test_with_a_priority(team: Team) -> None:
     assert (await team.vic.get(f"/api/v1/tests/{test_id}")).json()["priority"] == HIGH
 
 
-async def test_a_member_edits_their_tests_throughput_but_not_its_priority(team: Team) -> None:
+@pytest.mark.parametrize("endpoint", ["/api/v1/tests/preview", "/api/v1/tests"])
+async def test_a_member_cant_give_a_draft_a_throughput(team: Team, endpoint: str) -> None:
+    response = await team.bob.post(endpoint, json=draft({**TEST, "throughput": THROUGHPUT}))
+    # The throughput the defaults give is no choice.
+    inherited = await team.bob.post(
+        endpoint, json=draft({**TEST, "throughput": DEFAULT_THROUGHPUT})
+    )
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json()["type"] == "throughput-forbidden"
+    assert [e["loc"] for e in response.json()["errors"]] == [["body", "overrides", "throughput"]]
+    assert inherited.status_code < HTTPStatus.BAD_REQUEST, inherited.text
+
+
+@pytest.mark.parametrize("who", ["vic", "admin"])
+async def test_approvers_and_admins_give_a_test_a_throughput(team: Team, who: str) -> None:
+    browser = getattr(team, who)
+    preview = await browser.post(
+        "/api/v1/tests/preview", json=draft({**TEST, "throughput": THROUGHPUT})
+    )
+    test_id = await _create_test(browser, throughput=THROUGHPUT)
+
+    assert preview.json()["settings"]["throughput"] == THROUGHPUT
+    # Everyone who sees the test sees its throughput.
+    assert (await team.carol.get(f"/api/v1/tests/{test_id}")).json()["throughput"] == THROUGHPUT
+
+
+async def test_a_member_edits_neither_their_tests_priority_nor_its_throughput(team: Team) -> None:
     test_id = await _create_test(team.bob)
+    path = f"/api/v1/tests/{test_id}"
 
     # Even the priority it has: members see priority read-only.
-    refused = [
-        await team.bob.patch(f"/api/v1/tests/{test_id}", json={"priority": priority})
-        for priority in (HIGH, 0)
-    ]
-    throughput = await team.bob.patch(f"/api/v1/tests/{test_id}", json={"throughput": THROUGHPUT})
+    refused = [await team.bob.patch(path, json={"priority": priority}) for priority in (HIGH, 0)]
+    throughput = await team.bob.patch(path, json={"throughput": THROUGHPUT})
+    # The throughput it has, sent back with the form, is no change.
+    kept = await team.bob.patch(path, json={"throughput": DEFAULT_THROUGHPUT})
 
     assert {r.json()["type"] for r in refused} == {"priority-forbidden"}
-    assert throughput.status_code == HTTPStatus.OK, throughput.text
-    assert throughput.json()["throughput"] == THROUGHPUT
+    assert throughput.status_code == HTTPStatus.FORBIDDEN
+    assert throughput.json()["type"] == "throughput-forbidden"
+    assert [e["loc"] for e in throughput.json()["errors"]] == [["body", "throughput"]]
+    assert kept.status_code == HTTPStatus.OK, kept.text
+    assert (await team.bob.get(path)).json()["throughput"] == DEFAULT_THROUGHPUT
+
+
+@pytest.mark.parametrize("who", ["vic", "admin"])
+async def test_approvers_and_admins_edit_anyones_throughput(team: Team, who: str) -> None:
+    test_id = await _create_test(team.bob)
+
+    response = await getattr(team, who).patch(
+        f"/api/v1/tests/{test_id}", json={"throughput": THROUGHPUT}
+    )
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert response.json()["throughput"] == THROUGHPUT
 
 
 async def test_an_approver_edits_anyones_priority(team: Team) -> None:

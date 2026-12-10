@@ -9737,7 +9737,7 @@
         ]
       },
       "put": {
-        "description": "Replace the Engine's test defaults for a test type. Its Owners and approvers may;\na default priority is an approver's. Tests already created keep their settings.",
+        "description": "Replace the Engine's test defaults for a test type. Its Owners and approvers may;\na default priority or throughput is an approver's. Tests already created keep their\nsettings.",
         "operationId": "set_engine_defaults",
         "parameters": [
           {
@@ -10422,7 +10422,7 @@
     },
     "/api/v1/engines/{slug}/presets": {
       "post": {
-        "description": "Add a Preset, from its settings or from a test draft's Overrides (\"Save as\nPreset\"). The Engine's Owners and approvers may; a priority is an approver's.",
+        "description": "Add a Preset, from its settings or from a test draft's Overrides (\"Save as\nPreset\"). The Engine's Owners and approvers may; a priority or throughput is an\napprover's.",
         "operationId": "create_preset",
         "parameters": [
           {
@@ -11801,7 +11801,7 @@
         ]
       },
       "post": {
-        "description": "Create a test from a draft, resolved against the defaults as they are now, pinning\nboth Revisions to commits; an SPSA test's one configuration resolves and pins once,\nfor both sides. The test keeps each setting's effective value and the layer that\ngave it, and the Overrides as given, each side's under `dev` and `base`. Only\napprovers may override the priority the defaults give.",
+        "description": "Create a test from a draft, resolved against the defaults as they are now, pinning\nboth Revisions to commits; an SPSA test's one configuration resolves and pins once,\nfor both sides. The test keeps each setting's effective value and the layer that\ngave it, and the Overrides as given, each side's under `dev` and `base`. Only\napprovers may override the priority or throughput the defaults give.",
         "operationId": "create_test",
         "requestBody": {
           "content": {
@@ -11999,7 +11999,7 @@
         ]
       },
       "patch": {
-        "description": "Change a pending, running or paused test's priority or throughput. Running\nBatches carry on; the change applies from the test's next Batch. Only approvers\nmay change the priority.",
+        "description": "Change a pending, running or paused test's priority or throughput. Running\nBatches carry on; the change applies from the test's next Batch. Only approvers\nmay change either.",
         "operationId": "update_test",
         "parameters": [
           {

@@ -103,6 +103,13 @@ describe("a setting line", () => {
     expect(tag()?.getAttribute("title")).toBe("Instance: 10+0.1\nStockfish: 20+0.2");
   });
 
+  it("shows a locked setting without offering to change it, but resets a stale Override", () => {
+    render({ row: row("throughput"), locked: true, overrides: { throughput: 300 } });
+    expect(container.textContent).toContain("300");
+    expect(button("Throughput: 300. Change")).toBeUndefined();
+    expect(button("Reset Throughput")).toBeDefined();
+  });
+
   it("explains the forms a time control takes on hover", () => {
     render({ row: row("tc") });
     const label = [...container.querySelectorAll("span")].find(

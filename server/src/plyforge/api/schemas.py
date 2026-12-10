@@ -1009,7 +1009,8 @@ class Test(Model):
     title: str
     description: str
     # What its state allows, in the order the test page shows them. Each also needs the
-    # viewer to be its author or an approver, and `edit` of priority an approver.
+    # viewer to be its author or an approver, and `edit`, of priority or throughput, an
+    # approver.
     actions: list[TestAction]
     created_at: datetime
     finished_at: datetime | None

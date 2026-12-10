@@ -240,7 +240,7 @@ export const getCreateTestUrl = () => {
  * both Revisions to commits; an SPSA test's one configuration resolves and pins once,
  * for both sides. The test keeps each setting's effective value and the layer that
  * gave it, and the Overrides as given, each side's under `dev` and `base`. Only
- * approvers may override the priority the defaults give.
+ * approvers may override the priority or throughput the defaults give.
  * @summary Create Test
  */
 export const createTest = async (
@@ -303,7 +303,7 @@ export type CreateTestMutationVariables = { data: TestCreate };
  * both Revisions to commits; an SPSA test's one configuration resolves and pins once,
  * for both sides. The test keeps each setting's effective value and the layer that
  * gave it, and the Overrides as given, each side's under `dev` and `base`. Only
- * approvers may override the priority the defaults give.
+ * approvers may override the priority or throughput the defaults give.
  * @summary Create Test
  */
 export const useCreateTest = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(
@@ -635,7 +635,7 @@ export const getUpdateTestUrl = (testId: number) => {
 /**
  * Change a pending, running or paused test's priority or throughput. Running
  * Batches carry on; the change applies from the test's next Batch. Only approvers
- * may change the priority.
+ * may change either.
  * @summary Update Test
  */
 export const updateTest = async (
@@ -697,7 +697,7 @@ export type UpdateTestMutationVariables = { testId: number; data: TestUpdate };
 /**
  * Change a pending, running or paused test's priority or throughput. Running
  * Batches carry on; the change applies from the test's next Batch. Only approvers
- * may change the priority.
+ * may change either.
  * @summary Update Test
  */
 export const useUpdateTest = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(

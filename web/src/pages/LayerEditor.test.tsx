@@ -101,6 +101,15 @@ describe("a defaults layer editor", () => {
     expect(button("Clear Time control")).toBeUndefined();
   });
 
+  it("shows locked settings, such as a member's throughput, without letting them change", () => {
+    render({ saved: { tc: "60+0.6", throughput: 300 }, locked: new Set(["throughput"]) });
+    expect(line("throughput")?.textContent).toContain("300");
+    expect(button("Throughput: 300. Change")).toBeUndefined();
+    expect(button("Clear Throughput")).toBeUndefined();
+    // The rest stays editable.
+    expect(button("Time control: 60+0.6. Change")).toBeDefined();
+  });
+
   it("shows a save's messages beside the setting they name", () => {
     const error = new ApiProblem({
       type: "validation",
