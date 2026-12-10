@@ -285,7 +285,7 @@ def _plain(raw: Path) -> Generator[_Readable]:
             yield plain
     elif magic == _ZIP:
         with _ArchiveFile(raw) as file, zipfile.ZipFile(file) as archive:
-            file.opening = False
+            file.opened()
             with archive.open(_only_member(archive)) as plain:
                 yield plain
     else:
@@ -297,11 +297,15 @@ class _ArchiveFile(io.FileIO):
     """A ZIP archive's file, which refuses any read larger than `_MAX_ZIP_READ` while
     `opening`. zipfile reads the central directory in one read of the size the archive
     claims, and makes an object of each entry in it, before the Book's one file can be
-    told apart; the bound keeps that to a few thousand entries at most."""
+    told apart; the bound keeps that to about twenty thousand entries."""
 
     def __init__(self, path: Path) -> None:
         super().__init__(path, "rb")
         self.opening = True
+
+    def opened(self) -> None:
+        """zipfile has read the central directory: reads are no longer bounded."""
+        self.opening = False
 
     def read(self, size: int | None = -1, /) -> bytes:
         if self.opening and (size is None or not 0 <= size <= _MAX_ZIP_READ):
@@ -389,7 +393,7 @@ class _Lines:
         self._pending = b""
         # The first blank line that is not empty, before the reader is chosen: given
         # to it once it is, as EPD refuses it. Readers skip every other blank line.
-        self._blank: tuple[int, str] | None = None
+        self._first_spaces: tuple[int, str] | None = None
 
     def feed(self, chunk: bytes) -> None:
         data = self._pending + chunk
@@ -400,7 +404,8 @@ class _Lines:
             self._line(data[start : end.start()])
             start = end.end()
         self._pending = data[start:]
-        if len(self._pending) > _MAX_LINE:
+        # Less the CR that may yet be half of a CRLF.
+        if len(self._pending.removesuffix(b"\r")) > _MAX_LINE:
             raise _too_long(self._number + 1)
 
     def finish(self) -> _Reader:
@@ -426,12 +431,12 @@ class _Lines:
         text = raw_line.decode("latin-1")
         if self._reader is None:
             if not text.strip():
-                if text and self._blank is None:
-                    self._blank = (self._number, text)
+                if text and self._first_spaces is None:
+                    self._first_spaces = (self._number, text)
                 return
             self._reader = _Pgn() if _looks_like_pgn(text) else _Epd()
-            if self._blank is not None:
-                self._reader.line(*self._blank)
+            if self._first_spaces is not None:
+                self._reader.line(*self._first_spaces)
         self._reader.line(self._number, text)
 
 

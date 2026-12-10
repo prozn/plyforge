@@ -4,6 +4,7 @@
 file can take, which need no instance.
 """
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -19,7 +20,7 @@ from test_books import COMPRESSIONS, EPD, EPD_POSITIONS, MB, PGN, START, epd_of,
 from plyforge.books import BookError, BookTooLarge, Intake, take_in
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 # The cap on a Book's plain text a new instance starts with.
@@ -113,18 +114,48 @@ def test_an_invalid_book_is_refused_and_leaves_nothing_staged(tmp_path: Path, ca
     assert list(staging(tmp_path).iterdir()) == []
 
 
-@pytest.mark.parametrize("compression", list(COMPRESSORS))
-def test_a_line_longer_than_a_megabyte_is_refused(tmp_path: Path, compression: str) -> None:
+@contextlib.contextmanager
+def peak_memory() -> Generator[list[int]]:
+    """The most memory Python allocated in the block, in bytes, as its one item."""
+    peak: list[int] = []
+    tracemalloc.start()
+    try:
+        yield peak
+        peak.append(tracemalloc.get_traced_memory()[1])
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_line_longer_than_a_megabyte_is_refused(tmp_path: Path) -> None:
     """Its words are run through the checks a line at a time, so a line is held whole:
     one as long as the cap would be held in memory before the cap is reached."""
-    content = b'[Event "?"]\n1. e4 {' + b"a" * MB + b"} *\n"
+    content = b'[Event "?"]\n1. e4 {' + b"a" * (2 * MB) + b"} *\n"
 
     with pytest.raises(BookError, match=r"^Line 2 is longer than 1 MB\.$"):
-        take(tmp_path, COMPRESSORS[compression](content))
+        take(tmp_path, content)
 
     assert list(staging(tmp_path).iterdir()) == []
-    just_under = b'[Event "?"]\n1. e4 {' + b"a" * (MB - 10) + b"} *\n"
-    assert take(tmp_path, COMPRESSORS[compression](just_under)).positions == 1
+
+
+def test_a_line_that_never_ends_is_refused_before_it_is_held(tmp_path: Path) -> None:
+    content = gzip.compress(b'[Event "?"]\n1. e4 {' + b"a" * (32 * MB))
+
+    with peak_memory() as peak, pytest.raises(BookError, match=r"^Line 2 is longer"):
+        take(tmp_path, content)
+
+    # A chunk of 1 MB and a line of up to 1 MB, not the 32 MB line.
+    assert peak[0] < 8 * MB
+    assert list(staging(tmp_path).iterdir()) == []
+
+
+def test_a_line_of_exactly_a_megabyte_is_kept(tmp_path: Path) -> None:
+    """Even when the CR of its CRLF is the last byte of a chunk, held back in case an LF
+    follows."""
+    escaped = b"%" + b"x" * (MB - 3) + b"\n"
+    line = b"1. e4 {" + b"a" * (MB - 10) + b"} *"
+    assert (len(escaped + line), len(line)) == (2 * MB - 1, MB)
+
+    assert take(tmp_path, escaped + line + b"\r\n").positions == 1
 
 
 @pytest.mark.parametrize(
@@ -162,16 +193,12 @@ def test_blank_lines_before_the_first_position_are_not_held(tmp_path: Path) -> N
     lines before it cost no memory however many there are."""
     content = gzip.compress(b"\n" * MB + EPD)
 
-    tracemalloc.start()
-    try:
+    with peak_memory() as peak:
         intake = take(tmp_path, content)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
 
     assert intake.positions == EPD_POSITIONS
     # A few chunks of 1 MB, not a record of each of the million lines.
-    assert peak < 8 * MB
+    assert peak[0] < 8 * MB
 
 
 def zip_of(info: zipfile.ZipInfo, content: bytes = EPD) -> bytes:
@@ -235,15 +262,13 @@ def test_a_zip_with_a_huge_number_of_entries_is_refused_before_they_are_read(
     before the Book's one file can be told apart."""
     content = zip_of_many_entries(100_000)
 
-    tracemalloc.start()
-    try:
-        with pytest.raises(BookError, match=r"^A ZIP Book lists too many entries\.$"):
-            take(tmp_path, content)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    with (
+        peak_memory() as peak,
+        pytest.raises(BookError, match=r"^A ZIP Book lists too many entries\.$"),
+    ):
+        take(tmp_path, content)
 
-    assert peak < 4 * MB
+    assert peak[0] < 4 * MB
     assert list(staging(tmp_path).iterdir()) == []
 
 
