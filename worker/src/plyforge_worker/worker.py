@@ -133,7 +133,7 @@ class _BatchInPlay:
         """Wake the reporter without waiting for the interval."""
         self._wake.set()
 
-    async def report_due(self, interval: float) -> None:
+    async def until_report_due(self, interval: float) -> None:
         """Wait until `interval` seconds pass or `report_now` is called. A call from
         here on wakes the next wait, so one made during a report is not lost."""
         with anyio.move_on_after(interval):
@@ -266,7 +266,7 @@ class Worker:
         async def report_regularly() -> None:
             nonlocal dropped, refused
             while True:
-                await playing.report_due(self.report_interval)
+                await playing.until_report_due(self.report_interval)
                 if played.is_set():
                     return
                 try:
