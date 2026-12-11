@@ -122,6 +122,18 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "dev.threads": "instance",
         "base.threads": "instance",
     }
+    spsa_sources = {"tc": "instance", "iterations": "override", "spsa_gamma": "instance"}
+    spsa_sources |= {"parameters": "override", "dev.threads": "instance"}
+    stored_parameter = {
+        "name": "Depth",
+        "kind": "int",
+        "start": 6,
+        "minimum": 1,
+        "maximum": 12,
+        "c_end": 1,
+        "r_end": 0.5,
+    }
+    book = {"sha256": "b" * 64, "name": "book.epd", "format": "epd", "positions": 1}
     engine = create_async_engine(empty_database, poolclass=NullPool)
     async with engine.begin() as connection:
         for statement in (
@@ -136,21 +148,41 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
             """'{"priority": 0, "title": "Old"}', false)""",
         ):
             await connection.execute(text(statement))
-        for test_id, stored in ((1, sources), (2, {})):
+        tests = (
+            (1, "fixed_games", sources, None),
+            (2, "fixed_games", {}, None),
+            (3, "spsa", spsa_sources, None),
+            (4, "sprt", {"elo1": "engine", "base.ref": "override"}, json.dumps(book)),
+        )
+        for test_id, test_type, stored, stored_book in tests:
             await connection.execute(
                 text(
                     "INSERT INTO tests (id, type, state, author_id, created_at, tc, pairs, "
-                    "opening_seed, priority, throughput, dev_threads, base_threads, "
+                    "opening_seed, priority, throughput, dev_threads, base_threads, elo1, book, "
                     "setting_sources, dev_engine_id, dev_profile_id, dev_profile_name, "
                     "dev_repo_url, dev_ref, dev_sha, dev_build, base_engine_id, base_profile_id, "
                     "base_profile_name, base_repo_url, base_ref, base_sha, base_build) VALUES "
-                    "(:id, 'fixed_games', 'pending', 1, now(), '10+0.1', 50, 1, 5, 300, 2, 1, "
-                    "CAST(:sources AS jsonb), 1, 1, 'default', 'https://example.com/stub', "
-                    "'main', :sha, '{}', 1, 1, 'default', 'https://example.com/stub', 'main', "
-                    ":sha, '{}')"
+                    "(:id, :type, 'pending', 1, now(), '10+0.1', 50, 1, 5, 300, 2, 1, 3, "
+                    "CAST(:book AS jsonb), CAST(:sources AS jsonb), 1, 1, 'default', "
+                    "'https://example.com/stub', 'patch', :sha, '{}', 1, 1, 'default', "
+                    "'https://example.com/stub', 'v2', :sha, '{}')"
                 ),
-                {"id": test_id, "sources": json.dumps(stored), "sha": "0" * 40},
+                {
+                    "id": test_id,
+                    "type": test_type,
+                    "book": stored_book,
+                    "sources": json.dumps(stored),
+                    "sha": "0" * 40,
+                },
             )
+        await connection.execute(
+            text(
+                "INSERT INTO spsa_states (test_id, parameters, alpha, gamma, a_ratio, a_offset, "
+                "pairs_per_perturbation, theta) VALUES (3, CAST(:parameters AS jsonb), 0.602, "
+                "0.101, 0.1, 5, NULL, ARRAY[6.0])"
+            ),
+            {"parameters": json.dumps([{**stored_parameter, "c": 1.5, "a": 0.25}])},
+        )
 
     await anyio.to_thread.run_sync(run_migrations, empty_database)
 
@@ -179,3 +211,44 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "base.options": "",
     }
     assert values[2] == {}
+    side = {"network": None, "hash": None, "options": ""}
+    # As a draft of its one configuration gives them, each parameter as its author did.
+    assert values[3] == {
+        "tc": "10+0.1",
+        "iterations": 50,
+        "spsa_gamma": 0.101,
+        "parameters": [
+            {
+                "name": "Depth",
+                "kind": "int",
+                "start": 6,
+                "min": 1,
+                "max": 12,
+                "c_end": 1,
+                "r_end": 0.5,
+            }
+        ],
+        "book": None,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        "profile": "default",
+        "threads": 2,
+        **side,
+    }
+    assert values[4] == {
+        "elo1": 3,
+        "book": "b" * 64,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        "base.ref": "v2",
+        **{
+            f"dev.{name}": value
+            for name, value in {"profile": "default", "threads": 2, **side}.items()
+        },
+        **{
+            f"base.{name}": value
+            for name, value in {"profile": "default", "threads": 1, **side}.items()
+        },
+    }

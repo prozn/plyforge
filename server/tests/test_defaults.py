@@ -145,7 +145,9 @@ async def test_a_preview_gives_the_value_of_every_setting_it_resolved(
     for path in preview.json()["sources"]:
         side, _, name = path.rpartition(".")
         values = settings[side] if side else settings
-        assert name in values or name in settings["dev"], path
+        # An SPSA test's one configuration gives its side settings without a side.
+        shared = test_type == "spsa" and not side and name in settings["dev"]
+        assert name in values or shared, path
 
 
 async def test_a_mixed_engine_draft_resolves_through_every_layer(

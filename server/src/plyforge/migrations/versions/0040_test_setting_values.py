@@ -73,7 +73,7 @@ def _values(row: sa.Row) -> dict[str, object]:
         "priority": row.priority,
         "throughput": row.throughput,
     }
-    if row.type == "spsa" and row.parameters is not None:
+    if row.type == "spsa" and row.parameters is not None and row.pairs is not None:
         values |= {
             "iterations": row.pairs,
             "spsa_alpha": row.spsa_alpha,
