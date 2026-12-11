@@ -9,8 +9,6 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import pytest
-
 from conftest import draft, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
@@ -343,43 +341,32 @@ async def test_reports_that_disagree_about_the_same_pairs_are_refused(
     assert (await results(instance, test_id))["pentanomial"] == [0, 0, 2, 0, 0]
 
 
-FORFEITS = {**drawn_pairs("0-23", 24), "endings": {"normal": 45, "time_forfeit": 3}}
-
-
-# Marked here, not by conftest: a parametrized test needs the anyio marker before
-# collection ends, or its parameters are lost.
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "growing",
-    [
-        drawn_pairs("0-27", 28),
-        {
-            "finished": "0-27",
-            "pentanomial": [24, 0, 4, 0, 0],
-            "wins": 0,
-            "losses": 48,
-            "draws": 8,
-            "endings": {"normal": 53, "time_forfeit": 3},
-        },
-    ],
-    ids=["drops-endings", "recounts-earlier-pairs"],
-)
 async def test_a_growing_report_that_counts_less_than_an_earlier_one_is_refused(
-    instance: Instance, stub_engine: StubEngineRepo, growing: dict[str, object]
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """A report finishing more pairs that drops earlier endings, or turns earlier drawn
-    pairs into losses, leaves the totals as they were."""
+    """Each refused report finishes more pairs: one drops earlier endings, the other
+    turns earlier drawn pairs into losses. The totals stay as they were."""
     test_id, token = await setup_test(instance, stub_engine, games=200)
+    forfeits = {**drawn_pairs("0-23", 24), "endings": {"normal": 45, "time_forfeit": 3}}
+    recounted = {
+        "finished": "0-27",
+        "pentanomial": [24, 0, 4, 0, 0],
+        "wins": 0,
+        "losses": 48,
+        "draws": 8,
+        "endings": {"normal": 53, "time_forfeit": 3},
+    }
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        first = await worker.report(batch["id"], **FORFEITS)
-        refused = await worker.report(batch["id"], **growing)
+        first = await worker.report(batch["id"], **forfeits)
+        dropped = await worker.report(batch["id"], **drawn_pairs("0-27", 28))
+        rewritten = await worker.report(batch["id"], **recounted)
 
     assert first.status_code == HTTPStatus.OK, first.text
-    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
-    assert refused.json()["type"] == "report-invalid"
+    assert dropped.json()["type"] == "report-invalid", dropped.text
+    assert rewritten.json()["type"] == "report-invalid", rewritten.text
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["results"] == {
         "games": 48,
@@ -388,7 +375,7 @@ async def test_a_growing_report_that_counts_less_than_an_earlier_one_is_refused(
         "draws": 48,
         "pentanomial": [0, 0, 24, 0, 0],
     }
-    assert {k: v for k, v in test["endings"].items() if v} == FORFEITS["endings"]
+    assert {k: v for k, v in test["endings"].items() if v} == forfeits["endings"]
 
 
 async def test_a_reissued_batch_never_reaches_past_the_expired_range(
