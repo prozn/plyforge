@@ -62,6 +62,16 @@ class _FinishedGame(NamedTuple):
     pgn_id: int  # its `GameId` in fastchess's PGN
 
 
+def _pair_results(points: list[float]) -> PairResults:
+    """One pair's results from Dev's points in its two games."""
+    pentanomial = [0] * 5
+    pentanomial[int(sum(points) * 2)] = 1
+    wins, losses = points.count(1.0), points.count(0.0)
+    return PairResults(
+        pentanomial=pentanomial, wins=wins, losses=losses, draws=len(points) - wins - losses
+    )
+
+
 @dataclass
 class PairTally:
     """Builds pentanomial pairs from fastchess `-events`, from Dev's point of view.
@@ -73,10 +83,7 @@ class PairTally:
     """
 
     pair_start: int
-    pentanomial: list[int] = field(default_factory=lambda: [0] * 5)
-    wins: int = 0
-    losses: int = 0
-    draws: int = 0
+    results: PairResults = field(default_factory=PairResults.none)
     endings: Counter[Termination] = field(default_factory=Counter)
     finished: set[int] = field(default_factory=set)
     # The `GameId`s fastchess gives each finished pair's games in its PGN.
@@ -112,9 +119,9 @@ class PairTally:
         if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
             return
         del self._played[round_]
+        self.results += _pair_results([played.points for played in pair])
         for played in pair:
-            self._count_game(played.points, played.termination)
-        self.pentanomial[int(sum(played.points for played in pair) * 2)] += 1
+            self._count_ending(played.termination)
         number = self.pair_start + round_ - 1
         self.finished.add(number)
         self.pgn_games[number] = tuple(played.pgn_id for played in pair)
@@ -123,13 +130,7 @@ class PairTally:
         """The PGN `GameId`s of those of `pairs` this tally finished."""
         return {game for number in pairs & self.finished for game in self.pgn_games[number]}
 
-    def _count_game(self, points: float, termination: object) -> None:
-        if points == 1.0:
-            self.wins += 1
-        elif points == 0.0:
-            self.losses += 1
-        else:
-            self.draws += 1
+    def _count_ending(self, termination: object) -> None:
         try:
             self.endings[Termination(str(termination))] += 1
         except ValueError:
@@ -137,21 +138,9 @@ class PairTally:
 
     def absorb(self, other: PairTally) -> None:
         """Count `other`'s finished pairs too, which are disjoint from these."""
-        self.pentanomial = [
-            mine + theirs for mine, theirs in zip(self.pentanomial, other.pentanomial, strict=True)
-        ]
-        self.wins += other.wins
-        self.losses += other.losses
-        self.draws += other.draws
+        self.results += other.results
         self.endings.update(other.endings)
         self.finished |= other.finished
-
-    @property
-    def results(self) -> PairResults:
-        """The finished pairs counted so far."""
-        return PairResults(
-            pentanomial=list(self.pentanomial), wins=self.wins, losses=self.losses, draws=self.draws
-        )
 
     def report(self) -> Report:
         return Report(

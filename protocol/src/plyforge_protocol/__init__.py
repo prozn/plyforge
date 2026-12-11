@@ -750,8 +750,8 @@ class PairResults(Message):
     losses: Count
     draws: Count
 
-    @classmethod
-    def none(cls) -> PairResults:
+    @staticmethod
+    def none() -> PairResults:
         """No pairs at all: what adding up no results gives."""
         return PairResults(pentanomial=[0] * 5, wins=0, losses=0, draws=0)
 
