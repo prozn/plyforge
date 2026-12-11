@@ -190,6 +190,11 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         rows = await connection.execute(text("SELECT id, setting_values FROM tests"))
         values = {row.id: row.setting_values for row in rows}
     await engine.dispose()
+    # Each side's settings as every row has them; the column defaults give no options.
+    dev = {"profile": "default", "network": None, "threads": 2, "hash": None, "options": ""}
+    base = {**dev, "threads": 1}
+    sided = {f"dev.{name}": value for name, value in dev.items()}
+    sided |= {f"base.{name}": value for name, value in base.items()}
     assert values[1] == {
         "tc": "10+0.1",
         "games": 100,
@@ -199,19 +204,9 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "save_pgns": False,
         "resign": None,
         "draw": None,
-        "dev.profile": "default",
-        "dev.network": None,
-        "dev.threads": 2,
-        "dev.hash": None,
-        "dev.options": "",
-        "base.profile": "default",
-        "base.network": None,
-        "base.threads": 1,
-        "base.hash": None,
-        "base.options": "",
+        **sided,
     }
     assert values[2] == {}
-    side = {"network": None, "hash": None, "options": ""}
     # As a draft of its one configuration gives them, each parameter as its author did.
     assert values[3] == {
         "tc": "10+0.1",
@@ -232,9 +227,7 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "save_pgns": False,
         "resign": None,
         "draw": None,
-        "profile": "default",
-        "threads": 2,
-        **side,
+        **dev,
     }
     assert values[4] == {
         "elo1": 3,
@@ -243,12 +236,5 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "resign": None,
         "draw": None,
         "base.ref": "v2",
-        **{
-            f"dev.{name}": value
-            for name, value in {"profile": "default", "threads": 2, **side}.items()
-        },
-        **{
-            f"base.{name}": value
-            for name, value in {"profile": "default", "threads": 1, **side}.items()
-        },
+        **sided,
     }
