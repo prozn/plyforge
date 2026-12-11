@@ -688,10 +688,11 @@ async def workers_batch(
 async def _leased_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
-    """The worker's Batch and its test, both locked, while its lease is live, and now.
+    """The worker's Batch and its test, both locked, while its lease is live, and now;
+    once the lease has run out, commit the call's stamp on the worker and refuse.
 
-    A refusal keeps the call's stamp on the worker: it tells a restart the instance was
-    up after the lease ran out, so `extend_leases_after_downtime` leaves it expired."""
+    The stamp tells a restart the instance was up after the lease ran out, so
+    `extend_leases_after_downtime` leaves it expired."""
     batch, test, now = await workers_batch(db, services, worker, batch_id)
     if now >= batch.lease_expires_at:
         await db.commit()  # the Problem rolls back what is left uncommitted

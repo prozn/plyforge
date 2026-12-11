@@ -467,6 +467,8 @@ async def test_an_older_report_arriving_late_changes_nothing(
 async def test_a_perturbation_refused_as_expired_is_not_applied_after_a_restart(
     start_instance: StartInstance, stub_engine: StubEngineRepo, connection: AsyncConnection
 ) -> None:
+    """The refusal is the one in `test_batch_leases.py`; here a report that got through
+    would also move θ and add Iterations, from pairs that went back to the test."""
     died = uuid.uuid4()
     async with start_instance() as instance:
         test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
