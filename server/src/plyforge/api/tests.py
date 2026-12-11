@@ -15,7 +15,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 from sqlalchemy import ColumnElement, Row, Select, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,7 @@ from plyforge.api.schemas import (
     Interval,
     Notice,
     PagingQuery,
+    PreviewProblemDetail,
     ResultsPoint,
     Revision,
     SettingLayer,
@@ -605,10 +606,10 @@ async def _engine_layer(
 async def _resolution(
     db: AsyncSession, services: Services, draft: TestDraft | TestCreate, *, strict: bool = True
 ) -> _Draft:
-    """Load what `draft` resolves against and resolve it. Strictly, as previews and
-    creation do, it refuses archived Engines, a Preset Dev's Engine doesn't have and
-    invalid settings; otherwise a missing Preset passes the Engines' values through and
-    the resolution carries its errors."""
+    """Load what `draft` resolves against and resolve it; the resolution carries any
+    errors in its settings. Strictly, as previews and creation do, it refuses archived
+    Engines and a Preset Dev's Engine doesn't have; otherwise a missing Preset passes
+    the Engines' values through."""
     given = _given(draft)
     shared_sides = draft.type in SHARED_TYPES
     if draft.clone_of is not None:
@@ -648,8 +649,6 @@ async def _resolution(
     resolution = resolve(
         draft.type, draft.overrides, loaded, use_instance_scheduling=draft.clone_of is not None
     )
-    if strict and resolution.errors:
-        raise Invalid(resolution.errors)
     if not shared_sides:
         resolution.settings["base.ref"] = _base_ref(given.base.ref, base_engine)
     return _Draft(draft.type, given, dev_engine, base_engine, resolution)
@@ -689,13 +688,18 @@ def _reference_nps(engine: models.Engine, profile: JsonValue) -> int | None:
 
 
 def _effective(loaded: _Draft) -> EffectiveSettings:
+    """The draft's settings as resolved. Raises ValidationError when a setting a test
+    needs didn't resolve, as in a draft refused for its settings."""
     settings = loaded.by_side()
     given = loaded.given
+    profile = settings.get("dev.profile")
     values: dict[str, JsonValue] = {
         "dev": {"ref": given.dev.ref},
         # Base's Revision resolves with the settings, but for an SPSA test's.
         "base": {"ref": given.base.ref} if loaded.shared else {},
-        "reference_nps": _reference_nps(loaded.dev_engine, settings["dev.profile"].value),
+        "reference_nps": None
+        if profile is None
+        else _reference_nps(loaded.dev_engine, profile.value),
     }
     for path, resolved in settings.items():
         side, _, name = path.rpartition(".")
@@ -718,14 +722,39 @@ def _spsa_schedule(settings: EffectiveSettings) -> tuple[list[spsa.Parameter], s
     )
 
 
-@router.post("/preview")
+class _RefusedPreview(Problem):
+    """A preview refused for its settings, carrying the preview of those that resolved."""
+
+    def __init__(self, issues: list[ValidationIssue], preview: TestPreview | None) -> None:
+        super().__init__(HTTPStatus.UNPROCESSABLE_CONTENT, "validation-error", errors=issues)
+        self.body = PreviewProblemDetail(**self.body.model_dump(), preview=preview)
+
+
+@router.post(
+    "/preview",
+    responses={HTTPStatus.UNPROCESSABLE_CONTENT: {"model": PreviewProblemDetail}},
+)
 async def preview_test(
     body: TestDraft, user: CurrentUser, db: Db, services: ServicesDep
 ) -> TestPreview:
     """Resolve a draft as creating it now would, without pinning its Revisions: each
-    setting's effective value, the layer that gave it and every layer that gave one."""
+    setting's effective value, the layer that gave it and every layer that gave one.
+    A draft refused for its settings answers with their problems and, under `preview`,
+    the settings that did resolve, when they make a whole preview."""
     draft = await _resolution(db, services, body)
+    if errors := draft.resolution.errors:
+        try:
+            partial = _preview(draft)
+        except ValidationError:
+            partial = None
+        raise _RefusedPreview(errors, partial)
     _check_scheduling(user, draft.resolution)
+    return _preview(draft)
+
+
+def _preview(draft: _Draft) -> TestPreview:
+    """The draft's preview: each setting that resolved, the layer that gave it and every
+    layer that gave one."""
     settings = draft.resolution.settings
     return TestPreview(
         settings=_effective(draft),
@@ -785,6 +814,8 @@ async def create_test(
     user = auditor.actor
     draft = await _resolution(db, services, body)
     resolution = draft.resolution
+    if resolution.errors:
+        raise Invalid(resolution.errors)
     _check_scheduling(user, resolution)
     settings = _effective(draft)
     given = draft.given

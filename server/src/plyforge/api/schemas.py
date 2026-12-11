@@ -59,6 +59,7 @@ from plyforge.models import (
     WebhookEventType,
     WebhookFormat,
 )
+from plyforge.problems import ValidationProblemDetail
 from plyforge.stats import EloModel
 from plyforge_protocol import (
     DEFAULT_NETWORK_MAKE_VARIABLE,
@@ -1337,6 +1338,14 @@ class TestPreview(Model):
     sources: dict[SettingPath, Source]
     stack: dict[SettingPath, list[SettingLayer]]
     notices: list[Notice]
+
+
+class PreviewProblemDetail(ValidationProblemDetail):
+    """A preview refused for its settings, with what it resolved besides: each setting
+    that resolved, as a preview gives it, so a form can show the defaults beside the
+    problems. None when the settings that resolved don't make a whole preview."""
+
+    preview: TestPreview | None = None
 
 
 class _SideOfDraft(Model):

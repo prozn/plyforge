@@ -26,6 +26,7 @@ import type {
   BuildLog,
   ListTestAuditEntriesParams,
   ListTestsParams,
+  PreviewProblemDetail,
   ProblemDetail,
   Test,
   TestClone,
@@ -332,6 +333,8 @@ export const getPreviewTestUrl = () => {
 /**
  * Resolve a draft as creating it now would, without pinning its Revisions: each
  * setting's effective value, the layer that gave it and every layer that gave one.
+ * A draft refused for its settings answers with their problems and, under `preview`,
+ * the settings that did resolve, when they make a whole preview.
  * @summary Preview Test
  */
 export const previewTest = async (
@@ -349,7 +352,7 @@ export const previewTest = async (
 export const getPreviewTestMutationKey = () => ["previewTest"] as const;
 
 export const getPreviewTestMutationOptions = <
-  TError = ValidationProblemDetail | ProblemDetail,
+  TError = PreviewProblemDetail | ProblemDetail,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -386,18 +389,17 @@ export const getPreviewTestMutationOptions = <
 
 export type PreviewTestMutationResult = NonNullable<Awaited<ReturnType<typeof previewTest>>>;
 export type PreviewTestMutationBody = TestDraft;
-export type PreviewTestMutationError = ValidationProblemDetail | ProblemDetail;
+export type PreviewTestMutationError = PreviewProblemDetail | ProblemDetail;
 export type PreviewTestMutationVariables = { data: TestDraft };
 
 /**
  * Resolve a draft as creating it now would, without pinning its Revisions: each
  * setting's effective value, the layer that gave it and every layer that gave one.
+ * A draft refused for its settings answers with their problems and, under `preview`,
+ * the settings that did resolve, when they make a whole preview.
  * @summary Preview Test
  */
-export const usePreviewTest = <
-  TError = ValidationProblemDetail | ProblemDetail,
-  TContext = unknown,
->(
+export const usePreviewTest = <TError = PreviewProblemDetail | ProblemDetail, TContext = unknown>(
   options?: {
     mutation?: UseMutationOptions<
       Awaited<ReturnType<typeof previewTest>>,

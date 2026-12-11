@@ -106,6 +106,16 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
 test("an SPSA test has one Tuned configuration, which its clone keeps", async ({ page }) => {
   await signIn(page);
   await registerStub(page);
+
+  // Without Parameters, which no default gives, the other defaults still show.
+  await page.goto("/tests/new");
+  await page.getByRole("button", { name: "SPSA", exact: true }).click();
+  await expect(page.getByTestId("setting-parameters")).toContainText(
+    "No default gives the Parameters.",
+  );
+  const iterations = page.getByTestId("setting-iterations");
+  await expect(iterations.getByTestId("source-tag")).toHaveText("Instance");
+
   const defaults = "/api/v1/engines/stub/defaults/spsa";
   const parameter = { name: "Aggression", kind: "int", start: 100, min: 0, max: 200 };
   await expect(

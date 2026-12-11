@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiProblem } from "@/api/fetcher";
+import { ApiProblem, problemOf } from "@/api/fetcher";
 import type {
   SettingLayer,
   SettingPath,
@@ -33,6 +33,7 @@ import {
   parseSettingValue,
   presetNotes,
   referenceNpsNote,
+  refusedPreview,
   reportRows,
   rowsOf,
   SETTING_ROWS,
@@ -359,6 +360,47 @@ describe("field errors", () => {
       rest: ["No branch, tag or commit is called nope."],
     });
     expect(fieldErrors(null)).toEqual({ fields: {}, rest: [] });
+  });
+});
+
+describe("A preview refused for its settings", () => {
+  const refusal = (body: object) =>
+    problemOf(
+      Response.json(
+        {
+          type: "validation-error",
+          title: "Unprocessable Content",
+          status: 422,
+          errors: [
+            {
+              loc: ["settings", "parameters"],
+              msg: "No default gives the Parameters.",
+              type: "missing",
+            },
+          ],
+          ...body,
+        },
+        { status: 422, headers: { "Content-Type": "application/problem+json" } },
+      ),
+    );
+  const partial = {
+    settings: { tc: "10+0.1", iterations: 10000, spsa_alpha: 0.602, parameters: null },
+    sources: { tc: "instance", iterations: "instance" },
+    stack: {
+      iterations: [{ source: "instance", label: "Instance", value: 10000, applied: true }],
+    },
+    notices: [],
+  };
+
+  it("carries the settings that resolved", async () => {
+    expect(refusedPreview(await refusal({ preview: partial }))).toEqual(partial);
+  });
+
+  it("carries none when the server sent none, or something else", async () => {
+    expect(refusedPreview(await refusal({}))).toBeUndefined();
+    expect(refusedPreview(await refusal({ preview: { settings: {} } }))).toBeUndefined();
+    expect(refusedPreview(new Error("offline"))).toBeUndefined();
+    expect(refusedPreview(null)).toBeUndefined();
   });
 });
 

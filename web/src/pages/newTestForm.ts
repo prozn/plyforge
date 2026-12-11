@@ -404,6 +404,30 @@ export function matchesShownPath(field: string, shown: ReadonlySet<string>): boo
   return false;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whether `value` has a preview's shape. Like every response, its values are trusted. */
+function isTestPreview(value: unknown): value is TestPreview {
+  return (
+    isRecord(value) &&
+    isRecord(value.settings) &&
+    isRecord(value.sources) &&
+    isRecord(value.stack) &&
+    Array.isArray(value.notices)
+  );
+}
+
+/**
+ * The settings that resolved in a preview refused for its settings, which the server
+ * sends beside the problems; none for any other error.
+ */
+export function refusedPreview(error: unknown): TestPreview | undefined {
+  if (!(error instanceof ApiProblem) || !("preview" in error.body)) return undefined;
+  return isTestPreview(error.body.preview) ? error.body.preview : undefined;
+}
+
 /**
  * The server's messages beside the fields they name, and those that name none, such as
  * a Revision that can't be found, apart.
