@@ -318,6 +318,7 @@ async def test_a_lease_reissued_the_moment_it_ran_out_stays_expired_after_a_rest
 async def test_a_report_refused_as_expired_stays_refused_after_a_restart(
     start_instance: StartInstance, stub_engine: StubEngineRepo
 ) -> None:
+    """A late bench is refused the same way, so this case stands for it too."""
     died = uuid.uuid4()
     async with start_instance() as instance:
         test_id, token = await setup_test(instance, stub_engine, games=400)
