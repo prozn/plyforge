@@ -580,7 +580,7 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
-def _check_counts_grow(
+def _check_counts_follow(
     batch: models.Batch, known: set[int], finished: set[int], report: Report
 ) -> None:
     """Refuse a report whose counts don't follow from the Batch's.
@@ -983,7 +983,7 @@ async def record_report(
         )
     pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
-    _check_counts_grow(batch, known, finished, report)
+    _check_counts_follow(batch, known, finished, report)
     if known <= finished:
         batch.finished = format_pair_ranges(finished)
         batch.pentanomial = list(report.pentanomial)
