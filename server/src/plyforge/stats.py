@@ -225,19 +225,6 @@ def _logistic_score(elo: float) -> float:
     return 1 / (1 + 10 ** (-elo / 400))
 
 
-def counts_agree(pentanomial: Sequence[int], wins: int, losses: int, draws: int) -> bool:
-    """Whether Dev's game counts could come from these pairs: LL, LD, WL+DD, WD and WW
-    leave at least so many wins, losses and draws, and the same points."""
-    ll, ld, middle, wd, ww = pentanomial
-    return (
-        wins + losses + draws == 2 * sum(pentanomial)
-        and wins >= 2 * ww + wd
-        and losses >= 2 * ll + ld
-        and draws >= ld + wd
-        and 2 * wins + draws == ld + 2 * middle + 3 * wd + 4 * ww
-    )
-
-
 def llr(pentanomial: Pentanomial, sprt: Sprt) -> float:
     """The generalised log-likelihood ratio of H1 against H0."""
     n, pdf = _pdf(pentanomial)

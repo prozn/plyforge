@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from plyforge import stats
+from plyforge_protocol import PairResults
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -34,6 +35,16 @@ NAMING_CONVENTION = {
     "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
     "pk": "pk_%(table_name)s",
 }
+
+
+def _stored_results(
+    pentanomial: list[int] | None, wins: int | None, losses: int | None, draws: int | None
+) -> PairResults | None:
+    """Results kept in four columns, or None while they are unset."""
+    if pentanomial is None or wins is None or losses is None or draws is None:
+        return None
+    return PairResults(pentanomial=list(pentanomial), wins=wins, losses=losses, draws=draws)
+
 
 # The longest title a test may have.
 TITLE_LENGTH = 120
@@ -744,20 +755,29 @@ class Test(Base):
         return stats.Sprt(self.elo0, self.elo1, self.elo_model, self.alpha, self.beta)
 
     @property
-    def pentanomial(self) -> list[int]:
-        """The finished pairs counted in the results, by Dev's points: LL, LD, WL+DD, WD,
-        WW. Every Batch's, or those an SPRT's verdict was reached on."""
-        if self.verdict_pentanomial is not None:
-            return list(self.verdict_pentanomial)
-        return self.reported_pentanomial
+    def verdict_results(self) -> PairResults | None:
+        """The results an SPRT's verdict was reached on; None until it has one."""
+        return _stored_results(
+            self.verdict_pentanomial, self.verdict_wins, self.verdict_losses, self.verdict_draws
+        )
+
+    @verdict_results.setter
+    def verdict_results(self, results: PairResults) -> None:
+        self.verdict_pentanomial = list(results.pentanomial)
+        self.verdict_wins, self.verdict_losses = results.wins, results.losses
+        self.verdict_draws = results.draws
 
     @property
-    def reported_pentanomial(self) -> list[int]:
+    def results(self) -> PairResults:
+        """The finished pairs counted in the results: every Batch's, or those an SPRT's
+        verdict was reached on."""
+        verdict = self.verdict_results
+        return self.reported_results if verdict is None else verdict
+
+    @property
+    def reported_results(self) -> PairResults:
         """The finished pairs of every Batch, including any after an SPRT's verdict."""
-        totals = [0] * 5
-        for batch in self.batches:
-            totals = [a + b for a, b in zip(totals, batch.pentanomial, strict=True)]
-        return totals
+        return sum((batch.results for batch in self.batches), start=PairResults.empty())
 
     @property
     def build_failing(self) -> bool:
@@ -776,21 +796,6 @@ class Test(Base):
             for ending, count in batch.endings.items():
                 totals[ending] = totals.get(ending, 0) + count
         return totals
-
-    @property
-    def game_results(self) -> tuple[int, int, int]:
-        """Dev's wins, losses and draws in the pairs counted in the results."""
-        if (
-            self.verdict_wins is not None
-            and self.verdict_losses is not None
-            and self.verdict_draws is not None
-        ):
-            return self.verdict_wins, self.verdict_losses, self.verdict_draws
-        return (
-            sum(batch.wins for batch in self.batches),
-            sum(batch.losses for batch in self.batches),
-            sum(batch.draws for batch in self.batches),
-        )
 
 
 class ResultsPoint(Base):
@@ -969,6 +974,18 @@ class Batch(Base):
         order_by="Perturbation.pair_start", lazy="selectin"
     )
 
+    @property
+    def results(self) -> PairResults:
+        """The finished pairs of its latest report."""
+        return PairResults(
+            pentanomial=list(self.pentanomial), wins=self.wins, losses=self.losses, draws=self.draws
+        )
+
+    @results.setter
+    def results(self, results: PairResults) -> None:
+        self.pentanomial = list(results.pentanomial)
+        self.wins, self.losses, self.draws = results.wins, results.losses, results.draws
+
 
 class PgnFile(Base):
     """The gzip PGN a worker uploaded for one Batch, stored at
@@ -1044,6 +1061,16 @@ class Perturbation(Base):
     wins: Mapped[int | None]
     losses: Mapped[int | None]
     draws: Mapped[int | None]
+
+    @property
+    def results(self) -> PairResults | None:
+        """Its pairs' results, once it is applied."""
+        return _stored_results(self.pentanomial, self.wins, self.losses, self.draws)
+
+    @results.setter
+    def results(self, results: PairResults) -> None:
+        self.pentanomial = list(results.pentanomial)
+        self.wins, self.losses, self.draws = results.wins, results.losses, results.draws
 
 
 class SpsaSample(Base):
