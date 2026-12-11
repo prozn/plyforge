@@ -91,7 +91,7 @@ from plyforge.api.schemas import (
     VerdictFilter,
 )
 from plyforge.api.worker_views import block_of, disabled_view, publish_worker, with_disabler
-from plyforge.audit import Auditor, history_of, of_test, test_creation_details
+from plyforge.audit import Auditor, history_of, of_test
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import (
@@ -899,6 +899,7 @@ async def create_test(
         alpha=settings.alpha if sprt else None,
         beta=settings.beta if sprt else None,
         setting_sources={path: resolved.source.value for path, resolved in draft.by_side().items()},
+        setting_values={path: resolved.value for path, resolved in resolution.settings.items()},
         overrides=stored_overrides(body.type, body.overrides, resolution),
         preset=body.preset,
         title=body.title,
@@ -924,78 +925,6 @@ async def create_test(
     await db.commit()
     await publish_test(db, services, test.id)
     return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
-
-
-async def _settings_by_path(db: AsyncSession, test: models.Test) -> dict[str, JsonValue]:
-    """The creation values used for clone comparisons. For edited priority or
-    throughput, read the original from the creation audit entry. Omit a setting
-    from the comparison if its original value is unavailable."""
-    values: dict[str, JsonValue] = {
-        "tc": test.tc,
-        "games": None if test.pairs is None else test.pairs * 2,
-        "elo0": test.elo0,
-        "elo1": test.elo1,
-        "elo_model": None if test.elo_model is None else test.elo_model.value,
-        "alpha": test.alpha,
-        "beta": test.beta,
-        "scale_method": test.scale_method.value,
-        "syzygy": test.syzygy,
-        "priority": test.priority,
-        "throughput": test.throughput,
-    }
-    if (spsa_settings := spsa_settings_of(test)) is not None:
-        # The settings as created: each parameter as its author gave it, without the
-        # constants derived for it.
-        values.update(
-            spsa_settings.model_dump(
-                mode="json", exclude={"a_offset": True, "parameters": {"__all__": {"c", "a"}}}
-            )
-        )
-    settings = {path: value for path, value in values.items() if path in test.setting_sources}
-    # Every test created before Books played from the start position.
-    settings["book"] = None if test.book is None else BookSnapshot.stored(test.book).sha256
-    # And every test created before Save PGNs saved none.
-    settings["save_pgns"] = test.save_pgns
-    # And every test created before resignation and draw adjudication had both off.
-    settings["resign"] = test.resign
-    settings["draw"] = test.draw
-    edited = [
-        path
-        for path in SCHEDULING_SETTINGS
-        if test.setting_sources.get(path) == Source.EDITED.value
-    ]
-    if edited:
-        created = await test_creation_details(db, test.id)
-        for path in edited:
-            if path in created:
-                settings[path] = created[path]
-            else:
-                # An edited live value cannot stand in for a missing creation value.
-                del settings[path]
-    dev: dict[str, JsonValue] = {
-        "profile": test.dev_profile_name,
-        # Every test created before Networks played without one.
-        "network": test.dev_network_sha256,
-        "threads": test.dev_threads,
-        "hash": test.dev_hash,
-        "options": test.dev_options,
-    }
-    if test.type in SHARED_TYPES:
-        # As a draft of its one configuration gives them.
-        settings.update(dev)
-    else:
-        base: dict[str, JsonValue] = {
-            "profile": test.base_profile_name,
-            "network": test.base_network_sha256,
-            "threads": test.base_threads,
-            "hash": test.base_hash,
-            "options": test.base_options,
-        }
-        settings.update({f"dev.{name}": value for name, value in dev.items()})
-        settings.update({f"base.{name}": value for name, value in base.items()})
-        if "base.ref" in test.setting_sources:
-            settings["base.ref"] = test.base_ref
-    return {**settings, "reference_nps": test.reference_nps}
 
 
 async def _kept_bench(
@@ -1063,7 +992,10 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
     profile_path = "profile" if shared_sides else "dev.profile"
     if profile_path in current:
         current["reference_nps"] = _reference_nps(resolved.dev_engine, current[profile_path])
-    original = await _settings_by_path(db, test)
+    # The settings as created, and the Reference NPS the time control was at, in the
+    # order a test's settings list them.
+    created = {**test.setting_values, "reference_nps": test.reference_nps}
+    original = {path: created[path] for path in ClonedPath if path in created}
     dev_bench = await _kept_bench(services, test, models.Side.DEV, test.dev_ref, fork_of=user)
     dev_cloned = ClonedSide(engine=test.dev_engine.slug, ref=test.dev_ref, bench=dev_bench)
     base_cloned = None
@@ -1086,9 +1018,9 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
         overrides=draft.overrides,
         title=test.title,
         description=test.description,
-        original={ClonedPath(path): value for path, value in original.items()},
+        original=original,
         changed=[
-            ClonedPath(path)
+            path
             for path, value in original.items()
             if path not in current or current[path] != value
         ],

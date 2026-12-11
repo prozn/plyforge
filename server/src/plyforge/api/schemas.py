@@ -1251,6 +1251,9 @@ InstanceEvent = Annotated[TestUpdated | TestDeleted | WorkerUpdated, Field(discr
 
 
 class SideValues(Model):
+    # A field per side setting: one the stack resolves without a field here fails.
+    model_config = ConfigDict(extra="forbid")
+
     profile: str
     # A Network of the side's Engine, by hash; None for none.
     network: str | None
@@ -1273,6 +1276,10 @@ class BaseValues(SideValues):
 class EffectiveSettings(Model):
     """A draft's settings as resolved. The SPRT ones are None for other types, the SPSA
     ones for other types than SPSA, and `games` for SPSA tests."""
+
+    # A field per setting in `defaults.SETTINGS`: one the stack resolves without a field
+    # here fails the preview.
+    model_config = ConfigDict(extra="forbid")
 
     tc: str
     # None for no maximum.

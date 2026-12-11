@@ -105,3 +105,136 @@ async def test_0033_renames_make_args_in_profiles_and_snapshots(empty_database: 
     for build in builds:
         assert "make_args" not in build
         assert BuildSnapshot.stored(build).make_variables == ("TUNE=1",)
+
+
+async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_them(
+    empty_database: str,
+) -> None:
+    """0040 rebuilds each test's settings as created from its columns: only the ones its
+    stack resolved, no Book or adjudication as before them, and an edited priority from
+    its History, or left out without one there. A test from before the stack gets none."""
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config(empty_database), "0039")
+    sources = {
+        "tc": "instance",
+        "games": "instance",
+        "priority": "edited",
+        "throughput": "edited",
+        "dev.threads": "instance",
+        "base.threads": "instance",
+    }
+    spsa_sources = {"tc": "instance", "iterations": "override", "spsa_gamma": "instance"}
+    spsa_sources |= {"parameters": "override", "dev.threads": "instance"}
+    stored_parameter = {
+        "name": "Depth",
+        "kind": "int",
+        "start": 6,
+        "minimum": 1,
+        "maximum": 12,
+        "c_end": 1,
+        "r_end": 0.5,
+    }
+    book = {"sha256": "b" * 64, "name": "book.epd", "format": "epd", "positions": 1}
+    engine = create_async_engine(empty_database, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in (
+            "INSERT INTO users (id, username, github_id, status, role, created_at) "
+            "VALUES (1, 'alice', 1, 'active', 'admin', now())",
+            "INSERT INTO engines (id, slug, name, repo_url, default_base_ref, created_by_id, "
+            "created_at) VALUES (1, 'stub', 'Stub', 'https://example.com/stub', 'main', 1, now())",
+            "INSERT INTO build_profiles (id, engine_id, name, build_dir, is_default) "
+            "VALUES (1, 1, 'default', 'src', true)",
+            "INSERT INTO audit_entries (at, actor_id, action, subject_type, subject_id, "
+            "details, in_log) VALUES (now(), 1, 'test.created', 'test', '1', "
+            """'{"priority": 0, "title": "Old"}', false)""",
+        ):
+            await connection.execute(text(statement))
+        tests = (
+            (1, "fixed_games", sources, None),
+            (2, "fixed_games", {}, None),
+            (3, "spsa", spsa_sources, None),
+            (4, "sprt", {"elo1": "engine", "base.ref": "override"}, json.dumps(book)),
+        )
+        for test_id, test_type, stored, stored_book in tests:
+            await connection.execute(
+                text(
+                    "INSERT INTO tests (id, type, state, author_id, created_at, tc, pairs, "
+                    "opening_seed, priority, throughput, dev_threads, base_threads, elo1, book, "
+                    "setting_sources, dev_engine_id, dev_profile_id, dev_profile_name, "
+                    "dev_repo_url, dev_ref, dev_sha, dev_build, base_engine_id, base_profile_id, "
+                    "base_profile_name, base_repo_url, base_ref, base_sha, base_build) VALUES "
+                    "(:id, :type, 'pending', 1, now(), '10+0.1', 50, 1, 5, 300, 2, 1, 3, "
+                    "CAST(:book AS jsonb), CAST(:sources AS jsonb), 1, 1, 'default', "
+                    "'https://example.com/stub', 'patch', :sha, '{}', 1, 1, 'default', "
+                    "'https://example.com/stub', 'v2', :sha, '{}')"
+                ),
+                {
+                    "id": test_id,
+                    "type": test_type,
+                    "book": stored_book,
+                    "sources": json.dumps(stored),
+                    "sha": "0" * 40,
+                },
+            )
+        await connection.execute(
+            text(
+                "INSERT INTO spsa_states (test_id, parameters, alpha, gamma, a_ratio, a_offset, "
+                "pairs_per_perturbation, theta) VALUES (3, CAST(:parameters AS jsonb), 0.602, "
+                "0.101, 0.1, 5, NULL, ARRAY[6.0])"
+            ),
+            {"parameters": json.dumps([{**stored_parameter, "c": 1.5, "a": 0.25}])},
+        )
+
+    await anyio.to_thread.run_sync(run_migrations, empty_database)
+
+    async with engine.connect() as connection:
+        rows = await connection.execute(text("SELECT id, setting_values FROM tests"))
+        values = {row.id: row.setting_values for row in rows}
+    await engine.dispose()
+    # Each side's settings as every row has them; the column defaults give no options.
+    dev = {"profile": "default", "network": None, "threads": 2, "hash": None, "options": ""}
+    base = {**dev, "threads": 1}
+    sided = {f"dev.{name}": value for name, value in dev.items()}
+    sided |= {f"base.{name}": value for name, value in base.items()}
+    assert values[1] == {
+        "tc": "10+0.1",
+        "games": 100,
+        # Its creation value, not the edited 5; the History has no throughput to go by.
+        "priority": 0,
+        "book": None,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        **sided,
+    }
+    assert values[2] == {}
+    # As a draft of its one configuration gives them, each parameter as its author did.
+    assert values[3] == {
+        "tc": "10+0.1",
+        "iterations": 50,
+        "spsa_gamma": 0.101,
+        "parameters": [
+            {
+                "name": "Depth",
+                "kind": "int",
+                "start": 6,
+                "min": 1,
+                "max": 12,
+                "c_end": 1,
+                "r_end": 0.5,
+            }
+        ],
+        "book": None,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        **dev,
+    }
+    assert values[4] == {
+        "elo1": 3,
+        "book": "b" * 64,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        "base.ref": "v2",
+        **sided,
+    }
