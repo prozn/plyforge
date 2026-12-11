@@ -9,7 +9,7 @@ import { count } from "@/lib/format";
 import { isVariant, VARIANT_LABELS } from "./bookLabels";
 import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
-import { formatAuditSettingValue, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
+import { formatAuditSettingValue, isRecord, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
 /** What each entry records, as the audit log and a test's History name it. */
@@ -143,10 +143,6 @@ const SETTING_LABELS: Record<string, string> = {
 export function actorLabel(entry: AuditEntry): string {
   if (entry.actor === null) return "Instance";
   return entry.token_label === null ? entry.actor : `${entry.actor} (token ${entry.token_label})`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function text(value: unknown): string {
