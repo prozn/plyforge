@@ -12,6 +12,7 @@ from anyio.streams.buffered import BufferedByteReceiveStream
 
 from plyforge_protocol import (
     BookVariant,
+    PairResults,
     PerturbationResult,
     Report,
     Termination,
@@ -145,14 +146,18 @@ class PairTally:
         self.endings.update(other.endings)
         self.finished |= other.finished
 
+    @property
+    def results(self) -> PairResults:
+        """The finished pairs counted so far."""
+        return PairResults(
+            pentanomial=list(self.pentanomial), wins=self.wins, losses=self.losses, draws=self.draws
+        )
+
     def report(self) -> Report:
         return Report(
             finished=format_pair_ranges(self.finished),
-            pentanomial=list(self.pentanomial),
-            wins=self.wins,
-            losses=self.losses,
-            draws=self.draws,
             endings=dict(self.endings),
+            **self.results.model_dump(),
         )
 
 
@@ -190,10 +195,7 @@ class PerturbationTally:
             PerturbationResult(
                 id=perturbation.id,
                 signs={p.name: p.sign for p in perturbation.parameters},
-                pentanomial=list(pairs.pentanomial),
-                wins=pairs.wins,
-                losses=pairs.losses,
-                draws=pairs.draws,
+                **pairs.results.model_dump(),
             )
             for perturbation, pairs in self.whole
         ]

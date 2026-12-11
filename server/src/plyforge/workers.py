@@ -40,6 +40,7 @@ from plyforge_protocol import (
     FileFailure,
     Hello,
     NetworkSpec,
+    PairResults,
     PlayBatch,
     ProblemType,
     Report,
@@ -492,10 +493,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
                 concurrency=slots,
                 created_at=now,
                 lease_expires_at=now + LEASE,
-                pentanomial=[0] * 5,
-                wins=0,
-                losses=0,
-                draws=0,
+                results=PairResults.none(),
                 endings={},
             )
             return await _lease(db, services, test, batch)
@@ -556,11 +554,11 @@ def _finished_pairs(batch: models.Batch, report: Report) -> set[int]:
     finished = _pair_set(report.finished)
     if not finished <= set(_batch_pairs(batch)):
         raise _invalid("The report finishes pairs outside the Batch.")
-    if sum(report.pentanomial) != len(finished):
+    if report.pairs != len(finished):
         raise _invalid("The pentanomial counts a different number of pairs than finished.")
     if sum(report.endings.values()) > 2 * len(finished):
         raise _invalid("The report has more game endings than games.")
-    if not stats.counts_agree(report.pentanomial, report.wins, report.losses, report.draws):
+    if not report.counts_agree():
         raise _invalid("The game counts don't match the pentanomial.")
     return finished
 
@@ -570,14 +568,7 @@ def _endings(report: Report) -> dict[str, int]:
 
 
 def _same_totals(batch: models.Batch, report: Report) -> bool:
-    endings = _endings(report)
-    return (batch.pentanomial, batch.wins, batch.losses, batch.draws, batch.endings) == (
-        list(report.pentanomial),
-        report.wins,
-        report.losses,
-        report.draws,
-        endings,
-    )
+    return (batch.results, batch.endings) == (report.results, _endings(report))
 
 
 def _check_counts_follow(
@@ -596,10 +587,8 @@ def _check_counts_follow(
 
 def _counts_shrink(batch: models.Batch, report: Report) -> bool:
     """Whether the report counts fewer of something than the Batch already has."""
-    stored = [*batch.pentanomial, batch.wins, batch.losses, batch.draws]
-    reported = [*report.pentanomial, report.wins, report.losses, report.draws]
     endings = _endings(report)
-    return any(new < old for old, new in zip(stored, reported, strict=True)) or any(
+    return not report.covers(batch.results) or any(
         endings.get(ending, 0) < count for ending, count in batch.endings.items()
     )
 
@@ -619,7 +608,7 @@ def sprt_verdict(llr: float, sprt: stats.Sprt) -> models.Verdict | None:
 
 def results_point(test: models.Test, at: datetime) -> models.ResultsPoint:
     """A history point of the test's results now, with its statistics worked out."""
-    pentanomial = test.pentanomial
+    pentanomial = test.results.pentanomial
     elo = stats.elo(pentanomial)
     nelo = stats.nelo(pentanomial)
     point = models.ResultsPoint(
@@ -647,18 +636,17 @@ def _finish_if_done(test: models.Test, point: models.ResultsPoint, now: datetime
     `point` is the history point just added for the test's current totals. A crossing
     gives an SPRT its verdict, and the totals it was reached on stay its results from
     then on. A test with no maximum ends at the last pair number, verdict or not."""
-    pentanomial = test.reported_pentanomial
+    reported = test.reported_results
     sprt = test.sprt
     verdict = None
     if sprt is not None and point.llr is not None:
         verdict = sprt_verdict(point.llr, sprt)
     last = _LAST_PAIR if test.pairs is None else test.pairs
-    if verdict is None and sum(pentanomial) < last:
+    if verdict is None and reported.pairs < last:
         return
     if verdict is not None:
         test.verdict = verdict
-        test.verdict_pentanomial = pentanomial
-        test.verdict_wins, test.verdict_losses, test.verdict_draws = test.game_results
+        test.verdict_results = reported
         test.verdict_endings = test.endings
     test.state = models.TestState.FINISHED
     test.finished_at = now
@@ -669,7 +657,7 @@ def _record_end(
 ) -> None:
     """Note in the test's History that it ended by itself: by its verdict, or at its last
     pair."""
-    details: dict[str, JsonValue] = {"pairs": sum(test.pentanomial)}
+    details: dict[str, JsonValue] = {"pairs": test.results.pairs}
     action = models.AuditAction.TEST_FINISHED
     if test.verdict is not None:
         action = models.AuditAction.TEST_VERDICT
@@ -940,7 +928,7 @@ async def _announce_start(
     db: AsyncSession, services: Services, test: models.Test, pairs_before: int
 ) -> None:
     """Tell webhooks the test started, if its first pairs were just reported."""
-    if pairs_before == 0 and sum(test.reported_pentanomial) > 0:
+    if pairs_before == 0 and test.reported_results.pairs > 0:
         await services.webhooks.emit(db, models.WebhookEventType.TEST_STARTED, test=test)
 
 
@@ -981,13 +969,12 @@ async def record_report(
             ProblemType.BENCH_REQUIRED,
             "Bench the Batch before reporting finished pairs.",
         )
-    pairs_before = sum(test.reported_pentanomial)
+    pairs_before = test.reported_results.pairs
     known = _pair_set(batch.finished)
     _check_counts_follow(batch, known, finished, report)
     if known <= finished:
         batch.finished = format_pair_ranges(finished)
-        batch.pentanomial = list(report.pentanomial)
-        batch.wins, batch.losses, batch.draws = report.wins, report.losses, report.draws
+        batch.results = report.results
         batch.endings = _endings(report)
         batch.reported_at = now
         tuning.apply(db, test, perturbations, now)
@@ -997,7 +984,7 @@ async def record_report(
     _playing(test)
     await _announce_start(db, services, test, pairs_before)
     # A frozen verdict leaves later pairs out; a manual finish or cancel doesn't.
-    if test.verdict is None and sum(test.pentanomial) > pairs_before:
+    if test.verdict is None and test.results.pairs > pairs_before:
         point = results_point(test, now)
         test.latest_point = point
         if test.state not in models.CLOSED_STATES:

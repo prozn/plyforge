@@ -735,20 +735,82 @@ class Termination(enum.StrEnum):
 Pentanomial = Annotated[list[Count], Field(min_length=5, max_length=5)]
 
 
-class PerturbationResult(Message):
+class PairResults(Message):
+    """A run of finished game pairs, from Dev's point of view: the pairs by Dev's points
+    in the pair, and Dev's games in them.
+
+    A message that carries results extends this, so its fields stay flat in the JSON;
+    `results` gives them alone, for adding and comparing.
+    """
+
+    # Finished pairs by Dev's points in the pair: [0, 0.5, 1, 1.5, 2], so LL, LD,
+    # WL+DD, WD and WW.
+    pentanomial: Pentanomial
+    wins: Count
+    losses: Count
+    draws: Count
+
+    @classmethod
+    def none(cls) -> PairResults:
+        """No pairs at all: what adding up no results gives."""
+        return PairResults(pentanomial=[0] * 5, wins=0, losses=0, draws=0)
+
+    @property
+    def results(self) -> PairResults:
+        """These results alone, without whatever else the message carries."""
+        return PairResults(
+            pentanomial=list(self.pentanomial),
+            wins=self.wins,
+            losses=self.losses,
+            draws=self.draws,
+        )
+
+    @property
+    def pairs(self) -> int:
+        return sum(self.pentanomial)
+
+    def _counts(self) -> list[int]:
+        return [*self.pentanomial, self.wins, self.losses, self.draws]
+
+    def counts_agree(self) -> bool:
+        """Whether Dev's game counts could come from these pairs: LL, LD, WL+DD, WD and
+        WW leave at least so many wins, losses and draws, and the same points."""
+        ll, ld, middle, wd, ww = self.pentanomial
+        return (
+            self.wins + self.losses + self.draws == 2 * self.pairs
+            and self.wins >= 2 * ww + wd
+            and self.losses >= 2 * ll + ld
+            and self.draws >= ld + wd
+            and 2 * self.wins + self.draws == ld + 2 * middle + 3 * wd + 4 * ww
+        )
+
+    def covers(self, earlier: PairResults) -> bool:
+        """Whether these results could follow from `earlier` as more pairs finish: no
+        pentanomial bucket, wins, losses or draws counts fewer."""
+        return all(
+            mine >= theirs for mine, theirs in zip(self._counts(), earlier._counts(), strict=True)
+        )
+
+    def __add__(self, other: PairResults) -> PairResults:
+        """These results and `other`'s, of disjoint pairs, counted together."""
+        return PairResults(
+            pentanomial=[a + b for a, b in zip(self.pentanomial, other.pentanomial, strict=True)],
+            wins=self.wins + other.wins,
+            losses=self.losses + other.losses,
+            draws=self.draws + other.draws,
+        )
+
+
+class PerturbationResult(PairResults):
     """A Perturbation whose pairs were all played, from Dev's point of view, with the
     signs it was issued with."""
 
     id: int
     # Each parameter's sign, by name, as the Perturbation was issued.
     signs: Annotated[dict[OptionName, Sign], Field(min_length=1)]
-    pentanomial: Pentanomial
-    wins: Count
-    losses: Count
-    draws: Count
 
 
-class Report(Message):
+class Report(PairResults):
     """Cumulative totals for a Batch's finished pairs, from Dev's point of view.
 
     Only pairs with both games played count, in every field. The instance replaces the
@@ -759,12 +821,6 @@ class Report(Message):
 
     # The finished pairs' numbers, all inside the Batch.
     finished: PairRanges = ""
-    # Finished pairs by Dev's points in the pair: [0, 0.5, 1, 1.5, 2], so LL, LD,
-    # WL+DD, WD and WW.
-    pentanomial: Pentanomial
-    wins: Count
-    losses: Count
-    draws: Count
     endings: dict[Termination, Count] = Field(default_factory=dict)
     # Every Perturbation of the Batch played whole so far, in an SPSA Batch.
     perturbations: list[PerturbationResult] = Field(default_factory=list)
@@ -831,6 +887,7 @@ __all__ = [
     "OptionName",
     "OptionValue",
     "PairRanges",
+    "PairResults",
     "Pentanomial",
     "Perturbation",
     "PerturbationResult",

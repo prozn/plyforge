@@ -158,13 +158,12 @@ def sprt_stats_of(
         or point.sprt_los is None
     ):
         return None
-    pentanomial = test.pentanomial
     eta = None
     if test.state not in models.CLOSED_STATES:
-        estimate = stats.eta(pentanomial, sprt, current_llr=point.llr)
+        estimate = stats.eta(test.results.pentanomial, sprt, current_llr=point.llr)
         remaining = estimate.remaining_pairs
         if test.pairs is not None:  # it stops at its maximum, verdict or not
-            remaining = min(remaining, test.pairs - sum(test.reported_pentanomial))
+            remaining = min(remaining, test.pairs - test.reported_results.pairs)
         eta = SprtEta(pass_probability=estimate.pass_probability, remaining_pairs=remaining)
     return SprtStats(
         llr=point.llr,
@@ -250,7 +249,7 @@ def _remaining_pairs(test: models.Test, test_stats: TestStats | None) -> float |
     if test.state != models.TestState.RUNNING:
         return None
     if test.type != models.TestType.SPRT:  # a fixed number of pairs, or of Iterations
-        return None if test.pairs is None else test.pairs - sum(test.reported_pentanomial)
+        return None if test.pairs is None else test.pairs - test.reported_results.pairs
     if test_stats is None or test_stats.sprt is None or test_stats.sprt.eta is None:
         return None
     if test_stats.pairs < SPRT_ETA_MIN_PAIRS:
@@ -307,8 +306,7 @@ def view_of(
     *,
     public: bool = False,
 ) -> Test:
-    pentanomial = test.pentanomial
-    wins, losses, draws = test.game_results
+    results = test.results
     sprt = test.sprt
     test_stats = stats_of(test)
     remaining = _remaining_pairs(test, test_stats)
@@ -365,11 +363,11 @@ def view_of(
         spsa_progress=spsa_progress_of(test),
         verdict=test.verdict,
         results=TestResults(
-            games=wins + losses + draws,
-            wins=wins,
-            losses=losses,
-            draws=draws,
-            pentanomial=pentanomial,
+            games=results.wins + results.losses + results.draws,
+            wins=results.wins,
+            losses=results.losses,
+            draws=results.draws,
+            pentanomial=results.pentanomial,
         ),
         endings=endings_of(test),
         stats=test_stats,

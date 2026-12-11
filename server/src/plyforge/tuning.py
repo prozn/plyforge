@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy import func, select
 
 from plyforge import models, spsa
-from plyforge.stats import counts_agree
 from plyforge_protocol import (
+    PairResults,
     Perturbation,
     PerturbationResult,
     PerturbedParameter,
@@ -225,15 +225,6 @@ def _pairs(perturbation: models.Perturbation) -> range:
     return range(perturbation.pair_start, perturbation.pair_start + perturbation.pair_count)
 
 
-def _same_result(perturbation: models.Perturbation, result: PerturbationResult) -> bool:
-    return (
-        perturbation.pentanomial,
-        perturbation.wins,
-        perturbation.losses,
-        perturbation.draws,
-    ) == (list(result.pentanomial), result.wins, result.losses, result.draws)
-
-
 def finished_perturbations(
     state: models.SpsaState | None, batch: models.Batch, report: Report, finished: set[int]
 ) -> list[tuple[models.Perturbation, PerturbationResult]]:
@@ -262,25 +253,19 @@ def finished_perturbations(
         seen.add(result.id)
         if result.signs != dict(zip(names, _signs(perturbation.signs), strict=True)):
             raise ResultsError(f"Perturbation {result.id} has other signs than it was issued.")
-        if sum(result.pentanomial) != perturbation.pair_count:
+        if result.pairs != perturbation.pair_count:
             raise ResultsError(f"Perturbation {result.id} counts other pairs than its own.")
-        if not counts_agree(result.pentanomial, result.wins, result.losses, result.draws):
+        if not result.counts_agree():
             raise ResultsError(f"Perturbation {result.id}'s game counts don't match its pairs.")
         if perturbation.accepted_at is None:
             new.append((perturbation, result))
-        elif not _same_result(perturbation, result):
+        elif perturbation.results != result.results:
             raise ResultsError(f"The report counts Perturbation {result.id} differently.")
         covered.update(_pairs(perturbation))
     if covered != finished:
         raise ResultsError("The finished pairs are not those of whole Perturbations.")
-    results = report.perturbations
-    pentanomial = [sum(r.pentanomial[i] for r in results) for i in range(5)]
-    games = (
-        sum(r.wins for r in results),
-        sum(r.losses for r in results),
-        sum(r.draws for r in results),
-    )
-    if pentanomial != report.pentanomial or games != (report.wins, report.losses, report.draws):
+    total = sum((result.results for result in report.perturbations), start=PairResults.none())
+    if total != report.results:
         raise ResultsError("The report's totals are not those of its Perturbations.")
     return sorted(new, key=lambda pair: pair[0].id)
 
@@ -310,9 +295,7 @@ def apply(
         )
         iterations += perturbation.pair_count
         perturbation.accepted_at = now
-        perturbation.pentanomial = list(result.pentanomial)
-        perturbation.wins, perturbation.losses = result.wins, result.losses
-        perturbation.draws = result.draws
+        perturbation.results = result.results
         db.add(
             models.SpsaSample(
                 test_id=test.id,
