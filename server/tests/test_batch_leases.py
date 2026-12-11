@@ -315,6 +315,30 @@ async def test_a_lease_reissued_the_moment_it_ran_out_stays_expired_after_a_rest
     assert late.json()["type"] == "lease-expired", late.text
 
 
+async def test_a_report_refused_as_expired_stays_refused_after_a_restart(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    died = uuid.uuid4()
+    async with start_instance() as instance:
+        test_id, token = await setup_test(instance, stub_engine, games=400)
+        async with raw_worker(instance, token, THREADS, died) as dies:
+            lost = await dies.request_batch()
+            assert lost is not None
+            # The lease runs out while the instance is up, and nothing else calls.
+            instance.clock.advance(LEASE)
+            late = await dies.report(lost["id"], **drawn_pairs("0-1", 2))
+        # The instance is down for longer than a lease.
+        instance.clock.advance(2 * LEASE)
+
+    async with start_instance() as instance, raw_worker(instance, token, THREADS, died) as dies:
+        again = await dies.report(lost["id"], **drawn_pairs("0-1", 2))
+        counted = await results(instance, test_id)
+
+    assert late.json()["type"] == "lease-expired", late.text
+    assert again.json()["type"] == "lease-expired", again.text
+    assert counted["pentanomial"] == [0, 0, 0, 0, 0]
+
+
 async def test_reports_that_disagree_about_the_same_pairs_are_refused(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
