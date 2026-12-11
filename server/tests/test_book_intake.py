@@ -7,10 +7,12 @@ file can take, which need no instance.
 import contextlib
 import gzip
 import hashlib
+import io
 import struct
 import tracemalloc
 import zipfile
 from compression import zstd
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -118,14 +120,20 @@ def test_an_invalid_book_is_refused_and_leaves_nothing_staged(tmp_path: Path, ca
     assert staged(tmp_path) == []
 
 
+@dataclass
+class Peak:
+    """The most memory Python allocated in a block, in bytes, once the block is done."""
+
+    bytes: int = 0
+
+
 @contextlib.contextmanager
-def peak_memory() -> Generator[list[int]]:
-    """The most memory Python allocated in the block, in bytes, as its one item."""
-    peak: list[int] = []
+def peak_memory() -> Generator[Peak]:
+    peak = Peak()
     tracemalloc.start()
     try:
         yield peak
-        peak.append(tracemalloc.get_traced_memory()[1])
+        peak.bytes = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
 
@@ -148,7 +156,7 @@ def test_a_line_that_never_ends_is_refused_before_it_is_held(tmp_path: Path) -> 
         take(tmp_path, content)
 
     # A chunk of 1 MB and a line of up to 1 MB, not the 32 MB line.
-    assert peak[0] < 8 * MB
+    assert peak.bytes < 8 * MB
     assert staged(tmp_path) == []
 
 
@@ -202,7 +210,7 @@ def test_blank_lines_before_the_first_position_are_not_held(tmp_path: Path) -> N
 
     assert intake.positions == EPD_POSITIONS
     # A few chunks of 1 MB, not a record of each of the million lines.
-    assert peak[0] < 8 * MB
+    assert peak.bytes < 8 * MB
 
 
 @pytest.mark.parametrize(
@@ -259,8 +267,47 @@ def test_a_zip_with_a_huge_number_of_entries_is_refused_before_they_are_read(
     ):
         take(tmp_path, content)
 
-    assert peak[0] < 4 * MB
+    assert peak.bytes < 4 * MB
     assert staged(tmp_path) == []
+
+
+def zip_with(*others: str) -> bytes:
+    """A ZIP archive of `book.epd` and an empty entry under each of `others`."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("book.epd", EPD)
+        for name in others:
+            archive.writestr(name, b"")
+    return buffer.getvalue()
+
+
+def test_a_zip_padded_with_entries_that_are_no_book_is_refused(tmp_path: Path) -> None:
+    """Folders and macOS's metadata are passed over in looking for the Book, but each
+    still costs an object; a central directory under the bound holds thousands."""
+    folders = [f"folder {number}/" for number in range(64)]
+
+    with pytest.raises(BookError, match=r"^A ZIP Book lists too many entries\.$"):
+        take(tmp_path, zip_with(*folders))
+
+    assert staged(tmp_path) == []
+
+
+def test_a_zip_made_by_the_macos_finder_is_accepted(tmp_path: Path) -> None:
+    """It adds a folder of metadata beside the Book, with an entry of its own."""
+    content = zip_with("__MACOSX/", "__MACOSX/._book.epd")
+
+    assert take(tmp_path, content).positions == EPD_POSITIONS
+
+
+def test_a_zstandard_book_opening_with_a_skippable_frame_is_accepted(tmp_path: Path) -> None:
+    """pzstd, zstd's parallel compressor, writes the size of each frame in a skippable
+    frame before it."""
+    frame = zstd.compress(EPD)
+    skippable = struct.pack("<3L", 0x184D2A50, 4, len(frame))
+
+    intake = take(tmp_path, skippable + frame)
+
+    assert (intake.sha256, intake.positions) == (hashlib.sha256(EPD).hexdigest(), EPD_POSITIONS)
 
 
 def zstd_with_window(window_log: int, content: bytes = EPD) -> bytes:

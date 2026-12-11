@@ -42,6 +42,9 @@ _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
 _ZSTD = b"\x28\xb5\x2f\xfd"
+# The first of the magic numbers of Zstandard's skippable frames, which decoders pass
+# over; the last four bits may be anything.
+_ZSTD_SKIPPABLE = 0x184D2A50
 _BOM = b"\xef\xbb\xbf"
 # The decoder allocates the window a Zstandard frame declares. The format asks every
 # decoder to manage 8 MB, and zstd makes no more at levels up to 19 without --long.
@@ -53,6 +56,9 @@ _ZIP_ENCRYPTED = 0x1
 # The most zipfile may read at once while it opens an archive: its central directory,
 # or the last 64 KB, where it looks for the record that ends it.
 _MAX_ZIP_READ = MB
+# The most entries a ZIP Book may list. Folders and macOS's metadata are passed over
+# in looking for its one file, and the Finder adds three entries at most.
+_MAX_ZIP_ENTRIES = 64
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 # The longest line a Book may have. A line is checked whole, so it is held whole; no
 # EPD position or PGN line comes near this.
@@ -280,40 +286,51 @@ def _plain(raw: Path) -> Generator[_Readable]:
     if magic.startswith(_GZIP):
         with gzip.open(raw, "rb") as plain:
             yield plain
-    elif magic == _ZSTD:
+    elif magic == _ZSTD or _is_skippable_frame(magic):
         with zstd.open(raw, "rb", options=_ZSTD_OPTIONS) as plain:
             yield plain
     elif magic == _ZIP:
         with _ArchiveFile(raw) as file, zipfile.ZipFile(file) as archive:
             file.opened()
-            with archive.open(_only_member(archive)) as plain:
+            with archive.open(_book_member(archive)) as plain:
                 yield plain
     else:
         with raw.open("rb") as plain:
             yield plain
 
 
+def _is_skippable_frame(magic: bytes) -> bool:
+    """Whether `magic` opens a Zstandard skippable frame, as pzstd starts its files:
+    any of the sixteen magic numbers from `_ZSTD_SKIPPABLE` up."""
+    return int.from_bytes(magic, "little") >> 4 == _ZSTD_SKIPPABLE >> 4
+
+
 class _ArchiveFile(io.FileIO):
     """A ZIP archive's file, which refuses any read larger than `_MAX_ZIP_READ` while
-    `opening`. zipfile reads the central directory in one read of the size the archive
+    it is opening. zipfile reads the central directory in one read of the size the archive
     claims, and makes an object of each entry in it, before the Book's one file can be
-    told apart; the bound keeps that to about twenty thousand entries."""
+    told apart; the bound keeps that to about twenty thousand entries, which
+    `_book_member` then refuses."""
 
     def __init__(self, path: Path) -> None:
         super().__init__(path, "rb")
-        self.opening = True
+        self._opening = True
 
     def opened(self) -> None:
         """zipfile has read the central directory: reads are no longer bounded."""
-        self.opening = False
+        self._opening = False
 
     def read(self, size: int | None = -1, /) -> bytes:
-        if self.opening and (size is None or not 0 <= size <= _MAX_ZIP_READ):
+        if self._opening and (size is None or not 0 <= size <= _MAX_ZIP_READ):
             raise BookError("A ZIP Book lists too many entries.")
         return super().read(size)
 
 
-def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
+def _book_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
+    """The archive's one file, which holds the Book, once the archive and the file are
+    checked as a ZIP Book may be."""
+    if len(archive.infolist()) > _MAX_ZIP_ENTRIES:
+        raise BookError("A ZIP Book lists too many entries.")
     members = [
         info
         for info in archive.infolist()
