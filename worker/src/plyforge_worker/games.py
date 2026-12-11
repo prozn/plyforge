@@ -5,7 +5,7 @@ import logging
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import anyio
 from anyio.streams.buffered import BufferedByteReceiveStream
@@ -24,7 +24,7 @@ from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
     from plyforge_protocol import Batch, OptionValue, Perturbation
@@ -152,6 +152,79 @@ class PairTally:
         )
 
 
+class Part(NamedTuple):
+    """The pairs of a Batch one fastchess run plays: all of a plain Batch's, or one
+    Perturbation's of an SPSA Batch, which the engines play with its values."""
+
+    pair_start: int
+    pair_count: int
+    perturbation: Perturbation | None = None
+
+    @classmethod
+    def all_of(cls, batch: Batch) -> Part:
+        """All the Batch's pairs, with no Perturbation."""
+        return cls(batch.pair_start, batch.pair_count)
+
+    @classmethod
+    def of(cls, perturbation: Perturbation) -> Part:
+        """The Perturbation's pairs, played with its values."""
+        return cls(perturbation.pair_start, perturbation.pair_count, perturbation)
+
+    @property
+    def name(self) -> str:
+        """`Perturbation 7`, or `the Batch`."""
+        return "the Batch" if self.perturbation is None else f"Perturbation {self.perturbation.id}"
+
+
+class BatchTally(Protocol):
+    """A Batch's tally, plain or SPSA: the parts to play, each into its own pairs'
+    tally, and the report of what counts so far."""
+
+    @property
+    def finished(self) -> set[int]: ...
+
+    def parts(self) -> Iterator[tuple[Part, PairTally]]:
+        """Each part to play, in order, with the tally fastchess feeds as it plays it."""
+        ...
+
+    def add(self, part: Part, pairs: PairTally) -> bool:
+        """Count `part`, played into `pairs`, once fastchess is done with it. Returns
+        False when it ended too soon to count, and play goes no further."""
+        ...
+
+    def report(self) -> Report: ...
+
+
+def tally_for(batch: Batch) -> BatchTally:
+    """A fresh tally for the Batch: per Perturbation for an SPSA Batch."""
+    if batch.perturbations:
+        return PerturbationTally(batch.perturbations)
+    part = Part.all_of(batch)
+    return PlainTally(part, PairTally(pair_start=part.pair_start))
+
+
+@dataclass
+class PlainTally:
+    """A plain Batch's tally: one part, every pair counting as soon as it finishes."""
+
+    part: Part
+    pairs: PairTally
+
+    @property
+    def finished(self) -> set[int]:
+        return self.pairs.finished
+
+    def parts(self) -> Iterator[tuple[Part, PairTally]]:
+        yield self.part, self.pairs
+
+    def add(self, part: Part, pairs: PairTally) -> bool:
+        """Always counts: each pair already counted as it finished."""
+        return True
+
+    def report(self) -> Report:
+        return self.pairs.report()
+
+
 @dataclass
 class PerturbationTally:
     """An SPSA Batch's Perturbations played whole so far, each with its pairs' tally.
@@ -160,14 +233,21 @@ class PerturbationTally:
     part-played goes back to the test and is played again with fresh signs.
     """
 
+    perturbations: Sequence[Perturbation]
     whole: list[tuple[Perturbation, PairTally]] = field(default_factory=list)
 
-    def add(self, perturbation: Perturbation, pairs: PairTally) -> bool:
-        """Count `perturbation`, played into `pairs`, if all its pairs finished. Returns
-        whether they had."""
-        if len(pairs.finished) < perturbation.pair_count:
+    def parts(self) -> Iterator[tuple[Part, PairTally]]:
+        for perturbation in self.perturbations:
+            yield Part.of(perturbation), PairTally(pair_start=perturbation.pair_start)
+
+    def add(self, part: Part, pairs: PairTally) -> bool:
+        """Count the part's Perturbation if all its pairs finished. Returns whether they
+        had."""
+        if part.perturbation is None:
+            raise ValueError("an SPSA Batch's part is one of its Perturbations")
+        if len(pairs.finished) < part.pair_count:
             return False
-        self.whole.append((perturbation, pairs))
+        self.whole.append((part.perturbation, pairs))
         return True
 
     def _total(self) -> PairTally:
@@ -231,14 +311,14 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     *,
     book: Path | None = None,
     affinity: Sequence[int] | None = None,
-    perturbation: Perturbation | None = None,
+    part: Part | None = None,
     pgnout: Path | None = None,
 ) -> list[str]:
     """fastchess's arguments for a Batch between Dev's and Base's `engines`, played at
     `tc`: the test's time control scaled to this worker's speed, a clock, `MT=<ms>`,
-    `N=<nodes>` or `D=<depth>`. With a `perturbation`,
-    one of an SPSA Batch's, they play only its pairs, each engine given its side's value
-    of every tuned parameter.
+    `N=<nodes>` or `D=<depth>`. They play the `part`'s pairs, all of the Batch's when
+    not given; with a Perturbation, each engine gets its side's value of every tuned
+    parameter.
 
     A Batch with a Book plays from `book`, the worker's verified copy of it: fastchess
     shuffles it with the Batch's opening seed and starts at the first pair played, so
@@ -266,9 +346,8 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     base_options.extend(
         f"option.{name}={value}" for name, value in parse_options(batch.base_options).items()
     )
-    pair_start, pair_count = batch.pair_start, batch.pair_count
+    pair_start, pair_count, perturbation = Part.all_of(batch) if part is None else part
     if perturbation is not None:
-        pair_start, pair_count = perturbation.pair_start, perturbation.pair_count
         for parameter in perturbation.parameters:
             dev_options.append(f"option.{parameter.name}={_option_value(parameter.dev)}")
             base_options.append(f"option.{parameter.name}={_option_value(parameter.base)}")
