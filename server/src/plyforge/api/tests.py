@@ -363,7 +363,7 @@ def view_of(
         spsa_progress=spsa_progress_of(test),
         verdict=test.verdict,
         results=TestResults(
-            games=results.wins + results.losses + results.draws,
+            games=results.games,
             wins=results.wins,
             losses=results.losses,
             draws=results.draws,

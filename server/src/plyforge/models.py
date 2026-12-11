@@ -771,12 +771,13 @@ class Test(Base):
     def results(self) -> PairResults:
         """The finished pairs counted in the results: every Batch's, or those an SPRT's
         verdict was reached on."""
-        return self.verdict_results or self.reported_results
+        verdict = self.verdict_results
+        return self.reported_results if verdict is None else verdict
 
     @property
     def reported_results(self) -> PairResults:
         """The finished pairs of every Batch, including any after an SPRT's verdict."""
-        return sum((batch.results for batch in self.batches), start=PairResults.none())
+        return sum((batch.results for batch in self.batches), start=PairResults.empty())
 
     @property
     def build_failing(self) -> bool:

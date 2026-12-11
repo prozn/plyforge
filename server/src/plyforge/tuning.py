@@ -264,7 +264,7 @@ def finished_perturbations(
         covered.update(_pairs(perturbation))
     if covered != finished:
         raise ResultsError("The finished pairs are not those of whole Perturbations.")
-    total = sum((result.results for result in report.perturbations), start=PairResults.none())
+    total = sum((result.results for result in report.perturbations), start=PairResults.empty())
     if total != report.results:
         raise ResultsError("The report's totals are not those of its Perturbations.")
     return sorted(new, key=lambda pair: pair[0].id)

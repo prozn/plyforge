@@ -493,7 +493,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
                 concurrency=slots,
                 created_at=now,
                 lease_expires_at=now + LEASE,
-                results=PairResults.none(),
+                results=PairResults.empty(),
                 endings={},
             )
             return await _lease(db, services, test, batch)

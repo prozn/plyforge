@@ -35,14 +35,14 @@ def test_results_add_up_count_by_count() -> None:
     total = results([1, 0, 0, 0, 1], 2, 2, 0) + results([0, 1, 1, 1, 0], 2, 2, 2)
 
     assert total == results([1, 1, 1, 1, 1], 4, 4, 2)
-    assert total.pairs == 5  # noqa: PLR2004  # the five pairs added
+    assert (total.pairs, total.games) == (5, 10)
 
 
 def test_no_results_add_nothing() -> None:
     one = results([0, 0, 0, 0, 1], 2, 0, 0)
 
-    assert sum([one, one], start=PairResults.none()) == results([0, 0, 0, 0, 2], 4, 0, 0)
-    assert PairResults.none().pairs == 0
+    assert sum([one, one], start=PairResults.empty()) == results([0, 0, 0, 0, 2], 4, 0, 0)
+    assert PairResults.empty().pairs == 0
 
 
 def test_messages_carrying_results_compare_by_their_results_alone() -> None:

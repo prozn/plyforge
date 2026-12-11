@@ -62,8 +62,9 @@ class _FinishedGame(NamedTuple):
     pgn_id: int  # its `GameId` in fastchess's PGN
 
 
-def _pair_results(points: list[float]) -> PairResults:
+def _pair_results(first: float, second: float) -> PairResults:
     """One pair's results from Dev's points in its two games."""
+    points = (first, second)
     pentanomial = [0] * 5
     pentanomial[int(sum(points) * 2)] = 1
     wins, losses = points.count(1.0), points.count(0.0)
@@ -83,7 +84,7 @@ class PairTally:
     """
 
     pair_start: int
-    results: PairResults = field(default_factory=PairResults.none)
+    results: PairResults = field(default_factory=PairResults.empty)
     endings: Counter[Termination] = field(default_factory=Counter)
     finished: set[int] = field(default_factory=set)
     # The `GameId`s fastchess gives each finished pair's games in its PGN.
@@ -119,7 +120,8 @@ class PairTally:
         if len(pair) < 2:  # noqa: PLR2004  # two games make a pair
             return
         del self._played[round_]
-        self.results += _pair_results([played.points for played in pair])
+        first, second = pair
+        self.results += _pair_results(first.points, second.points)
         for played in pair:
             self._count_ending(played.termination)
         number = self.pair_start + round_ - 1

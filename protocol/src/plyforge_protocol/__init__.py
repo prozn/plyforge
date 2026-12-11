@@ -751,7 +751,7 @@ class PairResults(Message):
     draws: Count
 
     @staticmethod
-    def none() -> PairResults:
+    def empty() -> PairResults:
         """No pairs at all: what adding up no results gives."""
         return PairResults(pentanomial=[0] * 5, wins=0, losses=0, draws=0)
 
@@ -769,6 +769,10 @@ class PairResults(Message):
     def pairs(self) -> int:
         return sum(self.pentanomial)
 
+    @property
+    def games(self) -> int:
+        return self.wins + self.losses + self.draws
+
     def _counts(self) -> list[int]:
         return [*self.pentanomial, self.wins, self.losses, self.draws]
 
@@ -777,7 +781,7 @@ class PairResults(Message):
         WW leave at least so many wins, losses and draws, and the same points."""
         ll, ld, middle, wd, ww = self.pentanomial
         return (
-            self.wins + self.losses + self.draws == 2 * self.pairs
+            self.games == 2 * self.pairs
             and self.wins >= 2 * ww + wd
             and self.losses >= 2 * ll + ld
             and self.draws >= ld + wd
