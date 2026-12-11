@@ -580,6 +580,30 @@ def _same_totals(batch: models.Batch, report: Report) -> bool:
     )
 
 
+def _check_counts_grow(
+    batch: models.Batch, known: set[int], finished: set[int], report: Report
+) -> None:
+    """Refuse a report whose counts don't follow from the Batch's.
+
+    Every count in a cumulative report only grows as pairs finish: a pentanomial bucket,
+    wins, losses, draws or an ending. A report of the same pairs counts them the same.
+    """
+    if known == finished and not _same_totals(batch, report):
+        raise _invalid("The report counts the same finished pairs differently.")
+    if known < finished and _counts_shrink(batch, report):
+        raise _invalid("The report counts less of something than an earlier report did.")
+
+
+def _counts_shrink(batch: models.Batch, report: Report) -> bool:
+    """Whether the report counts fewer of something than the Batch already has."""
+    stored = [*batch.pentanomial, batch.wins, batch.losses, batch.draws]
+    reported = [*report.pentanomial, report.wins, report.losses, report.draws]
+    endings = _endings(report)
+    return any(new < old for old, new in zip(stored, reported, strict=True)) or any(
+        endings.get(ending, 0) < count for ending, count in batch.endings.items()
+    )
+
+
 def sprt_verdict(llr: float, sprt: stats.Sprt) -> models.Verdict | None:
     """Passed once the LLR crosses the upper Wald bound, failed once it crosses the lower.
 
@@ -930,7 +954,8 @@ async def record_report(
     """Replace the Batch's totals with the cumulative report and finish the test when done.
 
     A report that finishes no pair the Batch didn't already have finished (a replay,
-    or an older report arriving late) leaves the totals alone. A finished or cancelled
+    or an older report arriving late) leaves the totals alone. One that finishes more
+    pairs must count at least as much of everything as the Batch has. A finished or cancelled
     test still stores its Batches' reports, and the worker is told to stop. They count
     in its results unless an SPRT verdict froze them. A paused test also tells the
     worker to stop, and ends the Batch's lease so its unfinished pairs go back to the
@@ -958,8 +983,7 @@ async def record_report(
         )
     pairs_before = sum(test.reported_pentanomial)
     known = _pair_set(batch.finished)
-    if known == finished and not _same_totals(batch, report):
-        raise _invalid("The report counts the same finished pairs differently.")
+    _check_counts_grow(batch, known, finished, report)
     if known <= finished:
         batch.finished = format_pair_ranges(finished)
         batch.pentanomial = list(report.pentanomial)
