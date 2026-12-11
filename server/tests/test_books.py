@@ -87,10 +87,11 @@ async def test_a_member_uploads_an_epd_book_which_is_counted_and_stored(
     assert listed == {"items": [book], "total": 1, "limit": 50, "offset": 0}
 
 
-def zipped(content: bytes, *names: str) -> bytes:
-    """A ZIP archive holding `content` under each name, `book.epd` by default."""
+def zipped(content: bytes, *names: str, method: int = zipfile.ZIP_DEFLATED) -> bytes:
+    """A ZIP archive holding `content` under each name, `book.epd` by default,
+    compressed with `method`."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(buffer, "w", method) as archive:
         for name in names or ("book.epd",):
             archive.writestr(name, content)
     return buffer.getvalue()

@@ -4,13 +4,18 @@ Uploads come through `take_in`: it decompresses the file (plain,
 gzip, ZIP or Zstandard, told apart by their first bytes), checks the EPD or PGN text
 inside line by line, counts its playable positions and hashes it, without ever holding
 it in memory. A byte order mark is left out, since fastchess would read it as part of
-the first position. A `BookStore` keeps each Book's plain text under `/data/books`, named
+the first position. What an upload may make intake hold is bounded too, whatever the
+cap: lines of at most 1 MB, ZIP archives stored or compressed with Deflate with a
+small table of contents, and Zstandard frames with windows of at most 8 MB.
+
+A `BookStore` keeps each Book's plain text under `/data/books`, named
 by the full SHA-256 of that text, so equal Books share one file however they arrived.
 """
 
 import contextlib
 import gzip
 import hashlib
+import io
 import re
 import tempfile
 import zipfile
@@ -37,8 +42,31 @@ _CHUNK = 1 << 20
 _GZIP = b"\x1f\x8b"
 _ZIP = b"PK\x03\x04"
 _ZSTD = b"\x28\xb5\x2f\xfd"
+# The first of the magic numbers of Zstandard's skippable frames, which decoders pass
+# over; the last four bits may be anything.
+_ZSTD_SKIPPABLE = 0x184D2A50
 _BOM = b"\xef\xbb\xbf"
+# The decoder allocates the window a Zstandard frame declares. The format asks every
+# decoder to manage 8 MB, and zstd makes no more at levels up to 19 without --long.
+_ZSTD_OPTIONS = {zstd.DecompressionParameter.window_log_max: 23}
+# The ZIP compression methods a Book may use. The others, such as LZMA and BZIP2, may
+# allocate far more memory than the Book holds before the cap is reached.
+_ZIP_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_ZIP_ENCRYPTED = 0x1
+# The most zipfile may read at once while it opens an archive: its central directory,
+# or the last 64 KB, where it looks for the record that ends it.
+_MAX_ZIP_READ = MB
+# The most entries a ZIP Book may list. Folders and macOS's metadata are passed over
+# in looking for its one file, and the Finder adds three entries at most.
+_MAX_ZIP_ENTRIES = 64
 _LINE_END = re.compile(rb"\r\n|\r|\n")
+# The longest line a Book may have. A line is checked whole, so it is held whole; no
+# EPD position or PGN line comes near this.
+_MAX_LINE = MB
+# ASCII control bytes but tab (CR and LF end lines): none belongs in a position or a
+# game, and fastchess on the workers would read them. Bytes past ASCII are kept, as
+# names may be UTF-8.
+_CONTROL = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 class BookError(Exception):
@@ -258,18 +286,51 @@ def _plain(raw: Path) -> Generator[_Readable]:
     if magic.startswith(_GZIP):
         with gzip.open(raw, "rb") as plain:
             yield plain
-    elif magic == _ZSTD:
-        with zstd.open(raw, "rb") as plain:
+    elif magic == _ZSTD or _is_skippable_frame(magic):
+        with zstd.open(raw, "rb", options=_ZSTD_OPTIONS) as plain:
             yield plain
     elif magic == _ZIP:
-        with zipfile.ZipFile(raw) as archive, archive.open(_only_member(archive)) as plain:
-            yield plain
+        with _ArchiveFile(raw) as file, zipfile.ZipFile(file) as archive:
+            file.opened()
+            with archive.open(_book_member(archive)) as plain:
+                yield plain
     else:
         with raw.open("rb") as plain:
             yield plain
 
 
-def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
+def _is_skippable_frame(magic: bytes) -> bool:
+    """Whether `magic` opens a Zstandard skippable frame, as pzstd starts its files:
+    any of the sixteen magic numbers from `_ZSTD_SKIPPABLE` up."""
+    return int.from_bytes(magic, "little") >> 4 == _ZSTD_SKIPPABLE >> 4
+
+
+class _ArchiveFile(io.FileIO):
+    """A ZIP archive's file, which refuses any read larger than `_MAX_ZIP_READ` while
+    it is opening. zipfile reads the central directory in one read of the size the archive
+    claims, and makes an object of each entry in it, before the Book's one file can be
+    told apart; the bound keeps that to about twenty thousand entries, which
+    `_book_member` then refuses."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path, "rb")
+        self._opening = True
+
+    def opened(self) -> None:
+        """zipfile has read the central directory: reads are no longer bounded."""
+        self._opening = False
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self._opening and (size is None or not 0 <= size <= _MAX_ZIP_READ):
+            raise BookError("A ZIP Book lists too many entries.")
+        return super().read(size)
+
+
+def _book_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
+    """The archive's one file, which holds the Book, once the archive and the file are
+    checked as a ZIP Book may be."""
+    if len(archive.infolist()) > _MAX_ZIP_ENTRIES:
+        raise BookError("A ZIP Book lists too many entries.")
     members = [
         info
         for info in archive.infolist()
@@ -277,7 +338,15 @@ def _only_member(archive: zipfile.ZipFile) -> zipfile.ZipInfo:
     ]
     if len(members) != 1:
         raise BookError(f"A ZIP Book holds one file; this one holds {len(members)}.")
-    return members[0]
+    member = members[0]
+    if member.flag_bits & _ZIP_ENCRYPTED:
+        raise BookError("A ZIP Book may not be encrypted.")
+    if member.compress_type not in _ZIP_METHODS:
+        raise BookError(
+            "A ZIP Book is stored or compressed with Deflate, as most tools make them;"
+            " compress it again, or upload it as gzip or Zstandard."
+        )
+    return member
 
 
 # --- Intake ------------------------------------------------------------------------
@@ -339,17 +408,22 @@ class _Lines:
         self._reader: _Reader | None = None
         self._number = 0
         self._pending = b""
-        # Blank lines before the reader is chosen, given to it once it is.
-        self._blank: list[tuple[int, str]] = []
+        # The first blank line that is not empty, before the reader is chosen: given
+        # to it once it is, as EPD refuses it. Readers skip every other blank line.
+        self._first_spaces: tuple[int, str] | None = None
 
     def feed(self, chunk: bytes) -> None:
         data = self._pending + chunk
-        # A CR at the end may be the first half of a CRLF.
-        held = b"\r" if data.endswith(b"\r") else b""
-        *lines, self._pending = _LINE_END.split(data.removesuffix(held))
-        self._pending += held
-        for line in lines:
-            self._line(line)
+        start = 0
+        for end in _LINE_END.finditer(data):
+            if end.end() == len(data) and end[0] == b"\r":
+                break  # It may be the first half of a CRLF.
+            self._line(data[start : end.start()])
+            start = end.end()
+        self._pending = data[start:]
+        # Less the CR that may yet be half of a CRLF.
+        if len(self._pending.removesuffix(b"\r")) > _MAX_LINE:
+            raise _too_long(self._number + 1)
 
     def finish(self) -> _Reader:
         """The reader, once every line has been read. Raises BookError for a Book with
@@ -366,16 +440,25 @@ class _Lines:
 
     def _line(self, raw_line: bytes) -> None:
         self._number += 1
+        if len(raw_line) > _MAX_LINE:
+            raise _too_long(self._number)
+        if control := _CONTROL.search(raw_line):
+            raise BookError(f"Line {self._number} has a control byte, \\x{control[0][0]:02x}.")
         # Latin-1 decodes any bytes; what is checked is ASCII either way.
         text = raw_line.decode("latin-1")
         if self._reader is None:
             if not text.strip():
-                self._blank.append((self._number, text))
+                if text and self._first_spaces is None:
+                    self._first_spaces = (self._number, text)
                 return
             self._reader = _Pgn() if _looks_like_pgn(text) else _Epd()
-            for number, blank in self._blank:
-                self._reader.line(number, blank)
+            if self._first_spaces is not None:
+                self._reader.line(*self._first_spaces)
         self._reader.line(self._number, text)
+
+
+def _too_long(number: int) -> BookError:
+    return BookError(f"Line {number} is longer than {_MAX_LINE // MB} MB.")
 
 
 # --- Storage -----------------------------------------------------------------------
