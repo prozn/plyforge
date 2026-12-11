@@ -322,6 +322,7 @@ async def test_a_report_refused_as_expired_stays_refused_after_a_restart(
     died = uuid.uuid4()
     async with start_instance() as instance:
         test_id, token = await setup_test(instance, stub_engine, games=400)
+        cookie = instance.client.cookies["plyforge_session"]
         async with raw_worker(instance, token, THREADS, died) as dies:
             lost = await dies.request_batch()
             assert lost is not None
@@ -332,6 +333,7 @@ async def test_a_report_refused_as_expired_stays_refused_after_a_restart(
         instance.clock.advance(2 * LEASE)
 
     async with start_instance() as instance, raw_worker(instance, token, THREADS, died) as dies:
+        instance.client.cookies["plyforge_session"] = cookie
         again = await dies.report(lost["id"], **drawn_pairs("0-1", 2))
         counted = await results(instance, test_id)
 
