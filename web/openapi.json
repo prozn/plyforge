@@ -4115,6 +4115,59 @@
         "title": "PresetUpdate",
         "type": "object"
       },
+      "PreviewProblemDetail": {
+        "description": "A preview refused for its settings, with what it resolved besides: each setting\nthat resolved, as a preview gives it, so a form can show the defaults beside the\nproblems. None when the settings that resolved don't make a whole preview.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssue"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "default": "about:blank",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "errors"
+        ],
+        "title": "PreviewProblemDetail",
+        "type": "object"
+      },
       "ProblemDetail": {
         "description": "An error, as RFC 9457 problem details. `type` names the kind of problem.",
         "properties": {
@@ -11952,7 +12005,7 @@
     },
     "/api/v1/tests/preview": {
       "post": {
-        "description": "Resolve a draft as creating it now would, without pinning its Revisions: each\nsetting's effective value, the layer that gave it and every layer that gave one.",
+        "description": "Resolve a draft as creating it now would, without pinning its Revisions: each\nsetting's effective value, the layer that gave it and every layer that gave one.\nA draft refused for its settings answers with their problems and, under `preview`,\nthe settings that did resolve, when they make a whole preview.",
         "operationId": "preview_test",
         "requestBody": {
           "content": {
@@ -11979,7 +12032,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                  "$ref": "#/components/schemas/PreviewProblemDetail"
                 }
               }
             },

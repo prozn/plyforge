@@ -75,8 +75,11 @@ class Invalid(Problem):
 
 
 def problem_response(body: ProblemDetail, headers: Mapping[str, str] | None = None) -> JSONResponse:
+    """The problem's response, leaving out its own members that are None. A value it
+    carries, such as a refused preview's, keeps its nulls."""
+    members = body.model_dump(mode="json")
     return JSONResponse(
-        body.model_dump(mode="json", exclude_none=True),
+        {name: value for name, value in members.items() if value is not None},
         status_code=body.status,
         media_type=MEDIA_TYPE,
         headers=headers,

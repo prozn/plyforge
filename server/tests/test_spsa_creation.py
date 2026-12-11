@@ -118,6 +118,73 @@ async def test_the_parameters_come_from_an_engine_never_the_instance(
     assert body["settings"]["games"] is None
 
 
+async def test_a_preview_refused_for_its_settings_carries_what_resolved(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """A new SPSA test starts without Parameters, which no default gives: the form
+    still shows the defaults that did resolve, from the refusal's partial preview."""
+    await instance.register_stub_engine(stub_engine)
+
+    refused = await instance.client.post("/api/v1/tests/preview", json=spsa_draft())
+
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
+    body = refused.json()
+    assert [e["loc"] for e in body["errors"]] == [["settings", "parameters"]]
+    settings = body["preview"]["settings"]
+    assert settings["parameters"] is None
+    assert (settings["iterations"], settings["spsa_alpha"], settings["spsa_gamma"]) == (
+        10_000,
+        0.602,
+        0.101,
+    )
+    assert settings["a_ratio"] == SHIPPED_A_RATIO
+    sources = body["preview"]["sources"]
+    schedule = ("iterations", "spsa_alpha", "spsa_gamma", "a_ratio")
+    assert {sources[name] for name in schedule} == {"instance"}
+    assert "parameters" not in sources
+    assert "parameters" not in body["preview"]["stack"]
+
+
+async def test_a_draft_refused_before_it_resolves_carries_no_preview(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+    body = spsa_draft(parameters=[FUTILITY], preset="Nowhere")
+
+    for endpoint in ("/api/v1/tests/preview", "/api/v1/tests"):
+        refused = await instance.client.post(endpoint, json=body)
+        assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
+        assert [e["loc"] for e in refused.json()["errors"]] == [["body", "preset"]]
+        assert "preview" not in refused.json()
+
+
+async def test_a_scheduling_override_a_member_may_not_set_previews_nothing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Refused for who gives it, not for its settings: no preview, even beside a setting
+    that no default gives."""
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+
+    refused = await bob.post("/api/v1/tests/preview", json=spsa_draft(priority=5))
+
+    assert refused.status_code == HTTPStatus.FORBIDDEN, refused.text
+    assert refused.json()["type"] == "priority-forbidden"
+    assert "preview" not in refused.json()
+
+
+async def test_creation_refused_for_its_settings_carries_no_preview(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.register_stub_engine(stub_engine)
+
+    refused = await instance.client.post("/api/v1/tests", json=spsa_draft())
+
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
+    assert [e["loc"] for e in refused.json()["errors"]] == [["settings", "parameters"]]
+    assert "preview" not in refused.json()
+
+
 # Each parameter is checked by `spsa.Schedule.derive`, whose refusals `test_spsa` covers:
 # "start" stands for them all here.
 @pytest.mark.parametrize(

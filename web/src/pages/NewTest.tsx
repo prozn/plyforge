@@ -59,6 +59,7 @@ import {
   presetNotes,
   recall,
   referenceNpsNote,
+  refusedPreview,
   remember,
   type SettingRow,
   type Side,
@@ -236,7 +237,19 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
   const preview = useQuery({
     queryKey: [...getPreviewTestMutationKey(), draft],
     // Each preview keeps the draft it resolved, so what it shows pairs with its Engines.
-    queryFn: draft ? async () => ({ preview: await previewTest(draft), draft }) : skipToken,
+    // A draft refused for its settings, as a new SPSA test is until it has Parameters,
+    // still shows the settings that resolved, beside the refusal's problems.
+    queryFn: draft
+      ? async () => {
+          try {
+            return { preview: await previewTest(draft), draft, refused: null };
+          } catch (error) {
+            const refusal = refusedPreview(error);
+            if (refusal === undefined) throw error;
+            return { preview: refusal.preview, draft, refused: refusal.problem };
+          }
+        }
+      : skipToken,
     placeholderData: keepPreviousData,
     retry: false,
   });
@@ -266,7 +279,8 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
     mutation.isError &&
     draft !== null &&
     JSON.stringify(mutation.variables) === JSON.stringify(creating(draft, title, description));
-  const problems = fieldErrors(submittedNow ? mutation.error : preview.error, type);
+  const refused = preview.isPlaceholderData ? null : (preview.data?.refused ?? null);
+  const problems = fieldErrors(submittedNow ? mutation.error : (preview.error ?? refused), type);
   const notices = noticesByField(preview.data?.preview.notices ?? [], type);
   // The settings shown are the last that resolved; the current draft's didn't, or
   // haven't yet.

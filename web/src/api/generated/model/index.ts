@@ -1641,6 +1641,103 @@ export interface PresetUpdate {
   settings?: PresetSettings | null;
 }
 
+export interface ValidationIssue {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
+export type SettingPath = (typeof SettingPath)[keyof typeof SettingPath];
+
+export const SettingPath = {
+  tc: "tc",
+  games: "games",
+  elo0: "elo0",
+  elo1: "elo1",
+  elo_model: "elo_model",
+  alpha: "alpha",
+  beta: "beta",
+  iterations: "iterations",
+  spsa_alpha: "spsa_alpha",
+  spsa_gamma: "spsa_gamma",
+  a_ratio: "a_ratio",
+  pairs_per_perturbation: "pairs_per_perturbation",
+  parameters: "parameters",
+  scale_method: "scale_method",
+  syzygy: "syzygy",
+  resign: "resign",
+  draw: "draw",
+  book: "book",
+  save_pgns: "save_pgns",
+  priority: "priority",
+  throughput: "throughput",
+  profile: "profile",
+  devprofile: "dev.profile",
+  baseprofile: "base.profile",
+  network: "network",
+  devnetwork: "dev.network",
+  basenetwork: "base.network",
+  threads: "threads",
+  devthreads: "dev.threads",
+  basethreads: "base.threads",
+  hash: "hash",
+  devhash: "dev.hash",
+  basehash: "base.hash",
+  options: "options",
+  devoptions: "dev.options",
+  baseoptions: "base.options",
+  baseref: "base.ref",
+} as const;
+
+/**
+ * The layer a setting's value came from.
+ */
+export type Source = (typeof Source)[keyof typeof Source];
+
+export const Source = {
+  instance: "instance",
+  engine: "engine",
+  preset: "preset",
+  override: "override",
+  edited: "edited",
+} as const;
+
+/**
+ * A layer that gave a setting a value.
+ */
+export interface SettingLayer {
+  applied: boolean;
+  label: string;
+  source: Source;
+  value: JsonValue | null;
+}
+
+/**
+ * What creating a draft now would give: each setting's effective value, the layer
+ * that gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one
+ * configuration), and every layer that gave one, lowest first.
+ */
+export interface TestPreview {
+  notices: Notice[];
+  settings: EffectiveSettings;
+  sources: Partial<Record<SettingPath, Source>>;
+  stack: Partial<Record<SettingPath, SettingLayer[]>>;
+}
+
+/**
+ * A preview refused for its settings, with what it resolved besides: each setting
+ * that resolved, as a preview gives it, so a form can show the defaults beside the
+ * problems. None when the settings that resolved don't make a whole preview.
+ */
+export interface PreviewProblemDetail {
+  detail?: string | null;
+  errors: ValidationIssue[];
+  preview?: TestPreview | null;
+  status: number;
+  title: string;
+  type?: string;
+}
+
 /**
  * An error, as RFC 9457 problem details. `type` names the kind of problem.
  */
@@ -1713,71 +1810,6 @@ export interface Revision {
   ref: string;
   sha: string;
 }
-
-/**
- * The layer a setting's value came from.
- */
-export type Source = (typeof Source)[keyof typeof Source];
-
-export const Source = {
-  instance: "instance",
-  engine: "engine",
-  preset: "preset",
-  override: "override",
-  edited: "edited",
-} as const;
-
-/**
- * A layer that gave a setting a value.
- */
-export interface SettingLayer {
-  applied: boolean;
-  label: string;
-  source: Source;
-  value: JsonValue | null;
-}
-
-export type SettingPath = (typeof SettingPath)[keyof typeof SettingPath];
-
-export const SettingPath = {
-  tc: "tc",
-  games: "games",
-  elo0: "elo0",
-  elo1: "elo1",
-  elo_model: "elo_model",
-  alpha: "alpha",
-  beta: "beta",
-  iterations: "iterations",
-  spsa_alpha: "spsa_alpha",
-  spsa_gamma: "spsa_gamma",
-  a_ratio: "a_ratio",
-  pairs_per_perturbation: "pairs_per_perturbation",
-  parameters: "parameters",
-  scale_method: "scale_method",
-  syzygy: "syzygy",
-  resign: "resign",
-  draw: "draw",
-  book: "book",
-  save_pgns: "save_pgns",
-  priority: "priority",
-  throughput: "throughput",
-  profile: "profile",
-  devprofile: "dev.profile",
-  baseprofile: "base.profile",
-  network: "network",
-  devnetwork: "dev.network",
-  basenetwork: "base.network",
-  threads: "threads",
-  devthreads: "dev.threads",
-  basethreads: "base.threads",
-  hash: "hash",
-  devhash: "dev.hash",
-  basehash: "base.hash",
-  options: "options",
-  devoptions: "dev.options",
-  baseoptions: "base.options",
-  baseref: "base.ref",
-} as const;
 
 export interface SetupRequest {
   /**
@@ -2183,18 +2215,6 @@ export interface TestPausedEnvelope {
 }
 
 /**
- * What creating a draft now would give: each setting's effective value, the layer
- * that gave it by path (`tc`, `dev.threads`, or `threads` for an SPSA test's one
- * configuration), and every layer that gave one, lowest first.
- */
-export interface TestPreview {
-  notices: Notice[];
-  settings: EffectiveSettings;
-  sources: Partial<Record<SettingPath, Source>>;
-  stack: Partial<Record<SettingPath, SettingLayer[]>>;
-}
-
-/**
  * A worker was Blocked from the test. `test.build_failing` says whether the test now
  * shows "Build failing".
  */
@@ -2454,12 +2474,6 @@ export const UserUpdateStatus = {
 export interface UserUpdate {
   role?: Role | null;
   status?: UserUpdateStatus;
-}
-
-export interface ValidationIssue {
-  loc: (string | number)[];
-  msg: string;
-  type: string;
 }
 
 export interface ValidationProblemDetail {

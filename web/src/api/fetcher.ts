@@ -12,6 +12,8 @@ export class ApiProblem extends Error implements ProblemDetail {
   readonly status: number;
   readonly detail: string | null;
   readonly errors: ValidationIssue[];
+  /** The problem as the server sent it, with any members an endpoint adds. */
+  readonly body: object;
 
   constructor(problem: ProblemDetail & { errors?: ValidationIssue[] }) {
     super(problem.detail ?? problem.title);
@@ -21,6 +23,7 @@ export class ApiProblem extends Error implements ProblemDetail {
     this.status = problem.status;
     this.detail = problem.detail ?? null;
     this.errors = problem.errors ?? [];
+    this.body = problem;
   }
 }
 
