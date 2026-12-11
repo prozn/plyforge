@@ -139,7 +139,8 @@ async def test_a_preview_refused_for_its_settings_carries_what_resolved(
     )
     assert settings["a_ratio"] == SHIPPED_A_RATIO
     sources = body["preview"]["sources"]
-    assert sources["iterations"] == sources["a_ratio"] == "instance"
+    schedule = ("iterations", "spsa_alpha", "spsa_gamma", "a_ratio")
+    assert {sources[name] for name in schedule} == {"instance"}
     assert "parameters" not in sources
     assert "parameters" not in body["preview"]["stack"]
 
@@ -155,6 +156,21 @@ async def test_a_draft_refused_before_it_resolves_carries_no_preview(
         assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, refused.text
         assert [e["loc"] for e in refused.json()["errors"]] == [["body", "preset"]]
         assert "preview" not in refused.json()
+
+
+async def test_a_scheduling_override_a_member_may_not_set_previews_nothing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Refused for who gives it, not for its settings: no preview, even beside a setting
+    that no default gives."""
+    await instance.register_stub_engine(stub_engine)
+    bob = await instance.join("bob")
+
+    refused = await bob.post("/api/v1/tests/preview", json=spsa_draft(priority=5))
+
+    assert refused.status_code == HTTPStatus.FORBIDDEN, refused.text
+    assert refused.json()["type"] == "priority-forbidden"
+    assert "preview" not in refused.json()
 
 
 async def test_creation_refused_for_its_settings_carries_no_preview(

@@ -12036,7 +12036,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "The request failed validation"
           },
           "4XX": {
             "content": {

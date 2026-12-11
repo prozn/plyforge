@@ -393,7 +393,8 @@ describe("A preview refused for its settings", () => {
   };
 
   it("carries the settings that resolved", async () => {
-    expect(refusedPreview(await refusal({ preview: partial }))).toEqual(partial);
+    const problem = await refusal({ preview: partial });
+    expect(refusedPreview(problem)).toEqual({ problem, preview: partial });
   });
 
   it("carries none when the server sent none, or something else", async () => {

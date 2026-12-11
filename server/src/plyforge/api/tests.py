@@ -666,12 +666,12 @@ def _base_ref(ref: str | None, base_engine: models.Engine) -> Resolved:
 
 def _check_scheduling(user: models.User, resolution: Resolution) -> None:
     """Only an approver may choose a priority or throughput other than the one the
-    defaults give."""
+    defaults give. A setting that didn't resolve is the resolution's error, not this."""
     if may_set_scheduling(user):
         return
     for setting in SCHEDULING_SETTINGS:
-        resolved = resolution.settings[setting]
-        if resolved.source != Source.OVERRIDE:
+        resolved = resolution.settings.get(setting)
+        if resolved is None or resolved.source != Source.OVERRIDE:
             continue
         below = [entry for entry in resolved.stack if entry.source != Source.OVERRIDE]
         if not below or below[-1].value != resolved.value:
@@ -722,17 +722,22 @@ def _spsa_schedule(settings: EffectiveSettings) -> tuple[list[spsa.Parameter], s
     )
 
 
-class _RefusedPreview(Problem):
+class _RefusedPreview(Invalid):
     """A preview refused for its settings, carrying the preview of those that resolved."""
 
     def __init__(self, issues: list[ValidationIssue], preview: TestPreview | None) -> None:
-        super().__init__(HTTPStatus.UNPROCESSABLE_CONTENT, "validation-error", errors=issues)
+        super().__init__(issues)
         self.body = PreviewProblemDetail(**self.body.model_dump(), preview=preview)
 
 
 @router.post(
     "/preview",
-    responses={HTTPStatus.UNPROCESSABLE_CONTENT: {"model": PreviewProblemDetail}},
+    responses={
+        HTTPStatus.UNPROCESSABLE_CONTENT: {
+            "model": PreviewProblemDetail,
+            "description": "The request failed validation",
+        }
+    },
 )
 async def preview_test(
     body: TestDraft, user: CurrentUser, db: Db, services: ServicesDep
@@ -742,13 +747,14 @@ async def preview_test(
     A draft refused for its settings answers with their problems and, under `preview`,
     the settings that did resolve, when they make a whole preview."""
     draft = await _resolution(db, services, body)
+    # Before the settings' problems: a refusal for who gives an Override previews nothing.
+    _check_scheduling(user, draft.resolution)
     if errors := draft.resolution.errors:
         try:
             partial = _preview(draft)
         except ValidationError:
             partial = None
         raise _RefusedPreview(errors, partial)
-    _check_scheduling(user, draft.resolution)
     return _preview(draft)
 
 

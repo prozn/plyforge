@@ -113,8 +113,10 @@ test("an SPSA test has one Tuned configuration, which its clone keeps", async ({
   await expect(page.getByTestId("setting-parameters")).toContainText(
     "No default gives the Parameters.",
   );
-  const iterations = page.getByTestId("setting-iterations");
-  await expect(iterations.getByTestId("source-tag")).toHaveText("Instance");
+  for (const path of ["iterations", "spsa_alpha", "spsa_gamma", "a_ratio"]) {
+    const row = page.getByTestId(`setting-${path}`);
+    await expect(row.getByTestId("source-tag")).toHaveText("Instance");
+  }
 
   const defaults = "/api/v1/engines/stub/defaults/spsa";
   const parameter = { name: "Aggression", kind: "int", start: 100, min: 0, max: 200 };

@@ -1,7 +1,6 @@
 import { keepPreviousData, skipToken, useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
-import { ApiProblem } from "@/api/fetcher";
 import {
   createPreset,
   createTest,
@@ -245,9 +244,9 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           try {
             return { preview: await previewTest(draft), draft, refused: null };
           } catch (error) {
-            const partial = refusedPreview(error);
-            if (partial === undefined || !(error instanceof ApiProblem)) throw error;
-            return { preview: partial, draft, refused: error };
+            const refusal = refusedPreview(error);
+            if (refusal === undefined) throw error;
+            return { preview: refusal.preview, draft, refused: refusal.problem };
           }
         }
       : skipToken,

@@ -15,6 +15,7 @@ import {
   type FormSettingPath,
   formatValue,
   type Group,
+  isRecord,
   NO_FILES,
   type Overrides,
   type OverrideValue,
@@ -404,10 +405,6 @@ export function matchesShownPath(field: string, shown: ReadonlySet<string>): boo
   return false;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** Whether `value` has a preview's shape. Like every response, its values are trusted. */
 function isTestPreview(value: unknown): value is TestPreview {
   return (
@@ -420,12 +417,15 @@ function isTestPreview(value: unknown): value is TestPreview {
 }
 
 /**
- * The settings that resolved in a preview refused for its settings, which the server
- * sends beside the problems; none for any other error.
+ * A preview refused for its settings: its problem, and the settings that resolved, which
+ * the server sends beside the problems. None for any other error.
  */
-export function refusedPreview(error: unknown): TestPreview | undefined {
+export function refusedPreview(
+  error: unknown,
+): { problem: ApiProblem; preview: TestPreview } | undefined {
   if (!(error instanceof ApiProblem) || !("preview" in error.body)) return undefined;
-  return isTestPreview(error.body.preview) ? error.body.preview : undefined;
+  const preview = error.body.preview;
+  return isTestPreview(preview) ? { problem: error, preview } : undefined;
 }
 
 /**
