@@ -10,8 +10,6 @@ transaction, so it is kept exactly when the change is.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from plyforge.models import AuditAction, AuditEntry, AuditSubject
 
 if TYPE_CHECKING:
@@ -147,17 +145,6 @@ def record_test_event(
 def history_of(test_id: int) -> list[ColumnElement[bool]]:
     """The conditions on the entries of a test's History."""
     return [AuditEntry.subject_type == AuditSubject.TEST, AuditEntry.subject_id == str(test_id)]
-
-
-async def test_creation_details(db: AsyncSession, test_id: int) -> dict[str, JsonValue]:
-    """Read the audit details recorded when a test was created, if still available."""
-    details = await db.scalar(
-        select(AuditEntry.details)
-        .where(*history_of(test_id), AuditEntry.action == AuditAction.TEST_CREATED)
-        .order_by(AuditEntry.id)
-        .limit(1)
-    )
-    return details or {}
 
 
 @dataclass(frozen=True)

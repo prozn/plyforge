@@ -105,3 +105,77 @@ async def test_0033_renames_make_args_in_profiles_and_snapshots(empty_database: 
     for build in builds:
         assert "make_args" not in build
         assert BuildSnapshot.stored(build).make_variables == ("TUNE=1",)
+
+
+async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_them(
+    empty_database: str,
+) -> None:
+    """0040 rebuilds each test's settings as created from its columns: only the ones its
+    stack resolved, no Book or adjudication as before them, and an edited priority from
+    its History, or left out without one there. A test from before the stack gets none."""
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config(empty_database), "0039")
+    sources = {
+        "tc": "instance",
+        "games": "instance",
+        "priority": "edited",
+        "throughput": "edited",
+        "dev.threads": "instance",
+        "base.threads": "instance",
+    }
+    engine = create_async_engine(empty_database, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in (
+            "INSERT INTO users (id, username, github_id, status, role, created_at) "
+            "VALUES (1, 'alice', 1, 'active', 'admin', now())",
+            "INSERT INTO engines (id, slug, name, repo_url, default_base_ref, created_by_id, "
+            "created_at) VALUES (1, 'stub', 'Stub', 'https://example.com/stub', 'main', 1, now())",
+            "INSERT INTO build_profiles (id, engine_id, name, build_dir, is_default) "
+            "VALUES (1, 1, 'default', 'src', true)",
+            "INSERT INTO audit_entries (at, actor_id, action, subject_type, subject_id, "
+            "details, in_log) VALUES (now(), 1, 'test.created', 'test', '1', "
+            """'{"priority": 0, "title": "Old"}', false)""",
+        ):
+            await connection.execute(text(statement))
+        for test_id, stored in ((1, sources), (2, {})):
+            await connection.execute(
+                text(
+                    "INSERT INTO tests (id, type, state, author_id, created_at, tc, pairs, "
+                    "opening_seed, priority, throughput, dev_threads, base_threads, "
+                    "setting_sources, dev_engine_id, dev_profile_id, dev_profile_name, "
+                    "dev_repo_url, dev_ref, dev_sha, dev_build, base_engine_id, base_profile_id, "
+                    "base_profile_name, base_repo_url, base_ref, base_sha, base_build) VALUES "
+                    "(:id, 'fixed_games', 'pending', 1, now(), '10+0.1', 50, 1, 5, 300, 2, 1, "
+                    "CAST(:sources AS jsonb), 1, 1, 'default', 'https://example.com/stub', "
+                    "'main', :sha, '{}', 1, 1, 'default', 'https://example.com/stub', 'main', "
+                    ":sha, '{}')"
+                ),
+                {"id": test_id, "sources": json.dumps(stored), "sha": "0" * 40},
+            )
+
+    await anyio.to_thread.run_sync(run_migrations, empty_database)
+
+    async with engine.connect() as connection:
+        rows = await connection.execute(text("SELECT id, setting_values FROM tests"))
+        values = {row.id: row.setting_values for row in rows}
+    await engine.dispose()
+    assert values[1] == {
+        "tc": "10+0.1",
+        "games": 100,
+        # Its creation value, not the edited 5; the History has no throughput to go by.
+        "priority": 0,
+        "book": None,
+        "save_pgns": False,
+        "resign": None,
+        "draw": None,
+        "dev.profile": "default",
+        "dev.network": None,
+        "dev.threads": 2,
+        "dev.hash": None,
+        "dev.options": "",
+        "base.profile": "default",
+        "base.network": None,
+        "base.threads": 1,
+        "base.hash": None,
+        "base.options": "",
+    }
+    assert values[2] == {}

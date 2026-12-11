@@ -683,6 +683,10 @@ class Test(Base):
     # given, a `defaults.SidedSettings`, even those equal to the default; and the Preset
     # chosen, by its name then. Empty for tests created before the stack.
     setting_sources: Mapped[dict[str, str]] = mapped_column(JSONB, server_default="{}")
+    # Each setting's value as the stack resolved it at creation, by path as its draft
+    # gives them (`threads` for an SPSA test's one configuration), for its clones to
+    # compare with. Never changes after: an edited priority keeps its creation value.
+    setting_values: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, server_default="{}")
     overrides: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, server_default="{}")
     preset: Mapped[str | None] = mapped_column(String(64))
 

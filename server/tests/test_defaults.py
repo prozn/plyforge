@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from stub_engine import StubEngineRepo
 
-from conftest import draft, raw_worker
+from conftest import draft, raw_worker, spsa_draft
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -119,6 +119,33 @@ MIXED_DRAFT = {
     "dev": {"engine": "stub", "ref": "patch"},
     "base": {"engine": "other", "ref": "main"},
 }
+
+
+# One tuned engine option, for an SPSA draft that resolves.
+_TUNED = {"name": "Depth", "kind": "int", "start": 6, "min": 1, "max": 12, "c_end": 1, "r_end": 0.5}
+
+
+@pytest.mark.parametrize("test_type", ["fixed_games", "sprt", "spsa"])
+async def test_a_preview_gives_the_value_of_every_setting_it_resolved(
+    instance: Instance, stub_engine: StubEngineRepo, test_type: str
+) -> None:
+    """Each path the preview names a layer for has its value in `settings`: a side's at
+    `dev` or `base`, and an SPSA test's one configuration's at `dev`."""
+    await instance.register_stub_engine(stub_engine)
+    body = (
+        spsa_draft(parameters=[_TUNED])
+        if test_type == "spsa"
+        else {**MIXED_DRAFT, "type": test_type, "base": {"engine": "stub", "ref": "main"}}
+    )
+
+    preview = await instance.client.post("/api/v1/tests/preview", json=body)
+
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    settings = preview.json()["settings"]
+    for path in preview.json()["sources"]:
+        side, _, name = path.rpartition(".")
+        values = settings[side] if side else settings
+        assert name in values or name in settings["dev"], path
 
 
 async def test_a_mixed_engine_draft_resolves_through_every_layer(

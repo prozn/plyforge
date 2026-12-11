@@ -180,18 +180,19 @@ async def test_a_clone_takes_instance_scheduling_and_compares_with_creation(
     )
 
 
-async def test_a_clone_omits_an_edited_setting_without_a_creation_value(
+async def test_a_clone_compares_an_edited_setting_with_creation_without_its_history(
     instance: Instance,
     stub_engine: StubEngineRepo,
     tmp_path: Path,
     connection: AsyncConnection,
 ) -> None:
+    """A test keeps its settings as created, so its History isn't needed to compare."""
     await _two_engines(instance, stub_engine, tmp_path)
     test = await _create(instance, DRAFT)
+    created = test["throughput"]
     path = f"/api/v1/tests/{test['id']}"
-    edited = await instance.client.patch(path, json={"throughput": 300})
+    edited = await instance.client.patch(path, json={"throughput": created + 200})
     assert edited.status_code == HTTPStatus.OK, edited.text
-    # Simulate a test whose creation history is unavailable.
     await connection.execute(
         text(
             "DELETE FROM audit_entries WHERE subject_type = 'test' "
@@ -202,7 +203,7 @@ async def test_a_clone_omits_an_edited_setting_without_a_creation_value(
 
     clone = await instance.client.get(f"{path}/clone")
     assert clone.status_code == HTTPStatus.OK, clone.text
-    assert "throughput" not in clone.json()["original"]
+    assert clone.json()["original"]["throughput"] == created
     assert "throughput" not in clone.json()["changed"]
 
 

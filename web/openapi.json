@@ -356,6 +356,7 @@
         "type": "string"
       },
       "BaseValues": {
+        "additionalProperties": false,
         "properties": {
           "hash": {
             "maximum": 65536.0,
@@ -1459,6 +1460,7 @@
         "type": "object"
       },
       "DevValues": {
+        "additionalProperties": false,
         "properties": {
           "hash": {
             "maximum": 65536.0,
@@ -1809,6 +1811,7 @@
         "type": "object"
       },
       "EffectiveSettings": {
+        "additionalProperties": false,
         "description": "A draft's settings as resolved. The SPRT ones are None for other types, the SPSA\nones for other types than SPSA, and `games` for SPSA tests.",
         "properties": {
           "a_ratio": {
