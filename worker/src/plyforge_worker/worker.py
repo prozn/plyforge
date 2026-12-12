@@ -190,14 +190,13 @@ class Worker:
         self._retry_after = _RETRY_SECONDS
         self._pgn_dir = home / "pgns"
         self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
-        self._pending_lock = anyio.Lock()
         self._uploads: TaskGroup | None = None
         self._draining = False
 
     @contextlib.asynccontextmanager
     async def uploading(self) -> AsyncGenerator[None]:
         """Drain pending PGNs in the background. Cancellation leaves them on disk."""
-        await anyio.to_thread.run_sync(self._pending.resume)
+        await self._pending.rescan()
         async with anyio.create_task_group() as uploads:
             self._uploads = uploads
             if self._machine is not None:
@@ -338,8 +337,7 @@ class Worker:
                     logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
         if body is None:
             return
-        async with self._pending_lock:
-            await anyio.to_thread.run_sync(self._pending.add, batch.id, body)
+        await self._pending.add(batch.id, body)
         if self._uploads is None:
             await self._drain_pgns()
         else:
@@ -359,21 +357,15 @@ class Worker:
 
     async def _drain_pgns(self) -> None:
         try:
-            while True:
-                async with self._pending_lock:
-                    batch_id = self._pending.oldest()
-                if batch_id is None:
-                    return
+            while (batch_id := await self._pending.oldest()) is not None:
                 await self._upload_pgn(batch_id)
-                async with self._pending_lock:
-                    await anyio.to_thread.run_sync(self._pending.remove, batch_id)
+                await self._pending.remove(batch_id)
         finally:
             self._draining = False
 
     async def _upload_pgn(self, batch_id: int) -> None:
         async def send() -> bool:
-            async with self._pending_lock:
-                body = await anyio.to_thread.run_sync(self._pending.read, batch_id)
+            body = await self._pending.read(batch_id)
             if body is None:  # evicted while backing off, or unreadable
                 return False
             await self._instance.upload_pgn(batch_id, body)
