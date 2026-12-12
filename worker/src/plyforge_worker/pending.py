@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import logging
+import stat
 from collections import OrderedDict
 from typing import TYPE_CHECKING
 
@@ -29,7 +30,7 @@ class PendingPgns:
         self._temporary = self._directory / "upload.tmp"
         self._limit = limit
         self._sizes: OrderedDict[int, int] = OrderedDict()
-        self._bytes = 0
+        self._rescan = False
 
     def _path(self, batch_id: int) -> Path:
         return self._directory / f"{batch_id}.pgn.gz"
@@ -37,30 +38,44 @@ class PendingPgns:
     def resume(self) -> None:
         """Recover complete uploads in write order after a restart."""
         self._sizes.clear()
-        self._bytes = 0
+        self._rescan = False
+        with contextlib.suppress(OSError):
+            self._temporary.unlink(missing_ok=True)
         try:
-            if not self._directory.exists():
-                return
-            with contextlib.suppress(OSError):
-                self._temporary.unlink(missing_ok=True)
-            entries = []
-            for path in self._directory.iterdir():
-                number = path.name.removesuffix(".pgn.gz")
-                if not number.isdecimal() or path != self._path(int(number)):
-                    continue
-                if path.is_symlink() or not path.is_file():
-                    continue
-                info = path.stat()
-                entries.append((info.st_mtime_ns, int(number), info.st_size))
-            for _, batch_id, size in sorted(entries):
-                self._sizes[batch_id] = size
-                self._bytes += size
-            self._trim()
+            paths = list(self._directory.iterdir())
+        except FileNotFoundError:
+            return
         except OSError as error:
             logger.warning("Can't resume pending PGN uploads: %s", error)
+            self._rescan = True
+            return
+
+        entries = []
+        for path in paths:
+            number = path.name.removesuffix(".pgn.gz")
+            if not number.isdecimal() or path != self._path(int(number)):
+                continue
+            try:
+                info = path.lstat()
+            except OSError as error:
+                logger.warning("Can't inspect pending PGN %s: %s", path, error)
+                self._rescan = True
+                continue
+            if stat.S_ISREG(info.st_mode):
+                entries.append((info.st_mtime_ns, int(number), info.st_size))
+        for _, batch_id, size in sorted(entries):
+            self._sizes[batch_id] = size
+        self._make_room(0)
 
     def add(self, batch_id: int, body: bytes) -> None:
         """Publish only a complete gzip file, even if the worker stops mid-write."""
+        # If a previous scan or deletion failed, account for what is actually
+        # on disk before accepting another file.
+        if self._rescan:
+            self.resume()
+        if self._rescan or not self._make_room(len(body)):
+            logger.warning("Batch %d: no room for its PGN in the upload queue", batch_id)
+            return
         try:
             self._directory.mkdir(parents=True, exist_ok=True)
             with self._temporary.open("xb") as file:
@@ -71,18 +86,22 @@ class PendingPgns:
                 self._temporary.unlink(missing_ok=True)
             logger.warning("Batch %d: can't queue its PGN: %s", batch_id, error)
             return
-        self._bytes -= self._sizes.pop(batch_id, 0)
         self._sizes[batch_id] = len(body)
-        self._bytes += len(body)
-        self._trim()
 
-    def _trim(self) -> None:
-        while self._bytes > self._limit:
+    def _make_room(self, incoming: int) -> bool:
+        if incoming > self._limit:
+            return False
+        total = sum(self._sizes.values()) + incoming
+        while total > self._limit:
             batch_id = next(iter(self._sizes))
             logger.warning(
-                "Batch %d: dropping oldest PGN upload (queue over %d bytes)", batch_id, self._limit
+                "Batch %d: dropping oldest PGN upload (queue limit %d bytes)", batch_id, self._limit
             )
+            total -= self._sizes[batch_id]
             self.remove(batch_id)
+            if self._rescan:
+                return False
+        return True
 
     def oldest(self) -> int | None:
         return next(iter(self._sizes), None)
@@ -97,8 +116,9 @@ class PendingPgns:
             return None
 
     def remove(self, batch_id: int) -> None:
-        self._bytes -= self._sizes.pop(batch_id, 0)
+        self._sizes.pop(batch_id, None)
         try:
             self._path(batch_id).unlink(missing_ok=True)
         except OSError as error:
+            self._rescan = True
             logger.warning("Batch %d: can't remove pending PGN: %s", batch_id, error)
