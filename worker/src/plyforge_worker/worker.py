@@ -29,6 +29,7 @@ from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play, tally_for
 from plyforge_worker.instance import InstanceClient, InstanceProblem
+from plyforge_worker.pending import PendingPgns
 from plyforge_worker.pgns import kept_games
 
 if TYPE_CHECKING:
@@ -187,21 +188,30 @@ class Worker:
         self._fastchess = fastchess
         self._files = FileCache(file_cache_dir(home), file_cache_bytes)
         self._retry_after = _RETRY_SECONDS
-        # Where fastchess writes a Batch's PGNs, and the uploads running in the
-        # background while the worker plays on.
         self._pgn_dir = home / "pgns"
+        self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
+        self._pending_lock = anyio.Lock()
         self._uploads: TaskGroup | None = None
+        self._draining = False
 
     @contextlib.asynccontextmanager
     async def uploading(self) -> AsyncGenerator[None]:
-        """Upload PGNs in the background during the block, and wait for those still
-        going at its end. Outside it, each upload holds up the worker until it is in."""
+        """Drain pending PGNs in the background. Cancellation leaves them on disk."""
+        await anyio.to_thread.run_sync(self._pending.resume)
         async with anyio.create_task_group() as uploads:
             self._uploads = uploads
+            if self._machine is not None:
+                self._start_uploads()
             try:
                 yield
             finally:
                 self._uploads = None
+
+    def _start_uploads(self) -> None:
+        """After hello or a new Batch, wake the uploader if it isn't already busy."""
+        if self._uploads is not None and not self._draining:
+            self._draining = True
+            self._uploads.start_soon(self._drain_pgns)
 
     async def _probe_machine(self) -> Machine:
         self._probed_at = time.monotonic()
@@ -214,6 +224,7 @@ class Worker:
             Hello(name=self._config.name, version=WORKER_VERSION, capabilities=machine.capabilities)
         )
         self._machine = machine
+        self._start_uploads()
         self._retry_after = welcome.retry_after
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
@@ -327,10 +338,12 @@ class Worker:
                     logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
         if body is None:
             return
+        async with self._pending_lock:
+            await anyio.to_thread.run_sync(self._pending.add, batch.id, body)
         if self._uploads is None:
-            await self._upload_pgn(batch, body)
+            await self._drain_pgns()
         else:
-            self._uploads.start_soon(self._upload_pgn, batch, body)
+            self._start_uploads()
 
     def _pgnout(self, batch: Batch, run: int) -> Path | None:
         """A fresh PGN file for one fastchess run of the Batch, or None, to play without
@@ -344,19 +357,33 @@ class Worker:
             return None
         return path
 
-    async def _upload_pgn(self, batch: Batch, body: bytes) -> None:
-        """Upload a Batch's PGN, retrying for as long as the instance can't take it. A
-        refusal only leaves a gap in the test's PGNs."""
+    async def _drain_pgns(self) -> None:
+        try:
+            while True:
+                async with self._pending_lock:
+                    batch_id = self._pending.oldest()
+                if batch_id is None:
+                    return
+                await self._upload_pgn(batch_id)
+                async with self._pending_lock:
+                    await anyio.to_thread.run_sync(self._pending.remove, batch_id)
+        finally:
+            self._draining = False
 
+    async def _upload_pgn(self, batch_id: int) -> None:
         async def send() -> bool:
-            await self._instance.upload_pgn(batch.id, body)
+            async with self._pending_lock:
+                body = await anyio.to_thread.run_sync(self._pending.read, batch_id)
+            if body is None:  # evicted while backing off, or unreadable
+                return False
+            await self._instance.upload_pgn(batch_id, body)
             return True
 
         try:
-            if await self._deliver(batch, "PGN upload", send):
-                logger.info("Batch %d: uploaded its PGN", batch.id)
+            if await self._deliver(batch_id, "PGN upload", send):
+                logger.info("Batch %d: uploaded its PGN", batch_id)
         except InstanceProblem as problem:
-            logger.warning("Batch %d: PGN not uploaded: %s", batch.id, problem)
+            logger.warning("Batch %d: PGN not uploaded: %s", batch_id, problem)
 
     async def _build_and_play(self, playing: _BatchInPlay) -> bool:
         """Fetch the Batch's files, build both engines, bench them and play the Batch at
@@ -520,7 +547,7 @@ class Worker:
         """Tell the instance, which Blocks this worker from the test. The failure is sent
         until the instance takes it, before the worker asks for any other work:
         otherwise it could be handed the same Batch again."""
-        if await self._deliver(batch, what, lambda: self._instance.failure(batch.id, failure)):
+        if await self._deliver(batch.id, what, lambda: self._instance.failure(batch.id, failure)):
             logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
 
     @staticmethod
@@ -543,7 +570,7 @@ class Worker:
         report = tally.report()
         finished = set(tally.finished)
         reply = await self._deliver(
-            batch, "report", lambda: self._instance.report(batch.id, report)
+            batch.id, "report", lambda: self._instance.report(batch.id, report)
         )
         if reply is not None:
             reported.clear()
@@ -553,7 +580,7 @@ class Worker:
         return reply
 
     async def _deliver[T](
-        self, batch: Batch, what: str, send: Callable[[], Awaitable[T]]
+        self, batch_id: int, what: str, send: Callable[[], Awaitable[T]]
     ) -> T | None:
         """`send()`'s answer, retrying with backoff for as long as the instance can't
         take the call: it can't be reached, or it is busy or failing.
@@ -567,13 +594,13 @@ class Worker:
                 return await send()
             except InstanceProblem as problem:
                 if problem.type in BATCH_GONE:
-                    logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
+                    logger.warning("Batch %d: dropped, %s", batch_id, problem.detail)
                     return None
                 if not _retryable(problem):
                     raise
-                logger.warning("Batch %d: %s failed (%s); retrying", batch.id, what, problem)
+                logger.warning("Batch %d: %s failed (%s); retrying", batch_id, what, problem)
             except httpx2.TransportError as error:
-                logger.warning("Batch %d: can't reach the instance (%s); retrying", batch.id, error)
+                logger.warning("Batch %d: can't reach the instance (%s); retrying", batch_id, error)
             await anyio.sleep(backoff)
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 

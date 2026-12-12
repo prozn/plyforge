@@ -21,6 +21,12 @@ each worker. It is early in development. The road to v1 is tracked in
 in both explain the settings. To work on plyforge, or to run a local instance and
 worker for manual testing, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+When a test saves PGNs, the worker queues compressed games under `pgns/pending`
+in its home directory. It uploads one Batch at a time while play continues and
+resumes after a restart. Each instance has its own queue. If it exceeds 512 MiB,
+the worker logs a warning and drops the oldest uploads until it fits. Missing
+games in the download have no effect on reported results.
+
 ## Webhook payloads
 
 New webhook events use Public view redaction even on closed instances. Worker names
