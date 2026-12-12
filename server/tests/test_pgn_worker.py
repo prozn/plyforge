@@ -6,9 +6,11 @@ which writes the recorded games to the worker's PGN file as their events go out.
 
 import gzip
 import json
+import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 import httpx2
 import pytest
 from fake_fastchess import SIX_PAIRS_PGN, Staging, recorded_args
@@ -60,27 +62,72 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
     ]
     token = (await instance.new_worker_token())["token"]
     held = True
+    attempted: set[str] = set()
+    attempt = anyio.Event()
 
     def lose_while_held(_n: int, request: httpx2.Request) -> None:
         if held:
+            attempted.add(request.url.path)
+            attempt.set()
             lose(request)
 
     hook = ReportHook(instance.transport, lose_while_held, call="pgn")
 
     async with start_worker(token, threads=2, transport=hook, stream=SIX_PAIRS_PGN) as worker:
         assert await worker.work_once() is None
+        with anyio.fail_after(10):
+            await attempt.wait()
         assert await worker.work_once() is None
+        attempt = anyio.Event()
         tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in (first, second)]
         # Both Batches played and reported while the first upload was still being lost.
         assert [test["state"] for test in tests] == ["finished", "finished"]
         assert hook.bodies == []
-        assert hook.reports > 1
+        with anyio.fail_after(10):
+            await attempt.wait()
+        # Only the first Batch retries. The second waits on disk for its turn.
+        assert len(attempted) == 1
         held = False
 
     assert len(hook.bodies) == 2  # noqa: PLR2004  # one per Batch, once let through
     for test_id in (first, second):
         test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
         assert test["pgns"]["games"] == 12  # noqa: PLR2004  # six whole pairs
+
+
+async def test_a_restart_resumes_an_interrupted_upload_without_playing_another_batch(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    worker_id = uuid.uuid4()
+    attempts: list[bytes] = []
+
+    def interrupt_first_upload(n: int, request: httpx2.Request) -> None:
+        attempts.append(request.content)
+        if n == 1:
+            stop.cancel()
+            lose(request)
+
+    hook = ReportHook(instance.transport, interrupt_first_upload, call="pgn")
+    with anyio.fail_after(10), anyio.CancelScope() as stop:
+        async with start_worker(
+            token, threads=2, worker_id=worker_id, transport=hook, stream=SIX_PAIRS_PGN
+        ) as worker:
+            assert await worker.work_once() is None
+            await anyio.sleep_forever()  # the first upload stops the worker
+
+    async with start_worker(token, threads=2, worker_id=worker_id, transport=hook):
+        pass
+    [upload] = hook.bodies
+    assert attempts == [upload, upload]
+    download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
+    assert download.content == upload
+
+    # A subsequent restart must not replay the successful upload.
+    async with start_worker(token, threads=2, worker_id=worker_id, transport=hook):
+        pass
+    assert attempts == [upload, upload]
 
 
 class PausingTransport(httpx2.AsyncBaseTransport):
