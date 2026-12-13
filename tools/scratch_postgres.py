@@ -3,6 +3,7 @@
 import os
 import subprocess
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from testcontainers.community.postgres import PostgresContainer
@@ -27,11 +28,27 @@ def _use_docker_context() -> None:
         os.environ["DOCKER_HOST"] = host
 
 
+@dataclass(frozen=True)
+class ScratchPostgres:
+    """A running Postgres: the URL of its migrated database, and its container's ID,
+    where `pg_in_container.py` runs the client tools."""
+
+    url: str
+    container: str
+
+
 @contextmanager
-def migrated_postgres() -> Generator[str]:
-    """Start Postgres, migrate it to head and yield its URL."""
+def scratch_postgres() -> Generator[ScratchPostgres]:
+    """Start Postgres, migrate its database to head and yield it."""
     _use_docker_context()
     with PostgresContainer("postgres:18", driver="psycopg") as postgres:
         url = postgres.get_connection_url()
         run_migrations(url)
-        yield url
+        yield ScratchPostgres(url, postgres.get_wrapped_container().id)
+
+
+@contextmanager
+def migrated_postgres() -> Generator[str]:
+    """Start Postgres, migrate it to head and yield its URL."""
+    with scratch_postgres() as postgres:
+        yield postgres.url

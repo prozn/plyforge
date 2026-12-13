@@ -6,7 +6,7 @@ import anyio
 from fastapi import FastAPI
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from plyforge import problems, spa
+from plyforge import backups, problems, spa
 from plyforge.api import (
     api_tokens,
     audit,
@@ -32,7 +32,7 @@ from plyforge.books import BookStore
 from plyforge.bootstrap import bootstrap
 from plyforge.clock import Clock, SystemClock
 from plyforge.csrf import CsrfMiddleware
-from plyforge.db import Database, run_migrations, wait_for_database
+from plyforge.db import Database, wait_for_database
 from plyforge.draws import Draws, SystemDraws
 from plyforge.github import GitHub
 from plyforge.mirrors import Mirrors
@@ -144,17 +144,23 @@ def _bound(app: FastAPI) -> tuple[Services, bool]:
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     services, migrate = _bound(app)
     settings = services.settings
-    if migrate:
-        with anyio.fail_after(settings.database_wait_seconds):
-            await wait_for_database(services.database)
-        logger.info("Running database migrations")
-        await anyio.to_thread.run_sync(run_migrations, settings.database_url)
-    services.session_secret = await bootstrap(services.database, settings)
-    async with services.database.session() as session:
-        if extended := await extend_leases_after_downtime(session, services):
-            logger.info("Extended %d Batch leases that ran out while Plyforge was down", extended)
-    logger.info("Plyforge is ready at %s", settings.public_url)
     try:
+        if migrate:
+            with anyio.fail_after(settings.database_wait_seconds):
+                await wait_for_database(services.database)
+            logger.info("Running database migrations")
+            try:
+                await anyio.to_thread.run_sync(backups.upgrade, settings, services.clock.now())
+            except backups.CannotUpgrade as error:
+                logger.error("%s", error)
+                raise
+        services.session_secret = await bootstrap(services.database, settings)
+        async with services.database.session() as session:
+            if extended := await extend_leases_after_downtime(session, services):
+                logger.info(
+                    "Extended %d Batch leases that ran out while Plyforge was down", extended
+                )
+        logger.info("Plyforge is ready at %s", settings.public_url)
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(_prune_pgns_regularly, services)
             tasks.start_soon(_run_webhooks, services)

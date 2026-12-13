@@ -231,5 +231,6 @@ The admin's limits on the Saved PGNs an instance keeps: an age after a test ends
 _Avoid_: Pruning policy, cleanup
 
 **PGNs deleted**:
-Of a test, having lost its Saved PGNs to PGN retention while keeping its results.
+Of a test, having lost its Saved PGNs while keeping its results: to PGN retention, or
+to a restore from a backup that left them out.
 _Avoid_: Pruned, expired

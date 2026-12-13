@@ -50,8 +50,8 @@ proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
-Proxy chains need a deployment-specific trust configuration. The remaining proxy
-deployment work belongs to #69.
+Proxy chains need a deployment-specific trust configuration. The proxy setups are in
+[`docs/deploy.md`](../deploy.md).
 
 The SPA's existing form-error display shows the problem detail, including how long
 to wait. No general API limiter, account lockout, or throttling of Invite,

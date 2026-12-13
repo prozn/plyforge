@@ -23,9 +23,15 @@ COPY server/ server/
 RUN uv sync --locked --no-dev --package plyforge --no-editable
 
 FROM python:3.14-slim
-# git mirrors Engine repos to resolve Revisions.
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends git ca-certificates \
+# git mirrors Engine repos to resolve Revisions. pg_dump and pg_restore back up the
+# database and dump it before migrations; they come from the PostgreSQL apt repository,
+# since they must be no older than the server, which is the bundled postgres:18.
+ADD --chmod=644 https://www.postgresql.org/media/keys/ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
+RUN . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends git ca-certificates postgresql-client-18 \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 1000 --home-dir /app plyforge \
     && mkdir /data && chown plyforge /data

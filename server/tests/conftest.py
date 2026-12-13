@@ -10,6 +10,7 @@ import inspect
 import logging
 import re
 import secrets
+import sys
 import uuid
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
@@ -35,8 +37,6 @@ from stub_engine import DEFAULT_BENCH, StubEngineRepo
 from webhook_receiver import WebhookReceiver
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from fastapi import FastAPI
 
     from plyforge_protocol import Sign
@@ -56,7 +56,7 @@ from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import WorkerConfig
 from plyforge_worker.worker import Worker
-from scratch_postgres import migrated_postgres
+from scratch_postgres import ScratchPostgres, scratch_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
 # The bench of the stub engine's `patch` branch, which `register_stub_engine` commits.
@@ -111,9 +111,29 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture(scope="session")
-def database_url() -> Iterator[str]:
-    with migrated_postgres() as url:
-        yield url
+def postgres() -> Iterator[ScratchPostgres]:
+    with scratch_postgres() as server:
+        yield server
+
+
+@pytest.fixture(scope="session")
+def database_url(postgres: ScratchPostgres) -> str:
+    return postgres.url
+
+
+@pytest.fixture(scope="session")
+def pg_tools(postgres: ScratchPostgres, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A `pg_bin_dir` whose `pg_dump` and `pg_restore` run the real tools inside the
+    tests' Postgres container (`tools/pg_in_container.py`)."""
+    shim = Path(__file__).parents[2] / "tools" / "pg_in_container.py"
+    directory = tmp_path_factory.mktemp("pg-tools")
+    for tool in ("pg_dump", "pg_restore"):
+        script = directory / tool
+        script.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{shim}" "{postgres.container}" {tool} "$@"\n'
+        )
+        script.chmod(0o755)
+    return directory
 
 
 # A draft's per-side settings, in the flat names `draft` takes: `dev_threads` and so on.
@@ -421,20 +441,37 @@ def worker_client(
     )
 
 
+NewDatabase = Callable[[], Awaitable[str]]
+
+
 @pytest.fixture
-async def empty_database(database_url: str) -> AsyncGenerator[str]:
-    """A database of the test's own with no schema, whose commits are real. Dropped
-    afterwards."""
-    name = f"scratch_{uuid.uuid4().hex}"
+async def new_database(database_url: str) -> AsyncGenerator[NewDatabase]:
+    """Makes databases of the test's own with no schema, whose commits are real. Each
+    is dropped afterwards."""
+    names: list[str] = []
     server = create_async_engine(database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    async with server.connect() as connection:
-        await connection.execute(text(f'CREATE DATABASE "{name}"'))
+
+    async def new() -> str:
+        name = f"scratch_{uuid.uuid4().hex}"
+        async with server.connect() as connection:
+            await connection.execute(text(f'CREATE DATABASE "{name}"'))
+        names.append(name)
+        return make_url(database_url).set(database=name).render_as_string(hide_password=False)
+
     try:
-        yield make_url(database_url).set(database=name).render_as_string(hide_password=False)
+        yield new
     finally:
         async with server.connect() as connection:
-            await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+            for name in names:
+                await connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
         await server.dispose()
+
+
+@pytest.fixture
+async def empty_database(new_database: NewDatabase) -> str:
+    """A database of the test's own with no schema, whose commits are real. Dropped
+    afterwards."""
+    return await new_database()
 
 
 @pytest.fixture
@@ -616,11 +653,15 @@ def start_instance(
         url: str = "http://plyforge.test",
         database: Database | None = None,
         webhook_timeout_seconds: float = WEBHOOK_TIMEOUT_SECONDS,
+        *,
+        migrate: bool = False,
         **overrides: object,
     ) -> AsyncGenerator[Instance]:
         """`database` replaces the test's rolled-back connection, for a test that needs
         requests to run truly at once. `webhook_timeout_seconds` shortens each webhook
-        attempt, for a test of one that times out."""
+        attempt, for a test of one that times out. `migrate` upgrades the schema at
+        startup, as a real instance does: give it a database of the test's own, with
+        `database_url` overridden to match."""
         settings = Settings.model_validate(
             {
                 "url": url,
@@ -649,7 +690,7 @@ def start_instance(
             if settings.web_dir is not None or settings.trusted_proxies
             else shared_app()
         )
-        bind_instance(app, services, migrate=False)
+        bind_instance(app, services, migrate=migrate)
         transport = httpx2.ASGITransport(app=app)
         running = True
         try:
