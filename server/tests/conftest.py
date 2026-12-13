@@ -735,12 +735,15 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         transport: httpx2.AsyncBaseTransport | None = None,
         staging: Staging | None = None,
         stream: Path = SIX_PAIRS_DEV_AHEAD,
+        worker_id: uuid.UUID | None = None,
         tools: FakeTools | None = None,
     ) -> AsyncGenerator[Worker]:
         """The worker probes `tools`, which answer the probe's commands from recorded
         output, as it would the real ones. By default they find the host's `cc` and `c++`
         as gcc 15.2, pinned with `--cc` and `--cxx`."""
-        config = WorkerConfig(url=instance.url, token=token, worker_id=uuid.uuid4(), name="box-1")
+        config = WorkerConfig(
+            url=instance.url, token=token, worker_id=worker_id or uuid.uuid4(), name="box-1"
+        )
         options = ProbeOptions(threads=threads)
         if tools is None:
             tools = host_cc_as_gcc()
