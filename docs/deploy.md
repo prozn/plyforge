@@ -223,7 +223,8 @@ docker compose run --rm app sh -c '
 ```
 
 This replaces everything in the database with the dump, including what changed since
-the upgrade.
+the upgrade. With an external `DATABASE_URL`, write it as `postgresql://…` for these
+tools, which don't read the `postgresql+psycopg://` form.
 
 Then set `PLYFORGE_VERSION` in `.env` to the previous release, and run
 `docker compose up -d`.

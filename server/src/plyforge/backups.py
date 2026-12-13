@@ -21,10 +21,11 @@ import anyio
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import URL, create_engine, make_url, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
 from plyforge import pgns
-from plyforge.db import Database, alembic_config, run_migrations
+from plyforge.db import Database, alembic_config, run_migrations, wait_for_database
 from plyforge.pgns import PgnStore
 
 if TYPE_CHECKING:
@@ -76,7 +77,7 @@ class PgTools:
         self._bin_dir = settings.pg_bin_dir
         url = make_url(settings.database_url)
         # `URL.set(password=None)` would keep the password: build the URL without it.
-        self._dbname = URL.create(
+        self._conninfo = URL.create(
             "postgresql",
             username=url.username,
             host=url.host,
@@ -104,7 +105,7 @@ class PgTools:
         program = str(self._bin_dir / tool) if self._bin_dir is not None else tool
         try:
             result = subprocess.run(  # noqa: S603  # the tool and its arguments are ours
-                [program, *args, f"--dbname={self._dbname}"],
+                [program, *args, f"--dbname={self._conninfo}"],
                 stdin=stdin,
                 stdout=stdout,
                 stderr=subprocess.PIPE,
@@ -156,14 +157,14 @@ def upgrade(settings: Settings, now: datetime) -> None:
 
 def _dump_before_migrating(settings: Settings, revision: str, now: datetime) -> None:
     directory = settings.data_dir / PRE_MIGRATION
-    directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{now:%Y%m%dT%H%M%SZ}-{revision}.dump"
     partial = target.with_name(f"{target.name}.partial")
     logger.info("Dumping the database to %s before migrating it", target)
     try:
+        directory.mkdir(parents=True, exist_ok=True)
         with partial.open("wb") as out:
             PgTools(settings).dump(out)
-    except PgToolFailed as error:
+    except (PgToolFailed, OSError) as error:
         partial.unlink(missing_ok=True)
         raise CannotUpgrade(
             f"The database was not migrated, because dumping it first failed. {error}"
@@ -224,6 +225,8 @@ def restore(settings: Settings, archive_in: IO[bytes], now: datetime) -> None:
     migrations stay too. Blocking."""
     url = settings.database_url
     data_dir = settings.data_dir
+    # After a Postgres upgrade the database has only just been started.
+    anyio.run(_wait_for_database, settings)
     staging = data_dir / RESTORING
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -287,15 +290,34 @@ def _check_manifest(manifest: object, known: set[str]) -> None:
 _REPLACED_SCHEMA = "plyforge_replaced"
 
 
+async def _wait_for_database(settings: Settings) -> None:
+    database = Database.connect(settings.database_url)
+    try:
+        with anyio.fail_after(settings.database_wait_seconds):
+            await wait_for_database(database)
+    except TimeoutError as error:
+        raise CannotRestore(
+            f"The database didn't answer within {settings.database_wait_seconds:g} seconds."
+        ) from error
+    finally:
+        await database.dispose()
+
+
 def _replace_database(settings: Settings, dump: IO[bytes]) -> None:
     """Load the dump in place of the database's schema. The old schema is set aside
     until the dump has loaded, and put back if it fails."""
     engine = create_engine(settings.database_url, poolclass=NullPool)
     try:
-        with engine.begin() as connection:
-            connection.execute(text(f"DROP SCHEMA IF EXISTS {_REPLACED_SCHEMA} CASCADE"))
-            connection.execute(text(f"ALTER SCHEMA public RENAME TO {_REPLACED_SCHEMA}"))
-            connection.execute(text("CREATE SCHEMA public"))
+        try:
+            with engine.begin() as connection:
+                connection.execute(text(f"DROP SCHEMA IF EXISTS {_REPLACED_SCHEMA} CASCADE"))
+                connection.execute(text(f"ALTER SCHEMA public RENAME TO {_REPLACED_SCHEMA}"))
+                connection.execute(text("CREATE SCHEMA public"))
+        except DBAPIError as error:
+            raise CannotRestore(
+                "Could not set the database's schema aside to replace it: the role in the "
+                f"database URL must own the public schema. {error.orig}"
+            ) from error
         try:
             PgTools(settings).restore(dump)
         except PgToolFailed as error:
