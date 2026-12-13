@@ -5,6 +5,7 @@ decides exactly what a worker reports and when it goes quiet. Each test is creat
 a member creates one, through the API.
 """
 
+import uuid
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, TypedDict
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
-    from conftest import Instance
+    from conftest import Instance, StartInstance
 
 LEASE = timedelta(minutes=5)
 THREADS = 2
@@ -461,3 +462,31 @@ async def test_an_older_report_arriving_late_changes_nothing(
     assert [s.iteration for s in before.samples] == [4, 8]
     results = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["results"]
     assert (results["games"], results["pentanomial"]) == (16, [2, 0, 5, 0, 1])
+
+
+async def test_a_perturbation_refused_as_expired_is_not_applied_after_a_restart(
+    start_instance: StartInstance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """The refusal is the one in `test_batch_leases.py`; here a report that got through
+    would also move θ and add Iterations, from pairs that went back to the test."""
+    died = uuid.uuid4()
+    async with start_instance() as instance:
+        test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
+        before = await progress(connection, test_id)
+        async with raw_worker(instance, token, THREADS, died) as dies:
+            lost = await dies.request_batch()
+            assert lost is not None
+            first = lost["perturbations"][0]
+            report = report_of((first, played(first, won_pairs=1)))
+            # The lease runs out while the instance is up, and nothing else calls.
+            instance.clock.advance(LEASE)
+            late = await dies.report(lost["id"], **report)
+        # The instance is down for longer than a lease.
+        instance.clock.advance(2 * LEASE)
+
+    async with start_instance() as instance, raw_worker(instance, token, THREADS, died) as dies:
+        again = await dies.report(lost["id"], **report)
+
+    assert late.json()["type"] == "lease-expired", late.text
+    assert again.json()["type"] == "lease-expired", again.text
+    assert await progress(connection, test_id) == before
