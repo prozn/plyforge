@@ -1,5 +1,5 @@
 {
-  "source": "docs/research/sprt-elo-maths.md, section 7 (alpha = beta = 0.05, 95% intervals)",
+  "source": "docs/research/sprt-elo-maths.md, section 7 (alpha = beta = 0.05, 95% intervals), except the cases sprt_elo_extra_source and eta_source name",
   "llr": [
     {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": -3, "elo1": 1, "llr": 2.131068},
     {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "normalized", "elo0": -3, "elo1": 1, "llr": 0.30087},
@@ -33,6 +33,16 @@
     {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "logistic", "elo0": 0.2, "elo1": 0.9, "elo": 0.865183, "ci": [0.168307, 1.540599], "los": 0.992002, "llr": 2.162543},
     {"pentanomial": [39, 2226, 31451, 2412, 40], "model": "normalized", "elo0": 0.764, "elo1": 3.439, "elo": 0.86516, "ci": [0.168271, 1.540583], "los": 0.991999, "llr": 2.162941},
     {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "normalized", "elo0": 0.5, "elo1": 2.5, "elo": 1.427255, "ci": [0.338641, 2.487388], "los": 0.994561, "llr": 2.941675},
-    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": -3, "elo1": 1, "elo": -0.992537, "ci": [-3.488492, 1.488586], "los": 0.188035, "llr": 2.131068}
+    {"pentanomial": [10789, 19328, 33806, 19402, 10543], "model": "logistic", "elo0": -3, "elo1": 1, "elo": -0.992537, "ci": [-3.488492, 1.488586], "los": 0.188035, "llr": 2.131068},
+    {"pentanomial": [1, 10, 20000, 10, 0], "model": "logistic", "elo0": -3, "elo1": -1, "alpha": 0.05, "beta": 0.01, "elo": -0.344446, "ci": [-2.729044, 1.980063], "los": 0.386474, "llr": 114.727498}
+  ],
+  "sprt_elo_extra_source": "The last sprt_elo case: Fishtest@ea59d0c SPRT_elo, recorded once. Its outcome probability jumps where the series gives way to Siegmund's approximation, so it crosses a quantile twice: plain bisection finds an upper limit of 1.97883, not 1.98006.",
+  "eta_source": "Fishtest@ea59d0c LLR and LLR_drift_variance_alt2 put through the pass probability and expected duration of server/fishtest/static/js/sprt.js, recorded once. The first case is the worked example of section 7e.",
+  "eta": [
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "normalized", "elo0": 0, "elo1": 2, "pass_probability": 1.0, "remaining_pairs": 2992.345996568114},
+    {"pentanomial": [39, 8843, 26675, 9240, 44], "model": "normalized", "elo0": 0.5, "elo1": 2.5, "pass_probability": 0.9999999526196626, "remaining_pairs": 42.12028244719692},
+    {"pentanomial": [127, 4883, 10712, 5150, 104], "model": "normalized", "elo0": 0, "elo1": 2, "pass_probability": 0.9999953823055986, "remaining_pairs": 13448.675299862361},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "logistic", "elo0": 0, "elo1": 5, "pass_probability": 0.9999999999826477, "remaining_pairs": 10.977205847506136},
+    {"pentanomial": [20, 150, 600, 200, 30], "model": "normalized", "elo0": 20, "elo1": 30, "pass_probability": 0.22899633152994997, "remaining_pairs": 4642.135560436382}
   ]
 }

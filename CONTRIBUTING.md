@@ -38,7 +38,6 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just migration "message"` | Autogenerate an Alembic migration |
 | `just record-toolchain` | Record this machine's compiler outputs into `tools/toolchain_outputs/` for the probe tests |
 | `just record-topology NAME` | Record this machine's CPU topology into `tools/topology_outputs/` for the topology probe tests |
-| `just stats-golden` | Rewrite `server/tests/data/fishtest_golden.json` by running Fishtest's pinned stats code (downloads it; needs network) |
 | `just serve`, `just worker` and friends | A local instance and worker for manual testing; see [below](#running-a-local-instance-and-worker) |
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
 
@@ -166,11 +165,10 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
 `pg_bin_dir` of them, for startup migrations, backups and restores). Record a new stream
   rather than hand-writing one; the module docstring says how.
 - **Statistics** (`server/tests/test_stats.py`): `plyforge.stats` is pure maths, so it is
-  tested directly. Expected values come from the worked examples in the research
-  (`data/stats_fixtures.json`) and from Fishtest's own code (`data/fishtest_golden.json`,
-  written by `just stats-golden`), never from re-deriving the formulas in the test.
-  Where Fishtest has no Python for a value, the script may transcribe the formula from
-  a named Fishtest source, and the golden file says so (the ETA, from `sprt.js`).
+  tested directly. Expected values in `data/stats_fixtures.json` come from the worked
+  examples in the research, never from re-deriving the formulas in the test. A case from
+  elsewhere, such as the ETA cases recorded from Fishtest's maths, has its source named
+  in the file. Nothing downloads or runs Fishtest's code.
 - **Toolchain probe** (`worker/tests/test_toolchain_probe.py`): the probe table runs
   against recorded tool outputs in `tools/toolchain_outputs/` through the fake command
   runner in `tools/fake_toolchain.py`, which the worker's scenario tests use too.

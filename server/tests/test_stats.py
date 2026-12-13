@@ -1,9 +1,9 @@
 """The statistics of a test, from its pentanomial counts.
 
-Expected values come from two independent sources in `data/`: the worked examples in
-`docs/research/sprt-elo-maths.md` (`stats_fixtures.json`) and Fishtest's own code run by
-`tools/fishtest_golden.py` (`fishtest_golden.json`). Whether game counts agree with
-their pairs is checked against cases worked by hand.
+Expected values are the worked examples in `docs/research/sprt-elo-maths.md`, kept in
+`data/stats_fixtures.json` with a few cases recorded once from Fishtest's maths; the file
+names their source. Whether game counts agree with their pairs is checked against cases
+worked by hand.
 """
 
 import json
@@ -15,18 +15,13 @@ from hypothesis import strategies as st
 
 from plyforge import stats
 
-DATA = Path(__file__).parent / "data"
-SOURCES = ["stats_fixtures.json", "fishtest_golden.json"]
+FIXTURES = json.loads((Path(__file__).parent / "data" / "stats_fixtures.json").read_text())
 LLR_TOLERANCE = 1e-4
 ELO_TOLERANCE = 1e-3
 
 
 def cases(table: str) -> list:
-    return [
-        pytest.param(case, id=f"{source.removesuffix('.json')}-{table}-{index}")
-        for source in SOURCES
-        for index, case in enumerate(json.loads((DATA / source).read_text()).get(table, []))
-    ]
+    return [pytest.param(case, id=f"{table}-{index}") for index, case in enumerate(FIXTURES[table])]
 
 
 def sprt_of(case: dict) -> stats.Sprt:
