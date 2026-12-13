@@ -2,6 +2,7 @@
 
 import os
 import sys
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,6 +11,7 @@ from plyforge_worker.cli import cpu_request, main, parser
 from plyforge_worker.cpus import Cores, CpuRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 
@@ -83,20 +85,32 @@ def test_one_command_clears_the_binary_and_file_caches(tmp_path: Path) -> None:
     assert config.read_text() == "{}"  # the worker's config stays
 
 
+@contextmanager
+def unremovable(file: Path) -> Generator[None]:
+    """While inside, `file` can't be removed: on Windows because it is open, elsewhere
+    because its directory is read-only."""
+    if sys.platform == "win32":
+        with file.open():
+            yield
+        return
+    file.parent.chmod(0o500)
+    try:
+        yield
+    finally:
+        file.parent.chmod(0o700)
+
+
 @pytest.mark.skipif(
-    sys.platform == "win32" or os.geteuid() == 0, reason="needs a directory it can't write"
+    sys.platform != "win32" and os.geteuid() == 0, reason="root may remove any file"
 )
 def test_clearing_caches_it_cannot_remove_stops_with_an_error(tmp_path: Path) -> None:
     home = tmp_path / "worker"
-    locked = home / "files"
-    (locked / "inside").mkdir(parents=True)
-    (locked / "inside" / ("a" * 64)).write_text("startpos\n")
-    (locked / "inside").chmod(0o500)  # its file can't be removed
-    try:
-        with pytest.raises(SystemExit) as stopped:
-            main(["--home", str(home), "--clear-caches"])
-    finally:
-        (locked / "inside").chmod(0o700)
+    locked = home / "files" / "inside" / ("a" * 64)
+    locked.parent.mkdir(parents=True)
+    locked.write_text("startpos\n")
+
+    with unremovable(locked), pytest.raises(SystemExit) as stopped:
+        main(["--home", str(home), "--clear-caches"])
 
     assert isinstance(stopped.value.code, str)
     assert "can't clear the caches" in stopped.value.code

@@ -214,7 +214,10 @@ printf '%s\\n' "$@" > "$exe"
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the fake make is a shell script")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows runs only a make.exe as `make`, and the fake make is a shell script",
+)
 async def test_make_gets_its_flags_then_the_targets_then_the_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
