@@ -149,11 +149,17 @@ async def test_cc_and_cxx_pin_the_compilers_paths() -> None:
     assert toolchain.tools["gcc"].make_vars == {"CC": cc, "CXX": cxx}
 
 
+# Absolute as the probe makes it, so only the missing pair is wrong.
+NO_COMPILER_DIR = Path("/opt/nothing").absolute()
+
+
 async def test_pinned_paths_that_are_no_compiler_pair_are_an_error() -> None:
     tools = FakeTools({**BASICS, **c_compiler("gcc", "g++", GCC_DUMP)})
 
     with pytest.raises(ToolchainError):
-        await probe_toolchain(tools, cc="/opt/nothing/cc", cxx="/opt/nothing/c++")
+        await probe_toolchain(
+            tools, cc=str(NO_COMPILER_DIR / "cc"), cxx=str(NO_COMPILER_DIR / "c++")
+        )
 
 
 # Where `toolchain/bin/…`, relative to the working directory, points.
