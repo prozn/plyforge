@@ -89,19 +89,9 @@ async def report(db: AsyncSession) -> str:
     )
     users = await db.scalars(select(User).order_by(func.lower(User.username)))
     accounts = [_account(user, sessions.get(user.id, 0)) for user in users]
+    api_tokens = await _live_tokens(db, ApiToken)
+    worker_tokens = await _live_tokens(db, WorkerToken)
     owner = aliased(User)
-    api_tokens = await db.execute(
-        select(ApiToken, owner.username)
-        .join(owner, owner.id == ApiToken.user_id)
-        .where(ApiToken.revoked_at.is_(None))
-        .order_by(func.lower(owner.username), ApiToken.id)
-    )
-    worker_tokens = await db.execute(
-        select(WorkerToken, owner.username)
-        .join(owner, owner.id == WorkerToken.user_id)
-        .where(WorkerToken.revoked_at.is_(None))
-        .order_by(func.lower(owner.username), WorkerToken.id)
-    )
     invites = await db.execute(
         select(Invite, owner.username)
         .join(owner, owner.id == Invite.created_by_id)
@@ -120,11 +110,11 @@ async def report(db: AsyncSession) -> str:
         "API tokens not revoked": [
             f'{name} "{token.label}": {token.scope}, expires {_time(token.expires_at)}, '
             f"made {_time(token.created_at)}"
-            for token, name in api_tokens.tuples()
+            for token, name in api_tokens
         ],
         "Worker tokens not revoked": [
             f'{name} "{token.label}": made {_time(token.created_at)}'
-            for token, name in worker_tokens.tuples()
+            for token, name in worker_tokens
         ],
         "Unused Invites": [
             f"{invite.role}, by {name}, expires {_time(invite.expires_at)}"
@@ -142,6 +132,20 @@ async def report(db: AsyncSession) -> str:
     for title, items in sections.items():
         lines += ["", title, *(f"  {item}" for item in items or ["none"])]
     return "\n".join(lines)
+
+
+async def _live_tokens[T: (ApiToken, WorkerToken)](
+    db: AsyncSession, model: type[T]
+) -> list[tuple[T, str]]:
+    """The tokens of a kind that aren't revoked, with their owners' usernames, by owner."""
+    owner = aliased(User)
+    rows = await db.execute(
+        select(model, owner.username)
+        .join(owner, owner.id == model.user_id)
+        .where(model.revoked_at.is_(None))
+        .order_by(func.lower(owner.username), model.id)
+    )
+    return list(rows.tuples())
 
 
 def _account(user: User, sessions: int) -> str:

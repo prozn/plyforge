@@ -267,13 +267,17 @@ doesn't publish the app's port, so the instance stays private until you start it
    goes.
 
 4. **Take back what came back.** Run each command with
-   `docker compose run --rm -T app plyforge access …`:
+   `docker compose run --rm -T app plyforge access …`.
+
+   Always run `sign-out` first. It ends every session, and everyone signs in again.
+   Neither the report nor the audit log can show a session that was signed out since
+   the backup: signing out isn't recorded, and the account's session count looks the
+   same if its member signed in again afterwards. Then:
 
    | What the diff or the audit log shows | Command |
    |---|---|
-   | Sessions that signed out since, or any doubt about who is signed in | `sign-out`, which ends every session. Everyone signs in again |
    | Accounts deactivated since | `deactivate USERNAME …` |
-   | An account whose role was lowered, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right after step 5 |
+   | An account whose role was lowered, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right in step 5 |
    | Tokens that were revoked since | `revoke-tokens`, which revokes every API and worker token. Members make new ones and give their workers the new worker tokens |
    | Invites used, revoked or expired since, or password-reset links used since | `revoke-links`, which revokes every unused Invite and password-reset link. Admins make new ones for whoever still needs them |
 
@@ -285,16 +289,22 @@ doesn't publish the app's port, so the instance stays private until you start it
    it can sign in but do nothing until an approver approves it, so reject it again if
    it had been rejected.
 
-5. **Start the instance:** `docker compose up -d`. The accounts you deactivated stay
-   out until an admin reactivates them, so it's safe to open it now. Put them right one
-   at a time, with the member at hand:
-   - Reactivate the account and set its role in the same change.
-   - If its password had changed, give it a password-reset link. The old password
-     works again from reactivation until the link is used.
-   - If it had unlinked a GitHub account, that GitHub account signs in again from
-     reactivation until the member unlinks it from their Account page. If it was
-     unlinked because it was compromised, leave the account deactivated until the
-     member is ready to unlink it at once.
+5. **Put right the accounts you deactivated for now**, with the instance
+   [started privately](#starting-the-instance-privately):
+   - **Role lowered since:** reactivate the account and set its role in the same
+     change.
+   - **Password changed or reset since, or GitHub unlinked since:** leave it
+     deactivated. Its restored password or GitHub account signs in again as soon as it
+     is reactivated, so do that later, with its member at hand. Reactivate it and,
+     straight away, either give it a password-reset link that the member uses, or have
+     the member unlink GitHub from their Account page and then use **Sign out
+     everywhere**. Unlinking doesn't end the sessions that GitHub account already has.
+
+   Skip this step if you deactivated nobody for now.
+
+6. **Open the instance:** turn the proxy route back on, or set `PLYFORGE_PORT` back,
+   and run `docker compose up -d`. The accounts still deactivated stay out until an
+   admin reactivates them.
 
 **When you don't know what changed since the backup**, for example because the
 instance is gone, assume access did change:
@@ -307,8 +317,30 @@ docker compose run --rm -T app plyforge access report
 ```
 
 Go through the report's accounts with your team. Deactivate the ones nobody can vouch
-for, and the admins and approvers who shouldn't be, before you start the instance. After
-it starts, ask members who changed their password since the backup to change it again.
+for, and the admins and approvers who shouldn't be, before you start the instance.
+Passwords and linked GitHub accounts are the backup's too. Deactivate any account whose
+password or GitHub account may have been changed since because it leaked. Put it right
+as in step 5, with its member at hand. After the instance opens, ask everyone else who
+changed their password since the backup to change it again.
+
+#### Starting the instance privately
+
+To change things in the app before anyone else can reach it, start it where only you
+can reach it:
+
+1. Stop public traffic reaching the app. A proxy on the host, such as nginx or Apache,
+   forwards to `127.0.0.1:8000`, so disable its site for Plyforge and reload it. For
+   Caddy in `compose.override.yml`, run `docker compose stop caddy`. Without a proxy,
+   set `PLYFORGE_PORT=127.0.0.1:8000` in `.env`.
+2. Start the app with `docker compose up -d app`. It starts the database but not
+   Caddy.
+3. From your machine, open an SSH tunnel with `ssh -L 8000:127.0.0.1:8000 host`.
+   Then open <http://localhost:8000> in Chrome or Firefox, which accept the
+   instance's secure session cookie on `localhost`.
+4. Sign in as an admin with a password. GitHub sign-in sends you back to the public
+   address.
+
+To open it again, undo step 1 and run `docker compose up -d`.
 
 ### When a backup may have been exposed
 
@@ -359,8 +391,14 @@ the newest three dumps. If that dump fails, it doesn't migrate and doesn't start
 instance never starts on a database that a newer version of Plyforge has migrated.
 
 To undo an upgrade that went wrong, go back to the previous image and load the dump
-taken before it, from the `data` volume. The file is named
-`<time>-<old schema revision>.dump`:
+taken before it, from the `data` volume. That returns the instance to an earlier point
+in time, with accounts and access as they were before the upgrade. So first, while the
+upgraded instance still has its database, save its access report as in step 1 of
+[going back to an earlier point in time](#going-back-to-an-earlier-point-in-time). Do
+it with the image you're leaving: once the dump is loaded, that image's `plyforge
+access` refuses the older schema.
+
+Then load the dump. The file is named `<time>-<old schema revision>.dump`:
 
 ```sh
 docker compose stop app
@@ -374,18 +412,14 @@ This replaces everything in the database with the dump, including what changed s
 the upgrade. With an external `DATABASE_URL`, write it as `postgresql://…` for these
 tools, which don't read the `postgresql+psycopg://` form.
 
-That makes it a return to an earlier point in time, with accounts and access as they
-were before the upgrade. Before you drop the schema, save the access report with the
-image you're leaving, as in step 1 of
-[going back to an earlier point in time](#going-back-to-an-earlier-point-in-time).
-Then set `PLYFORGE_VERSION` in `.env` to the previous release, and follow steps 3 to 5
-before running `docker compose up -d`. A release from before the `plyforge access`
-commands doesn't have them. In that case, start it with
-`PLYFORGE_PORT=127.0.0.1:8000` in `.env`, so only the host can reach it, and reach it
-from your machine over an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 host`). Sign in with
-a password, since GitHub sends you back to the public address. The app has no
-everyone-at-once actions: deactivate accounts, revoke tokens and revoke Invites one by
-one. Then set `PLYFORGE_PORT` back and run `docker compose up -d` again.
+Then set `PLYFORGE_VERSION` in `.env` to the previous release, and follow steps 3 to 6.
+
+A release from before the `plyforge access` commands doesn't have them. In that case,
+[start it privately](#starting-the-instance-privately) and take back access in the app
+before you open it. The app has no everyone-at-once actions, so deactivate accounts and
+revoke tokens and Invites one by one. To end an account's sessions, have its member
+use **Sign out everywhere** on their Account page, or deactivate the account, which
+also revokes its tokens.
 
 ### Upgrading Postgres
 

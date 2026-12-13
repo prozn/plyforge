@@ -9,20 +9,20 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import anyio
 import httpx2
 import pytest
 from test_api_tokens import scripted
 from test_backups import plyforge
 
 from conftest import HELLO, PASSWORD, worker_client
-from plyforge.db import Database, run_migrations
+from plyforge.db import Database
 
 if TYPE_CHECKING:
+    import subprocess
     from contextlib import AbstractAsyncContextManager
     from pathlib import Path
 
-    from conftest import Instance, NewDatabase, StartInstance
+    from conftest import Instance, StartInstance
 
 # Marked here, not only by conftest, so anyio keeps the parametrized cases.
 pytestmark = pytest.mark.anyio
@@ -47,36 +47,27 @@ class Stopped:
 
     async def access(self, *args: str) -> str:
         """Run `plyforge access …`; returns what it printed."""
-        result = await plyforge(
-            "access",
-            *args,
-            database_url=self.url,
-            data_dir=self.data_dir,
-            pg_tools=self.pg_tools,
-        )
+        result = await self._run(args)
         assert result.returncode == 0, result.stderr.decode()
         return result.stdout.decode()
 
     async def access_fails(self, *args: str) -> str:
         """Run `plyforge access …`, which must fail; returns its error."""
-        result = await plyforge(
-            "access",
-            *args,
-            database_url=self.url,
-            data_dir=self.data_dir,
-            pg_tools=self.pg_tools,
-        )
+        result = await self._run(args)
         assert result.returncode != 0, result.stdout.decode()
         return result.stderr.decode()
 
+    async def _run(self, args: tuple[str, ...]) -> subprocess.CompletedProcess[bytes]:
+        return await plyforge(
+            "access", *args, database_url=self.url, data_dir=self.data_dir, pg_tools=self.pg_tools
+        )
+
 
 @pytest.fixture
-async def stopped(
-    start_instance: StartInstance, new_database: NewDatabase, pg_tools: Path, tmp_path: Path
+def stopped(
+    start_instance: StartInstance, own_database: str, pg_tools: Path, tmp_path: Path
 ) -> Stopped:
-    url = await new_database()
-    await anyio.to_thread.run_sync(run_migrations, url)
-    return Stopped(start_instance, url, tmp_path / "data", pg_tools)
+    return Stopped(start_instance, own_database, tmp_path / "data", pg_tools)
 
 
 async def test_sign_out_ends_every_session(stopped: Stopped) -> None:
@@ -399,11 +390,11 @@ async def test_the_runbook_takes_back_access_a_restore_to_an_earlier_point_broug
 
 
 async def test_access_refuses_a_database_this_version_hasnt_migrated(
-    stopped: Stopped, new_database: NewDatabase
+    start_instance: StartInstance, empty_database: str, pg_tools: Path, tmp_path: Path
 ) -> None:
     """As after loading a pre-upgrade dump, before the older release is running."""
-    stopped.url = await new_database()
+    unmigrated = Stopped(start_instance, empty_database, tmp_path / "data", pg_tools)
 
-    error = await stopped.access_fails("report")
+    error = await unmigrated.access_fails("report")
 
     assert "but this version of Plyforge expects" in error
