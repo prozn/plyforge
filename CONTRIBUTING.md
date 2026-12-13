@@ -29,7 +29,8 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 |---|---|
 | `just lint` | `ruff format --check`, `ruff check`, ty, Biome, `tsc` and the API drift check. No database or Docker. GitHub runs this on every pull request. |
 | `just fix` | The formatters and safe lint fixes |
-| `just test` | The server's scenario tests (Docker for Postgres) |
+| `just test` | The server's scenario tests in one process (Docker for Postgres) |
+| `just test-parallel` | The same tests across up to four pytest processes, each with its own Postgres container |
 | `just test-worker` | The worker's tests, including the `native` ones that probe this machine's real toolchain (plain `pytest` leaves those out) |
 | `just test-web` | Vitest |
 | `just e2e` | Playwright against the built image under Compose. Pass a spec file or `--grep` to focus the run, for example `just e2e phone-layout.spec.ts --grep 'every page fits the screen'`. |
@@ -42,6 +43,10 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
 
 Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs on GitHub.
+Lint finishes regenerating the API client first. Then `just test-parallel` runs alongside
+the worker tests, Alembic check, Vitest and end-to-end tests, which run in that order.
+On machines with limited memory, use `PYTEST_XDIST_AUTO_NUM_WORKERS=2 uv run just ci`
+to limit the server tests to two processes.
 
 ## Running a local instance and worker
 

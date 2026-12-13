@@ -48,6 +48,10 @@ fix:
 test *args:
     uv run pytest server/tests {{ args }}
 
+# Run server tests in up to four processes, each with its own Postgres container.
+test-parallel *args:
+    uv run pytest server/tests -n auto --maxprocesses=4 --dist worksteal {{ args }}
+
 # Fail when the ORM models and the migrations disagree (needs Docker).
 alembic-check:
     uv run python tools/alembic_scratch.py check
@@ -90,8 +94,13 @@ e2e *args: image
         PLYFORGE_E2E_REPO_URL=file:///e2e-repos/stub-engine.git \
         pnpm -C web exec playwright test "$@"
 
-# Everything, as the release gate will run it. Needs Docker.
-ci: lint test test-worker alembic-check test-web e2e
+# Run all checks (needs Docker). Lint regenerates the API client before the build.
+ci: lint _ci-tests
+
+[parallel]
+_ci-tests: test-parallel _ci-other
+
+_ci-other: test-worker alembic-check test-web e2e
 
 # A local instance for manual testing. Its state lives in `.dev/` and the
 # `plyforge-dev-db` container; `just dev-reset` removes both.
