@@ -45,6 +45,10 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "build_profile.deleted": "Build profile deleted",
   "instance.settings_changed": "Settings changed",
   "instance.defaults_changed": "Test defaults changed",
+  "instance.sessions_ended": "Everyone signed out",
+  "instance.tokens_revoked": "Every token revoked",
+  "instance.links_revoked": "Every link revoked",
+  "instance.secret_replaced": "Session secret replaced",
   "user.registered": "Account created",
   "user.approved": "Account approved",
   "user.rejected": "Account rejected",
@@ -290,6 +294,17 @@ function pins(value: unknown): string {
   return Array.isArray(value) && value.length > 0 ? value.map(text).join(", ") : "Any Engine";
 }
 
+/** How many of each a `plyforge access` command took back: `1 API token, 2 worker tokens`. */
+function counted(details: Record<string, unknown>, nouns: Record<string, string>): string {
+  return Object.entries(nouns)
+    .map(([key, noun]) => {
+      const value = details[key];
+      const n = typeof value === "number" ? value : 0;
+      return `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
+    })
+    .join(", ");
+}
+
 /** What an entry's details say, in a line; empty when the action says it all. */
 export function entryDetail(entry: AuditEntry): string {
   const details: Record<string, unknown> = entry.details;
@@ -320,6 +335,12 @@ export function entryDetail(entry: AuditEntry): string {
       return `GitHub account ${text(details.github)}`;
     case "invite.created":
       return `As ${roleLabel(details.role)}`;
+    case "instance.sessions_ended":
+      return counted(details, { sessions: "session" });
+    case "instance.tokens_revoked":
+      return counted(details, { api_tokens: "API token", worker_tokens: "worker token" });
+    case "instance.links_revoked":
+      return counted(details, { invites: "Invite", password_resets: "password-reset link" });
     case "api_token.created":
       return apiToken(details);
     case "worker.registered":

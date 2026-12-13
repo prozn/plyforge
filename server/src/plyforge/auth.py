@@ -65,13 +65,19 @@ async def end_session(
 
 
 async def end_all_sessions(db: AsyncSession, services: Services, user_id: int) -> None:
-    """Sign the account out everywhere, as deactivating it or resetting its password does,
-    ending every event stream it has open."""
+    """Sign the account out everywhere, as resetting its password does, ending every
+    event stream it has open."""
+    for key in await delete_sessions(db, user_id):
+        services.events.end_streams_of(key)
+
+
+async def delete_sessions(db: AsyncSession, user_id: int) -> list[bytes]:
+    """Delete the account's sessions; returns their keys, whose event streams a running
+    instance ends."""
     ended = await db.scalars(
         delete(Session).where(Session.user_id == user_id).returning(Session.token_hash)
     )
-    for key in ended.all():
-        services.events.end_streams_of(key)
+    return list(ended.all())
 
 
 async def session_user(

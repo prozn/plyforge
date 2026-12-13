@@ -189,18 +189,161 @@ Create the `backups` folder first, and copy backups off the host as well.
 ## Restoring
 
 `plyforge restore` replaces the instance's database and `/data` with a backup read
-from standard input. Stop the app first, then run the restore in a one-off container:
+from standard input. A backup from an older version of Plyforge is migrated forward as
+it is restored. One from a newer version is refused, and nothing is changed: restore it
+with that version or a later one.
+
+How you restore depends on whether the backup is the instance as it is now, or as it
+was at an earlier point in time.
+
+### Moving an instance to a new host
+
+To move an instance, back it up with the app stopped, so nothing changes after the
+backup is taken. Restore it on the new host, where it replaces whatever the new
+instance had. Accounts, sessions, tokens and links carry over as they are, so people
+stay signed in and workers keep their tokens:
 
 ```sh
+# On the old host
 docker compose stop app
-docker compose run --rm -T app plyforge restore < plyforge-2026-12-13.tar
+docker compose run --rm -T app plyforge backup > plyforge-move.tar
+
+# On the new host, installed as usual
+docker compose stop app
+docker compose run --rm -T app plyforge restore < plyforge-move.tar
 docker compose up -d
 ```
 
-To move an instance to a new host, install it there as usual, then restore onto it.
-The restore replaces whatever the new instance had. A backup from an older version of
-Plyforge is migrated forward as it is restored. One from a newer version is refused,
-and nothing is changed: restore it with that version or a later one.
+Stop the old instance for good once the new one is running, and point workers and DNS
+at the new host.
+
+### Going back to an earlier point in time
+
+A backup from earlier, like the dump taken before an upgrade, also brings back
+accounts and access as they were then. Changes made since are undone: a deactivated
+account is active again, a demoted admin is an admin again, revoked API and worker
+tokens work again, a used Invite can be used again, a password changed since is the
+old one again, a rejected account is pending again, and sessions that signed out are
+signed in again. Accounts that joined since are gone, and their members join again.
+The audit log goes back too, so the restored instance can't show what happened since.
+
+So check access before anyone can use the instance again. The `plyforge access`
+commands run in a one-off container while the app is stopped. `docker compose run`
+doesn't publish the app's port, so the instance stays private until you start it.
+
+1. **Save what access is now**, if the instance you're replacing still has its
+   database:
+
+   ```sh
+   # With the app running
+   docker compose exec -T app plyforge access report > access-now.txt
+   # With the app stopped
+   docker compose run --rm -T app plyforge access report > access-now.txt
+   ```
+
+   While it's running, look at its audit log too, filtered to Accounts, Invites, API
+   tokens and Worker tokens. Note the changes made since the backup, especially password
+   changes and resets, which the report doesn't show.
+
+2. **Restore, and leave the app stopped:**
+
+   ```sh
+   docker compose stop app
+   docker compose run --rm -T app plyforge restore < plyforge-2026-12-01.tar
+   ```
+
+3. **Compare access with what it was:**
+
+   ```sh
+   docker compose run --rm -T app plyforge access report > access-restored.txt
+   diff access-now.txt access-restored.txt
+   ```
+
+   The report lists each account with its role, its status, how it signs in (a
+   password, a linked GitHub account or both) and how many sessions it has. Then it
+   lists the API and worker tokens that aren't revoked, the unused Invites, the
+   password-reset links, and whether a first-admin setup link is waiting. Its first
+   line is the time of the latest audit entry, which shows how far back the backup
+   goes.
+
+4. **Take back what came back.** Run each command with
+   `docker compose run --rm -T app plyforge access …`:
+
+   | What the diff or the audit log shows | Command |
+   |---|---|
+   | Sessions that signed out since, or any doubt about who is signed in | `sign-out`, which ends every session. Everyone signs in again |
+   | Accounts deactivated since | `deactivate USERNAME …` |
+   | An account whose role was lowered, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right after step 5 |
+   | Tokens that were revoked since | `revoke-tokens`, which revokes every API and worker token. Members make new ones and give their workers the new worker tokens |
+   | Invites used, revoked or expired since, or password-reset links used since | `revoke-links`, which revokes every unused Invite and password-reset link. Admins make new ones for whoever still needs them |
+
+   `deactivate` ends the account's sessions and revokes its tokens, as deactivating
+   it in the app does. It refuses to leave the instance without an active admin, and
+   changes nothing when it refuses. If every admin there is now had been demoted since,
+   keep the one you trust and deactivate the rest. Each command is recorded in the audit
+   log as done by the Instance. An account approved or rejected since is pending again:
+   it can sign in but do nothing until an approver approves it, so reject it again if
+   it had been rejected.
+
+5. **Start the instance:** `docker compose up -d`. The accounts you deactivated stay
+   out until an admin reactivates them, so it's safe to open it now. Put them right one
+   at a time, with the member at hand:
+   - Reactivate the account and set its role in the same change.
+   - If its password had changed, give it a password-reset link. The old password
+     works again from reactivation until the link is used.
+   - If it had unlinked a GitHub account, that GitHub account signs in again from
+     reactivation until the member unlinks it from their Account page. If it was
+     unlinked because it was compromised, leave the account deactivated until the
+     member is ready to unlink it at once.
+
+**When you don't know what changed since the backup**, for example because the
+instance is gone, assume access did change:
+
+```sh
+docker compose run --rm -T app plyforge access sign-out
+docker compose run --rm -T app plyforge access revoke-tokens
+docker compose run --rm -T app plyforge access revoke-links
+docker compose run --rm -T app plyforge access report
+```
+
+Go through the report's accounts with your team. Deactivate the ones nobody can vouch
+for, and the admins and approvers who shouldn't be, before you start the instance. After
+it starts, ask members who changed their password since the backup to change it again.
+
+### When a backup may have been exposed
+
+A backup holds the instance's session secret. Sessions, tokens and links are stored as
+keyed hashes made with it, and GitHub sign-in's cookies are signed with it. The hashes
+can't be turned back into tokens, but whoever has a copy of a backup could forge GitHub
+sign-in's cookies. Replace the secret with the app stopped,
+on the instance and on any instance restored from that backup:
+
+```sh
+docker compose stop app
+docker compose run --rm -T app plyforge access replace-secret
+docker compose up -d
+```
+
+Nothing the old secret vouched for works afterwards, so `replace-secret` also does what
+`sign-out`, `revoke-tokens` and `revoke-links` do:
+
+- Everyone signs in again. Passwords and linked GitHub accounts still work.
+- Every API token and worker token is revoked. Members make new ones, and each worker
+  needs its new token before it connects again.
+- Unused Invites and password-reset links stop working, and GitHub sign-ins in progress
+  start over. An instance waiting for its first admin prints a new setup link when it
+  starts.
+
+The backup holds other secrets that `replace-secret` doesn't change. Replace them too:
+
+- **Passwords:** the backup holds each account's password hash. Ask members to change
+  their passwords.
+- **GitHub sign-in:** make a new client secret in the GitHub OAuth app and enter it in
+  the instance's Settings.
+- **Engine Read credentials:** revoke each one at its git host and set a new one on the
+  Engine.
+- **Webhook secrets:** regenerate each webhook's secret and give the receiver the new
+  one.
 
 ## Upgrading
 
@@ -231,8 +374,18 @@ This replaces everything in the database with the dump, including what changed s
 the upgrade. With an external `DATABASE_URL`, write it as `postgresql://…` for these
 tools, which don't read the `postgresql+psycopg://` form.
 
-Then set `PLYFORGE_VERSION` in `.env` to the previous release, and run
-`docker compose up -d`.
+That makes it a return to an earlier point in time, with accounts and access as they
+were before the upgrade. Before you drop the schema, save the access report with the
+image you're leaving, as in step 1 of
+[going back to an earlier point in time](#going-back-to-an-earlier-point-in-time).
+Then set `PLYFORGE_VERSION` in `.env` to the previous release, and follow steps 3 to 5
+before running `docker compose up -d`. A release from before the `plyforge access`
+commands doesn't have them. In that case, start it with
+`PLYFORGE_PORT=127.0.0.1:8000` in `.env`, so only the host can reach it, and reach it
+from your machine over an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 host`). Sign in with
+a password, since GitHub sends you back to the public address. The app has no
+everyone-at-once actions: deactivate accounts, revoke tokens and revoke Invites one by
+one. Then set `PLYFORGE_PORT` back and run `docker compose up -d` again.
 
 ### Upgrading Postgres
 

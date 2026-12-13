@@ -35,7 +35,7 @@ async def _new_token(browser: httpx2.AsyncClient, **body: object) -> dict:
     return response.json()
 
 
-def _scripted(instance: Instance, secret: str) -> httpx2.AsyncClient:
+def scripted(instance: Instance, secret: str) -> httpx2.AsyncClient:
     """A script calling the instance with an API token: no cookie, no CSRF header."""
     return httpx2.AsyncClient(
         transport=instance.transport,
@@ -48,7 +48,7 @@ async def test_a_token_is_shown_once_and_signs_its_member_in(instance: Instance)
     await instance.create_first_admin()
 
     created = await _new_token(instance.client, scope="read")
-    async with _scripted(instance, created["token"]) as script:
+    async with scripted(instance, created["token"]) as script:
         me = await script.get("/api/v1/me")
     listed = (await instance.client.get("/api/v1/api-tokens")).json()["items"]
 
@@ -68,7 +68,7 @@ async def test_a_read_token_may_get_and_follow_events_but_change_nothing(
     test_id = (await instance.create_test("stub", dev_ref="patch", base_ref="main"))["id"]
     signed_out = await instance.browser()
 
-    async with _scripted(instance, secret) as script:
+    async with scripted(instance, secret) as script:
         test = await script.get(f"/api/v1/tests/{test_id}")
         created = await script.post("/api/v1/tests", json=draft(TEST))
         paused = await script.post(f"/api/v1/tests/{test_id}/pause")
@@ -95,7 +95,7 @@ async def test_a_write_token_acts_with_its_members_role_as_it_is_now(
     vic = await instance.join("vic", role="approver")
     secret = (await _new_token(vic, scope="write"))["token"]
 
-    async with _scripted(instance, secret) as script:
+    async with scripted(instance, secret) as script:
         as_approver = await script.patch(f"/api/v1/tests/{test_id}", json={"priority": HIGH})
         await instance.client.patch("/api/v1/users/vic", json={"role": "member"})
         as_member = await script.patch(f"/api/v1/tests/{test_id}", json={"priority": 1})
@@ -115,7 +115,7 @@ async def test_a_token_expires_after_90_days_unless_told_otherwise(instance: Ins
     token = await _new_token(instance.client, scope="read")
     expires_at = _iso(instance, timedelta(days=90))
 
-    async with _scripted(instance, token["token"]) as script:
+    async with scripted(instance, token["token"]) as script:
         instance.clock.advance(timedelta(days=90) - timedelta(seconds=1))
         last_day = await script.get("/api/v1/me")
         instance.clock.advance(timedelta(seconds=1))
@@ -156,7 +156,7 @@ async def test_the_owner_or_an_admin_revokes_a_token(instance: Instance, revoker
     browser = bob if revoker == "bob" else instance.client
 
     revoked = await browser.delete(f"/api/v1/api-tokens/{token['id']}")
-    async with _scripted(instance, token["token"]) as script:
+    async with scripted(instance, token["token"]) as script:
         me = await script.get("/api/v1/me")
 
     assert revoked.status_code == HTTPStatus.NO_CONTENT, revoked.text
@@ -204,7 +204,7 @@ async def test_no_token_may_manage_tokens_even_an_admins_write_token(instance: I
     await instance.create_first_admin()
     token = await _new_token(instance.client, scope="write")
 
-    async with _scripted(instance, token["token"]) as script:
+    async with scripted(instance, token["token"]) as script:
         responses = await _forbidden_actions(script, token["id"])
         still_works = await script.get("/api/v1/me")
 
@@ -221,7 +221,7 @@ async def test_api_tokens_work_only_on_the_api_so_never_on_sign_in_methods(
     await instance.enable_github()
     secret = (await _new_token(instance.client, scope="write"))["token"]
 
-    async with _scripted(instance, secret) as script:
+    async with scripted(instance, secret) as script:
         responses = [
             await script.post("/auth/github/link"),
             await script.delete("/auth/github"),
@@ -239,7 +239,7 @@ async def test_worker_tokens_and_api_tokens_each_work_only_where_they_belong(
     api_secret = (await _new_token(instance.client, scope="write"))["token"]
     worker_secret = (await instance.new_worker_token())["token"]
 
-    async with _scripted(instance, worker_secret) as script:
+    async with scripted(instance, worker_secret) as script:
         worker_on_api = await script.get("/api/v1/me")
     async with worker_client(instance, api_secret) as worker:
         api_on_worker = await worker.post("/worker/hello", json=HELLO)
@@ -257,7 +257,7 @@ async def test_deactivating_an_account_revokes_its_tokens_for_good(instance: Ins
 
     await instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"})
     await instance.client.patch("/api/v1/users/bob", json={"status": "active"})
-    async with _scripted(instance, secret) as script:
+    async with scripted(instance, secret) as script:
         me = await script.get("/api/v1/me")
     listed = await instance.client.get("/api/v1/api-tokens", params={"username": "bob"})
 
@@ -320,7 +320,7 @@ async def test_last_used_is_kept_to_the_minute_rather_than_written_on_every_call
         [token] = (await instance.client.get("/api/v1/api-tokens")).json()["items"]
         return token["last_used_at"]
 
-    async with _scripted(instance, secret) as script:
+    async with scripted(instance, secret) as script:
         await script.get("/api/v1/me")
         first = await last_used()
         instance.clock.advance(timedelta(seconds=59))

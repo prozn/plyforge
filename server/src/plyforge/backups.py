@@ -133,6 +133,11 @@ def _migrations(url: str) -> ScriptDirectory:
     return ScriptDirectory.from_config(alembic_config(url))
 
 
+def head_revision(url: str) -> str | None:
+    """The schema revision this code migrates to."""
+    return _migrations(url).get_current_head()
+
+
 def known_revisions(url: str) -> set[str]:
     return {revision.revision for revision in _migrations(url).walk_revisions()}
 
@@ -143,7 +148,7 @@ def upgrade(settings: Settings, now: datetime) -> None:
     Blocking: call it outside the event loop."""
     url = settings.database_url
     revision = schema_revision(url)
-    if revision == _migrations(url).get_current_head():
+    if revision == head_revision(url):
         return
     if revision is not None:
         if revision not in known_revisions(url):
