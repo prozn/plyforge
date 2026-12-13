@@ -169,6 +169,11 @@ docker compose exec -T app plyforge backup > plyforge-$(date +%F).tar
 `--no-pgns` leaves Saved PGNs out, to keep the archive small. After restoring such
 a backup, the tests that saved PGNs show "PGNs deleted".
 
+The archive holds the whole database, which includes the instance's secrets: the
+session secret, the GitHub sign-in client secret, Engine Read credentials and webhook
+secrets. A `--no-pgns` archive holds them too. Keep every copy as safe as those
+secrets.
+
 With an external `DATABASE_URL`, the same command works: the image carries
 `pg_dump` for Postgres 18, which backs up servers of version 18 or older.
 
