@@ -1634,6 +1634,12 @@ class WorkerSection(enum.StrEnum):
 
 
 class WorkerProblem(enum.StrEnum):
+    # Its version differs from the instance's, whose worker protocol it still speaks, so
+    # it keeps getting work: its owner turned auto-update off.
+    OUT_OF_DATE = "out_of_date"
+    # Its worker protocol version is no longer accepted: every call it makes is refused
+    # until it is upgraded.
+    NEEDS_UPGRADE = "needs_upgrade"
     # Blocked from at least one test.
     BLOCKED = "blocked"
     # Plays on cores of more than one Core class.
@@ -1740,8 +1746,10 @@ class WorkerTotals(Model):
     threads_busy: int
     # Connected workers Blocked from at least one test.
     blocked: int
-    # Connected workers whose version differs from the instance's.
+    # Connected workers on another version that still get work.
     out_of_date: int
+    # Connected workers on a worker protocol version the instance refuses.
+    needs_upgrade: int
     server_version: str
 
 

@@ -114,3 +114,19 @@ def test_clearing_caches_it_cannot_remove_stops_with_an_error(tmp_path: Path) ->
 
     assert isinstance(stopped.value.code, str)
     assert "can't clear the caches" in stopped.value.code
+
+
+@pytest.mark.parametrize(
+    ("argv", "environ", "auto_update"),
+    [
+        ([], {}, None),  # as the saved config says
+        (["--no-auto-update"], {}, False),
+        (["--auto-update"], {}, True),
+        ([], {"PLYFORGE_NO_AUTO_UPDATE": "1"}, False),
+        (["--auto-update"], {"PLYFORGE_NO_AUTO_UPDATE": "1"}, True),
+    ],
+)
+def test_auto_update_is_turned_off_by_flag_or_environment(
+    argv: list[str], environ: dict[str, str], auto_update: bool | None
+) -> None:
+    assert parser(environ).parse_args(argv).auto_update is auto_update

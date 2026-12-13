@@ -237,6 +237,7 @@ function Totals() {
       {item(totals.threads_busy, "threads busy")}
       {item(totals.blocked, "with blocks")}
       {item(totals.out_of_date, `out of date (instance ${totals.server_version})`)}
+      {totals.needs_upgrade > 0 && item(totals.needs_upgrade, "need an upgrade")}
     </div>
   );
 }
@@ -450,7 +451,7 @@ export function ProblemBadges({
           title={PROBLEM_HINTS[problem]}
           className={cn(
             "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
-            problem === "blocked"
+            problem === "blocked" || problem === "needs_upgrade"
               ? "bg-red-500/15 text-red-700 dark:text-red-300"
               : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
           )}

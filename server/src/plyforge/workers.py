@@ -2,6 +2,7 @@
 
 import math
 import secrets
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -54,7 +55,6 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Sequence
 
     from pydantic import JsonValue
@@ -138,6 +138,7 @@ async def say_hello(
     worker.name = hello.name
     worker.token_id = token.id
     worker.version = hello.version
+    worker.protocol_version = PROTOCOL_VERSION
     worker.capabilities = hello.capabilities.model_dump(mode="json")
     _seen(worker, now)
     if new:
@@ -243,6 +244,34 @@ def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_mi
     played = pace.worker_pace(test, worker_id, slots)
     # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
     return max(1, math.floor(batch_minutes * 60 * played.pairs / (played.seconds * slots)))
+
+
+async def note_refused_protocol(
+    db: AsyncSession, services: Services, token_secret: str, worker_id: str, sent: str
+) -> uuid.UUID | None:
+    """Note that a worker called with protocol version `sent`, which the instance
+    refuses, so the Workers table shows it connected but needing an upgrade. Only a
+    worker that said hello with this valid token counts. Returns the worker's ID if that
+    changed its row."""
+    try:
+        protocol_version = int(sent)
+        worker = await db.get(models.Worker, uuid.UUID(worker_id))
+    except ValueError:
+        return None
+    if worker is None or not 0 <= protocol_version <= _LAST_PAIR:  # a Postgres integer
+        return None
+    token = await db.get(models.WorkerToken, worker.token_id)
+    if (
+        token is None
+        or token.revoked_at is not None
+        or token.token_hash != worker_token_hash(services, token_secret)
+    ):
+        return None
+    changed = worker.protocol_version != protocol_version
+    worker.protocol_version = protocol_version
+    _seen(worker, services.clock.now())
+    await db.commit()
+    return worker.id if changed else None
 
 
 def _seen(worker: models.Worker, now: datetime) -> None:

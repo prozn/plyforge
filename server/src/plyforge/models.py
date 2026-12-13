@@ -886,6 +886,9 @@ class Worker(Base):
     name: Mapped[str] = mapped_column(String(100))
     token_id: Mapped[int] = mapped_column(ForeignKey("worker_tokens.id"))
     version: Mapped[str] = mapped_column(String(64))
+    # The worker protocol version of its latest call: the instance's, unless the call
+    # was refused with `upgrade-required`.
+    protocol_version: Mapped[int]
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]

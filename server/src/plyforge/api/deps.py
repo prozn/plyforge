@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge.api.schemas import InstanceEvent
+from plyforge.api.worker_views import publish_worker
 from plyforge.api_tokens import use_api_token
 from plyforge.audit import Auditor
 from plyforge.auth import session_key, session_user
@@ -35,7 +36,7 @@ from plyforge.models import (
 from plyforge.permissions import has_role
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
-from plyforge.workers import worker_token_hash
+from plyforge.workers import note_refused_protocol, worker_token_hash
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     PROTOCOL_VERSION_HEADER,
@@ -386,14 +387,21 @@ TestEvents = Annotated[Events, Depends(subscribe_to_test)]
 
 
 async def get_worker_token(request: Request, db: Db, services: ServicesDep) -> WorkerToken:
-    """The worker token a `/worker` call carries, once its protocol version is accepted."""
-    if request.headers.get(PROTOCOL_VERSION_HEADER) != str(PROTOCOL_VERSION):
+    """The worker token a `/worker` call carries, once its protocol version is accepted.
+    A worker refused for its protocol version is noted as needing an upgrade."""
+    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    sent = request.headers.get(PROTOCOL_VERSION_HEADER, "")
+    if sent != str(PROTOCOL_VERSION):
+        if scheme.lower() == "bearer" and secret:
+            worker_id = request.headers.get(WORKER_ID_HEADER, "")
+            changed = await note_refused_protocol(db, services, secret, worker_id, sent)
+            if changed is not None:
+                publish_worker(services, changed)
         raise Problem(
             HTTPStatus.UPGRADE_REQUIRED,
             ProblemType.UPGRADE_REQUIRED,
             f"This instance speaks worker protocol version {PROTOCOL_VERSION}.",
         )
-    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
     token = None
     if scheme.lower() == "bearer" and secret:
         token = await db.scalar(

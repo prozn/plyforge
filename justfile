@@ -4,6 +4,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 image := "ghcr.io/prozn/plyforge:dev"
+worker_image := "ghcr.io/prozn/plyforge-worker:dev"
 
 # List the recipes.
 default:
@@ -65,6 +66,10 @@ test-web:
 # Build the instance image.
 image:
     docker build -t {{ image }} .
+
+# Build the optional Linux worker image, with its toolchain.
+worker-image:
+    docker build -f worker/Dockerfile -t {{ worker_image }} .
 
 # Playwright against the built image, run under compose on a spare port.
 [positional-arguments]

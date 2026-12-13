@@ -63,7 +63,8 @@ whole Perturbations only. Once the lease runs out, the pairs of every Perturbati
 not yet reported go back to the test, to be played again with fresh signs.
 
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`
-and `PROTOCOL_VERSION_HEADER` headers. Errors are RFC 9457 problem details whose
+and `PROTOCOL_VERSION_HEADER` headers. Every reply, refused or not, carries the
+instance's version in `SERVER_VERSION_HEADER`. Errors are RFC 9457 problem details whose
 `type` is one of `ProblemType`. Every wait is a relative duration in seconds, never a
 wall-clock time.
 """
@@ -104,6 +105,9 @@ WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # a worker that has fewer bytes when the reply ends resumes rather than checking the hash.
 FILE_SIZE_HEADER = "X-Plyforge-File-Size"
 PROTOCOL_VERSION_HEADER = "X-Plyforge-Protocol-Version"
+# On every reply to a `/worker` call, refused ones too: the instance's version, which a
+# worker that updates itself relaunches as.
+SERVER_VERSION_HEADER = "X-Plyforge-Server-Version"
 WORKER_TOKEN_PREFIX = "plfw_"  # noqa: S105  # a public prefix, not a secret
 
 
@@ -855,6 +859,7 @@ __all__ = [
     "PROTOCOL_VERSION_HEADER",
     "RESERVED_MAKE_VARIABLES",
     "RESERVED_OPTION_NAMES",
+    "SERVER_VERSION_HEADER",
     "SHA256_PATTERN",
     "WORKER_ID_HEADER",
     "WORKER_TOKEN_PREFIX",

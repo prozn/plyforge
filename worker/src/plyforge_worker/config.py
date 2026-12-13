@@ -1,4 +1,5 @@
-"""The worker's saved config: the instance it works for, its token and its own UUID."""
+"""The worker's saved config: the instance it works for, its token, its own UUID and
+whether it updates itself."""
 
 import json
 import os
@@ -23,6 +24,8 @@ class WorkerConfig(BaseModel):
     # Created on the first run and kept, so the instance knows this machine again.
     worker_id: uuid.UUID
     name: str = Field(default_factory=socket.gethostname)
+    # Whether it relaunches as the instance's version when that differs from its own.
+    auto_update: bool = True
 
 
 def default_home() -> Path:
@@ -33,7 +36,12 @@ def default_home() -> Path:
 
 
 def load_or_create(
-    home: Path, *, url: str | None = None, token: str | None = None, name: str | None = None
+    home: Path,
+    *,
+    url: str | None = None,
+    token: str | None = None,
+    name: str | None = None,
+    auto_update: bool | None = None,
 ) -> WorkerConfig:
     """Load the saved config, applying any values given, or create it on the first run.
 
@@ -42,7 +50,7 @@ def load_or_create(
     """
     path = home / CONFIG_FILE
     saved = json.loads(path.read_text()) if path.exists() else {}
-    given = {"url": url, "token": token, "name": name}
+    given = {"url": url, "token": token, "name": name, "auto_update": auto_update}
     values = {**saved, **{k: v for k, v in given.items() if v is not None}}
     if "url" not in values or "token" not in values:
         raise ConfigError("The first run needs --url and --token.")

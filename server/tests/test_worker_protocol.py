@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from conftest import HELLO, worker_client
-from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
+from plyforge_protocol import (
+    PROTOCOL_VERSION,
+    PROTOCOL_VERSION_HEADER,
+    SERVER_VERSION_HEADER,
+    WORKER_ID_HEADER,
+)
 
 if TYPE_CHECKING:
     from conftest import Instance
@@ -121,6 +126,23 @@ async def test_another_protocol_version_must_upgrade(instance: Instance) -> None
 
         assert response.status_code == HTTPStatus.UPGRADE_REQUIRED
         assert response.json()["type"] == "upgrade-required"
+        # The version to relaunch as, so a worker can upgrade itself.
+        assert response.headers[SERVER_VERSION_HEADER] == "0.1.0"
+
+
+async def test_every_worker_reply_carries_the_server_version(instance: Instance) -> None:
+    """A worker sees an instance upgrade on whatever call comes next, refused or not."""
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
+
+    async with worker_client(instance, token) as worker:
+        hello = await worker.post("/worker/hello", json=HELLO)
+        offer = await worker.post("/worker/batch")
+        missing = await worker.post("/worker/batch/1/report", json={})
+
+    assert hello.json()["server_version"] == "0.1.0"
+    for response in (hello, offer, missing):
+        assert response.headers[SERVER_VERSION_HEADER] == "0.1.0", response.text
 
 
 async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> None:

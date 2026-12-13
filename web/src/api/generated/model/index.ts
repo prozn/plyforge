@@ -2397,6 +2397,8 @@ export interface WorkerTest {
 export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
 
 export const WorkerProblem = {
+  out_of_date: "out_of_date",
+  needs_upgrade: "needs_upgrade",
   blocked: "blocked",
   mixed_core_classes: "mixed_core_classes",
   topology_unknown: "topology_unknown",
@@ -2784,6 +2786,7 @@ export interface WorkerTokenPage {
 export interface WorkerTotals {
   blocked: number;
   connected: number;
+  needs_upgrade: number;
   out_of_date: number;
   playing: number;
   server_version: string;

@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import anyio
 import httpx2
@@ -55,7 +55,7 @@ from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_
 from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
 from plyforge_worker.config import WorkerConfig
-from plyforge_worker.worker import Worker
+from plyforge_worker.worker import Relaunch, Worker
 from scratch_postgres import ScratchPostgres, scratch_postgres
 
 CSRF = {"X-Plyforge-CSRF": "1"}
@@ -759,6 +759,10 @@ def host_cc_as_gcc() -> FakeTools:
     return FakeTools({**BASICS, **c_compiler("cc", "c++", GCC_DUMP)})
 
 
+def _no_relaunch(version: str) -> NoReturn:
+    pytest.fail(f"the worker relaunched as {version}")
+
+
 @pytest.fixture
 def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> StartWorker:
     """Start a real worker loop against the instance, with the fake fastchess replaying
@@ -778,10 +782,13 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         stream: Path = SIX_PAIRS_DEV_AHEAD,
         worker_id: uuid.UUID | None = None,
         tools: FakeTools | None = None,
+        auto_update: bool = True,
+        relaunch: Relaunch = _no_relaunch,
     ) -> AsyncGenerator[Worker]:
         """The worker probes `tools`, which answer the probe's commands from recorded
         output, as it would the real ones. By default they find the host's `cc` and `c++`
-        as gcc 15.2, pinned with `--cc` and `--cxx`."""
+        as gcc 15.2, pinned with `--cc` and `--cxx`. It relaunches as another version
+        with `relaunch`, which by default fails the test."""
         config = WorkerConfig(
             url=instance.url, token=token, worker_id=worker_id or uuid.uuid4(), name="box-1"
         )
@@ -798,6 +805,8 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 home=home,
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
+                auto_update=auto_update,
+                relaunch=relaunch,
             )
             await worker.hello()
             # Its PGN uploads run beside the test, and are in by the end of the block:

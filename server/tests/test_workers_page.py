@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 import pytest
 from stub_engine import DEFAULT_BENCH
 
-from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker, setup_test
-from plyforge_protocol import WORKER_ID_HEADER
+from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker, setup_test, worker_client
+from plyforge_protocol import PROTOCOL_VERSION, WORKER_ID_HEADER
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -67,7 +67,7 @@ async def test_a_connected_worker_is_idle_until_the_inactive_threshold_then_offl
     }
     assert row["core_classes"] == [P_CORES, E_CORES]
     assert row["current_test"] is None
-    assert row["problems"] == []
+    assert "needs_upgrade" not in row["problems"]
     assert await workers(instance, section="active") == []
     assert [w["state"] for w in offline] == ["offline"]
 
@@ -103,6 +103,7 @@ async def test_a_worker_playing_a_batch_shows_its_test_and_counts_in_the_totals(
         "threads_busy": batch["concurrency"],
         "blocked": 0,
         "out_of_date": 0,
+        "needs_upgrade": 0,
         "server_version": "0.1.0",
     }
 
@@ -270,7 +271,52 @@ async def test_a_worker_on_another_version_is_out_of_date(instance: Instance) ->
         totals = (await instance.client.get("/api/v1/workers/totals")).json()
 
     assert (row["version"], row["out_of_date"]) == ("0.0.9", True)
-    assert totals["out_of_date"] == 1
+    assert row["problems"][0] == "out_of_date"
+    assert (totals["out_of_date"], totals["needs_upgrade"]) == (1, 0)
+
+
+async def test_a_worker_refused_for_its_protocol_needs_upgrade_and_stays_connected(
+    instance: Instance,
+) -> None:
+    """A worker left behind by an instance upgrade, its protocol no longer accepted, keeps
+    calling and keeps being refused: it shows as connected, and needing an upgrade."""
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
+    worker_id = uuid.uuid4()
+    body = {**hello(2), "version": "0.0.9"}
+    async with raw_worker(instance, token, 2, worker_id, hello_body=body):
+        pass
+    instance.clock.advance(timedelta(minutes=4))
+
+    async with worker_client(instance, token, worker_id, PROTOCOL_VERSION - 1) as old:
+        refused = await old.post("/worker/batch")
+    instance.clock.advance(timedelta(minutes=4))
+    [row] = await workers(instance, section="active")
+    totals = (await instance.client.get("/api/v1/workers/totals")).json()
+
+    assert refused.json()["type"] == "upgrade-required"
+    assert row["problems"][0] == "needs_upgrade"
+    assert "out_of_date" not in row["problems"]
+    assert (totals["out_of_date"], totals["needs_upgrade"]) == (0, 1)
+
+
+async def test_a_refused_call_with_someone_elses_worker_id_changes_nothing(
+    instance: Instance,
+) -> None:
+    """Only the token a worker said hello with speaks for it."""
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
+    other = (await instance.new_worker_token("other"))["token"]
+    worker_id = uuid.uuid4()
+    async with raw_worker(instance, token, 2, worker_id):
+        pass
+
+    async with worker_client(instance, other, worker_id, PROTOCOL_VERSION - 1) as old:
+        refused = await old.post("/worker/batch")
+    [row] = await workers(instance)
+
+    assert refused.json()["type"] == "upgrade-required"
+    assert "needs_upgrade" not in row["problems"]
 
 
 async def worker_page(instance: Instance, worker_id: str) -> dict:

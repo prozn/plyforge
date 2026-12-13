@@ -206,6 +206,8 @@ describe("problemLabel", () => {
     expect(problemLabel("topology_unknown", 0)).toBe("Topology unknown");
     expect(problemLabel("uneven_speed", 0)).toBe("Uneven speed");
     expect(problemLabel("too_slow", 0)).toBe("Too slow");
+    expect(problemLabel("out_of_date", 0)).toBe("Out of date");
+    expect(problemLabel("needs_upgrade", 0)).toBe("Needs upgrade");
   });
 });
 

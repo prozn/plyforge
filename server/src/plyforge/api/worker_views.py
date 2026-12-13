@@ -41,7 +41,7 @@ from plyforge.permissions import disable_level, may_enable, may_retry_block, may
 from plyforge.problems import Problem
 from plyforge.services import Services
 from plyforge.workers import SERVER_VERSION, SlotBench, inactive_since, slot_bench
-from plyforge_protocol import Capabilities
+from plyforge_protocol import PROTOCOL_VERSION, Capabilities
 
 # The 8 newest Batches show on the worker page.
 RECENT_BATCHES = 8
@@ -188,6 +188,15 @@ async def _activity(
     )
 
 
+def _version_problem(worker: models.Worker) -> WorkerProblem | None:
+    """Out of date or Needs upgrade, if the worker's version isn't the instance's."""
+    if worker.protocol_version != PROTOCOL_VERSION:
+        return WorkerProblem.NEEDS_UPGRADE
+    if worker.version != SERVER_VERSION:
+        return WorkerProblem.OUT_OF_DATE
+    return None
+
+
 def _problems(
     capabilities: Capabilities,
     speeds: SlotBench | None,
@@ -220,6 +229,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
     blocks = activity.blocks.get(worker.id, 0)
     layout = capabilities.topology
     speeds = slot_bench(worker)
+    version = _version_problem(worker)
     return WorkerRow(
         id=worker.id,
         name=worker.name,
@@ -246,7 +256,8 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         games_7d=activity.games_7d.get(worker.id, 0),
         last_seen_at=worker.last_seen_at,
         block_count=blocks,
-        problems=_problems(
+        problems=([] if version is None else [version])
+        + _problems(
             capabilities,
             speeds,
             blocks,
@@ -283,7 +294,12 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
         playing=len(activity.playing),
         threads_busy=sum(activity.threads_busy.values()),
         blocked=sum(1 for worker in connected if activity.blocks.get(worker.id)),
-        out_of_date=sum(1 for worker in connected if worker.version != SERVER_VERSION),
+        out_of_date=sum(
+            1 for worker in connected if _version_problem(worker) == WorkerProblem.OUT_OF_DATE
+        ),
+        needs_upgrade=sum(
+            1 for worker in connected if _version_problem(worker) == WorkerProblem.NEEDS_UPGRADE
+        ),
         server_version=SERVER_VERSION,
     )
 

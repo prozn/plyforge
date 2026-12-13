@@ -66,3 +66,14 @@ def test_a_new_token_replaces_the_saved_one_and_keeps_the_worker_id(tmp_path: Pa
 def test_the_first_run_needs_a_url_and_a_token(tmp_path: Path) -> None:
     with pytest.raises(ConfigError):
         load_or_create(tmp_path, url=URL)
+
+
+def test_auto_update_is_on_until_a_run_turns_it_off_and_stays_off(tmp_path: Path) -> None:
+    first = load_or_create(tmp_path, url=URL, token=new_token())
+    off = load_or_create(tmp_path, auto_update=False)
+
+    again = load_or_create(tmp_path)
+    back_on = load_or_create(tmp_path, auto_update=True)
+
+    assert (first.auto_update, off.auto_update, again.auto_update) == (True, False, False)
+    assert back_on.auto_update
