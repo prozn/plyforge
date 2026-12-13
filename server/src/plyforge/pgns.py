@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import zlib
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
@@ -347,6 +347,32 @@ def _check_takes_pgns(test: models.Test) -> None:
         raise Problem(HTTPStatus.GONE, ProblemType.PGNS_DELETED, "The test's PGNs were deleted.")
     if not test.save_pgns:
         raise Problem(HTTPStatus.CONFLICT, ProblemType.PGNS_NOT_SAVED, "The test saves no PGNs.")
+
+
+async def forget_missing(db: AsyncSession, store: PgnStore, now: datetime) -> list[int]:
+    """Mark "PGNs deleted" the tests none of whose PGN files is in `store`, as after
+    restoring a backup taken without them, and return them. A test missing only some
+    keeps the rest: the download leaves out a file that isn't there."""
+    rows = (await db.execute(select(models.PgnFile.test_id, models.PgnFile.batch_id))).all()
+    paths: dict[int, list[Path]] = {}
+    for test_id, batch_id in rows:
+        paths.setdefault(test_id, []).append(store.path(test_id, batch_id))
+
+    def missing() -> list[int]:
+        return [test_id for test_id, files in paths.items() if not any(f.is_file() for f in files)]
+
+    gone = await anyio.to_thread.run_sync(missing)
+    if not gone:
+        return []
+    tests = await db.scalars(
+        select(models.Test).where(models.Test.id.in_(gone)).order_by(models.Test.id)
+    )
+    for test in tests:
+        test.pgns_deleted_at = now
+        audit.record_test_event(db, now, models.AuditAction.TEST_PGNS_DELETED, test, {})
+    await db.execute(delete(models.PgnFile).where(models.PgnFile.test_id.in_(gone)))
+    await db.commit()
+    return sorted(gone)
 
 
 async def prune(db: AsyncSession, services: Services) -> list[int]:

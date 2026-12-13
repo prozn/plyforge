@@ -18,7 +18,8 @@ each worker. It is early in development. The road to v1 is tracked in
 ## Running it
 
 `compose.yml` and `.env.example` deploy an instance with Docker Compose; the comments
-in both explain the settings. To work on plyforge, or to run a local instance and
+in both explain the settings. [`docs/deploy.md`](docs/deploy.md) covers reverse
+proxies (nginx, Apache, Caddy), backups, restores and upgrades. To work on plyforge, or to run a local instance and
 worker for manual testing, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 When a test saves PGNs, the worker queues compressed games under `pgns/pending`

@@ -1,6 +1,8 @@
 # Copy this file and .env.example (as .env) to a host, fill in .env, then run
 # `docker compose up -d`. The first start prints a one-time setup link to
-# `docker compose logs app`.
+# `docker compose logs app`. docs/deploy.md in the repository covers reverse
+# proxies, backups (`docker compose exec -T app plyforge backup > file.tar`),
+# restores and upgrades.
 name: plyforge
 
 services:

@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     database_wait_seconds: float = 60.0
     # Persistent Engine repository mirrors, Networks, Books and Saved PGNs.
     data_dir: Path = Path("/data")
+    # Where `pg_dump` and `pg_restore` are, for the dump before migrations and for
+    # `plyforge backup`/`restore`; None finds them on PATH.
+    pg_bin_dir: Path | None = None
     # Whether Engines may be registered from `file://` URLs on the instance's own
     # disk. Off by default: it would let any member read local repositories.
     allow_file_repos: bool = False
