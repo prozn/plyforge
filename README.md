@@ -43,7 +43,8 @@ Each worker release pins its own fastchess release, which it downloads on first 
 
 For Linux hosts, `worker/Dockerfile` builds a worker image with gcc, clang (with
 `llvm-profdata`), rustup, make and git; `just worker-image` builds it. It has
-auto-update off by default: update it by pulling the image of the instance's version.
+auto-update off by default: rebuild it at the instance's version to update it, or see
+the Dockerfile's comments to turn auto-update on.
 
 ## Webhook payloads
 

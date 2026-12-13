@@ -77,7 +77,7 @@ def _size(text: str) -> int:
     return int(match["number"]) * _UNITS[match["unit"].upper()]
 
 
-def _set(value: str | None) -> bool:
+def _turned_on(value: str | None) -> bool:
     """Whether an on-or-off environment variable is on: set, and not 0, false, no or off."""
     return value is not None and value.strip().lower() not in {"", "0", "false", "no", "off"}
 
@@ -93,7 +93,7 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto-update",
         action=argparse.BooleanOptionalAction,
-        default=False if _set(env("PLYFORGE_NO_AUTO_UPDATE")) else None,
+        default=False if _turned_on(env("PLYFORGE_NO_AUTO_UPDATE")) else None,
         help="relaunch as the instance's version when it differs; on unless turned off, "
         "which is saved (PLYFORGE_NO_AUTO_UPDATE=1 turns it off)",
     )

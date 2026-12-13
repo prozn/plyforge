@@ -2,6 +2,7 @@
 worker page, built from the workers, their Batches and Blocks."""
 
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
@@ -289,17 +290,14 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
     connected = [worker for worker, *_ in rows]
     # Only counted, so nothing of the tests is shown.
     activity = await _activity(db, [worker.id for worker in connected], now, public=True)
+    versions = Counter(_version_problem(worker) for worker in connected)
     return WorkerTotals(
         connected=len(connected),
         playing=len(activity.playing),
         threads_busy=sum(activity.threads_busy.values()),
         blocked=sum(1 for worker in connected if activity.blocks.get(worker.id)),
-        out_of_date=sum(
-            1 for worker in connected if _version_problem(worker) == WorkerProblem.OUT_OF_DATE
-        ),
-        needs_upgrade=sum(
-            1 for worker in connected if _version_problem(worker) == WorkerProblem.NEEDS_UPGRADE
-        ),
+        out_of_date=versions[WorkerProblem.OUT_OF_DATE],
+        needs_upgrade=versions[WorkerProblem.NEEDS_UPGRADE],
         server_version=SERVER_VERSION,
     )
 

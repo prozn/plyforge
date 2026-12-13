@@ -15,6 +15,7 @@ import httpx2
 import pytest
 
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, SERVER_VERSION_HEADER
+from plyforge_worker.update import RelaunchError
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -34,8 +35,9 @@ def relaunch(version: str) -> NoReturn:
     raise Relaunched(version)
 
 
-def never_relaunch(version: str) -> NoReturn:
-    pytest.fail(f"relaunched as {version}")
+def cant_relaunch(version: str) -> NoReturn:
+    """As when uvx can't get the version: it isn't on PyPI, or the network is down."""
+    raise RelaunchError(f"uvx can't get plyforge-worker {version}")
 
 
 class Upgraded(httpx2.AsyncBaseTransport):
@@ -95,11 +97,25 @@ async def test_with_auto_update_off_a_worker_on_another_version_keeps_working(
     upgraded = Upgraded(instance.transport)
     upgraded.server_version = NEW_VERSION
 
-    async with start_worker(
-        token, threads=2, transport=upgraded, auto_update=False, relaunch=never_relaunch
-    ) as worker:
+    async with start_worker(token, threads=2, transport=upgraded, auto_update=False) as worker:
         assert await worker.work_once() is None  # played the Batch
         assert await worker.work_once() is not None  # no work left; asks again later
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"
+
+
+async def test_a_worker_that_cant_relaunch_keeps_working_as_it_is(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """Rather than exiting into a service manager that would start it, and fail, again."""
+    test_id = await instance.create_stub_test(stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+    upgraded = Upgraded(instance.transport)
+    upgraded.server_version = NEW_VERSION
+
+    async with start_worker(token, threads=2, transport=upgraded, relaunch=cant_relaunch) as worker:
+        assert await worker.work_once() is None  # played the Batch
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
@@ -144,10 +160,10 @@ async def test_with_auto_update_off_a_refused_worker_keeps_asking_and_needs_upgr
         transport=upgraded,
         worker_id=worker_id,
         auto_update=False,
-        relaunch=never_relaunch,
     ) as worker:
         upgraded.server_version = NEW_VERSION
         upgraded.protocol_version = PROTOCOL_VERSION - 1
+        # Asks again almost at once, not in 5 minutes: the test waits for the refusals.
         worker.upgrade_retry_seconds = 0.01
         with anyio.fail_after(10):
             async with anyio.create_task_group() as tasks:

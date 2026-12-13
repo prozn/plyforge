@@ -79,8 +79,10 @@ DISABLED_RETRY_SECONDS = 300.0
 UNEVEN_SPEED = 0.15
 
 _random = secrets.SystemRandom()
+# The largest Postgres integer.
+_MAX_INT = 2**31 - 1
 # Pair numbers are Postgres integers: a test with no maximum ends here.
-_LAST_PAIR = 2**31 - 1
+_LAST_PAIR = _MAX_INT
 # The advisory lock offers take turns under; any constant no other lock uses.
 _OFFER_LOCK = 0x504C59  # "PLY"
 
@@ -247,25 +249,22 @@ def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_mi
 
 
 async def note_refused_protocol(
-    db: AsyncSession, services: Services, token_secret: str, worker_id: str, sent: str
+    db: AsyncSession,
+    services: Services,
+    token: models.WorkerToken,
+    worker_id: str,
+    sent: str,
 ) -> uuid.UUID | None:
-    """Note that a worker called with protocol version `sent`, which the instance
-    refuses, so the Workers table shows it connected but needing an upgrade. Only a
-    worker that said hello with this valid token counts. Returns the worker's ID if that
-    changed its row."""
+    """Note that the worker `worker_id` called with `token` and protocol version `sent`,
+    which the instance refuses, so the Workers table shows it connected but needing an
+    upgrade. Only a worker that said hello with `token` counts. Returns the worker's ID
+    if that changed its row."""
     try:
         protocol_version = int(sent)
         worker = await db.get(models.Worker, uuid.UUID(worker_id))
     except ValueError:
         return None
-    if worker is None or not 0 <= protocol_version <= _LAST_PAIR:  # a Postgres integer
-        return None
-    token = await db.get(models.WorkerToken, worker.token_id)
-    if (
-        token is None
-        or token.revoked_at is not None
-        or token.token_hash != worker_token_hash(services, token_secret)
-    ):
+    if worker is None or worker.token_id != token.id or not 0 <= protocol_version <= _MAX_INT:
         return None
     changed = worker.protocol_version != protocol_version
     worker.protocol_version = protocol_version

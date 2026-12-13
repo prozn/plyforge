@@ -10,7 +10,14 @@ import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
-import { coreUseLabel, disabledLabel, npsLabel, PROBLEM_HINTS, problemLabel } from "./workerLabels";
+import {
+  coreUseLabel,
+  disabledLabel,
+  npsLabel,
+  PROBLEM_HINTS,
+  problemLabel,
+  SEVERE_PROBLEMS,
+} from "./workerLabels";
 
 const route = getRouteApi("/_app");
 
@@ -451,7 +458,7 @@ export function ProblemBadges({
           title={PROBLEM_HINTS[problem]}
           className={cn(
             "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
-            problem === "blocked" || problem === "needs_upgrade"
+            SEVERE_PROBLEMS.has(problem)
               ? "bg-red-500/15 text-red-700 dark:text-red-300"
               : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
           )}

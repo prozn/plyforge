@@ -386,34 +386,41 @@ async def subscribe_to_test(
 TestEvents = Annotated[Events, Depends(subscribe_to_test)]
 
 
+async def _valid_worker_token(
+    request: Request, db: AsyncSession, services: Services
+) -> WorkerToken | None:
+    """The live worker token the request's bearer credential names, if any."""
+    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not secret:
+        return None
+    return await db.scalar(
+        # A token made while its member was being deactivated escaped revocation, so the
+        # member must be active too.
+        select(WorkerToken)
+        .join(User, User.id == WorkerToken.user_id)
+        .where(
+            WorkerToken.token_hash == worker_token_hash(services, secret),
+            WorkerToken.revoked_at.is_(None),
+            User.status == UserStatus.ACTIVE,
+        )
+    )
+
+
 async def get_worker_token(request: Request, db: Db, services: ServicesDep) -> WorkerToken:
     """The worker token a `/worker` call carries, once its protocol version is accepted.
     A worker refused for its protocol version is noted as needing an upgrade."""
-    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    token = await _valid_worker_token(request, db, services)
     sent = request.headers.get(PROTOCOL_VERSION_HEADER, "")
     if sent != str(PROTOCOL_VERSION):
-        if scheme.lower() == "bearer" and secret:
+        if token is not None:
             worker_id = request.headers.get(WORKER_ID_HEADER, "")
-            changed = await note_refused_protocol(db, services, secret, worker_id, sent)
+            changed = await note_refused_protocol(db, services, token, worker_id, sent)
             if changed is not None:
                 publish_worker(services, changed)
         raise Problem(
             HTTPStatus.UPGRADE_REQUIRED,
             ProblemType.UPGRADE_REQUIRED,
             f"This instance speaks worker protocol version {PROTOCOL_VERSION}.",
-        )
-    token = None
-    if scheme.lower() == "bearer" and secret:
-        token = await db.scalar(
-            # A token made while its member was being deactivated escaped revocation,
-            # so the member must be active too.
-            select(WorkerToken)
-            .join(User, User.id == WorkerToken.user_id)
-            .where(
-                WorkerToken.token_hash == worker_token_hash(services, secret),
-                WorkerToken.revoked_at.is_(None),
-                User.status == UserStatus.ACTIVE,
-            )
         )
     if token is None:
         raise Problem(

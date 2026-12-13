@@ -61,6 +61,8 @@ _FIRST_REPORT_RETRY_SECONDS = 0.1
 # How long a worker whose protocol version the instance refuses waits before asking
 # again, when it doesn't relaunch as the instance's version.
 UPGRADE_RETRY_SECONDS = 300.0
+# How long after a failed relaunch as the instance's version the worker tries again.
+UPDATE_RETRY_SECONDS = 3600.0
 # Problems that no retry can fix: the worker stops.
 FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED})
 # Problems that mean the Batch is no longer this worker's: it drops the Batch.
@@ -206,9 +208,12 @@ class Worker:
         self._draining = False
         self._auto_update = auto_update
         self._relaunch = relaunch
-        # The instance's version, which this worker stays on another version than,
-        # having said why: auto-update is off, or the relaunch failed.
-        self._staying_behind: str | None = None
+        # The instance's version that the worker last said it stays behind, with
+        # auto-update off, so it says so once per version.
+        self._said_behind: str | None = None
+        # When, by `time.monotonic()`, the worker may next try to relaunch: later than
+        # now for a while after a relaunch failed.
+        self._next_update = 0.0
         # How long to wait before asking again when refused for the protocol version.
         self.upgrade_retry_seconds = UPGRADE_RETRY_SECONDS
 
@@ -267,24 +272,33 @@ class Worker:
 
     def _update_if_due(self) -> None:
         """Relaunch as the instance's version if it differs from this worker's, unless
-        auto-update is off. Otherwise, or if the relaunch fails, carry on as this
-        version, saying so once."""
+        auto-update is off, which it says once. A relaunch that fails leaves the worker
+        as it is, to try again in an hour."""
         version = self._instance.server_version
-        if version is None or version in {WORKER_VERSION, self._staying_behind}:
+        if version is None or version == WORKER_VERSION:
             return
-        self._staying_behind = version
         if not self._auto_update:
-            logger.warning(
-                "The instance is on version %s and this worker on %s; auto-update is off",
-                version,
-                WORKER_VERSION,
-            )
+            if version != self._said_behind:
+                self._said_behind = version
+                logger.warning(
+                    "The instance is on version %s and this worker on %s; auto-update is off",
+                    version,
+                    WORKER_VERSION,
+                )
+            return
+        if time.monotonic() < self._next_update:
             return
         logger.info("The instance is on version %s; relaunching as that version", version)
         try:
             self._relaunch(version)
         except RelaunchError as error:
-            logger.error("Can't update the worker to version %s: %s", version, error)
+            self._next_update = time.monotonic() + UPDATE_RETRY_SECONDS
+            logger.error(
+                "Can't update the worker to version %s: %s; trying again in %.0f min",
+                version,
+                error,
+                UPDATE_RETRY_SECONDS / 60,
+            )
 
     async def work_once(self) -> float | None:
         """Play one Batch. With no work, returns how long to wait before asking again.

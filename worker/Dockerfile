@@ -15,9 +15,11 @@
 # native flags, so it runs on any CPU of its architecture. Under Docker Desktop on
 # macOS or Windows the games run in a Linux VM instead: run the worker natively there.
 #
-# Auto-update is off by default: update the worker by pulling the image of the
-# instance's version. `--auto-update` turns it on, relaunching through uvx inside the
-# container.
+# Auto-update is off by default (PLYFORGE_NO_AUTO_UPDATE=1): update the worker by
+# rebuilding the image at the instance's version. To have it relaunch itself through
+# uvx inside the container instead, run it with `-e PLYFORGE_NO_AUTO_UPDATE=0`: the
+# variable wins over the saved config on every start, so a one-off `--auto-update`
+# wouldn't last.
 
 ARG UBUNTU=ubuntu:26.04
 
@@ -54,6 +56,7 @@ ENV RUSTUP_HOME=/opt/rustup \
     CARGO_HOME=/opt/cargo \
     PATH=/app/.venv/bin:/opt/cargo/bin:$PATH \
     PYTHONUNBUFFERED=1 \
+    UV_PYTHON_INSTALL_DIR=/opt/python \
     PLYFORGE_WORKER_HOME=/data \
     PLYFORGE_NO_AUTO_UPDATE=1
 USER plyforge
