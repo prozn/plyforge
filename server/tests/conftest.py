@@ -790,7 +790,11 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         as gcc 15.2, pinned with `--cc` and `--cxx`. It relaunches as another version
         with `relaunch`, which by default fails the test."""
         config = WorkerConfig(
-            url=instance.url, token=token, worker_id=worker_id or uuid.uuid4(), name="box-1"
+            url=instance.url,
+            token=token,
+            worker_id=worker_id or uuid.uuid4(),
+            name="box-1",
+            auto_update=auto_update,
         )
         options = ProbeOptions(threads=threads)
         if tools is None:
@@ -805,7 +809,6 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 home=home,
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
-                auto_update=auto_update,
                 relaunch=relaunch,
             )
             await worker.hello()

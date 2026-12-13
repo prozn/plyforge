@@ -59,8 +59,10 @@ _MAX_BACKOFF_SECONDS = 300.0
 # A report is retried soon at first: a lost answer or a restart is usually brief.
 _FIRST_REPORT_RETRY_SECONDS = 0.1
 # How long a worker whose protocol version the instance refuses waits before asking
-# again, when it doesn't relaunch as the instance's version.
-UPGRADE_RETRY_SECONDS = 300.0
+# again, when it doesn't relaunch as the instance's version: well within the default
+# 5 minutes after which an instance counts a worker offline, so it shows as needing an
+# upgrade rather than going offline between calls.
+UPGRADE_RETRY_SECONDS = 120.0
 # How long after a failed relaunch as the instance's version the worker tries again.
 UPDATE_RETRY_SECONDS = 3600.0
 # Problems that no retry can fix: the worker stops.
@@ -172,7 +174,7 @@ class _BatchInPlay:
 
 
 class Worker:
-    def __init__(  # noqa: PLR0913  # all keyword-only, the last four with defaults
+    def __init__(  # noqa: PLR0913  # all keyword-only, the last three with defaults
         self,
         config: WorkerConfig,
         *,
@@ -181,13 +183,12 @@ class Worker:
         probe: Callable[[], Awaitable[Machine]],
         fastchess: Path | None = None,
         file_cache_bytes: int = DEFAULT_FILE_CACHE_BYTES,
-        auto_update: bool = True,
         relaunch: Relaunch = relaunch,
     ) -> None:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
         of the pinned release. The file cache holds at most `file_cache_bytes`. With
-        `auto_update`, the worker uses `relaunch` to become the instance's version
-        whenever that differs from its own, between Batches."""
+        auto-update on in `config`, the worker uses `relaunch` to become the
+        instance's version whenever that differs from its own, between Batches."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
@@ -206,7 +207,6 @@ class Worker:
         self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
         self._draining = False
-        self._auto_update = auto_update
         self._relaunch = relaunch
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
@@ -249,7 +249,6 @@ class Worker:
         self._machine = machine
         self._start_uploads()
         self._retry_after = welcome.retry_after
-        self._instance.server_version = welcome.server_version
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
@@ -277,7 +276,7 @@ class Worker:
         version = self._instance.server_version
         if version is None or version == WORKER_VERSION:
             return
-        if not self._auto_update:
+        if not self._config.auto_update:
             if version != self._said_behind:
                 self._said_behind = version
                 logger.warning(

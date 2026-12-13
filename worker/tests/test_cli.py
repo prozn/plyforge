@@ -123,6 +123,8 @@ def test_clearing_caches_it_cannot_remove_stops_with_an_error(tmp_path: Path) ->
         (["--no-auto-update"], {}, False),
         (["--auto-update"], {}, True),
         ([], {"PLYFORGE_NO_AUTO_UPDATE": "1"}, False),
+        # Turns it back on, over a saved setting, as the worker image's docs say.
+        ([], {"PLYFORGE_NO_AUTO_UPDATE": "0"}, True),
         (["--auto-update"], {"PLYFORGE_NO_AUTO_UPDATE": "1"}, True),
     ],
 )

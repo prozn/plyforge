@@ -1,14 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # The optional worker image, for Linux hosts: a worker with a ready-made toolchain.
-# Build it from the repository root:
-#
-#     docker build -f worker/Dockerfile -t plyforge-worker .
-#
-# and run it with its config and caches in a volume:
+# `just worker-image` builds it as ghcr.io/prozn/plyforge-worker:dev. Run it with its
+# config and caches in a volume:
 #
 #     docker run -d --name plyforge-worker -v plyforge-worker:/data \
-#         plyforge-worker --url https://plyforge.example --token plfw_...
+#         ghcr.io/prozn/plyforge-worker:dev --url https://plyforge.example --token plfw_...
 #
 # Containers share the host's kernel, so engines built here with -march=native or
 # target-cpu=native suit the host's CPU. Nothing in the image itself is built with

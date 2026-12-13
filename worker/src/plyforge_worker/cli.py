@@ -77,9 +77,12 @@ def _size(text: str) -> int:
     return int(match["number"]) * _UNITS[match["unit"].upper()]
 
 
-def _turned_on(value: str | None) -> bool:
-    """Whether an on-or-off environment variable is on: set, and not 0, false, no or off."""
-    return value is not None and value.strip().lower() not in {"", "0", "false", "no", "off"}
+def _switch(value: str | None) -> bool | None:
+    """An on-or-off environment variable: off when it is 0, false, no or off, on when
+    it is set to anything else, and None when it isn't set."""
+    if value is None or not value.strip():
+        return None
+    return value.strip().lower() not in {"0", "false", "no", "off"}
 
 
 def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
@@ -93,9 +96,9 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto-update",
         action=argparse.BooleanOptionalAction,
-        default=False if _turned_on(env("PLYFORGE_NO_AUTO_UPDATE")) else None,
+        default=None if (off := _switch(env("PLYFORGE_NO_AUTO_UPDATE"))) is None else not off,
         help="relaunch as the instance's version when it differs; on unless turned off, "
-        "which is saved (PLYFORGE_NO_AUTO_UPDATE=1 turns it off)",
+        "which is saved (PLYFORGE_NO_AUTO_UPDATE=1 turns it off and 0 back on)",
     )
     parser.add_argument(
         "--threads",
@@ -243,7 +246,6 @@ def main(argv: list[str] | None = None) -> None:
                 home=args.home,
                 probe=lambda: probe_machine(options),
                 file_cache_bytes=args.file_cache_size,
-                auto_update=config.auto_update,
             )
             await worker.run()
 

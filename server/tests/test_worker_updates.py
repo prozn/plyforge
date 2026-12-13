@@ -35,11 +35,6 @@ def relaunch(version: str) -> NoReturn:
     raise Relaunched(version)
 
 
-def cant_relaunch(version: str) -> NoReturn:
-    """As when uvx can't get the version: it isn't on PyPI, or the network is down."""
-    raise RelaunchError(f"uvx can't get plyforge-worker {version}")
-
-
 class Upgraded(httpx2.AsyncBaseTransport):
     """The instance, reporting `server_version` once it is set, and seeing the worker's
     calls carry `protocol_version` once that is. Counts the calls refused with
@@ -112,11 +107,18 @@ async def test_a_worker_that_cant_relaunch_keeps_working_as_it_is(
     test_id = await instance.create_stub_test(stub_engine, games=12)
     token = (await instance.new_worker_token())["token"]
     upgraded = Upgraded(instance.transport)
-    upgraded.server_version = NEW_VERSION
+    upgraded.server_version = NEW_VERSION  # from its hello on
+    attempts: list[str] = []
+
+    def cant_relaunch(version: str) -> NoReturn:
+        """As when uvx can't get the version: it isn't on PyPI, or the network is down."""
+        attempts.append(version)
+        raise RelaunchError(f"uvx can't get plyforge-worker {version}")
 
     async with start_worker(token, threads=2, transport=upgraded, relaunch=cant_relaunch) as worker:
-        assert await worker.work_once() is None  # played the Batch
-
+        assert await worker.work_once() is None  # tried to relaunch, then played the Batch
+        assert await worker.work_once() is not None  # no work left; it waits to retry
+    assert attempts == [NEW_VERSION]
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
 
@@ -163,7 +165,7 @@ async def test_with_auto_update_off_a_refused_worker_keeps_asking_and_needs_upgr
     ) as worker:
         upgraded.server_version = NEW_VERSION
         upgraded.protocol_version = PROTOCOL_VERSION - 1
-        # Asks again almost at once, not in 5 minutes: the test waits for the refusals.
+        # Asks again almost at once, not in 2 minutes: the test waits for the refusals.
         worker.upgrade_retry_seconds = 0.01
         with anyio.fail_after(10):
             async with anyio.create_task_group() as tasks:

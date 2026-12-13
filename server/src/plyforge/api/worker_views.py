@@ -230,7 +230,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
     blocks = activity.blocks.get(worker.id, 0)
     layout = capabilities.topology
     speeds = slot_bench(worker)
-    version = _version_problem(worker)
+    version_problem = _version_problem(worker)
     return WorkerRow(
         id=worker.id,
         name=worker.name,
@@ -257,7 +257,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         games_7d=activity.games_7d.get(worker.id, 0),
         last_seen_at=worker.last_seen_at,
         block_count=blocks,
-        problems=([] if version is None else [version])
+        problems=([] if version_problem is None else [version_problem])
         + _problems(
             capabilities,
             speeds,
@@ -290,14 +290,14 @@ async def totals(db: AsyncSession, now: datetime) -> WorkerTotals:
     connected = [worker for worker, *_ in rows]
     # Only counted, so nothing of the tests is shown.
     activity = await _activity(db, [worker.id for worker in connected], now, public=True)
-    versions = Counter(_version_problem(worker) for worker in connected)
+    problem_counts = Counter(_version_problem(worker) for worker in connected)
     return WorkerTotals(
         connected=len(connected),
         playing=len(activity.playing),
         threads_busy=sum(activity.threads_busy.values()),
         blocked=sum(1 for worker in connected if activity.blocks.get(worker.id)),
-        out_of_date=versions[WorkerProblem.OUT_OF_DATE],
-        needs_upgrade=versions[WorkerProblem.NEEDS_UPGRADE],
+        out_of_date=problem_counts[WorkerProblem.OUT_OF_DATE],
+        needs_upgrade=problem_counts[WorkerProblem.NEEDS_UPGRADE],
         server_version=SERVER_VERSION,
     )
 

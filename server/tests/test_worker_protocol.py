@@ -2,6 +2,7 @@
 
 import uuid
 from http import HTTPStatus
+from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 import pytest
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 # Marked here, not only by conftest, so anyio keeps the parametrized cases.
 pytestmark = pytest.mark.anyio
 
+# The version the instance reports: its package's, as installed.
+SERVER_VERSION = version("plyforge")
 # Long enough to hold 32 random bytes after the prefix, so it can't be guessed.
 MIN_TOKEN_LENGTH = 40
 
@@ -127,7 +130,7 @@ async def test_another_protocol_version_must_upgrade(instance: Instance) -> None
         assert response.status_code == HTTPStatus.UPGRADE_REQUIRED
         assert response.json()["type"] == "upgrade-required"
         # The version to relaunch as, so a worker can upgrade itself.
-        assert response.headers[SERVER_VERSION_HEADER] == "0.1.0"
+        assert response.headers[SERVER_VERSION_HEADER] == SERVER_VERSION
 
 
 async def test_every_worker_reply_carries_the_server_version(instance: Instance) -> None:
@@ -140,9 +143,9 @@ async def test_every_worker_reply_carries_the_server_version(instance: Instance)
         offer = await worker.post("/worker/batch")
         missing = await worker.post("/worker/batch/1/report", json={})
 
-    assert hello.json()["server_version"] == "0.1.0"
+    assert hello.json()["server_version"] == SERVER_VERSION
     for response in (hello, offer, missing):
-        assert response.headers[SERVER_VERSION_HEADER] == "0.1.0", response.text
+        assert response.headers[SERVER_VERSION_HEADER] == SERVER_VERSION, response.text
 
 
 async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> None:
