@@ -201,3 +201,33 @@ async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
     [upload] = hook.bodies
     assert test["results"]["games"] == 24  # noqa: PLR2004  # the whole test, one Batch
     assert sorted(game_ids(gzip.decompress(upload).decode())) == list(range(1, 25))
+
+
+def upgrade_required() -> httpx2.Response:
+    """The instance refusing the worker's protocol version."""
+    status = HTTPStatus.UPGRADE_REQUIRED
+    body = {"type": "upgrade-required", "title": status.phrase, "status": status}
+    return httpx2.Response(status, json=body)
+
+
+async def test_an_upload_refused_for_the_protocol_waits_for_the_upgraded_worker(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The worker keeps the PGN on disk, and once upgraded, here restarted, it uploads it."""
+    test_id = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+    worker_id = uuid.uuid4()
+    refused = ReportHook(instance.transport, lambda _n, _request: upgrade_required(), call="pgn")
+
+    async with start_worker(
+        token, threads=2, worker_id=worker_id, transport=refused, stream=SIX_PAIRS_PGN
+    ) as worker:
+        assert await worker.work_once() is None
+    assert refused.reports == 1  # tried once, then left it for the upgrade
+    let_through = ReportHook(instance.transport, lambda _n, _request: None, call="pgn")
+    async with start_worker(token, threads=2, worker_id=worker_id, transport=let_through):
+        pass
+
+    [upload] = let_through.bodies
+    download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
+    assert download.content == upload

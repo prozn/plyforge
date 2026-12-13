@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from importlib.metadata import version
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import anyio
 import httpx2
@@ -31,6 +31,7 @@ from plyforge_worker.games import GamesError, PairTally, fastchess_command, play
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 from plyforge_worker.pending import PendingPgns
 from plyforge_worker.pgns import kept_games
+from plyforge_worker.update import RelaunchError, relaunch
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -57,11 +58,22 @@ _RETRY_SECONDS = 30.0
 _MAX_BACKOFF_SECONDS = 300.0
 # A report is retried soon at first: a lost answer or a restart is usually brief.
 _FIRST_REPORT_RETRY_SECONDS = 0.1
+# How long a worker whose protocol version the instance refuses waits before asking
+# again, when it doesn't relaunch as the instance's version: well within the default
+# 5 minutes after which an instance counts a worker offline, so it shows as needing an
+# upgrade rather than going offline between calls.
+UPGRADE_RETRY_SECONDS = 120.0
+# How long after a failed relaunch as the instance's version the worker tries again.
+UPDATE_RETRY_SECONDS = 3600.0
 # Problems that no retry can fix: the worker stops.
-FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED, ProblemType.UPGRADE_REQUIRED})
+FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED})
 # Problems that mean the Batch is no longer this worker's: it drops the Batch.
 BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
 
+
+# Replaces the worker with `plyforge-worker` at the version given, or raises
+# RelaunchError.
+type Relaunch = Callable[[str], NoReturn]
 
 # A PGN file fastchess writes for one run, and the tally of the pairs it played.
 type PgnRun = tuple[PairTally, Path]
@@ -162,7 +174,7 @@ class _BatchInPlay:
 
 
 class Worker:
-    def __init__(  # noqa: PLR0913  # the last three are keyword-only, with defaults
+    def __init__(  # noqa: PLR0913  # all keyword-only, the last three with defaults
         self,
         config: WorkerConfig,
         *,
@@ -171,9 +183,12 @@ class Worker:
         probe: Callable[[], Awaitable[Machine]],
         fastchess: Path | None = None,
         file_cache_bytes: int = DEFAULT_FILE_CACHE_BYTES,
+        relaunch: Relaunch = relaunch,
     ) -> None:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
-        of the pinned release. The file cache holds at most `file_cache_bytes`."""
+        of the pinned release. The file cache holds at most `file_cache_bytes`. With
+        auto-update on in `config`, the worker uses `relaunch` to become the
+        instance's version whenever that differs from its own, between Batches."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
@@ -192,6 +207,15 @@ class Worker:
         self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
         self._draining = False
+        self._relaunch = relaunch
+        # The instance's version that the worker last said it stays behind, with
+        # auto-update off, so it says so once per version.
+        self._said_behind: str | None = None
+        # When, by `time.monotonic()`, the worker may next try to relaunch: later than
+        # now for a while after a relaunch failed.
+        self._next_update = 0.0
+        # How long to wait before asking again when refused for the protocol version.
+        self.upgrade_retry_seconds = UPGRADE_RETRY_SECONDS
 
     @contextlib.asynccontextmanager
     async def uploading(self) -> AsyncGenerator[None]:
@@ -245,9 +269,42 @@ class Worker:
             raise RuntimeError("no Capabilities after hello")
         return self._machine
 
+    def _update_if_due(self) -> None:
+        """Relaunch as the instance's version if it differs from this worker's, unless
+        auto-update is off, which it says once. A relaunch that fails leaves the worker
+        as it is, to try again in an hour."""
+        version = self._instance.server_version
+        if version is None or version == WORKER_VERSION:
+            return
+        if not self._config.auto_update:
+            if version != self._said_behind:
+                self._said_behind = version
+                logger.warning(
+                    "The instance is on version %s and this worker on %s; auto-update is off",
+                    version,
+                    WORKER_VERSION,
+                )
+            return
+        if time.monotonic() < self._next_update:
+            return
+        logger.info("The instance is on version %s; relaunching as that version", version)
+        try:
+            self._relaunch(version)
+        except RelaunchError as error:
+            self._next_update = time.monotonic() + UPDATE_RETRY_SECONDS
+            logger.error(
+                "Can't update the worker to version %s: %s; trying again in %.0f min",
+                version,
+                error,
+                UPDATE_RETRY_SECONDS / 60,
+            )
+
     async def work_once(self) -> float | None:
-        """Play one Batch. With no work, returns how long to wait before asking again."""
+        """Play one Batch. With no work, returns how long to wait before asking again.
+        Between Batches, the worker relaunches as the instance's version when that
+        differs from its own and auto-update is on."""
         await self._current_machine()
+        self._update_if_due()
         offer = await self._instance.request_batch()
         if offer.batch is None:
             wait = offer.retry_after or self._retry_after
@@ -360,6 +417,8 @@ class Worker:
             while (batch_id := await self._pending.oldest()) is not None:
                 await self._upload_pgn(batch_id)
                 await self._pending.remove(batch_id)
+        except InstanceProblem as problem:  # upgrade-required: kept for after the upgrade
+            logger.warning("PGN uploads wait until the worker is upgraded: %s", problem.detail)
         finally:
             self._draining = False
 
@@ -375,6 +434,8 @@ class Worker:
             if await self._deliver(batch_id, "PGN upload", send):
                 logger.info("Batch %d: uploaded its PGN", batch_id)
         except InstanceProblem as problem:
+            if problem.type == ProblemType.UPGRADE_REQUIRED:
+                raise
             logger.warning("Batch %d: PGN not uploaded: %s", batch_id, problem)
 
     async def _build_and_play(self, playing: _BatchInPlay) -> bool:
@@ -597,9 +658,22 @@ class Worker:
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 
     async def run(self) -> None:
-        """Work until the instance refuses the worker for good."""
+        """Work until the instance refuses the worker's token, or it relaunches as the
+        instance's version."""
         async with self.uploading():
             await self._work_forever()
+
+    def _needs_upgrade(self, problem: InstanceProblem) -> float:
+        """Relaunch as the instance's version, refused for this one's protocol version;
+        failing that, return how long to wait before asking again."""
+        self._update_if_due()
+        wait = self.upgrade_retry_seconds
+        logger.warning(
+            "This worker needs an upgrade (%s); asking again in %.0f min",
+            problem.detail,
+            wait / 60,
+        )
+        return wait
 
     async def _work_forever(self) -> None:
         greeted = False
@@ -615,9 +689,13 @@ class Worker:
             except InstanceProblem as problem:
                 if problem.type in FATAL_PROBLEMS:
                     raise
-                logger.warning("The instance refused a call: %s", problem)
-                greeted = problem.type != ProblemType.HELLO_REQUIRED
-                wait = self._retry_after
+                if problem.type == ProblemType.UPGRADE_REQUIRED:
+                    wait = self._needs_upgrade(problem)
+                    greeted = False  # once upgraded, it says hello afresh
+                else:
+                    logger.warning("The instance refused a call: %s", problem)
+                    greeted = problem.type != ProblemType.HELLO_REQUIRED
+                    wait = self._retry_after
             except httpx2.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)

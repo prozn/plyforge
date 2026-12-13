@@ -217,6 +217,7 @@ def build_app(web_dir: Path | None = None, *, trusted_proxies: str = "") -> Fast
         generate_unique_id_function=_operation_id,
         lifespan=_lifespan,
     )
+    app.add_middleware(worker.ServerVersionMiddleware)
     app.add_middleware(CsrfMiddleware)
     app.add_middleware(ApiAccessMiddleware)
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_proxies)

@@ -5,6 +5,11 @@
 The first run saves the URL, the token and a new worker UUID, so later runs need
 no arguments. Every option has a matching `PLYFORGE_*` environment variable.
 
+Between Batches, a worker on another version than its instance's relaunches as
+`uvx plyforge-worker@<instance version>`. `--no-auto-update` turns that off, and is saved
+like the URL: the worker keeps working while the instance accepts its protocol version,
+and `--auto-update` turns it back on.
+
 By default it plays on one CPU per physical core of the machine's fastest Core class,
 leaving SMT siblings and slower cores idle: `--threads`, `--cores all` and `--cpus`
 change that.
@@ -72,6 +77,14 @@ def _size(text: str) -> int:
     return int(match["number"]) * _UNITS[match["unit"].upper()]
 
 
+def _switch(value: str | None) -> bool | None:
+    """An on-or-off environment variable: off when it is 0, false, no or off, on when
+    it is set to anything else, and None when it isn't set."""
+    if value is None or not value.strip():
+        return None
+    return value.strip().lower() not in {"0", "false", "no", "off"}
+
+
 def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
     """The command's options, defaulting to their `PLYFORGE_*` variables in `environ`."""
     env = environ.get
@@ -80,6 +93,13 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
     parser.add_argument("--url", default=env("PLYFORGE_URL"), help="the instance's URL")
     parser.add_argument("--token", default=env("PLYFORGE_TOKEN"), help="a worker token")
     parser.add_argument("--name", default=env("PLYFORGE_NAME"), help="defaults to the hostname")
+    parser.add_argument(
+        "--auto-update",
+        action=argparse.BooleanOptionalAction,
+        default=None if (off := _switch(env("PLYFORGE_NO_AUTO_UPDATE"))) is None else not off,
+        help="relaunch as the instance's version when it differs; on unless turned off, "
+        "which is saved (PLYFORGE_NO_AUTO_UPDATE=1 turns it off and 0 back on)",
+    )
     parser.add_argument(
         "--threads",
         type=int,
@@ -197,7 +217,13 @@ def main(argv: list[str] | None = None) -> None:
     if (args.cc is None) != (args.cxx is None):
         sys.exit("plyforge-worker: --cc and --cxx go together.")
     try:
-        config = load_or_create(args.home, url=args.url, token=args.token, name=args.name)
+        config = load_or_create(
+            args.home,
+            url=args.url,
+            token=args.token,
+            name=args.name,
+            auto_update=args.auto_update,
+        )
     except ConfigError as error:
         sys.exit(f"plyforge-worker: {error}")
     plan, layout = _choose_cpus(args)

@@ -14,7 +14,9 @@ import anyio
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import MutableHeaders
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from plyforge import models
 from plyforge.api.deps import (
@@ -31,9 +33,17 @@ from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
-from plyforge.workers import offer_batch, record_bench, record_failure, record_report, say_hello
+from plyforge.workers import (
+    SERVER_VERSION,
+    offer_batch,
+    record_bench,
+    record_failure,
+    record_report,
+    say_hello,
+)
 from plyforge_protocol import (
     FILE_SIZE_HEADER,
+    SERVER_VERSION_HEADER,
     SHA256_PATTERN,
     BatchOffer,
     BenchFailure,
@@ -49,6 +59,28 @@ from plyforge_protocol import (
 )
 
 router = APIRouter(prefix="/worker", include_in_schema=False)
+
+
+class ServerVersionMiddleware:
+    """Put the instance's version on every reply to a `/worker` call, problem details
+    included, so a worker sees an upgrade on its next call, and one refused with
+    `upgrade-required` still learns the version to relaunch as."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith(router.prefix + "/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_version(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[SERVER_VERSION_HEADER] = SERVER_VERSION
+            await send(message)
+
+        await self.app(scope, receive, send_with_version)
+
 
 # How much of a file is read, and gzip-compressed, at a time.
 _CHUNK_BYTES = 1024 * 1024

@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from plyforge_protocol import (
     PROTOCOL_VERSION,
     PROTOCOL_VERSION_HEADER,
+    SERVER_VERSION_HEADER,
     WORKER_ID_HEADER,
     BatchOffer,
     BenchFailure,
@@ -53,6 +54,12 @@ class InstanceClient:
             WORKER_ID_HEADER: str(config.worker_id),
             PROTOCOL_VERSION_HEADER: str(PROTOCOL_VERSION),
         }
+        # The instance's version, as its latest reply gave it; None before the first.
+        self.server_version: str | None = None
+
+    def _note_version(self, response: httpx2.Response) -> None:
+        if version := response.headers.get(SERVER_VERSION_HEADER):
+            self.server_version = version
 
     async def hello(self, hello: Hello) -> Welcome:
         return Welcome.model_validate(
@@ -84,6 +91,7 @@ class InstanceClient:
         response = await self._http.put(
             f"/worker/batch/{batch_id}/pgn", content=body, headers=headers
         )
+        self._note_version(response)
         if response.is_error:
             raise _problem(response)
 
@@ -95,6 +103,7 @@ class InstanceClient:
         if offset:
             headers["Range"] = f"bytes={offset}-"
         async with self._http.stream("GET", f"/worker/files/{sha256}", headers=headers) as reply:
+            self._note_version(reply)
             if reply.status_code not in {HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT}:
                 await reply.aread()  # an error, or a redirect, which is no file either
                 raise _problem(reply)
@@ -102,6 +111,7 @@ class InstanceClient:
 
     async def _post(self, path: str, body: object) -> object:
         response = await self._http.post(path, json=body, headers=self._headers)
+        self._note_version(response)
         if response.is_error:
             raise _problem(response)
         return response.json()

@@ -8391,6 +8391,8 @@
       },
       "WorkerProblem": {
         "enum": [
+          "out_of_date",
+          "needs_upgrade",
           "blocked",
           "mixed_core_classes",
           "topology_unknown",
@@ -8701,6 +8703,10 @@
             "title": "Connected",
             "type": "integer"
           },
+          "needs_upgrade": {
+            "title": "Needs Upgrade",
+            "type": "integer"
+          },
           "out_of_date": {
             "title": "Out Of Date",
             "type": "integer"
@@ -8724,6 +8730,7 @@
           "threads_busy",
           "blocked",
           "out_of_date",
+          "needs_upgrade",
           "server_version"
         ],
         "title": "WorkerTotals",

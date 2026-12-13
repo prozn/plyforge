@@ -76,6 +76,8 @@ export function coreUseLabel(classes: WorkerCoreClass[]): string | null {
 }
 
 const PROBLEM_LABELS: Record<Exclude<WorkerProblem, "blocked">, string> = {
+  out_of_date: "Out of date",
+  needs_upgrade: "Needs upgrade",
   mixed_core_classes: "Mixed core types",
   topology_unknown: "Topology unknown",
   uneven_speed: "Uneven speed",
@@ -87,8 +89,18 @@ export function problemLabel(problem: WorkerProblem, blockCount: number): string
   return problem === "blocked" ? `Blocked ×${blockCount}` : PROBLEM_LABELS[problem];
 }
 
+/** Problems that keep a worker from playing at all: their badges show in red. */
+export const SEVERE_PROBLEMS: ReadonlySet<WorkerProblem> = new Set<WorkerProblem>([
+  "blocked",
+  "needs_upgrade",
+]);
+
 /** What each problem badge means, for its tooltip. */
 export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
+  out_of_date:
+    "On another version than the instance's; it gets work while the instance accepts its protocol. With auto-update on, it relaunches as the instance's version after its Batch",
+  needs_upgrade:
+    "Its protocol version is no longer accepted, so it gets no work until it is upgraded",
   blocked: "Blocked from tests until it restarts or someone retries",
   mixed_core_classes: "Plays on more than one Core class, so its games run at different speeds",
   topology_unknown:

@@ -28,6 +28,24 @@ resumes after a restart. Each instance has its own queue. If it exceeds 512 MiB,
 the worker logs a warning and drops the oldest uploads until it fits. Missing
 games in the download have no effect on reported results.
 
+## Worker versions
+
+A worker keeps to its instance's version by itself. When the instance is on another
+version, the worker finishes its Batch and relaunches as
+`uvx plyforge-worker@<instance version>` with the same arguments.
+`plyforge-worker --no-auto-update` turns this off, and the worker saves the setting;
+`--auto-update` turns it back on. A worker that stays behind keeps getting work for as
+long as the instance accepts its protocol version, shown as "Out of date" on the
+Workers page. Once the instance stops accepting it, every call the worker makes is
+refused and it is shown as "Needs upgrade" until it is upgraded.
+
+Each worker release pins its own fastchess release, which it downloads on first use.
+
+For Linux hosts, `worker/Dockerfile` builds a worker image with gcc, clang (with
+`llvm-profdata`), rustup, make and git; `just worker-image` builds it. It has
+auto-update off by default: rebuild it at the instance's version to update it, or see
+the Dockerfile's comments to turn auto-update on.
+
 ## Webhook payloads
 
 New webhook events use Public view redaction even on closed instances. Worker names

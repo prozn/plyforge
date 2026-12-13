@@ -2,6 +2,7 @@
 
 import math
 import secrets
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -54,7 +55,6 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Sequence
 
     from pydantic import JsonValue
@@ -79,8 +79,10 @@ DISABLED_RETRY_SECONDS = 300.0
 UNEVEN_SPEED = 0.15
 
 _random = secrets.SystemRandom()
+# The largest Postgres integer.
+_MAX_INT = 2**31 - 1
 # Pair numbers are Postgres integers: a test with no maximum ends here.
-_LAST_PAIR = 2**31 - 1
+_LAST_PAIR = _MAX_INT
 # The advisory lock offers take turns under; any constant no other lock uses.
 _OFFER_LOCK = 0x504C59  # "PLY"
 
@@ -138,6 +140,7 @@ async def say_hello(
     worker.name = hello.name
     worker.token_id = token.id
     worker.version = hello.version
+    worker.protocol_version = PROTOCOL_VERSION
     worker.capabilities = hello.capabilities.model_dump(mode="json")
     _seen(worker, now)
     if new:
@@ -243,6 +246,31 @@ def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_mi
     played = pace.worker_pace(test, worker_id, slots)
     # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
     return max(1, math.floor(batch_minutes * 60 * played.pairs / (played.seconds * slots)))
+
+
+async def note_refused_protocol(
+    db: AsyncSession,
+    services: Services,
+    token: models.WorkerToken,
+    worker_id: str,
+    sent: str,
+) -> uuid.UUID | None:
+    """Note that the worker `worker_id` called with `token` and protocol version `sent`,
+    which the instance refuses, so the Workers table shows it connected but needing an
+    upgrade. Only a worker that said hello with `token` counts. Returns the worker's ID
+    if that changed its row."""
+    try:
+        protocol_version = int(sent)
+        worker = await db.get(models.Worker, uuid.UUID(worker_id))
+    except ValueError:
+        return None
+    if worker is None or worker.token_id != token.id or not 0 <= protocol_version <= _MAX_INT:
+        return None
+    changed = worker.protocol_version != protocol_version
+    worker.protocol_version = protocol_version
+    _seen(worker, services.clock.now())
+    await db.commit()
+    return worker.id if changed else None
 
 
 def _seen(worker: models.Worker, now: datetime) -> None:

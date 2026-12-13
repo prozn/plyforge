@@ -33,6 +33,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just test-worker` | The worker's tests, including the `native` ones that probe this machine's real toolchain (plain `pytest` leaves those out) |
 | `just test-web` | Vitest |
 | `just e2e` | Playwright against the built image under Compose. Pass a spec file or `--grep` to focus the run, for example `just e2e phone-layout.spec.ts --grep 'every page fits the screen'`. |
+| `just worker-image` | Build the optional Linux worker image (`worker/Dockerfile`) |
 | `just generate` | Regenerate `web/openapi.json` and the Orval client |
 | `just migration "message"` | Autogenerate an Alembic migration |
 | `just record-toolchain` | Record this machine's compiler outputs into `tools/toolchain_outputs/` for the probe tests |
