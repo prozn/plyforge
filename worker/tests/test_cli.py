@@ -92,12 +92,12 @@ def unremovable(file: Path) -> Generator[None]:
     if sys.platform == "win32":
         with file.open():
             yield
-        return
-    file.parent.chmod(0o500)
-    try:
-        yield
-    finally:
-        file.parent.chmod(0o700)
+    else:
+        file.parent.chmod(0o500)
+        try:
+            yield
+        finally:
+            file.parent.chmod(0o700)
 
 
 @pytest.mark.skipif(
