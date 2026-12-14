@@ -146,6 +146,10 @@ _Avoid_: Suspended, on hold
 Of a test, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing a test by hand, it marks the test as stopped short.
 _Avoid_: Aborted, killed
 
+**Ended**:
+Of a test, no longer playing: finished (with or without a Verdict) or Cancelled.
+_Avoid_: Completed, done
+
 **SPSA**:
 A test that tunes an Engine's parameters by playing game pairs between two copies of the same build with opposing parameter perturbations.
 _Avoid_: SSPA, tune (as a noun for the run)
