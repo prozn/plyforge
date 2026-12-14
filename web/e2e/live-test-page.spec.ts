@@ -18,8 +18,6 @@ type Batch = {
 // The stub engine's bench on `main`, which both sides of the test play.
 const STUB_BENCH = 1234567;
 type Rgb = [number, number, number];
-// The Elo line's colour: the light theme's --foreground, which useChartColours reads.
-const ELO_LINE: Rgb = [22, 24, 28];
 // The first SPSA parameter's line: PALETTE[0] in TestCharts.tsx.
 const FIRST_PARAMETER: Rgb = [14, 165, 233];
 
@@ -106,9 +104,19 @@ function pixelsOf(page: Page, testId: string, colour: Rgb): Promise<number> {
     }, colour);
 }
 
+/** The Elo line's colour: the theme's --foreground, which the chart draws it in. */
+async function eloLine(page: Page): Promise<Rgb> {
+  const hex = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--foreground").trim(),
+  );
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`--foreground is not a hex colour: ${hex}`);
+  const value = Number.parseInt(hex.slice(1), 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
 /** How many solid pixels of the Elo line's colour the Elo chart's canvas holds. */
-function eloPixels(page: Page): Promise<number> {
-  return pixelsOf(page, "elo-chart", ELO_LINE);
+async function eloPixels(page: Page): Promise<number> {
+  return pixelsOf(page, "elo-chart", await eloLine(page));
 }
 
 /** The SPSA chart's canvas as an image, to tell when it has been drawn anew. */

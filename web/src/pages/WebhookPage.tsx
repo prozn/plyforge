@@ -203,7 +203,7 @@ function Deliveries({ webhookId }: { webhookId: number }) {
 
   return (
     <section className="grid content-start gap-3">
-      <h2 className="font-medium">Deliveries</h2>
+      <h2 className="font-semibold">Deliveries</h2>
       <p className="text-muted-foreground text-xs">
         Sent within about 10 seconds and kept for 14 days. A failed delivery is retried up to 6
         times over about an hour.

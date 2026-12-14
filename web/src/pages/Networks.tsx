@@ -280,7 +280,7 @@ function DeletedNetworks({ engine }: { engine: Engine }) {
   const items = deleted.data.items;
   return (
     <div className="grid gap-1 text-sm" data-deleted-networks>
-      <h3 className="text-muted-foreground font-medium">Deleted</h3>
+      <h3 className="text-muted-foreground font-semibold">Deleted</h3>
       <ul className="text-muted-foreground grid gap-1">
         {items.map((network) => (
           <li key={network.sha256}>
@@ -328,7 +328,7 @@ function UploadNetwork({ engine }: { engine: Engine }) {
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4 rounded-md border p-4">
+    <form onSubmit={submit} className="bg-card grid gap-4 rounded-md border p-4">
       <h3 className="text-sm font-semibold">Upload a Network</h3>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="File" hint="Kept exactly as it is, identified by its SHA-256.">

@@ -22,6 +22,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { inlineLink, itemLink } from "@/components/ui/link";
+import { statLabel, statValue } from "@/components/ui/stat";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
@@ -115,9 +116,9 @@ export function WorkerPage() {
 
 function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border">
+    <section className="bg-card min-w-0 rounded-lg border">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h2 className="text-sm font-semibold">{title}</h2>
         {note && <span className="text-muted-foreground text-xs">{note}</span>}
       </div>
       <div className="p-3">{children}</div>
@@ -499,15 +500,8 @@ function Contribution({ worker }: { worker: WorkerDetail }) {
   const c = worker.contribution;
   const stat = (label: string, value: string, big = false) => (
     <div>
-      <div className="text-muted-foreground text-xs font-medium">{label}</div>
-      <div
-        className={cn(
-          "leading-tight tracking-tight",
-          big ? "text-[26px] font-semibold" : "text-lg font-medium",
-        )}
-      >
-        {value}
-      </div>
+      <div className={statLabel}>{label}</div>
+      <div className={big ? statValue : "text-lg leading-tight font-medium"}>{value}</div>
     </div>
   );
   return (
@@ -533,11 +527,11 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
       <table className="w-full min-w-[36rem] text-sm tabular-nums" data-testid="worker-batches">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
-            <th className="py-1 font-normal">Batch</th>
-            <th className="font-normal">Test</th>
-            <th className="text-right font-normal">Pairs</th>
-            <th className="pl-4 font-normal">Result</th>
-            <th className="text-right font-normal">Started</th>
+            <th className="py-1 font-medium">Batch</th>
+            <th className="font-medium">Test</th>
+            <th className="text-right font-medium">Pairs</th>
+            <th className="pl-4 font-medium">Result</th>
+            <th className="text-right font-medium">Started</th>
           </tr>
         </thead>
         <tbody>

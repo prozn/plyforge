@@ -4,6 +4,7 @@ import { ApiProblem } from "@/api/fetcher";
 import { useGetUser, useListTests } from "@/api/generated";
 import type { UserProfile } from "@/api/generated/model";
 import { inlineLink, itemLink } from "@/components/ui/link";
+import { statLabel, statValue } from "@/components/ui/stat";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
@@ -77,9 +78,9 @@ export function UserPage() {
 
 function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border">
+    <section className="bg-card min-w-0 rounded-lg border">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h2 className="text-sm font-semibold">{title}</h2>
         {note && <span className="text-muted-foreground text-xs">{note}</span>}
       </div>
       <div className="p-3">{children}</div>
@@ -98,11 +99,11 @@ function Totals({ user }: { user: UserProfile }) {
     ["Engines", user.engines],
   ];
   return (
-    <dl className="grid grid-cols-2 gap-4 rounded-lg border p-3 sm:grid-cols-4 lg:grid-cols-7">
+    <dl className="bg-card grid grid-cols-2 gap-4 rounded-lg border px-4 py-3 sm:grid-cols-4 lg:grid-cols-7">
       {stats.map(([label, value]) => (
         <div key={label}>
-          <dt className="text-muted-foreground text-xs">{label}</dt>
-          <dd className="text-lg tabular-nums">{count(value)}</dd>
+          <dt className={statLabel}>{label}</dt>
+          <dd className={statValue}>{count(value)}</dd>
         </div>
       ))}
     </dl>
@@ -121,10 +122,10 @@ function Tokens({ user }: { user: UserProfile }) {
       <table className="w-full text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
-            <th className="px-2 py-1 font-normal">Token</th>
-            <th className="px-2 py-1 text-right font-normal">Workers</th>
-            <th className="px-2 py-1 text-right font-normal">Games</th>
-            <th className="px-2 py-1 text-right font-normal">CPU-hours</th>
+            <th className="px-2 py-1 font-medium">Token</th>
+            <th className="px-2 py-1 text-right font-medium">Workers</th>
+            <th className="px-2 py-1 text-right font-medium">Games</th>
+            <th className="px-2 py-1 text-right font-medium">CPU-hours</th>
           </tr>
         </thead>
         <tbody>
@@ -149,12 +150,12 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
       <table className="w-full min-w-[40rem] text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
-            <th className="px-2 py-1 font-normal">Worker</th>
-            <th className="px-2 py-1 font-normal">State</th>
-            {showTokens && <th className="px-2 py-1 font-normal">Token</th>}
-            <th className="px-2 py-1 font-normal">CPU</th>
-            <th className="px-2 py-1 text-right font-normal">Games 7d</th>
-            <th className="px-2 py-1 font-normal">Last seen</th>
+            <th className="px-2 py-1 font-medium">Worker</th>
+            <th className="px-2 py-1 font-medium">State</th>
+            {showTokens && <th className="px-2 py-1 font-medium">Token</th>}
+            <th className="px-2 py-1 font-medium">CPU</th>
+            <th className="px-2 py-1 text-right font-medium">Games 7d</th>
+            <th className="px-2 py-1 font-medium">Last seen</th>
           </tr>
         </thead>
         <tbody>

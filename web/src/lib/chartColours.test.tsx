@@ -2,19 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ChartColours, useChartColours, withAlpha } from "./chartColours";
+import { type ChartColours, useChartColours } from "./chartColours";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-describe("withAlpha", () => {
-  it("turns a hex colour into rgba with the given alpha", () => {
-    expect(withAlpha("#C2562A", 0.1)).toBe("rgba(194, 86, 42, 0.1)");
-    expect(withAlpha("#0c0d0f", 0.5)).toBe("rgba(12, 13, 15, 0.5)");
-  });
-});
 
 /** A system colour scheme a test can switch, as `matchMedia` reports it. */
 class FakeScheme {
@@ -81,6 +74,14 @@ describe("useChartColours", () => {
       pass: "#13804f",
       fail: "#c53a3a",
     });
+  });
+
+  it("draws the Elo band as a faint wash of the line's colour", () => {
+    setToken("--foreground", "#C2562A");
+
+    act(() => root.render(<Probe />));
+
+    expect(last().band).toBe("rgba(194, 86, 42, 0.08)");
   });
 
   it("reads them again when the system colour scheme changes", () => {

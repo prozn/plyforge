@@ -46,7 +46,7 @@ function formatTime(value: string): string {
 /** Shown once: a link the instance keeps no copy of. */
 function OneTimeLink({ title, link }: { title: string; link: string }) {
   return (
-    <div className="rounded-md border p-4 text-sm" role="status">
+    <div className="bg-card rounded-md border p-4 text-sm" role="status">
       <p className="font-medium">{title}</p>
       <pre className="bg-muted mt-2 overflow-x-auto rounded p-3 font-mono text-xs">{link}</pre>
     </div>
@@ -138,8 +138,8 @@ function Pending() {
 
   return (
     <div className="grid gap-2">
-      <h2 className="font-medium">Pending approval ({pending.total})</h2>
-      <ul className="divide-y rounded-md border">
+      <h2 className="font-semibold">Pending approval ({pending.total})</h2>
+      <ul className="bg-card divide-y rounded-md border">
         {pending.items.map((user) => (
           <li key={user.username}>
             <form
@@ -195,7 +195,7 @@ function Accounts() {
 
   return (
     <div className="grid gap-2">
-      <h2 className="font-medium">Accounts</h2>
+      <h2 className="font-semibold">Accounts</h2>
       {reset.data && reset.variables && (
         <OneTimeLink
           title={`Pass this password-reset link to ${reset.variables}. It works once, until ${formatTime(reset.data.expires_at)}, and won't be shown again.`}
@@ -344,7 +344,7 @@ function Invites() {
         )}
         {invites && invites.total > 0 && (
           <>
-            <ul className="divide-y rounded-md border text-sm">
+            <ul className="bg-card divide-y rounded-md border text-sm">
               {invites.items.map((invite) => {
                 const expired = Date.parse(invite.expires_at) <= now;
                 return (

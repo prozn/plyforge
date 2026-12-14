@@ -68,7 +68,7 @@ function PgnRetention() {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">PGN retention</h2>
+        <h2 className="font-semibold">PGN retention</h2>
         <p className="text-muted-foreground text-sm">
           Tests that save PGNs keep them until these delete them, finished tests' only, oldest
           first. Leave one blank to keep PGNs regardless.
@@ -122,7 +122,7 @@ function DiskUsage() {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">Disk usage</h2>
+        <h2 className="font-semibold">Disk usage</h2>
         <p className="text-muted-foreground text-sm">
           The disk the instance's files take, each file once however many use it.
         </p>
@@ -168,7 +168,7 @@ function UploadLimits() {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-medium">Upload limits</h2>
+        <h2 className="font-semibold">Upload limits</h2>
         <p className="text-muted-foreground text-sm">
           The largest file of each kind members may add. Files already added stay.
         </p>

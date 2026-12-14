@@ -203,13 +203,13 @@ function History({ testId }: { testId: number }) {
   ).data;
   return (
     <details
-      className="group min-w-0 rounded-lg border"
+      className="bg-card group min-w-0 rounded-lg border"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
       data-testid="test-history"
     >
       <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 px-3 py-2 select-none group-open:border-b">
-        <h2 className="text-sm font-medium">History</h2>
+        <h2 className="text-sm font-semibold">History</h2>
         <span className="text-muted-foreground text-xs">
           Who did what to this test, newest first
         </span>
@@ -284,9 +284,9 @@ export function StateBadge({ test }: { test: Test }) {
 
 function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border">
+    <section className="bg-card min-w-0 rounded-lg border">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h2 className="text-sm font-semibold">{title}</h2>
         {note && <span className="text-muted-foreground text-xs">{note}</span>}
       </div>
       <div className="p-3">{children}</div>

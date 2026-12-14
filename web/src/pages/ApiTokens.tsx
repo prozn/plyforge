@@ -65,7 +65,7 @@ export function ApiTokens() {
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <section className="grid content-start gap-4">
           {create.data && (
-            <div className="rounded-md border p-4 text-sm" role="status">
+            <div className="bg-card rounded-md border p-4 text-sm" role="status">
               <p className="font-medium">
                 Copy the token for “{create.data.label}” now: it won't be shown again.
               </p>

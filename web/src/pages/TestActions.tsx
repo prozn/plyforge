@@ -139,7 +139,7 @@ function SchedulingForm({
   return (
     <form
       onSubmit={submit}
-      className="flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
+      className="bg-card flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
       <Field label="Priority" hint="Workers play only the highest priority they may">

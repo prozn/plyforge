@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import type { Book, JsonValue, Network, TestPreview } from "@/api/generated/model";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
   asParameters,
@@ -457,9 +458,9 @@ function ParametersEditor({
   };
   return (
     <div className="grid min-w-0 gap-1">
-      <textarea
+      <Textarea
         aria-label={label}
-        // biome-ignore lint/a11y/noAutofocus: the field opens because it was clicked to edit
+        // Focused on opening: the field opens because it was clicked to edit.
         autoFocus
         rows={Math.max(3, text.split("\n").length + 1)}
         spellCheck={false}
@@ -472,7 +473,7 @@ function ParametersEditor({
         }}
         onKeyDown={onKeyDown}
         onBlur={finish}
-        className="border-input bg-background focus-visible:ring-ring/50 w-full rounded-md border px-2 py-1 font-mono text-[13px] outline-none focus-visible:ring-[3px]"
+        className="px-2 py-1 font-mono text-[13px] md:text-[13px]"
       />
       <p className="text-muted-foreground font-sans text-xs">
         One per line: name, int or float, start, min, max, c_end, r_end. Ctrl+Enter to finish.

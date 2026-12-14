@@ -195,7 +195,7 @@ export function WebhookFields({
 /** Shows a new signing secret once, for the admin to copy into their receiver. */
 export function SecretNotice({ secret }: { secret: string }) {
   return (
-    <div className="rounded-md border p-4 text-sm" role="status">
+    <div className="bg-card rounded-md border p-4 text-sm" role="status">
       <p className="font-medium">Copy the signing secret now: it won't be shown again.</p>
       <pre className="bg-muted mt-2 overflow-x-auto rounded p-3 font-mono text-xs">{secret}</pre>
     </div>

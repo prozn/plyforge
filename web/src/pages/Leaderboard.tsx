@@ -61,7 +61,7 @@ export function Leaderboard() {
             <thead className="text-muted-foreground text-left text-xs">
               <tr>
                 {HEADINGS.map(([heading, className]) => (
-                  <th key={heading} className={cn("px-2 py-1 font-normal", className)}>
+                  <th key={heading} className={cn("px-2 py-1 font-medium", className)}>
                     {heading}
                   </th>
                 ))}

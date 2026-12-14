@@ -8,7 +8,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary-hover",
-        outline: "border border-input bg-card hover:bg-accent hover:text-accent-foreground",
+        // Pressed (aria-pressed) is a selected control, so it takes the brand colour.
+        outline:
+          "border border-input bg-card hover:bg-accent hover:text-accent-foreground aria-pressed:border-brand aria-pressed:bg-brand-soft aria-pressed:text-brand-tint aria-pressed:hover:bg-brand-soft aria-pressed:hover:text-brand-tint",
         ghost: "hover:bg-accent hover:text-accent-foreground",
       },
       size: {

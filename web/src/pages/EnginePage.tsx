@@ -641,7 +641,7 @@ function ProfileForm({
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4 rounded-md border p-4">
+    <form onSubmit={submit} className="bg-card grid gap-4 rounded-md border p-4">
       <h3 className="text-sm font-semibold">
         {profile ? `Edit ${profile.name}` : "New Build profile"}
       </h3>

@@ -25,6 +25,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { inlineLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { benchNote } from "./benchLabels";
 import {
@@ -87,9 +88,6 @@ const route = getRouteApi("/_app/tests/new");
 // The form's fields apart from the settings, which a server message may name.
 const SIDE_FIELDS = ["engine", "ref", "bench"];
 const OTHER_FIELDS = ["preset", "title", "description"];
-
-const textareaClass =
-  "placeholder:text-muted-foreground border-input bg-card w-full min-w-0 rounded-md border px-3 py-2 text-base outline-none md:text-sm focus-visible:border-ring focus-visible:ring-ring/30 focus-visible:ring-[3px]";
 
 /**
  * Creating a test: its type, each side's Engine, Revision and optional Bench, a Preset of
@@ -548,12 +546,11 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           <Messages errors={problems.fields.title} />
           <Field label="Description" hint="Optional.">
             {(id) => (
-              <textarea
+              <Textarea
                 id={id}
                 rows={3}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                className={textareaClass}
                 aria-invalid={problems.fields.description !== undefined}
               />
             )}
@@ -569,7 +566,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <Card className="min-w-0 gap-0 overflow-hidden py-0">
           <CardContent className="px-0">
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
-              <h2 className="font-medium">Settings</h2>
+              <h2 className="font-semibold">Settings</h2>
               <span className="text-muted-foreground text-xs">
                 Click a value to change it; Enter when done.
               </span>

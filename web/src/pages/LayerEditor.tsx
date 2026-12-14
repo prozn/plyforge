@@ -93,7 +93,7 @@ export function LayerEditor({
   const shownPaths = new Set<string>(rows.map((row) => row.path));
   return (
     <div className="grid gap-2">
-      <div className="rounded-lg border py-1" data-testid={`layer-${kind}`}>
+      <div className="bg-card rounded-lg border py-1" data-testid={`layer-${kind}`}>
         {rows.map((row) => {
           const given = row.path in values;
           const below = inherited(row.path);

@@ -103,7 +103,7 @@ export function Workers() {
             <thead className="text-muted-foreground text-left text-xs">
               <tr>
                 {HEADINGS.map(([heading, className]) => (
-                  <th key={heading} className={cn("px-2 py-1 font-normal", className)}>
+                  <th key={heading} className={cn("px-2 py-1 font-medium", className)}>
                     {heading}
                   </th>
                 ))}
@@ -204,7 +204,7 @@ function ConnectWorker() {
         Connect a worker
       </Button>
       {open && (
-        <div className="bg-background absolute right-0 z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] space-y-2 rounded-lg border p-3 text-sm shadow-lg">
+        <div className="bg-card absolute right-0 z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] space-y-2 rounded-lg border p-3 text-sm shadow-lg">
           <p>
             Run this on the machine, with a token from{" "}
             <Link to="/worker-tokens" className={inlineLink}>

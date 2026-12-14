@@ -13,6 +13,7 @@ import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { inlineLink, itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
+import { statLabel, statValue } from "@/components/ui/stat";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
 import { Pager } from "./Pager";
@@ -173,7 +174,7 @@ function Totals() {
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
         {tiles.map(([label, value, workers]) => (
           <div key={label} className="bg-card rounded-lg border px-4 py-3">
-            <dt className="text-muted-foreground text-xs font-medium">
+            <dt className={statLabel}>
               {workers ? (
                 <Link to="/workers" className={itemLink}>
                   {label}
@@ -182,9 +183,7 @@ function Totals() {
                 label
               )}
             </dt>
-            <dd className="text-[26px] leading-tight font-semibold tracking-tight tabular-nums">
-              {value}
-            </dd>
+            <dd className={statValue}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -247,7 +246,7 @@ function TestTable({ tests }: { tests: Test[] }) {
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
             {HEADINGS.map(([heading, width]) => (
-              <th key={heading} className={cn("py-1 font-normal", width)}>
+              <th key={heading} className={cn("py-1 font-medium", width)}>
                 {heading}
               </th>
             ))}
@@ -516,16 +515,7 @@ function FinishedFilters({ finished }: { finished: Finished }) {
         ))}
       </NativeSelect>
       {me && (
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn(
-            mine &&
-              "border-brand bg-brand-soft text-brand-tint hover:bg-brand-soft hover:text-brand-tint",
-          )}
-          aria-pressed={mine}
-          onClick={() => setMine(!mine)}
-        >
+        <Button variant="outline" size="sm" aria-pressed={mine} onClick={() => setMine(!mine)}>
           Mine
         </Button>
       )}
