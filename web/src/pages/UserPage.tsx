@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { useGetUser, useListTests } from "@/api/generated";
 import type { UserProfile } from "@/api/generated/model";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import { count, dayLabel } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { stateLabel } from "./testLabels";
@@ -25,7 +27,7 @@ export function UserPage() {
     return (
       <section className="py-16 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">No such member</h1>
-        <Link to="/leaderboard" className="mt-2 inline-block text-sm underline underline-offset-2">
+        <Link to="/leaderboard" className={cn(inlineLink, "mt-2 inline-block text-sm")}>
           Leaderboard
         </Link>
       </section>
@@ -46,7 +48,7 @@ export function UserPage() {
         {me && atLeast(me.role, "admin") && (
           <Link
             to={SETTINGS_SECTIONS.users.to}
-            className="ml-auto text-sm font-medium underline-offset-4 hover:underline"
+            className={cn(itemLink, "ml-auto text-sm font-medium")}
           >
             Manage in Settings
           </Link>
@@ -162,7 +164,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                 <Link
                   to="/workers/$workerId"
                   params={{ workerId: worker.id }}
-                  className="font-medium underline-offset-4 hover:underline"
+                  className={cn(itemLink, "font-medium")}
                 >
                   {worker.name}
                 </Link>
@@ -173,7 +175,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                   <Link
                     to="/tests/$testId"
                     params={{ testId: worker.current_test.id }}
-                    className="ml-2 font-medium underline-offset-4 hover:underline"
+                    className={cn(itemLink, "ml-2 font-medium")}
                   >
                     {testName(worker.current_test)}
                   </Link>
@@ -207,7 +209,7 @@ function RecentTests({ username }: { username: string }) {
           <Link
             to="/tests/$testId"
             params={{ testId: test.id }}
-            className="min-w-0 truncate font-medium underline-offset-4 hover:underline"
+            className={cn(itemLink, "min-w-0 truncate font-medium")}
           >
             {testName({ ...test, dev_ref: test.dev.ref })}
           </Link>
@@ -228,7 +230,7 @@ function Engines({ user }: { user: UserProfile }) {
           <Link
             to={engineDetailsPath(me !== null)}
             params={{ slug: engine.slug }}
-            className="font-medium underline-offset-4 hover:underline"
+            className={cn(itemLink, "font-medium")}
           >
             {engine.name}
           </Link>

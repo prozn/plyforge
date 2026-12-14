@@ -6,6 +6,7 @@ import type { Engine, EngineCreate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -102,7 +103,7 @@ function EngineRow({ engine }: { engine: Engine }) {
         <Link
           to={engineDetailsPath(me !== null)}
           params={{ slug: engine.slug }}
-          className="hover:underline"
+          className={itemLink}
         >
           {engine.name}
         </Link>

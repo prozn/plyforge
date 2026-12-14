@@ -12,6 +12,7 @@ import type { Book, BookDefault, BookVariant } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
@@ -199,11 +200,7 @@ function InUse({
           {book.in_use_by.map((test, index) => (
             <span key={test.id}>
               {index > 0 && ", "}
-              <Link
-                to="/tests/$testId"
-                params={{ testId: test.id }}
-                className="underline-offset-2 hover:underline"
-              >
+              <Link to="/tests/$testId" params={{ testId: test.id }} className={itemLink}>
                 {test.title === "" ? `#${test.id}` : `#${test.id} ${test.title}`}
               </Link>{" "}
               <span className="text-muted-foreground">
@@ -234,11 +231,7 @@ function DefaultLink({ use }: { use: BookDefault }) {
   const { me } = appRoute.useRouteContext();
   if (use.engine === null) return <>{defaultLabel(use)}</>;
   return (
-    <Link
-      to={engineDetailsPath(me !== null)}
-      params={{ slug: use.engine }}
-      className="underline-offset-2 hover:underline"
-    >
+    <Link to={engineDetailsPath(me !== null)} params={{ slug: use.engine }} className={itemLink}>
       {defaultLabel(use)}
     </Link>
   );

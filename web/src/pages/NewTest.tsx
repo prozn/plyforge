@@ -23,6 +23,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { inlineLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { benchNote } from "./benchLabels";
@@ -349,7 +350,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <PageHeader title="New test" />
         <p className="text-sm">
           Register an Engine first, on the{" "}
-          <Link to="/settings/engines" className="underline">
+          <Link to="/settings/engines" className={inlineLink}>
             Engines
           </Link>{" "}
           page.
@@ -429,11 +430,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <div className="mb-4 grid max-w-xl gap-1 text-sm" role="status" data-testid="clone-note">
           <p>
             A clone of{" "}
-            <Link
-              to="/tests/$testId"
-              params={{ testId: clone.testId }}
-              className="underline underline-offset-2"
-            >
+            <Link to="/tests/$testId" params={{ testId: clone.testId }} className={inlineLink}>
               test #{clone.testId}
             </Link>
             , with its Revisions, Preset and Overrides, resolved against today's defaults.
@@ -524,7 +521,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
                     type="button"
                     disabled={savePreset.isPending}
                     onClick={() => saveAsPreset(devEngine, overrides)}
-                    className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                    className={cn(inlineLink, "text-muted-foreground hover:text-foreground")}
                   >
                     Save as Preset…
                   </button>

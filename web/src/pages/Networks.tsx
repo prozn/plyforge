@@ -13,6 +13,7 @@ import type { Engine, Network, NetworkTestUse } from "@/api/generated/model";
 import { uploadFile } from "@/api/upload";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
@@ -197,11 +198,7 @@ function TestLinks({ tests }: { tests: NetworkTestUse[] }) {
     <ul className="grid gap-0.5 text-sm">
       {tests.map((test) => (
         <li key={test.id}>
-          <Link
-            to="/tests/$testId"
-            params={{ testId: test.id }}
-            className="underline-offset-2 hover:underline"
-          >
+          <Link to="/tests/$testId" params={{ testId: test.id }} className={itemLink}>
             {test.title === "" ? `#${test.id}` : `#${test.id} ${test.title}`}
           </Link>{" "}
           <span className="text-muted-foreground">

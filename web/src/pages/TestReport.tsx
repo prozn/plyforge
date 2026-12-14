@@ -21,6 +21,7 @@ import type {
   TestWorkers,
 } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { inlineLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -227,7 +228,7 @@ function Gone({ testId }: { testId: number }) {
     <section className="rounded-lg border border-dashed px-6 py-16 text-center">
       <h1 className="text-2xl font-semibold tracking-tight">Test #{testId} doesn't exist</h1>
       <p className="text-muted-foreground mt-1 text-sm">It may have been deleted.</p>
-      <Link to="/" className="mt-4 inline-block text-sm underline underline-offset-4">
+      <Link to="/" className={cn(inlineLink, "mt-4 inline-block text-sm")}>
         All tests
       </Link>
     </section>
@@ -477,7 +478,7 @@ function WorkerRow({
           {worker.disabled && <DisabledBadge disabled={worker.disabled} />}
           {me && worker.block?.reason === "build_failed" && (
             <Link
-              className="text-sm whitespace-nowrap underline underline-offset-2"
+              className={cn(inlineLink, "text-sm whitespace-nowrap")}
               to="/tests/$testId/workers/$workerId/build-log"
               params={{ testId, workerId: worker.id }}
             >

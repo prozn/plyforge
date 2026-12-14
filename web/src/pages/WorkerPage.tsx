@@ -21,6 +21,7 @@ import type {
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
@@ -39,7 +40,7 @@ export function WorkerPage() {
     return (
       <section className="py-16 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">No such worker</h1>
-        <Link to="/workers" className="mt-2 inline-block text-sm underline underline-offset-2">
+        <Link to="/workers" className={cn(inlineLink, "mt-2 inline-block text-sm")}>
           All workers
         </Link>
       </section>
@@ -81,7 +82,7 @@ export function WorkerPage() {
             <Link
               to="/tests/$testId"
               params={{ testId: worker.current_test.id }}
-              className="font-medium underline-offset-4 hover:underline"
+              className={cn(itemLink, "font-medium")}
             >
               {testName(worker.current_test)}
             </Link>
@@ -261,7 +262,7 @@ function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock })
         <Link
           to="/tests/$testId"
           params={{ testId: block.test.id }}
-          className="font-medium underline-offset-4 hover:underline"
+          className={cn(itemLink, "font-medium")}
         >
           {testName(block.test)}
         </Link>
@@ -274,7 +275,7 @@ function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock })
         <div className="flex items-center justify-end gap-2">
           {block.build_log && (
             <Link
-              className="underline underline-offset-2"
+              className={inlineLink}
               to="/tests/$testId/workers/$workerId/build-log"
               params={{ testId: block.test.id, workerId }}
             >
@@ -547,7 +548,7 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
                 <Link
                   to="/tests/$testId"
                   params={{ testId: batch.test.id }}
-                  className="font-medium underline-offset-4 hover:underline"
+                  className={cn(itemLink, "font-medium")}
                 >
                   {testName(batch.test)}
                 </Link>

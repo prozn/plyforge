@@ -11,6 +11,7 @@ import {
 import type { ListTestsParams, Test, TestPage, VerdictFilter } from "@/api/generated/model";
 import { API_PAGE_LIMIT, readAll } from "@/api/pages";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { PageHeader, shortSha } from "./Field";
@@ -149,7 +150,7 @@ function WebhooksWarning() {
     >
       {failing === 1 ? "A webhook was" : `${failing} webhooks were`} turned off after a day of
       failed deliveries.{" "}
-      <Link to="/settings/webhooks" className="font-medium underline underline-offset-4">
+      <Link to="/settings/webhooks" className={cn(inlineLink, "font-medium")}>
         Check webhooks
       </Link>
     </p>
@@ -174,7 +175,7 @@ function Totals() {
           <div key={label} className="bg-card rounded-lg border px-4 py-3">
             <dt className="text-muted-foreground text-xs font-medium">
               {workers ? (
-                <Link to="/workers" className="underline-offset-4 hover:underline">
+                <Link to="/workers" className={itemLink}>
                   {label}
                 </Link>
               ) : (
@@ -272,7 +273,7 @@ function TestRow({ test }: { test: Test }) {
         <Link
           to="/tests/$testId"
           params={{ testId: test.id }}
-          className="font-medium underline-offset-4 hover:underline"
+          className={cn(itemLink, "font-medium")}
         >
           #{test.id}
         </Link>

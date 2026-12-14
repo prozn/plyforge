@@ -6,6 +6,8 @@ import type { SignInRequest } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { inlineLink } from "@/components/ui/link";
+import { cn } from "@/lib/utils";
 import { AuthCard, FormError } from "./AuthCard";
 import { GitHubButton, GitHubError } from "./GitHubButton";
 import { githubErrorMessage } from "./githubSignIn";
@@ -62,11 +64,7 @@ export function SignIn() {
         {registration?.open && (
           <p className="text-muted-foreground text-center text-sm">
             New here?{" "}
-            <Link
-              to="/register"
-              search={{}}
-              className="text-foreground underline underline-offset-2"
-            >
+            <Link to="/register" search={{}} className={cn(inlineLink, "text-foreground")}>
               Create an account
             </Link>
           </p>

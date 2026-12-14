@@ -17,6 +17,7 @@ import {
 import type { Webhook, WebhookUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -25,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import { PageHeader } from "./Field";
@@ -44,10 +46,7 @@ export function WebhookPage() {
     return (
       <section className="py-16 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">No such webhook</h1>
-        <Link
-          to="/settings/webhooks"
-          className="mt-2 inline-block text-sm underline underline-offset-2"
-        >
+        <Link to="/settings/webhooks" className={cn(inlineLink, "mt-2 inline-block text-sm")}>
           All webhooks
         </Link>
       </section>
@@ -57,7 +56,7 @@ export function WebhookPage() {
   return (
     <>
       <p className="mb-2 text-sm">
-        <Link to="/settings/webhooks" className="text-muted-foreground hover:underline">
+        <Link to="/settings/webhooks" className={cn(itemLink, "text-muted-foreground")}>
           ← Webhooks
         </Link>
       </p>

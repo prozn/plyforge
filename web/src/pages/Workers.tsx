@@ -5,6 +5,7 @@ import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
 import type { WorkerDisabled, WorkerRow, WorkerState } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import { copyText } from "@/lib/clipboard";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -143,7 +144,10 @@ export function Workers() {
                 toggle={
                   <button
                     type="button"
-                    className="text-muted-foreground hover:text-foreground ml-2 font-normal underline underline-offset-4"
+                    className={cn(
+                      inlineLink,
+                      "text-muted-foreground hover:text-foreground ml-2 font-normal",
+                    )}
                     onClick={() => setShowOffline(!showOffline)}
                   >
                     {showOffline ? "hide" : "show"}
@@ -203,7 +207,7 @@ function ConnectWorker() {
         <div className="bg-background absolute right-0 z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] space-y-2 rounded-lg border p-3 text-sm shadow-lg">
           <p>
             Run this on the machine, with a token from{" "}
-            <Link to="/worker-tokens" className="underline underline-offset-2">
+            <Link to="/worker-tokens" className={inlineLink}>
               Worker tokens
             </Link>
             . It needs uv, git, make and a C/C++ compiler.
@@ -317,7 +321,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         <Link
           to="/workers/$workerId"
           params={{ workerId: worker.id }}
-          className="font-medium underline-offset-4 hover:underline"
+          className={cn(itemLink, "font-medium")}
           onClick={(event) => event.stopPropagation()}
         >
           {worker.name}
@@ -336,7 +340,7 @@ function Row({ worker }: { worker: WorkerRow }) {
           <Link
             to="/tests/$testId"
             params={{ testId: worker.current_test.id }}
-            className="font-medium underline-offset-4 hover:underline"
+            className={cn(itemLink, "font-medium")}
             onClick={(event) => event.stopPropagation()}
           >
             {testName(worker.current_test)}

@@ -1,5 +1,7 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useGetBuildLog } from "@/api/generated";
+import { inlineLink } from "@/components/ui/link";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "./Field";
 
 const route = getRouteApi("/_app/tests/$testId/workers/$workerId/build-log");
@@ -14,11 +16,7 @@ export function BuildLog() {
   return (
     <div className="max-w-5xl space-y-4">
       <PageHeader title="Build log">
-        <Link
-          to="/tests/$testId"
-          params={{ testId }}
-          className="text-sm underline underline-offset-2"
-        >
+        <Link to="/tests/$testId" params={{ testId }} className={cn(inlineLink, "text-sm")}>
           Back to test #{testId}
         </Link>
       </PageHeader>

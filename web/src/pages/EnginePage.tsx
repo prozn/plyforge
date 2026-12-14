@@ -24,6 +24,7 @@ import type { BuildProfile, Engine, EngineUpdate } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -33,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { count } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { CredentialFields } from "./CredentialFields";
 import { EngineBadges } from "./EngineBadges";
@@ -118,7 +120,7 @@ function EngineDetails({ engine }: { engine: Engine }) {
 
   return (
     <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
-      <Link to={enginesPath(me !== null)} className="text-muted-foreground text-sm hover:underline">
+      <Link to={enginesPath(me !== null)} className={cn(itemLink, "text-muted-foreground text-sm")}>
         ← Engines
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -498,7 +500,7 @@ function RecentTests({ engine }: { engine: Engine }) {
           <Link
             to="/tests/$testId"
             params={{ testId: test.id }}
-            className="truncate font-mono text-xs hover:underline"
+            className={cn(itemLink, "truncate font-mono text-xs")}
           >
             {test.dev.ref} vs {test.base.ref}
           </Link>

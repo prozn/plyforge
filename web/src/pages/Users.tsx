@@ -19,6 +19,7 @@ import type { InstanceSettingsUpdate, InviteCreate, User, UserUpdate } from "@/a
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
@@ -220,7 +221,7 @@ function Accounts() {
                   <Link
                     to="/users/$username"
                     params={{ username: user.username }}
-                    className="underline-offset-4 hover:underline"
+                    className={itemLink}
                   >
                     {user.username}
                   </Link>

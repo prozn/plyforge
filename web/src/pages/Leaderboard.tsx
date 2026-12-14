@@ -3,6 +3,7 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useListLeaderboard } from "@/api/generated";
 import type { LeaderboardRow } from "@/api/generated/model";
+import { itemLink } from "@/components/ui/link";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
@@ -98,7 +99,7 @@ function Row({ member, rank }: { member: LeaderboardRow; rank: number }) {
         <Link
           to="/users/$username"
           params={params}
-          className="font-medium underline-offset-4 hover:underline"
+          className={cn(itemLink, "font-medium")}
           onClick={(event) => event.stopPropagation()}
         >
           {member.username}

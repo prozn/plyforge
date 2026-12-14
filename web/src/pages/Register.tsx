@@ -10,6 +10,8 @@ import {
 } from "@/api/generated";
 import type { RegisterRequest } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { inlineLink } from "@/components/ui/link";
+import { cn } from "@/lib/utils";
 import { NewPasswordFields, newPassword, UsernameField } from "./AccountFields";
 import { AuthCard, FormError } from "./AuthCard";
 import { GitHubButton, GitHubError } from "./GitHubButton";
@@ -62,7 +64,7 @@ export function Register() {
 function Closed({ title, message }: { title: string; message: string }) {
   return (
     <AuthCard title={title} description={message}>
-      <Link to="/sign-in" search={{}} className="text-sm underline underline-offset-2">
+      <Link to="/sign-in" search={{}} className={cn(inlineLink, "text-sm")}>
         Sign in to an existing account
       </Link>
     </AuthCard>

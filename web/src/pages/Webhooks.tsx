@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import { createWebhook, getListWebhooksQueryKey, useListWebhooks } from "@/api/generated";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { itemLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -12,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
@@ -55,7 +57,7 @@ export function Webhooks() {
                 <Link
                   to="/settings/webhooks/$webhookId"
                   params={{ webhookId: String(create.data.id) }}
-                  className="font-medium underline-offset-4 hover:underline"
+                  className={cn(itemLink, "font-medium")}
                 >
                   {create.data.name}
                 </Link>
@@ -84,7 +86,7 @@ export function Webhooks() {
                       <Link
                         to="/settings/webhooks/$webhookId"
                         params={{ webhookId: String(webhook.id) }}
-                        className="underline-offset-4 hover:underline"
+                        className={itemLink}
                       >
                         {webhook.name}
                       </Link>
