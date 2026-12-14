@@ -1,10 +1,11 @@
 import { getRouteApi, Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { ChevronDown, Menu, X } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { useGetPublicView } from "@/api/generated";
 import type { User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { useDismiss } from "@/lib/useDismiss";
 import { cn } from "@/lib/utils";
 import { PUBLIC_BOOKS_PATH, PUBLIC_ENGINES_PATH } from "./settingsSections";
 import { useSignOut } from "./useSignOut";
@@ -16,26 +17,6 @@ const NAV = [
   { to: "/workers", label: "Workers" },
   { to: "/leaderboard", label: "Leaderboard" },
 ] as const;
-
-/** Closes an open popup on Escape, or on a press outside `inside` when given. */
-function useDismiss(open: boolean, close: () => void, inside?: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    const onPointer = (event: PointerEvent) => {
-      if (inside?.current && event.target instanceof Node && !inside.current.contains(event.target))
-        close();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPointer);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPointer);
-    };
-  }, [open, close, inside]);
-}
 
 /** The frame around the member pages and the Public view. */
 export function AppShell() {

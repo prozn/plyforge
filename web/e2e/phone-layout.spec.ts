@@ -137,14 +137,26 @@ test("on a phone the test page stacks the pentanomial chart below the stats", as
   await expectToFitTheScreen(page);
 });
 
-test("on a phone the tests table scrolls sideways inside its own box", async ({ page }) => {
+test("on a phone the tests table stacks each row to fit the screen", async ({ page }) => {
   await signIn(page);
   const testId = await createTest(page);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: `#${testId}` })).toBeVisible();
+  const queued = page.getByRole("region", { name: "Queued" });
+  const link = page.getByRole("link", { name: `#${testId}`, exact: true });
+  await expect(queued.getByRole("link", { name: `#${testId}`, exact: true })).toBeVisible();
 
-  const table = page.getByTestId("tests-table").first();
-  const scrolls = await table.evaluate((box) => box.scrollWidth > box.clientWidth);
-  expect(scrolls).toBe(true);
+  const table = queued.getByTestId("tests-table");
+  expect(await table.evaluate((box) => box.scrollWidth > box.clientWidth)).toBe(false);
+  // Line 1 is the id beside the comparison; the type and then Planned stack under it.
+  const row = queued.locator("tr").filter({ has: link });
+  const comparison = await row.getByTestId("comparison").boundingBox();
+  const type = await row.getByText("Fixed-games", { exact: true }).boundingBox();
+  const planned = await row.getByTestId("planned").boundingBox();
+  expect(comparison && type && planned).toBeTruthy();
+  if (comparison && type && planned) {
+    expect(type.y).toBeGreaterThanOrEqual(comparison.y + comparison.height - 1);
+    expect(planned.y).toBeGreaterThanOrEqual(type.y + type.height - 1);
+  }
+  await expect(queued.locator("thead")).toBeHidden();
   await expectToFitTheScreen(page);
 });
