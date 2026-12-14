@@ -41,7 +41,10 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
 
 test("Worker tokens are listed and created from the username menu", async ({ page }) => {
   await signIn(page);
-  await page.getByRole("link", { name: "Workers", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Workers" })
+    .click();
   await expect(page.getByRole("heading", { name: "Workers", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Worker tokens" })).toHaveCount(0);
   await page.getByRole("button", { name: "Connect a worker" }).click();
