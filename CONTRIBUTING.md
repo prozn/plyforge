@@ -52,6 +52,8 @@ to limit the server tests to two processes.
 
 To try a change by hand, run an instance and a worker on your machine. They keep their
 state in `.dev/` and a Postgres container called `plyforge-dev-db` on port 55432.
+The dev instance uses that container’s `pg_dump` and `pg_restore` for backups and
+upgrades, so you don’t need PostgreSQL client tools on the host.
 
 1. **Start the instance:** `uv run just serve`. It starts the dev Postgres, builds the
    SPA and serves everything on <http://localhost:8000>. On the first start the log

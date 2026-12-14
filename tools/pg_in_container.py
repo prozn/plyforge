@@ -1,10 +1,11 @@
 """Run a Postgres client tool, such as `pg_dump`, inside a Postgres container.
 
+    python tools/pg_in_container.py CONTAINER install DIRECTORY
     python tools/pg_in_container.py CONTAINER pg_dump --dbname=postgresql://u@localhost:55432/db
 
-The tests' Postgres runs in Docker and the host may have no client tools, or ones of
+Dev and test instances use Postgres in Docker. The host may have no client tools, or ones of
 another major version. The instance runs `pg_dump` and `pg_restore` from its
-`pg_bin_dir`; the tests point that at scripts that call this, so the real tools of
+`pg_bin_dir`; we point that at scripts that call this, so the real tools of
 the server's own version do the work. The `--dbname` URL names the server as the host
 sees it, so its host and port become the container's own network address, where the
 password is checked as for any remote client (the image trusts loopback connections).
@@ -12,12 +13,24 @@ Standard input and output pass through, and `PGPASSWORD` too.
 """
 
 import os
+import shlex
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 DBNAME = "--dbname="
 NETWORK_ADDRESSES = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+
+
+def install(container: str, directory: Path) -> None:
+    """Write pg_bin_dir wrappers for the client tools in this container."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for tool in ("pg_dump", "pg_restore"):
+        script = directory / tool
+        command = shlex.join([sys.executable, str(Path(__file__).resolve()), container, tool])
+        script.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+        script.chmod(0o755)
 
 
 def address(container: str) -> str:
@@ -42,6 +55,10 @@ def inside(url: str, host: str) -> str:
 
 def main() -> None:
     container, tool, *args = sys.argv[1:]
+    if tool == "install":
+        (directory,) = args
+        install(container, Path(directory))
+        return
     host = address(container)
     args = [
         DBNAME + inside(arg.removeprefix(DBNAME), host) if arg.startswith(DBNAME) else arg

@@ -106,7 +106,7 @@ _ci-other: test-worker alembic-check test-web e2e
 # `plyforge-dev-db` container; `just dev-reset` removes both.
 dev_db := "plyforge-dev-db"
 dev_db_port := "55432"
-dev_env := "PLYFORGE_DATABASE_URL=postgresql://plyforge:plyforge@localhost:" + dev_db_port + "/plyforge PLYFORGE_DATA_DIR=.dev/data PLYFORGE_ALLOW_FILE_REPOS=true"
+dev_env := "PLYFORGE_DATABASE_URL=postgresql://plyforge:plyforge@localhost:" + dev_db_port + "/plyforge PLYFORGE_DATA_DIR=.dev/data PLYFORGE_PG_BIN_DIR=.dev/pg-tools PLYFORGE_ALLOW_FILE_REPOS=true"
 
 # Start the dev Postgres, creating it on the first run (needs Docker).
 dev-db:
@@ -114,6 +114,7 @@ dev-db:
         --env POSTGRES_USER=plyforge --env POSTGRES_PASSWORD=plyforge --env POSTGRES_DB=plyforge \
         --publish 127.0.0.1:{{ dev_db_port }}:5432 --volume {{ dev_db }}:/var/lib/postgresql \
         postgres:18 >/dev/null
+    uv run python tools/pg_in_container.py {{ dev_db }} install .dev/pg-tools
 
 # Build the SPA and run the instance on http://localhost:8000.
 serve: dev-db

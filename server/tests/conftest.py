@@ -10,7 +10,6 @@ import inspect
 import logging
 import re
 import secrets
-import sys
 import uuid
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
@@ -19,11 +18,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
-from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import anyio
 import httpx2
+import pg_in_container
 import pytest
 from argon2 import PasswordHasher
 from asgi_lifespan import LifespanManager
@@ -37,6 +36,8 @@ from stub_engine import DEFAULT_BENCH, StubEngineRepo
 from webhook_receiver import WebhookReceiver
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fastapi import FastAPI
 
     from plyforge_protocol import Sign
@@ -125,14 +126,8 @@ def database_url(postgres: ScratchPostgres) -> str:
 def pg_tools(postgres: ScratchPostgres, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A `pg_bin_dir` whose `pg_dump` and `pg_restore` run the real tools inside the
     tests' Postgres container (`tools/pg_in_container.py`)."""
-    shim = Path(__file__).parents[2] / "tools" / "pg_in_container.py"
     directory = tmp_path_factory.mktemp("pg-tools")
-    for tool in ("pg_dump", "pg_restore"):
-        script = directory / tool
-        script.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" "{shim}" "{postgres.container}" {tool} "$@"\n'
-        )
-        script.chmod(0o755)
+    pg_in_container.install(postgres.container, directory)
     return directory
 
 
