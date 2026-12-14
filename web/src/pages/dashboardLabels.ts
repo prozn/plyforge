@@ -120,7 +120,7 @@ export function progress(test: ProgressOf): Progress {
       lower,
       upper,
       text: llr.toFixed(2),
-      bounds: symmetric ? `±${upper.toFixed(2)}` : `[${signedBound(lower)}, ${signedBound(upper)}]`,
+      bounds: symmetric ? `±${upper.toFixed(2)}` : `[${signed(lower, 2)}, ${signed(upper, 2)}]`,
       games: `${count(test.results.games)} games`,
     };
   }
@@ -137,11 +137,6 @@ export function progress(test: ProgressOf): Progress {
     percent: `${Math.floor(fraction * 100)}%`,
     fraction,
   };
-}
-
-function signedBound(value: number): string {
-  const text = Math.abs(value).toFixed(2);
-  return value < 0 ? `−${text}` : `+${text}`;
 }
 
 /** What a queued test plans to play: its games or iterations, or an SPRT until its Verdict. */

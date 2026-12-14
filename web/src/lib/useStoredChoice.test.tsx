@@ -2,26 +2,30 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type RunningView, useRunningView } from "./runningView";
+import { useStoredChoice } from "./useStoredChoice";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const KEY = "plyforge.test.view";
+const VIEWS = ["panels", "table"] as const;
+type View = (typeof VIEWS)[number];
+
 let container: HTMLDivElement;
 let root: Root;
-let current: { view: RunningView; setView: (view: RunningView) => void };
+let current: { view: View; setView: (view: View) => void };
 
-function Probe() {
-  const [view, setView] = useRunningView();
+function Probe({ storageKey }: { storageKey: string | undefined }) {
+  const [view, setView] = useStoredChoice(storageKey, VIEWS, "panels");
   current = { view, setView };
   return null;
 }
 
-function mount() {
+function mount(storageKey: string | undefined) {
   root = createRoot(container);
-  act(() => root.render(<Probe />));
+  act(() => root.render(<Probe storageKey={storageKey} />));
 }
 
 beforeEach(() => {
@@ -36,25 +40,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("useRunningView", () => {
-  it("defaults to panels", () => {
-    mount();
+describe("useStoredChoice", () => {
+  it("starts at the fallback", () => {
+    mount(KEY);
     expect(current.view).toBe("panels");
   });
 
   it("keeps the viewer's choice across a reload", () => {
-    mount();
+    mount(KEY);
     act(() => current.setView("table"));
     expect(current.view).toBe("table");
 
     act(() => root.unmount());
-    mount();
+    mount(KEY);
     expect(current.view).toBe("table");
   });
 
   it("ignores a stored value it doesn't know", () => {
-    localStorage.setItem("plyforge.dashboard.running", "cards");
-    mount();
+    localStorage.setItem(KEY, "cards");
+    mount(KEY);
     expect(current.view).toBe("panels");
   });
 
@@ -68,9 +72,16 @@ describe("useRunningView", () => {
       },
     };
     vi.stubGlobal("localStorage", blocked);
-    mount();
+    mount(KEY);
     expect(current.view).toBe("panels");
     act(() => current.setView("table"));
     expect(current.view).toBe("table");
+  });
+
+  it("stores nothing without a key, as for a signed-out viewer", () => {
+    mount(undefined);
+    act(() => current.setView("table"));
+    expect(current.view).toBe("table");
+    expect(localStorage.length).toBe(0);
   });
 });

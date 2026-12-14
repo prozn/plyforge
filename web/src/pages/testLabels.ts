@@ -41,9 +41,9 @@ export function formatDuration(seconds: number | null): string {
   return `${Math.floor(seconds / DAY)}d ${Math.floor((seconds % DAY) / HOUR)}h`;
 }
 
-/** A signed Elo to one decimal, with a true minus sign. */
-export function signed(value: number): string {
-  const text = Math.abs(value).toFixed(1);
+/** A signed number, an Elo to one decimal by default, with a true minus sign. */
+export function signed(value: number, decimals = 1): string {
+  const text = Math.abs(value).toFixed(decimals);
   return value < 0 && text !== "0.0" ? `−${text}` : `+${text}`;
 }
 

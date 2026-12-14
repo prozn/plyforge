@@ -29,6 +29,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { inlineLink, itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import { count } from "@/lib/format";
+import { useStoredChoice, useStoredToggle } from "@/lib/useStoredChoice";
 import { cn } from "@/lib/utils";
 import {
   ComparisonCell,
@@ -45,7 +46,6 @@ import { totalsTiles } from "./dashboardLabels";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
 import { RunningPanels } from "./RunningPanels";
-import { type RunningView, useRunningView } from "./runningView";
 import { formatDuration, TEST_TYPE_LABELS, VERDICT_LABELS } from "./testLabels";
 import { useEngines } from "./useEngines";
 import { useUsers } from "./useUsers";
@@ -68,6 +68,12 @@ export async function listAllActiveTests(signal?: AbortSignal): Promise<TestPage
 /** Where this browser keeps a member's "Mine" toggle. */
 const mineKey = (username: string) => `plyforge.dashboard.mine.${username}`;
 
+/** How the Running section shows its tests: a live panel each, or table rows. */
+const RUNNING_VIEWS = ["panels", "table"] as const;
+type RunningView = (typeof RUNNING_VIEWS)[number];
+// One key for everyone on this browser, so the choice holds in the Public view too.
+const RUNNING_VIEW_KEY = "plyforge.dashboard.running";
+
 /**
  * The tests dashboard: the instance's totals, then running tests to watch, paused and
  * queued ones, and ended ones to review, live.
@@ -83,7 +89,7 @@ export function Dashboard() {
     refetchInterval: 60_000,
   });
   const ended = useEndedTests();
-  const [runningView, setRunningView] = useRunningView();
+  const [runningView, setRunningView] = useStoredChoice(RUNNING_VIEW_KEY, RUNNING_VIEWS, "panels");
   if (!active.data || !ended.page) return null;
 
   const tests = active.data.items;
@@ -533,7 +539,9 @@ function useEndedTests() {
     verdict: "",
   });
   const username = me?.username;
-  const [mine, setMineState] = useState(() => username !== undefined && readMine(username));
+  const [mine, setMineState] = useStoredToggle(
+    username === undefined ? undefined : mineKey(username),
+  );
   const [offset, setOffset] = useState(0);
   const author = mine && username ? username : filter.author;
   const query = useListTests(
@@ -564,26 +572,12 @@ function useEndedTests() {
     setMine(value: boolean) {
       setMineState(value);
       setOffset(0);
-      if (username === undefined) return;
-      try {
-        localStorage.setItem(mineKey(username), value ? "1" : "0");
-      } catch {
-        // Storage may be blocked; the toggle then lasts until the page is left.
-      }
     },
     setOffset,
   };
 }
 
 type Ended = ReturnType<typeof useEndedTests>;
-
-function readMine(username: string): boolean {
-  try {
-    return localStorage.getItem(mineKey(username)) === "1";
-  } catch {
-    return false;
-  }
-}
 
 const VERDICTS: [VerdictFilter | "", string][] = [
   ["", "Any verdict"],
