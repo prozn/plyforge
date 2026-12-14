@@ -23,7 +23,9 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { inlineLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { benchNote } from "./benchLabels";
 import {
@@ -86,9 +88,6 @@ const route = getRouteApi("/_app/tests/new");
 // The form's fields apart from the settings, which a server message may name.
 const SIDE_FIELDS = ["engine", "ref", "bench"];
 const OTHER_FIELDS = ["preset", "title", "description"];
-
-const textareaClass =
-  "placeholder:text-muted-foreground dark:bg-input/30 border-input w-full min-w-0 rounded-md border bg-transparent px-3 py-2 text-base shadow-xs outline-none md:text-sm focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]";
 
 /**
  * Creating a test: its type, each side's Engine, Revision and optional Bench, a Preset of
@@ -349,7 +348,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <PageHeader title="New test" />
         <p className="text-sm">
           Register an Engine first, on the{" "}
-          <Link to="/settings/engines" className="underline">
+          <Link to="/settings/engines" className={inlineLink}>
             Engines
           </Link>{" "}
           page.
@@ -429,23 +428,19 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <div className="mb-4 grid max-w-xl gap-1 text-sm" role="status" data-testid="clone-note">
           <p>
             A clone of{" "}
-            <Link
-              to="/tests/$testId"
-              params={{ testId: clone.testId }}
-              className="underline underline-offset-2"
-            >
+            <Link to="/tests/$testId" params={{ testId: clone.testId }} className={inlineLink}>
               test #{clone.testId}
             </Link>
             , with its Revisions, Preset and Overrides, resolved against today's defaults.
           </p>
           {flagged.length > 0 && (
-            <p className="text-rose-600">
+            <p className="text-negative">
               {flagged.length === 1 ? "1 setting differs" : `${flagged.length} settings differ`}{" "}
               from #{clone.testId}'s, marked beside each.
             </p>
           )}
           {npsChanged && shown && (
-            <p className="text-rose-600">
+            <p className="text-negative">
               {referenceNpsNote(
                 shown.settings.tc,
                 shown.settings.reference_nps,
@@ -455,7 +450,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
             </p>
           )}
           {baseRefChanged && (
-            <p className="text-rose-600">
+            <p className="text-negative">
               Base's Revision is now {shown?.settings.base.ref}, its Engine's default; #
               {clone.testId} played {String(baseRefChanged.was)}.
             </p>
@@ -465,7 +460,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
       {[notice, ...replaced].map(
         (text) =>
           text && (
-            <p key={text} className="mb-4 max-w-xl text-sm text-amber-600" role="status">
+            <p key={text} className="mb-4 max-w-xl text-sm text-warning" role="status">
               {text}
             </p>
           ),
@@ -504,7 +499,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
                     className={cn(
                       "rounded-full px-3 py-1 text-sm ring-1",
                       preset === name
-                        ? "bg-violet-500/15 text-violet-700 ring-violet-500 dark:text-violet-300"
+                        ? "bg-brand-soft text-brand-tint ring-brand"
                         : "text-muted-foreground ring-border hover:text-foreground",
                     )}
                   >
@@ -524,7 +519,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
                     type="button"
                     disabled={savePreset.isPending}
                     onClick={() => saveAsPreset(devEngine, overrides)}
-                    className="text-muted-foreground underline underline-offset-2 hover:text-violet-600"
+                    className={cn(inlineLink, "text-muted-foreground hover:text-foreground")}
                   >
                     Save as Preset…
                   </button>
@@ -551,12 +546,11 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
           <Messages errors={problems.fields.title} />
           <Field label="Description" hint="Optional.">
             {(id) => (
-              <textarea
+              <Textarea
                 id={id}
                 rows={3}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                className={textareaClass}
                 aria-invalid={problems.fields.description !== undefined}
               />
             )}
@@ -572,7 +566,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
         <Card className="min-w-0 gap-0 overflow-hidden py-0">
           <CardContent className="px-0">
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
-              <h2 className="font-medium">Settings</h2>
+              <h2 className="font-semibold">Settings</h2>
               <span className="text-muted-foreground text-xs">
                 Click a value to change it; Enter when done.
               </span>
@@ -583,20 +577,20 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
                     setEdits({});
                     setEditing(null);
                   }}
-                  className="text-muted-foreground ml-auto text-xs hover:text-amber-600"
+                  className="text-muted-foreground ml-auto text-xs hover:text-warning"
                 >
                   ↺ Reset all
                 </button>
               )}
             </div>
             {failed && (
-              <p className="border-b px-3 py-2 text-xs text-amber-600" role="status">
+              <p className="border-b px-3 py-2 text-xs text-warning" role="status">
                 As the settings last resolved. Fix the problems marked to see them as they are now.
               </p>
             )}
             {changed.length > 0 && (
-              <section className="border-b border-amber-500/30" aria-label="Changed from defaults">
-                <h3 className="px-3 pt-2 pb-1 text-[11px] tracking-wide text-amber-600 uppercase">
+              <section className="border-b border-warning/30" aria-label="Changed from defaults">
+                <h3 className="px-3 pt-3 pb-1 text-xs font-semibold text-warning">
                   Changed from defaults ({changed.length})
                 </h3>
                 {changed.map(line)}
@@ -605,7 +599,7 @@ function NewTestForm({ clone }: { clone?: { testId: number; draft: TestClone } }
             <section className="py-1" aria-label="From defaults">
               {grouped(defaults).map(([group, rows]) => (
                 <div key={group}>
-                  <h3 className="text-muted-foreground px-3 pt-2 pb-1 text-[11px] tracking-wide uppercase">
+                  <h3 className="text-muted-foreground px-3 pt-3 pb-1 text-xs font-semibold">
                     {groupLabel(group, type)}
                   </h3>
                   {rows.map(line)}
@@ -699,7 +693,7 @@ function SideCard({
   // Looked up as typed for the commit's Bench: line; Base's defaults to its Engine's.
   const lookedUp = value.ref || (side === "base" ? engine.default_base_ref : "");
   return (
-    <fieldset className="bg-card grid gap-3 rounded-xl border p-3">
+    <fieldset className="bg-card grid gap-3 rounded-lg border p-3">
       <legend className="sr-only">{name}</legend>
       <div className="text-sm font-semibold">{name}</div>
       {shared && (
@@ -852,7 +846,7 @@ function EligibleWorkers({
   const others = eligibility.data.workers.filter((worker) => worker.unmet.length > 0);
   return (
     <div className={cn("grid gap-2 text-sm", stale && "opacity-60")} role="status">
-      <p className={summary.warning ? "text-amber-600" : "text-muted-foreground"}>{summary.text}</p>
+      <p className={summary.warning ? "text-warning" : "text-muted-foreground"}>{summary.text}</p>
       {others.length > 0 && (
         <details>
           <summary className="text-muted-foreground cursor-pointer">Why the others can't</summary>

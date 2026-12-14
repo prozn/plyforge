@@ -85,7 +85,7 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
             key={action}
             variant="outline"
             size="sm"
-            className={action === "delete" ? "text-red-600" : undefined}
+            className={action === "delete" ? "text-negative" : undefined}
             disabled={busy}
             aria-pressed={action === "edit" ? editing : undefined}
             onClick={() => run(action)}
@@ -95,7 +95,7 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
         ))}
       </div>
       {error && (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="text-sm text-negative" role="alert">
           {problemMessages(error).join(" ")}
         </p>
       )}
@@ -139,7 +139,7 @@ function SchedulingForm({
   return (
     <form
       onSubmit={submit}
-      className="flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
+      className="bg-card flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
       <Field label="Priority" hint="Workers play only the highest priority they may">
@@ -184,7 +184,7 @@ function SchedulingForm({
         Running Batches carry on; changes apply from the test's next Batch.
       </p>
       {save.error && (
-        <p className="w-full text-sm text-red-600" role="alert">
+        <p className="w-full text-sm text-negative" role="alert">
           {problemMessages(save.error, { priority: "Priority", throughput: "Throughput" }).join(
             " ",
           )}

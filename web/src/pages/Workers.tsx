@@ -5,6 +5,7 @@ import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
 import type { WorkerDisabled, WorkerRow, WorkerState } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import { copyText } from "@/lib/clipboard";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -92,7 +93,7 @@ export function Workers() {
       </PageHeader>
       <Totals />
       {none ? (
-        <p className="text-muted-foreground mt-6 rounded-xl border border-dashed px-6 py-12 text-center text-sm">
+        <p className="text-muted-foreground mt-6 rounded-lg border border-dashed px-6 py-12 text-center text-sm">
           {mine ? "None of your workers has connected yet." : "No worker has connected yet."} Create
           a worker token, then connect a worker with it.
         </p>
@@ -102,7 +103,7 @@ export function Workers() {
             <thead className="text-muted-foreground text-left text-xs">
               <tr>
                 {HEADINGS.map(([heading, className]) => (
-                  <th key={heading} className={cn("px-2 py-1 font-normal", className)}>
+                  <th key={heading} className={cn("px-2 py-1 font-medium", className)}>
                     {heading}
                   </th>
                 ))}
@@ -143,7 +144,10 @@ export function Workers() {
                 toggle={
                   <button
                     type="button"
-                    className="ml-2 text-sky-600 normal-case dark:text-sky-400"
+                    className={cn(
+                      inlineLink,
+                      "text-muted-foreground hover:text-foreground ml-2 font-normal",
+                    )}
                     onClick={() => setShowOffline(!showOffline)}
                   >
                     {showOffline ? "hide" : "show"}
@@ -200,10 +204,10 @@ function ConnectWorker() {
         Connect a worker
       </Button>
       {open && (
-        <div className="bg-background absolute right-0 z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] space-y-2 rounded-lg border p-3 text-sm shadow-lg">
+        <div className="bg-card absolute right-0 z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] space-y-2 rounded-lg border p-3 text-sm shadow-lg">
           <p>
             Run this on the machine, with a token from{" "}
-            <Link to="/worker-tokens" className="underline underline-offset-2">
+            <Link to="/worker-tokens" className={inlineLink}>
               Worker tokens
             </Link>
             . It needs uv, git, make and a C/C++ compiler.
@@ -291,11 +295,11 @@ function Section({
   return (
     <tbody aria-label={title}>
       <tr>
-        <td
-          colSpan={HEADINGS.length}
-          className="text-muted-foreground px-2 pt-4 pb-1 text-xs font-medium tracking-wider uppercase"
-        >
-          {title} {total !== undefined && <span className="tabular-nums opacity-70">{total}</span>}
+        <td colSpan={HEADINGS.length} className="px-2 pt-5 pb-1.5 text-sm font-semibold">
+          {title}{" "}
+          {total !== undefined && (
+            <span className="text-muted-foreground font-medium tabular-nums">{total}</span>
+          )}
           {toggle}
         </td>
       </tr>
@@ -317,7 +321,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         <Link
           to="/workers/$workerId"
           params={{ workerId: worker.id }}
-          className="font-medium underline-offset-4 hover:underline"
+          className={cn(itemLink, "font-medium")}
           onClick={(event) => event.stopPropagation()}
         >
           {worker.name}
@@ -336,7 +340,7 @@ function Row({ worker }: { worker: WorkerRow }) {
           <Link
             to="/tests/$testId"
             params={{ testId: worker.current_test.id }}
-            className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className={cn(itemLink, "font-medium")}
             onClick={(event) => event.stopPropagation()}
           >
             {testName(worker.current_test)}
@@ -359,10 +363,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         {worker.bench_nps === null ? "–" : npsLabel(worker.bench_nps)}
       </td>
       <td
-        className={cn(
-          "px-2 py-1.5",
-          worker.out_of_date ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
-        )}
+        className={cn("px-2 py-1.5", worker.out_of_date ? "text-warning" : "text-muted-foreground")}
         title={worker.out_of_date ? "Differs from the instance's version" : undefined}
       >
         {worker.version}
@@ -383,7 +384,7 @@ export function testName(test: { id: number; title: string; engine: string; dev_
 }
 
 const STATE_TONES: Record<WorkerState, string> = {
-  playing: "bg-green-500/15 text-green-700 dark:text-green-300",
+  playing: "bg-positive-soft text-positive",
   idle: "bg-muted text-muted-foreground",
   offline: "bg-muted text-muted-foreground",
 };
@@ -402,7 +403,7 @@ export function WorkerStateBadge({ state }: { state: WorkerState }) {
       )}
       data-testid="worker-state"
     >
-      {state === "playing" && <span className="size-1.5 animate-pulse rounded-full bg-green-500" />}
+      {state === "playing" && <span className="size-1.5 animate-pulse rounded-full bg-positive" />}
       {STATE_LABELS[state]}
     </span>
   );
@@ -425,7 +426,7 @@ export function DisabledBadge({
     <span
       title={label}
       className={cn(
-        "inline-block max-w-72 truncate rounded bg-red-500/15 px-1.5 py-0.5 align-middle text-xs font-medium text-red-700 dark:text-red-300",
+        "inline-block max-w-72 truncate rounded bg-negative-soft px-1.5 py-0.5 align-middle text-xs font-medium text-negative",
         className,
       )}
       data-testid="worker-disabled"
@@ -459,8 +460,8 @@ export function ProblemBadges({
           className={cn(
             "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
             SEVERE_PROBLEMS.has(problem)
-              ? "bg-red-500/15 text-red-700 dark:text-red-300"
-              : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+              ? "bg-negative-soft text-negative"
+              : "bg-warning-soft text-warning",
           )}
           data-testid="worker-problem"
         >

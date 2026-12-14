@@ -88,7 +88,7 @@ export function AuditLog() {
       {page && page.total === 0 ? (
         <p className="text-muted-foreground text-sm">Nothing matches.</p>
       ) : (
-        <div className="rounded-lg border">
+        <div className="bg-card rounded-lg border">
           <AuditTable entries={page?.items ?? []} subjects />
         </div>
       )}

@@ -1,51 +1,74 @@
 @import "tailwindcss";
+@import "./fonts.css";
 
-@custom-variant dark (&:is(.dark *));
-
-/* shadcn/ui tokens, zinc base. The app follows the system colour scheme. */
+/*
+ * Plyforge's palette. The app follows the system colour scheme, so every token has a
+ * light and a dark value. The names follow shadcn/ui where they overlap: `accent` is
+ * shadcn's hover fill, and the orange is `brand`.
+ *
+ * Orange is for primary actions, active navigation, selected controls and focus
+ * rings only: never a status colour or a progress fill. Status is `positive`,
+ * `warning` and `negative`, each with a `-soft` fill for badge backgrounds.
+ */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --radius: 0.5rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.21 0.006 285.885);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.705 0.015 286.067);
+  --background: #f6f7f8;
+  --foreground: #16181c;
+  --card: #ffffff;
+  --card-foreground: #16181c;
+  --muted: #f0f1f3;
+  --muted-foreground: #5c626c;
+  --subtle: #8a9099;
+  --border: #e1e3e7;
+  --border-strong: #cdd0d6;
+  /* White on #C2562A is 4.51:1 (AA), so the button keeps it in both themes. */
+  --primary: #c2562a;
+  --primary-foreground: #ffffff;
+  /* Darker on hover, never lighter, so white text stays above 4.5:1. */
+  --primary-hover: #a9471e;
+  --brand: #c2562a;
+  --brand-tint: #a9471e;
+  --brand-soft: rgb(194 86 42 / 10%);
+  --positive: #13804f;
+  --positive-soft: rgb(19 128 79 / 10%);
+  --warning: #a86e00;
+  --warning-soft: rgb(168 110 0 / 12%);
+  --negative: #c53a3a;
+  --negative-soft: rgb(197 58 58 / 10%);
+  --progress-track: #e7e9ec;
+  --progress: #6b717b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.141 0.005 285.823);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.21 0.006 285.885);
-    --card-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.92 0.004 286.32);
-    --primary-foreground: oklch(0.21 0.006 285.885);
-    --secondary: oklch(0.274 0.006 286.033);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.274 0.006 286.033);
-    --muted-foreground: oklch(0.705 0.015 286.067);
-    --accent: oklch(0.274 0.006 286.033);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.552 0.016 285.938);
+    color-scheme: dark;
+    --background: #0c0d0f;
+    --foreground: #e8eaed;
+    --card: #15171a;
+    --card-foreground: #e8eaed;
+    --muted: #1c1f23;
+    --muted-foreground: #9aa0a9;
+    --subtle: #6b717b;
+    --border: #292c32;
+    --border-strong: #3a3e46;
+    --brand: #d96936;
+    --brand-tint: #eb9a74;
+    --brand-soft: rgb(217 105 54 / 14%);
+    --positive: #36b981;
+    --positive-soft: rgb(54 185 129 / 14%);
+    --warning: #e6b450;
+    --warning-soft: rgb(230 180 80 / 14%);
+    --negative: #e06464;
+    --negative-soft: rgb(224 100 100 / 14%);
+    --progress-track: #24272c;
+    --progress: #c9cdd3;
   }
 }
 
 @theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -55,16 +78,30 @@
   --color-card-foreground: var(--card-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--muted);
+  --color-accent-foreground: var(--foreground);
   --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--border-strong);
+  --color-ring: var(--brand);
+  --color-brand: var(--brand);
+  --color-brand-tint: var(--brand-tint);
+  --color-brand-soft: var(--brand-soft);
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
+  --color-destructive: var(--negative);
+  --color-progress: var(--progress);
+  --color-progress-track: var(--progress-track);
 }
 
 @layer base {
@@ -72,7 +109,15 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground antialiased;
-    font-family: ui-sans-serif, system-ui, sans-serif;
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  /* Revisions, hashes and other identifiers line up too. */
+  code,
+  kbd,
+  pre,
+  samp,
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 }

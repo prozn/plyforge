@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { useGetUser, useListTests } from "@/api/generated";
 import type { UserProfile } from "@/api/generated/model";
+import { inlineLink, itemLink } from "@/components/ui/link";
+import { statLabel, statValue } from "@/components/ui/stat";
 import { count, dayLabel } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { stateLabel } from "./testLabels";
@@ -24,8 +27,8 @@ export function UserPage() {
   if (query.error instanceof ApiProblem && query.error.status === 404) {
     return (
       <section className="py-16 text-center">
-        <h1 className="text-lg font-semibold">No such member</h1>
-        <Link to="/leaderboard" className="mt-2 inline-block text-sm underline underline-offset-2">
+        <h1 className="text-2xl font-semibold tracking-tight">No such member</h1>
+        <Link to="/leaderboard" className={cn(inlineLink, "mt-2 inline-block text-sm")}>
           Leaderboard
         </Link>
       </section>
@@ -39,14 +42,14 @@ export function UserPage() {
         ← Leaderboard
       </Link>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">{user.username}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{user.username}</h1>
         <Badge>{ROLE_LABELS[user.role]}</Badge>
         {user.status === "deactivated" && <Badge>Deactivated</Badge>}
         <span className="text-muted-foreground text-sm">Joined {dayLabel(user.joined_at)}</span>
         {me && atLeast(me.role, "admin") && (
           <Link
             to={SETTINGS_SECTIONS.users.to}
-            className="ml-auto text-sm text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className={cn(itemLink, "ml-auto text-sm font-medium")}
           >
             Manage in Settings
           </Link>
@@ -75,9 +78,9 @@ export function UserPage() {
 
 function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border">
+    <section className="bg-card min-w-0 rounded-lg border">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h2 className="text-sm font-semibold">{title}</h2>
         {note && <span className="text-muted-foreground text-xs">{note}</span>}
       </div>
       <div className="p-3">{children}</div>
@@ -96,11 +99,11 @@ function Totals({ user }: { user: UserProfile }) {
     ["Engines", user.engines],
   ];
   return (
-    <dl className="grid grid-cols-2 gap-4 rounded-lg border p-3 sm:grid-cols-4 lg:grid-cols-7">
+    <dl className="bg-card grid grid-cols-2 gap-4 rounded-lg border px-4 py-3 sm:grid-cols-4 lg:grid-cols-7">
       {stats.map(([label, value]) => (
         <div key={label}>
-          <dt className="text-muted-foreground text-xs">{label}</dt>
-          <dd className="text-lg tabular-nums">{count(value)}</dd>
+          <dt className={statLabel}>{label}</dt>
+          <dd className={statValue}>{count(value)}</dd>
         </div>
       ))}
     </dl>
@@ -119,10 +122,10 @@ function Tokens({ user }: { user: UserProfile }) {
       <table className="w-full text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
-            <th className="px-2 py-1 font-normal">Token</th>
-            <th className="px-2 py-1 text-right font-normal">Workers</th>
-            <th className="px-2 py-1 text-right font-normal">Games</th>
-            <th className="px-2 py-1 text-right font-normal">CPU-hours</th>
+            <th className="px-2 py-1 font-medium">Token</th>
+            <th className="px-2 py-1 text-right font-medium">Workers</th>
+            <th className="px-2 py-1 text-right font-medium">Games</th>
+            <th className="px-2 py-1 text-right font-medium">CPU-hours</th>
           </tr>
         </thead>
         <tbody>
@@ -147,12 +150,12 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
       <table className="w-full min-w-[40rem] text-sm">
         <thead className="text-muted-foreground text-left text-xs">
           <tr>
-            <th className="px-2 py-1 font-normal">Worker</th>
-            <th className="px-2 py-1 font-normal">State</th>
-            {showTokens && <th className="px-2 py-1 font-normal">Token</th>}
-            <th className="px-2 py-1 font-normal">CPU</th>
-            <th className="px-2 py-1 text-right font-normal">Games 7d</th>
-            <th className="px-2 py-1 font-normal">Last seen</th>
+            <th className="px-2 py-1 font-medium">Worker</th>
+            <th className="px-2 py-1 font-medium">State</th>
+            {showTokens && <th className="px-2 py-1 font-medium">Token</th>}
+            <th className="px-2 py-1 font-medium">CPU</th>
+            <th className="px-2 py-1 text-right font-medium">Games 7d</th>
+            <th className="px-2 py-1 font-medium">Last seen</th>
           </tr>
         </thead>
         <tbody>
@@ -162,7 +165,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                 <Link
                   to="/workers/$workerId"
                   params={{ workerId: worker.id }}
-                  className="font-medium underline-offset-4 hover:underline"
+                  className={cn(itemLink, "font-medium")}
                 >
                   {worker.name}
                 </Link>
@@ -173,7 +176,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                   <Link
                     to="/tests/$testId"
                     params={{ testId: worker.current_test.id }}
-                    className="ml-2 text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+                    className={cn(itemLink, "ml-2 font-medium")}
                   >
                     {testName(worker.current_test)}
                   </Link>
@@ -207,7 +210,7 @@ function RecentTests({ username }: { username: string }) {
           <Link
             to="/tests/$testId"
             params={{ testId: test.id }}
-            className="min-w-0 truncate text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className={cn(itemLink, "min-w-0 truncate font-medium")}
           >
             {testName({ ...test, dev_ref: test.dev.ref })}
           </Link>
@@ -228,7 +231,7 @@ function Engines({ user }: { user: UserProfile }) {
           <Link
             to={engineDetailsPath(me !== null)}
             params={{ slug: engine.slug }}
-            className="font-medium underline-offset-4 hover:underline"
+            className={cn(itemLink, "font-medium")}
           >
             {engine.name}
           </Link>

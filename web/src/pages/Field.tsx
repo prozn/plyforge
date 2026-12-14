@@ -22,7 +22,7 @@ export function Field({
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
       {warning ? (
-        <p className="text-xs text-amber-600" role="status">
+        <p className="text-xs text-warning" role="status">
           {warning}
         </p>
       ) : (
@@ -35,7 +35,7 @@ export function Field({
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="mb-6 flex items-center gap-4">
-      <h1 className="text-xl font-semibold">{title}</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <div className="ml-auto flex items-center gap-2">{children}</div>
     </div>
   );

@@ -26,7 +26,7 @@ export function SettingsLayout() {
             to={to}
             className={cn(
               "text-muted-foreground hover:text-foreground rounded-md px-3 py-1.5 text-sm",
-              "[&.active]:bg-muted [&.active]:text-foreground [&.active]:font-medium",
+              "[&.active]:bg-muted [&.active]:text-foreground [&.active]:font-medium [&.active]:shadow-[inset_2px_0_0_var(--color-brand)]",
             )}
           >
             {label}

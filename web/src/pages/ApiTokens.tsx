@@ -65,7 +65,7 @@ export function ApiTokens() {
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <section className="grid content-start gap-4">
           {create.data && (
-            <div className="rounded-md border p-4 text-sm" role="status">
+            <div className="bg-card rounded-md border p-4 text-sm" role="status">
               <p className="font-medium">
                 Copy the token for “{create.data.label}” now: it won't be shown again.
               </p>
@@ -102,7 +102,7 @@ export function ApiTokens() {
                       <TableCell className="font-medium">{token.label}</TableCell>
                       <TableCell>{SCOPE_LABELS[token.scope]}</TableCell>
                       <TableCell>{formatTime(token.created_at)}</TableCell>
-                      <TableCell className={expired ? "text-red-600" : undefined}>
+                      <TableCell className={expired ? "text-negative" : undefined}>
                         {token.expires_at === null
                           ? "Never"
                           : `${expired ? "Expired " : ""}${formatTime(token.expires_at)}`}
@@ -112,7 +112,7 @@ export function ApiTokens() {
                         <Button
                           variant="outline"
                           size="sm"
-                          className="text-red-600"
+                          className="text-negative"
                           disabled={revoke.isPending}
                           onClick={() => {
                             if (

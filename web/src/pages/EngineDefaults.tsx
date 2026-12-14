@@ -187,7 +187,7 @@ function PresetItem({
   const networks = useNetworks(engine.slug);
   const saved = fromLayer("preset", preset.settings);
   return (
-    <details className="group rounded-lg border" data-testid={`preset-${preset.name}`}>
+    <details className="bg-card group rounded-lg border" data-testid={`preset-${preset.name}`}>
       <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 select-none">
         <span className="font-medium">{preset.name}</span>
         <span className="text-muted-foreground text-xs">

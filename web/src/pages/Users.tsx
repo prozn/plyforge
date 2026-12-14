@@ -19,6 +19,7 @@ import type { InstanceSettingsUpdate, InviteCreate, User, UserUpdate } from "@/a
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
@@ -45,7 +46,7 @@ function formatTime(value: string): string {
 /** Shown once: a link the instance keeps no copy of. */
 function OneTimeLink({ title, link }: { title: string; link: string }) {
   return (
-    <div className="rounded-md border p-4 text-sm" role="status">
+    <div className="bg-card rounded-md border p-4 text-sm" role="status">
       <p className="font-medium">{title}</p>
       <pre className="bg-muted mt-2 overflow-x-auto rounded p-3 font-mono text-xs">{link}</pre>
     </div>
@@ -137,8 +138,8 @@ function Pending() {
 
   return (
     <div className="grid gap-2">
-      <h2 className="font-medium">Pending approval ({pending.total})</h2>
-      <ul className="divide-y rounded-md border">
+      <h2 className="font-semibold">Pending approval ({pending.total})</h2>
+      <ul className="bg-card divide-y rounded-md border">
         {pending.items.map((user) => (
           <li key={user.username}>
             <form
@@ -154,7 +155,7 @@ function Pending() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-red-600"
+                className="text-negative"
                 disabled={reject.isPending}
                 onClick={() => {
                   if (window.confirm(`Reject and delete ${user.username}'s account?`)) {
@@ -194,7 +195,7 @@ function Accounts() {
 
   return (
     <div className="grid gap-2">
-      <h2 className="font-medium">Accounts</h2>
+      <h2 className="font-semibold">Accounts</h2>
       {reset.data && reset.variables && (
         <OneTimeLink
           title={`Pass this password-reset link to ${reset.variables}. It works once, until ${formatTime(reset.data.expires_at)}, and won't be shown again.`}
@@ -220,7 +221,7 @@ function Accounts() {
                   <Link
                     to="/users/$username"
                     params={{ username: user.username }}
-                    className="underline-offset-4 hover:underline"
+                    className={itemLink}
                   >
                     {user.username}
                   </Link>
@@ -251,7 +252,7 @@ function Accounts() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className={active ? "text-red-600" : undefined}
+                      className={active ? "text-negative" : undefined}
                       disabled={change.isPending}
                       onClick={() => {
                         const question = `Deactivate ${user.username}? Their sessions end and their worker tokens are revoked; their tests carry on.`;
@@ -343,7 +344,7 @@ function Invites() {
         )}
         {invites && invites.total > 0 && (
           <>
-            <ul className="divide-y rounded-md border text-sm">
+            <ul className="bg-card divide-y rounded-md border text-sm">
               {invites.items.map((invite) => {
                 const expired = Date.parse(invite.expires_at) <= now;
                 return (

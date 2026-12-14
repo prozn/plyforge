@@ -17,6 +17,7 @@ import {
 import type { Webhook, WebhookUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { inlineLink, itemLink } from "@/components/ui/link";
 import {
   Table,
   TableBody,
@@ -25,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import { PageHeader } from "./Field";
@@ -43,11 +45,8 @@ export function WebhookPage() {
   if (webhook.error instanceof ApiProblem && webhook.error.status === 404) {
     return (
       <section className="py-16 text-center">
-        <h1 className="text-lg font-semibold">No such webhook</h1>
-        <Link
-          to="/settings/webhooks"
-          className="mt-2 inline-block text-sm underline underline-offset-2"
-        >
+        <h1 className="text-2xl font-semibold tracking-tight">No such webhook</h1>
+        <Link to="/settings/webhooks" className={cn(inlineLink, "mt-2 inline-block text-sm")}>
           All webhooks
         </Link>
       </section>
@@ -57,7 +56,7 @@ export function WebhookPage() {
   return (
     <>
       <p className="mb-2 text-sm">
-        <Link to="/settings/webhooks" className="text-muted-foreground hover:underline">
+        <Link to="/settings/webhooks" className={cn(itemLink, "text-muted-foreground")}>
           ← Webhooks
         </Link>
       </p>
@@ -118,7 +117,7 @@ function WebhookDetail({ webhook }: { webhook: Webhook }) {
         <Button
           variant="outline"
           size="sm"
-          className="text-red-600"
+          className="text-negative"
           disabled={remove.isPending}
           onClick={() => {
             if (window.confirm(`Delete “${webhook.name}” and its delivery log?`)) remove.mutate();
@@ -128,7 +127,7 @@ function WebhookDetail({ webhook }: { webhook: Webhook }) {
         </Button>
       </PageHeader>
       {webhook.auto_disabled_at !== null && (
-        <p className="mb-4 text-sm text-amber-600" role="status">
+        <p className="mb-4 text-sm text-warning" role="status">
           Turned off by the instance at {formatTime(webhook.auto_disabled_at)} after a day of only
           failed deliveries. Fix the receiver, then turn it back on.
         </p>
@@ -204,7 +203,7 @@ function Deliveries({ webhookId }: { webhookId: number }) {
 
   return (
     <section className="grid content-start gap-3">
-      <h2 className="font-medium">Deliveries</h2>
+      <h2 className="font-semibold">Deliveries</h2>
       <p className="text-muted-foreground text-xs">
         Sent within about 10 seconds and kept for 14 days. A failed delivery is retried up to 6
         times over about an hour.
