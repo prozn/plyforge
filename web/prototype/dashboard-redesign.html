@@ -1,0 +1,471 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. Question: what should the 1.0 dashboard look like?
+  Three variants of the tests dashboard, switchable from the floating bar (or ← / →),
+  with a theme toggle (system / light / dark), a phone-width frame and a busy/idle
+  toggle. Open this file in a browser; no build step. Fonts come from Google Fonts
+  here only for convenience: the real build bundles them.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dashboard prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+:root {
+  --bg: #F6F7F8; --surface: #FFFFFF; --surface-2: #F0F1F3; --border: #E1E3E7; --border-strong: #CDD0D6;
+  --text: #16181C; --muted: #5C626C; --subtle: #8A9099;
+  --accent: #C2562A; --accent-text: #FFFFFF; --accent-tint: #A9471E; --accent-soft: rgb(194 86 42 / 10%);
+  --pos: #13804F; --warn: #A86E00; --neg: #C53A3A;
+  --pos-soft: rgb(19 128 79 / 10%); --warn-soft: rgb(168 110 0 / 12%); --neg-soft: rgb(197 58 58 / 10%);
+  --bar-track: #E7E9EC; --bar-fill: #6B717B;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0C0D0F; --surface: #15171A; --surface-2: #1C1F23; --border: #292C32; --border-strong: #3A3E46;
+    --text: #E8EAED; --muted: #9AA0A9; --subtle: #6B717B;
+    --accent: #D96936; --accent-text: #0C0D0F; --accent-tint: #EB9A74; --accent-soft: rgb(217 105 54 / 14%);
+    --pos: #36B981; --warn: #E6B450; --neg: #E06464;
+    --pos-soft: rgb(54 185 129 / 14%); --warn-soft: rgb(230 180 80 / 14%); --neg-soft: rgb(224 100 100 / 14%);
+    --bar-track: #24272C; --bar-fill: #C9CDD3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0C0D0F; --surface: #15171A; --surface-2: #1C1F23; --border: #292C32; --border-strong: #3A3E46;
+  --text: #E8EAED; --muted: #9AA0A9; --subtle: #6B717B;
+  --accent: #D96936; --accent-text: #0C0D0F; --accent-tint: #EB9A74; --accent-soft: rgb(217 105 54 / 14%);
+  --pos: #36B981; --warn: #E6B450; --neg: #E06464;
+  --pos-soft: rgb(54 185 129 / 14%); --warn-soft: rgb(230 180 80 / 14%); --neg-soft: rgb(224 100 100 / 14%);
+  --bar-track: #24272C; --bar-fill: #C9CDD3;
+  color-scheme: dark;
+}
+:root.white-button { --accent-text: #FFFFFF; }
+
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 14px/1.45 Inter, ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+a { color: inherit; text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.i.sm { width: 14px; height: 14px; }
+
+/* Shell */
+#frame { container-type: inline-size; margin: 0 auto; }
+#frame.phone { width: 390px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+header.top { border-bottom: 1px solid var(--border); background: var(--surface); }
+.top-in { max-width: 1280px; margin: 0 auto; height: 56px; display: flex; align-items: center; gap: 24px; padding: 0 16px; }
+.top-in img { height: 28px; }
+nav.main { display: flex; gap: 4px; font-size: 14px; }
+nav.main a { padding: 6px 10px; border-radius: 6px; color: var(--muted); font-weight: 500; }
+nav.main a:hover { text-decoration: none; color: var(--text); background: var(--surface-2); }
+nav.main a.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
+.who { margin-left: auto; color: var(--muted); font-size: 13px; }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 16px 96px; }
+.page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.page-head h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 6px; font: 500 14px Inter, sans-serif; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); margin-left: auto; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.on { border-color: var(--accent); color: var(--accent-tint); background: var(--accent-soft); }
+
+/* Stats tiles */
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.tile { background: var(--surface); padding: 12px 16px; }
+.tile .lab { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.tile .lab svg { color: var(--subtle); }
+.tile .val { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; line-height: 1.2; }
+.tile .val small { font-size: 14px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+.tile .ctx { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 8px; }
+.util { height: 4px; flex: 1; max-width: 96px; background: var(--bar-track); border-radius: 2px; overflow: hidden; }
+.util > i { display: block; height: 100%; background: var(--bar-fill); }
+@container (max-width: 640px) { .tiles { grid-template-columns: 1fr 1fr; } .tile .val { font-size: 22px; } }
+
+/* Stats strip (variant B) */
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.strip > div { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; border-right: 1px solid var(--border); }
+.strip > div:last-child { border-right: 0; }
+.strip .lab { font-size: 12px; color: var(--muted); font-weight: 500; }
+.strip .val { font-size: 20px; font-weight: 600; }
+.strip .ctx { font-size: 12px; color: var(--subtle); }
+.strip .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--pos); align-self: center; box-shadow: 0 0 0 3px var(--pos-soft); }
+
+/* Sections */
+section.sec { margin-top: 28px; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.sec-head h2 { font-size: 15px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
+.sec-head h2 .cnt { color: var(--muted); font-weight: 500; font-size: 13px; }
+.sec-head .dot { width: 8px; height: 8px; border-radius: 50%; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.sel { appearance: none; height: 30px; padding: 0 26px 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238A9099' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 7px center / 14px; color: var(--text); font: 13px Inter, sans-serif; }
+.sel.set { border-color: var(--accent); background-color: var(--accent-soft); }
+
+.box { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+table.t { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.t th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); white-space: nowrap; }
+.t td { padding: 8px 12px; border-top: 1px solid var(--border); vertical-align: middle; height: 52px; }
+.t tbody tr:first-child td { border-top: 0; }
+.t tbody tr:hover td { background: var(--surface-2); }
+.t .r { text-align: right; }
+.t tr.group td { height: auto; padding: 14px 12px 6px; background: var(--bg); border-top: 1px solid var(--border); }
+.t tr.group:hover td { background: var(--bg); }
+.t tr.group h2 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+
+.p1 { font-weight: 500; }
+.p2 { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.id { font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.dev { font-family: "JetBrains Mono", monospace; font-size: 13px; font-weight: 500; color: var(--accent-tint); }
+.title-line { font-weight: 500; }
+.refs { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--muted); }
+.refs b { font-weight: 500; color: var(--accent-tint); }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--text); }
+.tag.sprt { }
+.type-line { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.bounds { font-size: 12px; color: var(--muted); }
+.badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+.badge.prob { color: var(--neg); background: var(--neg-soft); }
+.badge.prio { color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); }
+
+.prog { display: flex; flex-direction: column; gap: 4px; position: relative; }
+.bar { height: 6px; background: var(--bar-track); border-radius: 3px; overflow: hidden; position: relative; }
+.bar > i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--bar-fill); border-radius: 3px; }
+.bar.paused > i { background: var(--warn); }
+.bar .zero { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--subtle); }
+.bar > i.pos { background: var(--pos); border-radius: 0; }
+.bar > i.neg { background: var(--neg); border-radius: 0; }
+.bar.paused > i.pos, .bar.paused > i.neg { opacity: .55; }
+.prog-txt { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.prog-txt b { color: var(--text); font-weight: 500; }
+.tip { display: none; position: absolute; z-index: 10; bottom: calc(100% + 8px); left: 0; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / 25%); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.prog:hover .tip { display: block; }
+
+.elo { font-weight: 600; font-size: 14px; }
+.elo.pos { color: var(--pos); } .elo.neg { color: var(--neg); }
+.ci { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.end { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; }
+.end.passed { color: var(--pos); } .end.failed { color: var(--neg); } .end.plain { color: var(--muted); }
+.end.passed, .end.failed { padding: 2px 8px 2px 6px; border-radius: 4px; }
+.end.passed { background: var(--pos-soft); } .end.failed { background: var(--neg-soft); }
+.kebab { color: var(--subtle); opacity: 0; border: 0; background: none; cursor: pointer; padding: 4px; border-radius: 4px; }
+tr:hover .kebab { opacity: 1; }
+.kebab:hover { background: var(--border); color: var(--text); }
+.pager { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+
+/* Phone: stacked rows */
+@container (max-width: 640px) {
+  .t thead, .t col { display: none; }
+  .t, .t tbody { display: block; }
+  .t tbody tr:not(.group) { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "id cmp elo" "id type type" "id sub sub"; column-gap: 12px; row-gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .t tbody tr:first-child { border-top: 0; }
+  .t tr.group { display: block; }
+  .t tr.group td { display: block; }
+  .t td { display: none; border: 0; padding: 0; height: auto; background: none !important; }
+  .t td[data-a] { display: block; min-width: 0; }
+  .t td[data-a="id"] { grid-area: id; } .t td[data-a="cmp"] { grid-area: cmp; }
+  .t td[data-a="elo"] { grid-area: elo; text-align: right; } .t td[data-a="type"] { grid-area: type; }
+  .t td[data-a="sub"] { grid-area: sub; }
+  .t td[data-a="type"] { display: flex; align-items: center; gap: 8px; }
+  .t td[data-a="type"] .p2 { font-size: 12px; }
+  .t .p2.engine { display: none; }
+  .kebab { display: none; }
+  .filters { margin-left: 0; }
+  .page-head h1 { font-size: 20px; }
+  .strip > div { flex: 1 1 45%; border-bottom: 1px solid var(--border); }
+  nav.main, .who { display: none; }
+}
+
+/* Variant C: live panels */
+.live-list { display: grid; gap: 8px; }
+.live { display: grid; grid-template-columns: 1fr 200px 120px; gap: 16px; align-items: center; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.live:hover { border-color: var(--border-strong); }
+.live .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.live .meta { display: flex; gap: 14px; margin-top: 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.live .meta span b { color: var(--text); font-weight: 500; }
+.live .bigelo { text-align: right; }
+.live .bigelo .elo { font-size: 20px; }
+.live svg.chart { width: 200px; height: 44px; display: block; }
+@container (max-width: 640px) {
+  .live { grid-template-columns: 1fr auto; }
+  .live .chartcol { grid-column: 1 / -1; grid-row: 2; }
+  .live svg.chart { width: 100%; }
+}
+
+/* Switcher */
+#switch { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 999px; background: #111; color: #fff; box-shadow: 0 8px 30px rgb(0 0 0 / 35%); font: 500 13px Inter, sans-serif; border: 1px solid #333; }
+#switch button { background: #262626; color: #fff; border: 0; border-radius: 999px; height: 30px; min-width: 30px; padding: 0 10px; cursor: pointer; font: inherit; }
+#switch button:hover { background: #3a3a3a; }
+#switch .lbl { padding: 0 10px; min-width: 210px; text-align: center; }
+#switch .sep { width: 1px; height: 18px; background: #444; margin: 0 4px; }
+</style>
+</head>
+<body>
+<div id="frame"></div>
+<div id="switch"></div>
+
+<script>
+const ICON = {
+  server: '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+  cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  flask: '<path d="M10 2v7.5a2 2 0 0 1-.2.9L4.7 20.6a1 1 0 0 0 .9 1.4h12.8a1 1 0 0 0 .9-1.4l-5.1-10.2a2 2 0 0 1-.2-.9V2"/><path d="M8.5 2h7M7 16h10"/>',
+  check: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  x: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>',
+  warn: '<path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+};
+const ic = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICON[n]}</svg>`;
+const fmt = (n) => n.toLocaleString("en-GB");
+const signed = (v) => { const t = Math.abs(v).toFixed(1); return v < 0 && t !== "0.0" ? `−${t}` : `+${t}`; };
+
+function trend(n, end, wobble, seed) {
+  let s = seed, out = [], v = 0;
+  for (let i = 0; i < n; i++) { s = (s * 9301 + 49297) % 233280; v += (end - v) / (n - i) + (s / 233280 - 0.5) * wobble; out.push(+v.toFixed(2)); }
+  out[n - 1] = end; return out;
+}
+
+const STD = { lower: -2.94, upper: 2.94 };
+const RUNNING = [
+  { id: 31, type: "sprt", engine: "mudskipper", author: "prozn", title: "Reduce LMR at PV nodes", dev: "lmr-pv-tweak", base: "main", tc: "10+0.1", sprt: { e0: 0, e1: 5, ...STD }, llr: 1.84, trend: trend(40, 1.84, 0.5, 7), games: 18412, elo: [2.9, 0.4, 5.3], eta: "1h 20m", workers: 6, prio: 0 },
+  { id: 33, type: "sprt", engine: "mudskipper", author: "kestrel", title: "", dev: "simplify-qsearch", base: "main", tc: "60+0.6", sprt: { e0: -3, e1: 1, ...STD }, llr: -0.62, trend: trend(30, -0.62, 0.6, 3), games: 6100, elo: [-0.8, -3.9, 2.2], eta: "6h 05m", workers: 2, prio: 0, problem: "Build failing" },
+  { id: 32, type: "fixed", engine: "otter", author: "kestrel", title: "Net v7 vs v6", dev: "nnue-v7", base: "nnue-v6", tc: "5+0.05", played: 5240, total: 20000, elo: [-1.2, 4.1], eta: "3h 10m", workers: 4, prio: 0 },
+  { id: 30, type: "spsa", engine: "mudskipper", author: "prozn", title: "", dev: "rfp-margin-range", params: 6, tc: "8+0.08", played: 3420, total: 20000, eta: "9h 40m", workers: 3, prio: 1 },
+];
+const PAUSED = [
+  { id: 6, type: "spsa", engine: "mudskipper", author: "prozn", title: "", dev: "rfp-margin-range", params: 4, tc: "8+0.08", played: 1120, total: 6000, prio: 0 },
+  { id: 25, type: "sprt", engine: "mudskipper", author: "ash", title: "", dev: "history-gravity", base: "main", tc: "10+0.1", sprt: { e0: 0, e1: 5, ...STD }, llr: 0.41, trend: trend(20, 0.41, 0.6, 11), games: 3912, elo: [1.1, -3.2, 5.6], prio: 0 },
+];
+const QUEUED = [
+  { id: 26, type: "spsa", engine: "mudskipper", author: "prozn", title: "", dev: "main", params: 12, tc: "8+0.08", total: 48000, prio: 0 },
+  { id: 27, type: "fixed", engine: "otter", author: "ash", title: "Gauntlet baseline", dev: "main", base: "v2.3.0", tc: "40/20", total: 10000, prio: 2 },
+  { id: 34, type: "sprt", engine: "mudskipper", author: "kestrel", title: "", dev: "aspiration-delta", base: "main", tc: "10+0.1", sprt: { e0: 0, e1: 5, ...STD }, prio: 0, problem: "Build failing" },
+];
+const ENDED = [
+  { id: 29, type: "sprt", engine: "mudskipper", author: "prozn", title: "Singular extension margin", dev: "se-margin-2", base: "main", tc: "10+0.1", sprt: { e0: 0, e1: 5 }, end: "passed", elo: [4.1, 1.6, 6.7], games: 32880, ago: "3h ago" },
+  { id: 28, type: "sprt", engine: "mudskipper", author: "ash", title: "", dev: "tt-replace-depth", base: "main", tc: "10+0.1", sprt: { e0: 0, e1: 5 }, end: "failed", elo: [-1.9, -4.3, 0.5], games: 14212, ago: "5h ago" },
+  { id: 24, type: "sprt", engine: "mudskipper", author: "kestrel", title: "Non-regression: remove razoring", dev: "no-razoring", base: "main", tc: "60+0.6", sprt: { e0: -3, e1: 1 }, end: "passed", elo: [0.3, -1.8, 2.4], games: 51004, ago: "yesterday" },
+  { id: 17, type: "fixed", engine: "mudskipper", author: "prozn", title: "", dev: "main", base: "main", tc: "8+0.08", end: "finished", elo: [-563.7, 38.8], games: 1000, ago: "2d ago" },
+  { id: 15, type: "fixed", engine: "mudskipper", author: "prozn", title: "", dev: "main", base: "main", tc: "8+0.08", end: "finished", elo: [-532.7, 34.6], games: 1000, ago: "2d ago" },
+  { id: 7, type: "spsa", engine: "mudskipper", author: "prozn", title: "", dev: "rfp-margin-range", params: 4, tc: "8+0.08", end: "finished", games: 6000, iters: true, ago: "4d ago" },
+  { id: 2, type: "sprt", engine: "mudskipper", author: "ash", title: "", dev: "rfp-tt-eval", base: "main", tc: "8+0.08", sprt: { e0: 0, e1: 10 }, end: "cancelled", elo: [20.8, 5.4, 36.4], games: 434, ago: "6d ago" },
+  { id: 1, type: "fixed", engine: "mudskipper", author: "prozn", title: "First smoke test", dev: "main", base: "main", tc: "5+0.05", end: "finished", elo: [70.3, 177.6], games: 10, ago: "Nov 28" },
+];
+const TOTALS = {
+  busy: { wp: 9, wc: 11, tb: 88, tt: 104, gpm: 412.6, running: 4 },
+  idle: { wp: 0, wc: 0, tb: 0, tt: 0, gpm: 0, running: 0 },
+};
+
+/* ---------- cells ---------- */
+const TYPE_LABEL = { sprt: "SPRT", fixed: "Fixed-games", spsa: "SPSA" };
+function idCell(t) {
+  const badges = (t.problem ? `<span class="badge prob" title="${t.problem}: a worker failed to build this test's engines, and none has built them">${ic("warn", "sm")}</span>` : "")
+    + (t.prio ? `<span class="badge prio" title="Priority ${t.prio} · Throughput 100">P${t.prio}</span>` : "");
+  return `<div class="id"><a href="#">#${t.id}</a>${badges}</div><div class="p2 engine">${t.engine} · ${t.author}</div>`;
+}
+function cmpCell(t) {
+  if (t.type === "spsa") {
+    return `<div class="dev trunc">${t.dev}</div><div class="p2">tuning ${t.params} params</div>`;
+  }
+  if (t.title) return `<div class="title-line trunc">${t.title}</div><div class="refs trunc"><b>${t.dev}</b> vs ${t.base}</div>`;
+  return `<div class="dev trunc">${t.dev}</div><div class="refs trunc">vs ${t.base}</div>`;
+}
+function typeCell(t) {
+  const b = t.sprt ? `<span class="bounds num">[${t.sprt.e0}, ${t.sprt.e1}]</span>` : "";
+  return `<div class="type-line"><span class="tag">${TYPE_LABEL[t.type]}</span>${b}</div><div class="p2 mono">${t.tc}</div>`;
+}
+function significance(elo) {
+  if (!elo) return "";
+  const [v, a, b] = elo;
+  const lo = b === undefined ? v - a : a, hi = b === undefined ? v + a : b;
+  return lo > 0 ? "pos" : hi < 0 ? "neg" : "";
+}
+function eloCell(t) {
+  if (t.type === "spsa" || !t.elo) return `<span class="ci">—</span>`;
+  const [v, a, b] = t.elo;
+  const ci = b === undefined ? `± ${a.toFixed(1)}` : `[${signed(a)}, ${signed(b)}]`;
+  return `<div class="elo num ${significance(t.elo)}">${signed(v)}</div><div class="ci num">${ci}</div>`;
+}
+function sparkline(t, w = 160, h = 36) {
+  const { lower, upper } = t.sprt;
+  const y = (v) => h - ((Math.min(upper, Math.max(lower, v)) - lower) / (upper - lower)) * h;
+  const pts = t.trend.map((v, i) => `${((i / (t.trend.length - 1)) * w).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const col = t.llr >= 0 ? "var(--pos)" : "var(--neg)";
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="chart">
+    <line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="var(--border-strong)" stroke-dasharray="2 3"/>
+    <line x1="0" x2="${w}" y1="1" y2="1" stroke="var(--pos)" stroke-opacity=".35"/>
+    <line x1="0" x2="${w}" y1="${h - 1}" y2="${h - 1}" stroke="var(--neg)" stroke-opacity=".35"/>
+    <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function progCell(t, paused) {
+  if (t.type === "sprt") {
+    const { lower, upper } = t.sprt;
+    const at = (v) => ((Math.min(upper, Math.max(lower, v)) - lower) / (upper - lower)) * 100;
+    const z = at(0), e = at(t.llr);
+    return `<div class="prog"><div class="tip">${sparkline(t)}<div class="num">LLR ${t.llr.toFixed(2)} (${lower.toFixed(2)}, ${upper.toFixed(2)}) · ${fmt(t.games)} games</div></div>
+      <div class="bar ${paused ? "paused" : ""}"><span class="zero" style="left:${z}%"></span><i class="${t.llr >= 0 ? "pos" : "neg"}" style="left:${Math.min(z, e)}%;width:${Math.abs(e - z)}%"></i></div>
+      <div class="prog-txt num"><span>LLR <b>${t.llr.toFixed(2)}</b> / ±${upper.toFixed(2)}</span><span>${fmt(t.games)} games</span></div></div>`;
+  }
+  const pct = (t.played / t.total) * 100;
+  const unit = t.type === "spsa" ? "iter" : "games";
+  return `<div class="prog"><div class="bar ${paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>
+    <div class="prog-txt num"><span><b>${fmt(t.played)}</b> / ${fmt(t.total)} ${unit}</span><span>${Math.floor(pct)}%</span></div></div>`;
+}
+function plannedCell(t) {
+  if (t.type === "sprt") return `<span class="p2">until a Verdict</span>`;
+  return `<span class="num p1">${fmt(t.total)}</span> <span class="p2">${t.type === "spsa" ? "iterations" : "games"}</span>`;
+}
+const END = {
+  passed: ["passed", "check", "Passed"], failed: ["failed", "x", "Failed"],
+  finished: ["plain", "flag", "Finished"], cancelled: ["plain", "ban", "Cancelled"],
+};
+function endCell(t) { const [c, i, l] = END[t.end]; return `<span class="end ${c}">${ic(i, "sm")}${l}</span>`; }
+const gamesCell = (t) => `<span class="num">${fmt(t.games)}</span>${t.iters ? ` <span class="p2">iter</span>` : ""}`;
+const kebab = `<button class="kebab" title="Actions">${ic("more")}</button>`;
+
+/* Each section's columns: [heading, width, render, phone-area] */
+const COLS = {
+  running: [["Test", "148px", idCell, "id"], ["Comparison", "", cmpCell, "cmp"], ["Type · TC", "128px", typeCell, "type"], ["Progress", "220px", (t) => progCell(t), "sub"], ["Elo (95%)", "128px r", eloCell, "elo"], ["ETA", "80px r", (t) => `<span class="num">${t.eta}</span>`], ["Workers", "72px r", (t) => `<span class="num">${t.workers}</span>`], ["", "40px", () => kebab]],
+  paused: [["Test", "148px", idCell, "id"], ["Comparison", "", cmpCell, "cmp"], ["Type · TC", "128px", typeCell, "type"], ["Progress", "220px", (t) => progCell(t, true), "sub"], ["Elo (95%)", "128px r", eloCell, "elo"], ["", "152px"], ["", "40px", () => kebab]],
+  queued: [["Test", "148px", idCell, "id"], ["Comparison", "", cmpCell, "cmp"], ["Type · TC", "128px", typeCell, "type"], ["Planned", "220px", plannedCell, "sub"], ["", "280px"], ["", "40px", () => kebab]],
+  ended: [["Test", "148px", idCell, "id"], ["Comparison", "", cmpCell, "cmp"], ["Type · TC", "128px", typeCell, "type"], ["Ended", "140px", endCell, "sub"], ["Elo (95%)", "128px r", eloCell, "elo"], ["Games", "88px r", gamesCell], ["Ended at", "96px r", (t) => `<span class="p2">${t.ago}</span>`], ["", "40px", () => kebab]],
+};
+function table(kind, rows) {
+  const cols = COLS[kind];
+  const w = (c) => c[1].split(" ")[0];
+  const r = (c) => (c[1].includes(" r") ? "r" : "");
+  return `<table class="t"><colgroup>${cols.map((c) => `<col style="width:${w(c)}">`).join("")}</colgroup>
+    <thead><tr>${cols.map((c) => `<th class="${r(c)}">${c[0]}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((t) => `<tr>${cols.map((c) => `<td class="${r(c)}" ${c[3] ? `data-a="${c[3]}"` : ""}>${c[2] ? c[2](t) : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
+/* ---------- shared page parts ---------- */
+const S = { variant: "A", theme: "system", phone: false, idle: false, whiteBtn: false };
+const SEC_DOT = { Running: "var(--pos)", Paused: "var(--warn)", Queued: "var(--subtle)", Ended: "transparent" };
+function shell(body) {
+  return `<header class="top"><div class="top-in"><img src="../public/rook-wordmark-adaptive.svg" alt="Plyforge">
+    <nav class="main"><a href="#" class="on">Tests</a><a href="#">Workers</a><a href="#">Leaderboard</a></nav>
+    <span class="who">prozn</span></div></header><main>
+    <div class="page-head"><h1>Tests</h1><a class="btn primary" href="#">${ic("plus")}New test</a></div>${body}</main>`;
+}
+function tiles() {
+  const T = TOTALS[S.idle ? "idle" : "busy"];
+  const util = T.tt ? Math.round((T.tb / T.tt) * 100) : 0;
+  const tile = (icon, lab, val, ctx) => `<div class="tile"><div class="lab">${ic(icon, "sm")}${lab}</div><div class="val num">${val}</div><div class="ctx">${ctx}</div></div>`;
+  return `<div class="tiles">
+    ${tile("server", "Workers", `${T.wp} <small>/ ${T.wc}</small>`, T.wc ? `${T.wc - T.wp} connected and idle` : "No workers connected")}
+    ${tile("cpu", "Threads busy", T.tt ? `${util}<small>%</small>` : "0", T.tt ? `<span class="num">${T.tb} / ${T.tt}</span><span class="util"><i style="width:${util}%"></i></span>` : "No active threads")}
+    ${tile("activity", "Games / min", T.gpm.toFixed(1), T.gpm ? "Last 5 minutes" : "Currently idle")}
+    ${tile("flask", "Active tests", T.running, `${QUEUED.length} queued · ${PAUSED.length} paused`)}</div>`;
+}
+function filters() {
+  return `<div class="filters"><select class="sel"><option>Any engine</option></select><select class="sel"><option>Any author</option></select>
+    <select class="sel set"><option>SPRT</option></select><select class="sel"><option>Any verdict</option></select><button class="btn on" style="height:30px">Mine</button></div>`;
+}
+const secHead = (name, count, extra = "") => `<div class="sec-head"><h2>${SEC_DOT[name] !== "transparent" ? `<span class="dot" style="background:${SEC_DOT[name]}"></span>` : ""}${name} <span class="cnt num">${count}</span></h2>${extra}</div>`;
+const pager = `<div class="pager"><span class="num">1–8 of 31</span><span><button class="btn" style="height:26px">Newer</button> <button class="btn" style="height:26px">Older</button></span></div>`;
+const running = () => (S.idle ? [] : RUNNING);
+
+/* ---------- variants ---------- */
+function variantA() {
+  const sec = (name, kind, rows) => rows.length ? `<section class="sec">${secHead(name, rows.length)}<div class="box">${table(kind, rows)}</div></section>` : "";
+  return shell(tiles()
+    + sec("Running", "running", running()) + sec("Paused", "paused", PAUSED) + sec("Queued", "queued", QUEUED)
+    + `<section class="sec">${secHead("Ended", 31, filters())}<div class="box">${table("ended", ENDED)}${pager}</div></section>`);
+}
+
+function variantB() {
+  const T = TOTALS[S.idle ? "idle" : "busy"];
+  const util = T.tt ? Math.round((T.tb / T.tt) * 100) : 0;
+  const strip = `<div class="strip">
+    <div>${T.wp ? '<span class="pulse"></span>' : ""}<span class="lab">Workers</span><span class="val num">${T.wp}/${T.wc}</span></div>
+    <div><span class="lab">Threads</span><span class="val num">${T.tt ? util + "%" : "0"}</span><span class="ctx num">${T.tt ? `${T.tb} / ${T.tt}` : "none active"}</span></div>
+    <div><span class="lab">Games/min</span><span class="val num">${T.gpm.toFixed(1)}</span></div>
+    <div><span class="lab">Active</span><span class="val num">${T.running}</span><span class="ctx">${QUEUED.length} queued · ${PAUSED.length} paused</span></div></div>`;
+  // One table, one column grid; what a cell shows depends on the section.
+  const statusCell = (t, kind) => kind === "ended" ? endCell(t) : kind === "queued" ? plannedCell(t) : progCell(t, kind === "paused");
+  const countCell = (t, kind) => kind === "ended" ? gamesCell(t) : kind === "running" ? `<span class="num">${t.workers}</span> <span class="p2">workers</span>` : "";
+  const timeCell = (t, kind) => kind === "ended" ? `<span class="p2">${t.ago}</span>` : kind === "running" ? `<span class="num">${t.eta}</span>` : "";
+  const row = (t, kind) => `<tr><td data-a="id">${idCell(t)}</td><td data-a="cmp">${cmpCell(t)}</td><td data-a="type">${typeCell(t)}</td><td data-a="sub">${statusCell(t, kind)}</td>
+    <td class="r" data-a="elo">${kind === "queued" ? "" : eloCell(t)}</td><td class="r">${countCell(t, kind)}</td><td class="r">${timeCell(t, kind)}</td><td>${kebab}</td></tr>`;
+  const group = (name, count, rows, kind, extra = "") => rows.length ? `<tr class="group"><td colspan="8"><div class="sec-head" style="margin:0">${secHead(name, count, extra).replace(/^<div class="sec-head">|<\/div>$/g, "")}</div></td></tr>${rows.map((t) => row(t, kind)).join("")}` : "";
+  return shell(strip + `<div class="box" style="margin-top:20px"><table class="t">
+    <colgroup><col style="width:148px"><col><col style="width:128px"><col style="width:220px"><col style="width:128px"><col style="width:104px"><col style="width:96px"><col style="width:40px"></colgroup>
+    <thead><tr><th>Test</th><th>Comparison</th><th>Type · TC</th><th>Progress / Ended</th><th class="r">Elo (95%)</th><th class="r">Games / Workers</th><th class="r">ETA / Ended</th><th></th></tr></thead>
+    <tbody>${group("Running", running().length, running(), "running")}${group("Paused", PAUSED.length, PAUSED, "paused")}${group("Queued", QUEUED.length, QUEUED, "queued")}${group("Ended", 31, ENDED, "ended", filters())}</tbody></table>${pager}</div>`);
+}
+
+function variantC() {
+  const live = (t) => {
+    const chart = t.type === "sprt" ? sparkline(t, 200, 44) : `<div style="padding-top:12px">${progCell(t)}</div>`;
+    const meta = [`<span>${typeCell(t).match(/<span class="tag">([^<]*)/)[1]}${t.sprt ? ` [${t.sprt.e0}, ${t.sprt.e1}]` : ""} · <span class="mono">${t.tc}</span></span>`,
+      t.type === "sprt" ? `<span>LLR <b class="num">${t.llr.toFixed(2)}</b> / ±${t.sprt.upper}</span><span><b class="num">${fmt(t.games)}</b> games</span>` : `<span><b class="num">${fmt(t.played)}</b> / ${fmt(t.total)} ${t.type === "spsa" ? "iter" : "games"}</span>`,
+      `<span>ETA <b class="num">${t.eta}</b></span>`, `<span><b class="num">${t.workers}</b> workers</span>`, `<span>${t.engine} · ${t.author}</span>`].join("");
+    const first = t.title ? `<span class="title-line">${t.title}</span>` : `<span class="dev">${t.dev}</span>`;
+    const second = t.type === "spsa" ? `tuning ${t.params} params` : t.title ? `<b>${t.dev}</b> vs ${t.base}` : `vs ${t.base}`;
+    const badges = idCell(t).split('<div class="p2 engine">')[0];
+    return `<div class="live"><div style="min-width:0"><div class="head">${badges}${first}<span class="refs">${second}</span></div>
+      <div class="meta">${meta}</div></div><div class="chartcol">${chart}</div><div class="bigelo">${eloCell(t)}</div></div>`;
+  };
+  const sec = (name, kind, rows) => rows.length ? `<section class="sec">${secHead(name, rows.length)}<div class="box">${table(kind, rows)}</div></section>` : "";
+  return shell(tiles()
+    + (running().length ? `<section class="sec">${secHead("Running", running().length)}<div class="live-list">${running().map(live).join("")}</div></section>` : "")
+    + sec("Paused", "paused", PAUSED) + sec("Queued", "queued", QUEUED)
+    + `<section class="sec">${secHead("Ended", 31, filters())}<div class="box">${table("ended", ENDED)}${pager}</div></section>`);
+}
+
+const VARIANTS = { A: ["Table per section", variantA], B: ["One aligned table", variantB], C: ["Live panels for running", variantC] };
+const KEYS = Object.keys(VARIANTS);
+
+/* ---------- switcher ---------- */
+function readUrl() {
+  const p = new URLSearchParams(location.search);
+  S.variant = KEYS.includes(p.get("variant")) ? p.get("variant") : "A";
+  S.theme = p.get("theme") || "system"; S.phone = p.get("phone") === "1"; S.idle = p.get("idle") === "1"; S.whiteBtn = p.get("btn") === "white";
+}
+function writeUrl() {
+  const p = new URLSearchParams({ variant: S.variant, theme: S.theme });
+  if (S.phone) p.set("phone", "1"); if (S.idle) p.set("idle", "1"); if (S.whiteBtn) p.set("btn", "white");
+  history.replaceState(null, "", "?" + p);
+}
+function render() {
+  const root = document.documentElement;
+  if (S.theme === "system") root.removeAttribute("data-theme"); else root.dataset.theme = S.theme;
+  root.classList.toggle("white-button", S.whiteBtn);
+  const frame = document.getElementById("frame");
+  frame.className = S.phone ? "phone" : "";
+  frame.innerHTML = VARIANTS[S.variant][1]();
+  document.getElementById("switch").innerHTML = `<button data-a="prev">←</button><span class="lbl">${S.variant} · ${VARIANTS[S.variant][0]}</span><button data-a="next">→</button>
+    <span class="sep"></span><button data-a="theme">Theme: ${S.theme}</button><button data-a="phone">${S.phone ? "Desktop" : "Phone"}</button>
+    <button data-a="idle">${S.idle ? "Busy" : "Idle"}</button><button data-a="btn">Button text: ${S.whiteBtn ? "white" : "dark"}</button>`;
+  writeUrl();
+}
+function cycle(d) { S.variant = KEYS[(KEYS.indexOf(S.variant) + d + KEYS.length) % KEYS.length]; render(); }
+document.getElementById("switch").addEventListener("click", (e) => {
+  const a = e.target.closest("button")?.dataset.a;
+  if (a === "prev") cycle(-1); if (a === "next") cycle(1);
+  if (a === "theme") { S.theme = { system: "light", light: "dark", dark: "system" }[S.theme]; render(); }
+  if (a === "phone") { S.phone = !S.phone; render(); }
+  if (a === "idle") { S.idle = !S.idle; render(); }
+  if (a === "btn") { S.whiteBtn = !S.whiteBtn; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "ArrowLeft") cycle(-1); if (e.key === "ArrowRight") cycle(1);
+});
+readUrl(); render();
+</script>
+</body>
+</html>
