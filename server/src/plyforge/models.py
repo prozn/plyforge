@@ -584,6 +584,8 @@ class Test(Base):
     __tablename__ = "tests"
     __table_args__ = (
         CheckConstraint("throughput > 0", name="throughput_positive"),
+        # The test list's type filter, newest first.
+        Index("ix_tests_type_id", "type", "id"),
         # Each side's Network is one of its own Engine's.
         ForeignKeyConstraint(
             ["dev_engine_id", "dev_network_sha256"],

@@ -2088,6 +2088,35 @@
         "title": "EloModel",
         "type": "string"
       },
+      "EloTrendPoint": {
+        "description": "A test's logistic Elo and its 95% interval after some games: one point of a trend.",
+        "properties": {
+          "elo": {
+            "title": "Elo",
+            "type": "number"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          }
+        },
+        "required": [
+          "games",
+          "elo",
+          "low",
+          "high"
+        ],
+        "title": "EloTrendPoint",
+        "type": "object"
+      },
       "Engine": {
         "properties": {
           "archived_at": {
@@ -3042,6 +3071,10 @@
             "title": "Threads Busy",
             "type": "integer"
           },
+          "threads_total": {
+            "title": "Threads Total",
+            "type": "integer"
+          },
           "webhooks_auto_disabled": {
             "anyOf": [
               {
@@ -3066,6 +3099,7 @@
           "workers_connected",
           "workers_playing",
           "threads_busy",
+          "threads_total",
           "games_per_minute",
           "tests_running",
           "webhooks_auto_disabled"
@@ -5388,6 +5422,20 @@
               }
             ]
           },
+          "elo_trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EloTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elo Trend"
+          },
           "endings": {
             "$ref": "#/components/schemas/GameEndings"
           },
@@ -5625,6 +5673,7 @@
           "endings",
           "stats",
           "llr_trend",
+          "elo_trend",
           "workers",
           "build_failing",
           "eta_seconds",
@@ -11877,6 +11926,19 @@
                 "$ref": "#/components/schemas/TestState"
               },
               "title": "State",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "$ref": "#/components/schemas/TestType"
+              },
+              "title": "Type",
               "type": "array"
             }
           },

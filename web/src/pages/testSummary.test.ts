@@ -55,6 +55,7 @@ const finished: Test = {
     sprt: null,
   },
   llr_trend: null,
+  elo_trend: null,
   workers: 0,
   build_failing: false,
   eta_seconds: null,

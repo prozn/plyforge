@@ -96,7 +96,7 @@ export const getListTestsUrl = (params?: ListTestsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ["state"];
+    const explodeParameters = ["state", "type"];
 
     if (Array.isArray(value) && explodeParameters.includes(key)) {
       value.forEach((v) => {

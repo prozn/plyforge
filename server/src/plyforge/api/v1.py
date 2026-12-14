@@ -31,15 +31,13 @@ from plyforge.api.schemas import (
     StoredFiles,
     User,
 )
-from plyforge.api.tests import prune_pgns
+from plyforge.api.tests import GAMES_PER_PAIR, prune_pgns
 from plyforge.audit import CREDENTIAL_SET, INSTANCE
 from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, instance_issues, layer_changes
 from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
 from plyforge.workers import inactive_since
-
-GAMES_PER_PAIR = 2
 
 router = APIRouter(prefix="/api/v1", responses=RESPONSES)
 
@@ -207,11 +205,18 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
     """What the workers are doing now, for the dashboard's totals, and for admins how
     many webhooks were turned off for failing."""
     now = services.clock.now()
-    connected = await db.scalar(
-        select(func.count())
-        .select_from(models.Worker)
-        .where(models.Worker.last_seen_at > await inactive_since(db, now))
-    )
+    connected = (
+        await db.execute(
+            select(
+                models.Worker.id,
+                models.Worker.capabilities["threads"].as_integer(),
+                models.Worker.disabled_at.is_(None),
+            ).where(models.Worker.last_seen_at > await inactive_since(db, now))
+        )
+    ).all()
+    # The threads each connected worker plays on, as it reported them at its last hello,
+    # unless it is disabled and so offered no work.
+    offered = {worker_id: threads for worker_id, threads, enabled in connected if enabled}
     running = await db.scalar(
         select(func.count())
         .select_from(models.Test)
@@ -232,9 +237,16 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
         pace.worker_pace(test, batch.worker_id, batch.concurrency).rate for batch, test in playing
     )
     return InstanceTotals(
-        workers_connected=connected or 0,
+        workers_connected=len(connected),
         workers_playing=len({batch.worker_id for batch, _ in playing}),
-        threads_busy=sum(batch.concurrency * test.game_threads for batch, test in playing),
+        # No more than each worker offers now: one that restarted with fewer threads
+        # keeps its earlier Batch until it asks for another, and a disabled one until
+        # its next report.
+        threads_busy=sum(
+            min(batch.concurrency * test.game_threads, offered.get(batch.worker_id, 0))
+            for batch, test in playing
+        ),
+        threads_total=sum(offered.values()),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,
         tests_running=running or 0,
         webhooks_auto_disabled=await db.scalar(
