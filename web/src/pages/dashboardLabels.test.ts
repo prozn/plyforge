@@ -221,6 +221,8 @@ describe("planned", () => {
     [{ type: "fixed_games" as const, games: 10_000, spsa: null }, "10,000 games"],
     [{ type: "spsa" as const, games: null, spsa: { iterations: 48_000 } }, "48,000 iterations"],
     [{ type: "sprt" as const, games: null, spsa: null }, "until a Verdict"],
+    // A cap on an SPRT is the most it may play, not what it plans to.
+    [{ type: "sprt" as const, games: 40_000, spsa: null }, "until a Verdict"],
   ])("plans %j as %s", (test, label) => {
     expect(planned(test)).toBe(label);
   });

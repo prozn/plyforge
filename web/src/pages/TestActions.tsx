@@ -26,7 +26,7 @@ export const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
   cancel: cancelTest,
 };
 
-export const LABELS: Record<TestAction, string> = {
+export const TEST_ACTION_LABELS: Record<TestAction, string> = {
   pause: "Pause",
   resume: "Resume",
   edit: "Edit",
@@ -90,7 +90,7 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
             aria-pressed={action === "edit" ? editing : undefined}
             onClick={() => run(action)}
           >
-            {LABELS[action]}
+            {TEST_ACTION_LABELS[action]}
           </Button>
         ))}
       </div>

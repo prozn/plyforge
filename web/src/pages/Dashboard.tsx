@@ -46,7 +46,7 @@ import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
 import { RunningPanels } from "./RunningPanels";
 import { type RunningView, useRunningView } from "./runningView";
-import { formatDuration, TEST_TYPE_LABELS } from "./testLabels";
+import { formatDuration, TEST_TYPE_LABELS, VERDICT_LABELS } from "./testLabels";
 import { useEngines } from "./useEngines";
 import { useUsers } from "./useUsers";
 
@@ -266,7 +266,7 @@ function Tile({
         <Icon className="text-subtle size-3.5" strokeWidth={1.75} aria-hidden="true" />
         {label}
       </dt>
-      <dd className="mt-0.5 text-[22px] leading-tight font-semibold tracking-tight tabular-nums sm:text-[28px]">
+      <dd className="mt-0.5 text-[26px] leading-tight font-semibold tracking-tight tabular-nums sm:text-[28px]">
         {value}
         {of && (
           <span className="text-muted-foreground ml-1 text-sm font-medium tracking-normal">
@@ -587,8 +587,8 @@ function readMine(username: string): boolean {
 
 const VERDICTS: [VerdictFilter | "", string][] = [
   ["", "Any verdict"],
-  ["passed", "Passed"],
-  ["failed", "Failed"],
+  ["passed", VERDICT_LABELS.passed],
+  ["failed", VERDICT_LABELS.failed],
   ["none", "No verdict"],
 ];
 
@@ -598,7 +598,7 @@ const TYPES: [TestType | "", string][] = [
 ];
 
 // A filter that is set stands out, as "Mine" does when on.
-const SET = "border-brand bg-brand-soft";
+const SET_FILTER = "border-brand bg-brand-soft";
 
 function EndedFilters({ ended }: { ended: Ended }) {
   const { me } = route.useRouteContext();
@@ -610,7 +610,7 @@ function EndedFilters({ ended }: { ended: Ended }) {
     <>
       <NativeSelect
         aria-label="Engine"
-        className={cn(select, filter.engine && SET)}
+        className={cn(select, filter.engine && SET_FILTER)}
         value={filter.engine}
         onChange={(event) => setFilter({ engine: event.target.value })}
       >
@@ -623,7 +623,7 @@ function EndedFilters({ ended }: { ended: Ended }) {
       </NativeSelect>
       <NativeSelect
         aria-label="Author"
-        className={cn(select, !mine && filter.author && SET)}
+        className={cn(select, !mine && filter.author && SET_FILTER)}
         value={mine ? "" : filter.author}
         disabled={mine}
         onChange={(event) => setFilter({ author: event.target.value })}
@@ -637,7 +637,7 @@ function EndedFilters({ ended }: { ended: Ended }) {
       </NativeSelect>
       <NativeSelect
         aria-label="Type"
-        className={cn(select, filter.type && SET)}
+        className={cn(select, filter.type && SET_FILTER)}
         value={filter.type}
         onChange={(event) => {
           const type = TYPES.find(([value]) => value === event.target.value);
@@ -652,7 +652,7 @@ function EndedFilters({ ended }: { ended: Ended }) {
       </NativeSelect>
       <NativeSelect
         aria-label="Verdict"
-        className={cn(select, filter.verdict && SET)}
+        className={cn(select, filter.verdict && SET_FILTER)}
         value={filter.verdict}
         onChange={(event) => {
           const verdict = VERDICTS.find(([value]) => value === event.target.value);
@@ -670,7 +670,7 @@ function EndedFilters({ ended }: { ended: Ended }) {
           variant="outline"
           size="sm"
           aria-pressed={mine}
-          className={cn(mine && cn(SET, "text-brand-tint hover:bg-brand-soft"))}
+          className={cn(mine && cn(SET_FILTER, "text-brand-tint hover:bg-brand-soft"))}
           onClick={() => setMine(!mine)}
         >
           Mine

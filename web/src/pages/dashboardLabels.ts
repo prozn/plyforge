@@ -149,8 +149,9 @@ export function planned(
   test: Pick<Test, "type" | "games"> & { spsa: Pick<SpsaSettings, "iterations"> | null },
 ): string {
   if (test.type === "spsa") return `${count(test.spsa?.iterations ?? 0)} iterations`;
-  if (test.games !== null) return `${count(test.games)} games`;
-  return "until a Verdict";
+  // An SPRT's games, if set, cap it; it plays until its Verdict.
+  if (test.type === "sprt" || test.games === null) return "until a Verdict";
+  return `${count(test.games)} games`;
 }
 
 export type EndedKind = "passed" | "failed" | "finished" | "cancelled";
@@ -164,18 +165,18 @@ export function endedKind(test: Pick<Test, "state" | "verdict">): EndedKind {
   return test.state === "cancelled" ? "cancelled" : "finished";
 }
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 /** About how long ago `iso` was, such as `3h ago`; the day itself once it's a week old. */
 export function relativeTime(iso: string, now: Date): string {
   const ago = now.getTime() - new Date(iso).getTime();
-  if (ago < MINUTE) return "just now";
-  if (ago < HOUR) return `${Math.floor(ago / MINUTE)}m ago`;
-  if (ago < DAY) return `${Math.floor(ago / HOUR)}h ago`;
-  if (ago < 2 * DAY) return "yesterday";
-  if (ago < 7 * DAY) return `${Math.floor(ago / DAY)}d ago`;
+  if (ago < MINUTE_MS) return "just now";
+  if (ago < HOUR_MS) return `${Math.floor(ago / MINUTE_MS)}m ago`;
+  if (ago < DAY_MS) return `${Math.floor(ago / HOUR_MS)}h ago`;
+  if (ago < 2 * DAY_MS) return "yesterday";
+  if (ago < 7 * DAY_MS) return `${Math.floor(ago / DAY_MS)}d ago`;
   return dayLabel(iso);
 }
 

@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Ban, CircleCheck, CircleX, Ellipsis, Flag, TriangleAlert } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
-import { deleteTest, getListTestsQueryKey } from "@/api/generated";
+import { getListTestsQueryKey } from "@/api/generated";
 import type { EloTrendPoint, SprtSettings, Test } from "@/api/generated/model";
 import { itemLink } from "@/components/ui/link";
 import { problemMessages } from "@/lib/problems";
@@ -19,7 +19,7 @@ import {
   relativeTime,
   type Significance,
 } from "./dashboardLabels";
-import { CALLS, CONFIRMATIONS, LABELS, type StateAction } from "./TestActions";
+import { CALLS, CONFIRMATIONS, type StateAction, TEST_ACTION_LABELS } from "./TestActions";
 import { controlActions, showsProgress, TEST_TYPE_LABELS } from "./testLabels";
 
 const route = getRouteApi("/_app");
@@ -417,7 +417,8 @@ export function EloChart({
 
 /**
  * A `⋯` button, shown on hover, opening what the viewer may do with the test: open it,
- * clone it, and the state changes its header offers, apart from editing.
+ * clone it, and the state changes its header offers. Editing and deleting stay on the
+ * test page.
  */
 export function RowActions({ test }: { test: Test }) {
   const { me } = route.useRouteContext();
@@ -427,10 +428,7 @@ export function RowActions({ test }: { test: Test }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(open, close, ref);
   const change = useMutation({
-    mutationFn: async (action: StateAction | "delete") => {
-      if (action === "delete") await deleteTest(test.id);
-      else await CALLS[action](test.id);
-    },
+    mutationFn: (action: StateAction) => CALLS[action](test.id),
     onSuccess: async () => {
       close();
       // The event stream patches the lists too; this covers a missed event.
@@ -439,7 +437,7 @@ export function RowActions({ test }: { test: Test }) {
   });
   const actions = me
     ? controlActions(test, me).filter(
-        (action): action is StateAction | "delete" => action !== "edit",
+        (action): action is StateAction => action !== "edit" && action !== "delete",
       )
     : [];
   const item =
@@ -478,7 +476,7 @@ export function RowActions({ test }: { test: Test }) {
             <button
               key={action}
               type="button"
-              className={cn(item, action === "delete" && "text-negative")}
+              className={item}
               disabled={change.isPending}
               onClick={() => {
                 const question = CONFIRMATIONS[action];
@@ -486,7 +484,7 @@ export function RowActions({ test }: { test: Test }) {
                 change.mutate(action);
               }}
             >
-              {LABELS[action]}
+              {TEST_ACTION_LABELS[action]}
             </button>
           ))}
           {change.error && (
