@@ -118,6 +118,7 @@ async def test_the_list_filters_tests_by_type_with_their_state_and_verdict(
     assert await list_ids(instance, type="sprt") == [pending, capped, passed]
     assert await list_ids(instance, type="sprt", state="finished") == [capped, passed]
     assert await list_ids(instance, type="sprt", verdict="none") == [capped]
+    assert await list_ids(instance, type="sprt", state="finished", verdict="none") == [capped]
     assert await list_ids(instance, type="fixed_games", verdict="none") == [fixed]
     assert await list_ids(instance, type=["fixed_games", "sprt"], state="pending") == [pending]
     assert await list_ids(instance, type="spsa") == []
@@ -280,11 +281,15 @@ async def test_a_running_fixed_games_tests_elo_trend_samples_its_history(
 
     trend = (await listed(instance, test_id))["elo_trend"]
     points = await history_elos(instance, test_id)
+    finished = await instance.client.post(f"/api/v1/tests/{test_id}/finish")
+    assert finished.status_code == HTTPStatus.OK, finished.text
+    ended = await listed(instance, test_id)
     assert before["elo_trend"] is None
     assert (await listed(instance, sprt_id))["elo_trend"] is None
     assert len(points) == ELO_REPORTS
     # Every second of 60 points, and the last.
     assert trend == [*points[::2], points[-1]]
+    assert ended["elo_trend"] is None
 
 
 async def test_the_totals_count_the_workers_playing_and_their_pace(
@@ -330,10 +335,9 @@ OTHER_THREADS = 2
 
 
 async def test_the_total_threads_are_those_connected_workers_play_on(
-    instance: Instance,
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    await instance.create_first_admin()
-    token = (await instance.new_worker_token())["token"]
+    _, token = await setup_test(instance, stub_engine, games=100)
     empty = (await instance.client.get("/api/v1/instance/totals")).json()
     async with raw_worker(instance, token, threads=4):
         pass
@@ -343,8 +347,9 @@ async def test_the_total_threads_are_those_connected_workers_play_on(
     async with (
         raw_worker(instance, token, threads=P_CORE_THREADS, hello_body=restricted),
         raw_worker(instance, token, threads=OTHER_THREADS),
-        raw_worker(instance, token, threads=4, worker_id=disabled_id),
+        raw_worker(instance, token, threads=4, worker_id=disabled_id) as playing,
     ):
+        assert await playing.request_batch() is not None
         disabled = await instance.client.post(
             f"/api/v1/workers/{disabled_id}/disable", json={"reason": "flaky RAM"}
         )
@@ -355,6 +360,8 @@ async def test_the_total_threads_are_those_connected_workers_play_on(
     # The 8 threads the restricted worker reports, not its machine's 32 CPUs; neither the
     # offline worker's 4 nor the disabled one's, which is offered no work.
     assert totals["threads_total"] == P_CORE_THREADS + OTHER_THREADS
+    # The disabled worker plays its Batch until its next report, but on no threads offered.
+    assert totals["threads_busy"] == 0
 
 
 async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
