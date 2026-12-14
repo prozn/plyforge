@@ -90,7 +90,7 @@ export function WorkerTokens() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="text-red-600"
+                        className="text-negative"
                         disabled={revoke.isPending}
                         onClick={() => {
                           const question = `Revoke “${token.label}”? Every worker using it is disconnected.`;

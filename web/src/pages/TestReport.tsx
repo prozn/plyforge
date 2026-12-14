@@ -50,15 +50,15 @@ const appRoute = getRouteApi("/_app");
 
 const STATE_STYLES: Record<Test["state"], string> = {
   pending: "bg-muted text-muted-foreground",
-  running: "bg-sky-500/15 text-sky-600",
-  paused: "bg-amber-500/15 text-amber-600",
-  finished: "bg-violet-500/15 text-violet-500",
+  running: "bg-positive-soft text-positive",
+  paused: "bg-warning-soft text-warning",
+  finished: "bg-muted text-foreground",
   cancelled: "bg-muted text-muted-foreground line-through",
 };
 
 const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
-  passed: "bg-green-500/15 text-green-600",
-  failed: "bg-red-500/15 text-red-600",
+  passed: "bg-positive-soft text-positive",
+  failed: "bg-negative-soft text-negative",
 };
 
 /** One test's report. It follows the test's event stream, so it updates in place. */
@@ -88,7 +88,7 @@ export function TestReport() {
             </>
           )}
         </span>
-        <h1 className="text-xl font-semibold">
+        <h1 className="text-2xl font-semibold tracking-tight">
           {test.title || (
             <>
               {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
@@ -108,7 +108,7 @@ export function TestReport() {
         )}
         {test.build_failing && (
           <span
-            className="inline-flex items-center rounded-md bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600"
+            className="inline-flex items-center rounded-md bg-negative-soft px-2 py-0.5 text-xs font-medium text-negative"
             data-testid="build-failing"
             title="A worker failed to build this test's engines, and none has built them"
           >
@@ -224,8 +224,8 @@ function History({ testId }: { testId: number }) {
 /** A test deleted, perhaps while the page was open, or one that never existed. */
 function Gone({ testId }: { testId: number }) {
   return (
-    <section className="rounded-xl border border-dashed px-6 py-16 text-center">
-      <h1 className="text-lg font-semibold">Test #{testId} doesn't exist</h1>
+    <section className="rounded-lg border border-dashed px-6 py-16 text-center">
+      <h1 className="text-2xl font-semibold tracking-tight">Test #{testId} doesn't exist</h1>
       <p className="text-muted-foreground mt-1 text-sm">It may have been deleted.</p>
       <Link to="/" className="mt-4 inline-block text-sm underline underline-offset-4">
         All tests
@@ -274,7 +274,7 @@ export function StateBadge({ test }: { test: Test }) {
       data-testid="test-state"
     >
       {test.state === "running" && (
-        <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+        <span className="size-1.5 animate-pulse rounded-full bg-positive" />
       )}
       {stateLabel(test)}
     </span>
@@ -319,12 +319,16 @@ function Configuration({ test }: { test: Test }) {
     ...baseEngine,
     {
       term: "Dev",
-      value: `${test.dev.ref} (${shortSha(test.dev.sha)})`,
+      value: (
+        <span className="font-mono text-[13px]">{`${test.dev.ref} (${shortSha(test.dev.sha)})`}</span>
+      ),
       testId: "dev-revision",
     },
     {
       term: "Base",
-      value: `${test.base.ref} (${shortSha(test.base.sha)})`,
+      value: (
+        <span className="font-mono text-[13px]">{`${test.base.ref} (${shortSha(test.base.sha)})`}</span>
+      ),
       testId: "base-revision",
       paths: ["base.ref"],
     },
@@ -383,7 +387,7 @@ function ConfigTag({
   return (
     <span
       title={title}
-      className="ml-auto inline-flex shrink-0 items-center rounded bg-amber-500/10 px-1.5 py-px text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
+      className="ml-auto inline-flex shrink-0 items-center rounded bg-warning-soft px-1.5 py-px text-[11px] font-medium text-warning ring-1 ring-warning/40"
       data-testid={testId}
     >
       {children}
@@ -453,7 +457,7 @@ function WorkerRow({
     },
   });
   return (
-    <TableRow className={cn(worker.block && "bg-red-500/5")}>
+    <TableRow className={cn(worker.block && "bg-negative/5")}>
       <TableCell className="font-medium">{worker.name}</TableCell>
       <TableCell>{worker.owner}</TableCell>
       <TableCell className="text-muted-foreground max-w-48 truncate text-xs">
@@ -469,7 +473,7 @@ function WorkerRow({
       <TableCell className="text-right tabular-nums">{worker.pairs.toLocaleString()}</TableCell>
       <TableCell>
         <div className="flex items-center gap-2">
-          <span className={cn(worker.block && "text-red-600")}>{workerStatusLabel(worker)}</span>
+          <span className={cn(worker.block && "text-negative")}>{workerStatusLabel(worker)}</span>
           {worker.disabled && <DisabledBadge disabled={worker.disabled} />}
           {me && worker.block?.reason === "build_failed" && (
             <Link

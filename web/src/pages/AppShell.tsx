@@ -1,4 +1,5 @@
 import { getRouteApi, Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
+import { ChevronDown, Menu, X } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { useGetPublicView } from "@/api/generated";
@@ -64,7 +65,7 @@ export function AppShell() {
 
   return (
     <div className="min-h-svh">
-      <header className="border-b">
+      <header className="bg-card border-b">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4">
           <Link to="/" className="shrink-0" onClick={closeMenu}>
             <img
@@ -75,7 +76,7 @@ export function AppShell() {
               className="h-8 w-auto"
             />
           </Link>
-          <nav aria-label="Main" className="hidden items-center gap-4 text-sm sm:flex">
+          <nav aria-label="Main" className="hidden items-center gap-1 self-stretch text-sm sm:flex">
             <NavLinks />
           </nav>
           <div className="ml-auto flex items-center gap-1">
@@ -113,7 +114,10 @@ export function AppShell() {
             aria-label="Main"
             className="flex flex-col border-t px-4 pt-2 pb-4 text-sm sm:hidden"
           >
-            <NavLinks onNavigate={closeMenu} className="py-2" />
+            <NavLinks
+              onNavigate={closeMenu}
+              className="border-l-2 border-transparent py-2 pl-3 [&.active]:border-brand"
+            />
           </nav>
         )}
       </header>
@@ -140,8 +144,9 @@ function NavLinks({ onNavigate, className }: { onNavigate?: () => void; classNam
       activeOptions={{ exact: to === "/" }}
       onClick={onNavigate}
       className={cn(
-        "text-muted-foreground hover:text-foreground [&.active]:text-foreground",
-        className,
+        "text-muted-foreground hover:text-foreground [&.active]:text-foreground font-medium",
+        className ??
+          "flex items-center px-2.5 [&.active]:shadow-[inset_0_-2px_0_var(--color-brand)]",
       )}
     >
       {label}
@@ -173,22 +178,13 @@ function UserMenu({ me }: { me: User }) {
         <span data-testid="signed-in-as" className="max-w-32 truncate">
           {me.username}
         </span>
-        <svg
-          viewBox="0 0 24 24"
-          className="size-4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          aria-hidden="true"
-        >
-          <path d="M6 9l6 6 6-6" strokeLinecap="round" />
-        </svg>
+        <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </Button>
       {open && (
         <div
           id="user-menu"
           data-testid="user-menu"
-          className="bg-background absolute right-0 z-20 mt-2 grid w-44 rounded-md border p-1 shadow-lg"
+          className="bg-card absolute right-0 z-20 mt-2 grid w-44 rounded-md border p-1 shadow-lg"
         >
           <Link to="/account" search={{}} onClick={close} className={item}>
             Account
@@ -215,14 +211,6 @@ function UserMenu({ me }: { me: User }) {
 
 /** Three bars, or a cross while the menu is open. */
 function MenuIcon({ open }: { open: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
-      <title>{open ? "Close menu" : "Open menu"}</title>
-      {open ? (
-        <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
-      ) : (
-        <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
-      )}
-    </svg>
-  );
+  const Icon = open ? X : Menu;
+  return <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />;
 }

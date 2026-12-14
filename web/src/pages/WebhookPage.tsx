@@ -43,7 +43,7 @@ export function WebhookPage() {
   if (webhook.error instanceof ApiProblem && webhook.error.status === 404) {
     return (
       <section className="py-16 text-center">
-        <h1 className="text-lg font-semibold">No such webhook</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">No such webhook</h1>
         <Link
           to="/settings/webhooks"
           className="mt-2 inline-block text-sm underline underline-offset-2"
@@ -118,7 +118,7 @@ function WebhookDetail({ webhook }: { webhook: Webhook }) {
         <Button
           variant="outline"
           size="sm"
-          className="text-red-600"
+          className="text-negative"
           disabled={remove.isPending}
           onClick={() => {
             if (window.confirm(`Delete “${webhook.name}” and its delivery log?`)) remove.mutate();
@@ -128,7 +128,7 @@ function WebhookDetail({ webhook }: { webhook: Webhook }) {
         </Button>
       </PageHeader>
       {webhook.auto_disabled_at !== null && (
-        <p className="mb-4 text-sm text-amber-600" role="status">
+        <p className="mb-4 text-sm text-warning" role="status">
           Turned off by the instance at {formatTime(webhook.auto_disabled_at)} after a day of only
           failed deliveries. Fix the receiver, then turn it back on.
         </p>

@@ -2,22 +2,17 @@
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
 import type { ResultsPoint, SpsaSample, SpsaSettings } from "@/api/generated/model";
+import { type ChartColours, useChartColours } from "@/lib/chartColours";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
 import { eloSeries } from "./eloSeries";
 import { spsaSeries } from "./spsaProgress";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
 
-// Mid-tone colours read on both the light and the dark theme.
-const AXIS = "#a1a1aa";
-const GRID = "rgba(161, 161, 170, 0.2)";
-const ACCENT = "#0ea5e9";
-const ACCENT_SOFT = "rgba(14, 165, 233, 0.6)";
-const BAND = "rgba(14, 165, 233, 0.15)";
-const PASS = "#22c55e";
-const FAIL = "#ef4444";
-const FONT = "12px ui-sans-serif, system-ui, sans-serif";
-// One colour per SPSA parameter, repeating after ten.
+const FONT_FAMILY = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
+const FONT = `12px ${FONT_FAMILY}`;
+// One colour per SPSA parameter, repeating after ten. Mid-tones that read on both
+// themes; a categorical palette needs its hues, so these aren't the theme's tokens.
 const PALETTE = [
   "#0ea5e9",
   "#f97316",
@@ -36,13 +31,24 @@ const WHOLE_STEPS = Array.from({ length: 8 }, (_, power) =>
   [1, 2, 5].map((step) => step * 10 ** power),
 ).flat();
 
-const axis = { stroke: AXIS, grid: { stroke: GRID }, ticks: { stroke: GRID }, font: FONT };
+function axisStyle(colours: ChartColours) {
+  return {
+    stroke: colours.axis,
+    grid: { stroke: colours.grid },
+    ticks: { stroke: colours.grid },
+    font: FONT,
+  };
+}
 
 /**
  * The options every line chart against a count shares: a cursor that reads values
  * without zooming, and a whole-number x-axis named `label` beside a plain y-axis.
  */
-function byCount(label: string): Pick<ChartOptions, "cursor" | "scales" | "axes"> {
+function byCount(
+  label: string,
+  colours: ChartColours,
+): Pick<ChartOptions, "cursor" | "scales" | "axes"> {
+  const axis = axisStyle(colours);
   return {
     cursor: { drag: { x: false, y: false } },
     scales: { x: { time: false } },
@@ -54,11 +60,11 @@ function byCount(label: string): Pick<ChartOptions, "cursor" | "scales" | "axes"
 }
 
 /** Draws `text` at canvas position (x, y) in the chart's own font and colour. */
-function label(u: uPlot, text: string, x: number, y: number) {
+function label(u: uPlot, colour: string, text: string, x: number, y: number) {
   const ctx = u.ctx;
   ctx.save();
-  ctx.fillStyle = AXIS;
-  ctx.font = `${12 * devicePixelRatio}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.fillStyle = colour;
+  ctx.font = `${12 * devicePixelRatio}px ${FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.fillText(text, x, y);
   ctx.restore();
@@ -66,8 +72,10 @@ function label(u: uPlot, text: string, x: number, y: number) {
 
 /** Pairs by Dev's points, one bar per pentanomial bucket. */
 export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
+  const colours = useChartColours();
   const options = useMemo<ChartOptions>(() => {
     const bars = uPlot.paths.bars;
+    const axis = axisStyle(colours);
     return {
       height: 200,
       legend: { show: false },
@@ -89,8 +97,8 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
         {},
         {
           label: "Pairs",
-          stroke: ACCENT,
-          fill: ACCENT_SOFT,
+          stroke: colours.bar,
+          fill: colours.barFill,
           paths: bars?.({ size: [0.6, 64] }),
           points: { show: false },
         },
@@ -105,13 +113,13 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
               if (count == null) return;
               const left = u.valToPos(x, "x", true);
               const top = u.valToPos(count, "y", true) - 6 * devicePixelRatio;
-              label(u, String(count), left, top);
+              label(u, colours.axis, String(count), left, top);
             });
           },
         ],
       },
     };
-  }, []);
+  }, [colours]);
   const data = useMemo<uPlot.AlignedData>(() => [[0, 1, 2, 3, 4], pentanomial], [pentanomial]);
   const ref = useUPlot(options, data);
   return <div ref={ref} data-testid="pentanomial-chart" />;
@@ -174,18 +182,19 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
   // The tooltip reads the latest points without drawing a new chart.
   const latest = useRef(points);
   latest.current = points;
+  const colours = useChartColours();
   const options = useMemo<ChartOptions>(
     () => ({
       height: 260,
       legend: { show: false },
-      ...byCount("Pairs"),
+      ...byCount("Pairs", colours),
       series: [
         {},
-        { label: "Elo", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
-        { label: "95% low", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: lonePoint } },
-        { label: "95% high", stroke: ACCENT_SOFT, dash: [4, 4], points: { show: lonePoint } },
+        { label: "Elo", stroke: colours.line, width: 2, points: { show: lonePoint, size: 8 } },
+        { label: "95% low", stroke: colours.lineSoft, dash: [4, 4], points: { show: lonePoint } },
+        { label: "95% high", stroke: colours.lineSoft, dash: [4, 4], points: { show: lonePoint } },
       ],
-      bands: [{ series: [3, 2], fill: BAND }],
+      bands: [{ series: [3, 2], fill: colours.band }],
       plugins: [tooltip(latest)],
       hooks: {
         draw: [
@@ -195,7 +204,7 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
             if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) return;
             const ctx = u.ctx;
             ctx.save();
-            ctx.strokeStyle = AXIS;
+            ctx.strokeStyle = colours.axis;
             ctx.setLineDash([6, 4]);
             ctx.beginPath();
             ctx.moveTo(u.bbox.left, y);
@@ -211,7 +220,7 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
             const left = u.valToPos(x, "x", true);
             const ctx = u.ctx;
             ctx.save();
-            ctx.strokeStyle = ACCENT_SOFT;
+            ctx.strokeStyle = colours.lineSoft;
             ctx.lineWidth = 1.5 * devicePixelRatio;
             ctx.beginPath();
             ctx.moveTo(left, u.valToPos(lo, "y", true));
@@ -222,7 +231,7 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
         ],
       },
     }),
-    [],
+    [colours],
   );
   const data = useMemo<uPlot.AlignedData>(() => {
     const { pairs, value, low, high } = eloSeries(points);
@@ -251,19 +260,20 @@ export function LlrChart({
   lower: number;
   upper: number;
 }) {
+  const colours = useChartColours();
   const options = useMemo<ChartOptions>(
     () => ({
       height: 260,
       legend: { show: false },
-      ...byCount("Pairs"),
+      ...byCount("Pairs", colours),
       series: [
         {},
-        { label: "LLR", stroke: ACCENT, width: 2, points: { show: lonePoint, size: 8 } },
-        { label: "Fail", stroke: FAIL, dash: [6, 4], points: { show: false } },
-        { label: "Pass", stroke: PASS, dash: [6, 4], points: { show: false } },
+        { label: "LLR", stroke: colours.line, width: 2, points: { show: lonePoint, size: 8 } },
+        { label: "Fail", stroke: colours.fail, dash: [6, 4], points: { show: false } },
+        { label: "Pass", stroke: colours.pass, dash: [6, 4], points: { show: false } },
       ],
     }),
-    [],
+    [colours],
   );
   const data = useMemo<uPlot.AlignedData>(() => {
     const charted = points.flatMap((p) => (p.llr == null ? [] : [{ pairs: p.pairs, llr: p.llr }]));
@@ -297,11 +307,12 @@ function useSameNames(names: string[]): string[] {
  */
 export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: SpsaSample[] }) {
   const names = useSameNames(spsa.parameters.map((p) => p.name));
+  const colours = useChartColours();
   const options = useMemo<ChartOptions>(
     () => ({
       height: 300,
       legend: { isolate: true },
-      ...byCount("Iterations"),
+      ...byCount("Iterations", colours),
       series: [
         { label: "Iterations" },
         ...names.map((name, index) => ({
@@ -313,7 +324,7 @@ export function SpsaChart({ spsa, samples }: { spsa: SpsaSettings; samples: Spsa
         })),
       ],
     }),
-    [names],
+    [names, colours],
   );
   const data = useMemo<uPlot.AlignedData>(() => {
     const { iterations, series } = spsaSeries(spsa, samples);

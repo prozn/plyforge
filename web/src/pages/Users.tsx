@@ -154,7 +154,7 @@ function Pending() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-red-600"
+                className="text-negative"
                 disabled={reject.isPending}
                 onClick={() => {
                   if (window.confirm(`Reject and delete ${user.username}'s account?`)) {
@@ -251,7 +251,7 @@ function Accounts() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className={active ? "text-red-600" : undefined}
+                      className={active ? "text-negative" : undefined}
                       disabled={change.isPending}
                       onClick={() => {
                         const question = `Deactivate ${user.username}? Their sessions end and their worker tokens are revoked; their tests carry on.`;

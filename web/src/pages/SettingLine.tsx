@@ -34,10 +34,10 @@ const SWITCH_CHOICES = [
 
 const TAG_TONES = {
   instance: "bg-muted text-muted-foreground ring-border",
-  engine: "bg-sky-500/10 text-sky-700 ring-sky-500/30 dark:text-sky-300",
-  preset: "bg-violet-500/10 text-violet-700 ring-violet-500/30 dark:text-violet-300",
-  override: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
-  edited: "bg-amber-500/10 text-amber-700 ring-amber-500/40 dark:text-amber-300",
+  engine: "bg-card text-foreground ring-border-strong",
+  preset: "bg-muted text-foreground ring-border-strong",
+  override: "bg-warning-soft text-warning ring-warning/40",
+  edited: "bg-warning-soft text-warning ring-warning/40",
 };
 
 export function Messages({ errors, warning }: { errors: string[] | undefined; warning?: boolean }) {
@@ -45,7 +45,7 @@ export function Messages({ errors, warning }: { errors: string[] | undefined; wa
   return (
     <div
       role={warning ? "status" : "alert"}
-      className={cn("grid gap-0.5 text-xs", warning ? "text-amber-600" : "text-destructive")}
+      className={cn("grid gap-0.5 text-xs", warning ? "text-warning" : "text-destructive")}
     >
       {errors.map((message) => (
         <p key={message}>{message}</p>
@@ -158,7 +158,7 @@ export function SettingLine({
   const sameAsDefault = overridden && below !== undefined && sameValue(below.value, value);
   const content = (
     <>
-      <span className={overridden ? "text-amber-700 dark:text-amber-300" : undefined}>{shown}</span>
+      <span className={overridden ? "text-warning" : undefined}>{shown}</span>
       {overridden && below !== undefined && (
         <span className="text-muted-foreground ml-2">
           {sameAsDefault ? (
@@ -170,7 +170,7 @@ export function SettingLine({
       )}
       {changed && (
         <span
-          className="ml-2 font-sans text-xs text-rose-600"
+          className="ml-2 font-sans text-xs text-negative"
           title={`Test #${changed.test} had ${format(changed.was)}`}
           data-testid="clone-changed"
         >
@@ -183,7 +183,7 @@ export function SettingLine({
     <div
       className={cn(
         "group grid gap-1 px-3 py-1 font-mono text-[13px]",
-        overridden ? "bg-amber-500/5" : "hover:bg-muted/50",
+        overridden ? "bg-warning/5" : "hover:bg-muted/50",
       )}
       data-testid={`setting-${row.path}`}
     >
@@ -231,7 +231,7 @@ export function SettingLine({
               title="Back to the default"
               aria-label={`Reset ${label}`}
               onClick={onReset}
-              className="text-muted-foreground text-xs hover:text-amber-600"
+              className="text-muted-foreground text-xs hover:text-warning"
             >
               ↺
             </button>
@@ -408,7 +408,7 @@ function ValueEditor({
           // edit doesn't end before the click.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onDone(null)}
-          className="text-muted-foreground shrink-0 font-sans text-xs whitespace-nowrap hover:text-amber-600"
+          className="text-muted-foreground shrink-0 font-sans text-xs whitespace-nowrap hover:text-warning"
         >
           {editor.none}
         </button>
@@ -604,14 +604,14 @@ function StructuredEditor({
         <button
           type="button"
           onClick={apply}
-          className="text-foreground shrink-0 font-sans text-xs font-medium hover:text-amber-600"
+          className="text-foreground shrink-0 font-sans text-xs font-medium hover:text-warning"
         >
           Apply
         </button>
         <button
           type="button"
           onClick={() => onDone(null)}
-          className="text-muted-foreground shrink-0 font-sans text-xs hover:text-amber-600"
+          className="text-muted-foreground shrink-0 font-sans text-xs hover:text-warning"
         >
           Off
         </button>

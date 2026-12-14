@@ -135,9 +135,7 @@ function DiskUsage() {
               <dt className="font-medium">{label}</dt>
               <dd className="text-muted-foreground">{note}</dd>
               <dd className="text-right tabular-nums">{sizeLabel(stored.bytes)}</dd>
-              {orphans && (
-                <dd className="col-span-3 text-amber-600 dark:text-amber-400">{orphans}</dd>
-              )}
+              {orphans && <dd className="col-span-3 text-warning">{orphans}</dd>}
             </div>
           );
         })}

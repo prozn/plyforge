@@ -162,7 +162,7 @@ export function LayerEditor({
                         const { [row.path]: _, ...rest } = values;
                         setValues(rest);
                       }}
-                      className="text-muted-foreground text-xs hover:text-amber-600"
+                      className="text-muted-foreground text-xs hover:text-warning"
                     >
                       ↺
                     </button>

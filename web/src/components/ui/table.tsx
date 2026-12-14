@@ -6,7 +6,11 @@ import { cn } from "@/lib/utils";
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div data-slot="table-container" className="overflow-x-auto">
-      <table data-slot="table" className={cn("w-full text-sm", className)} {...props} />
+      <table
+        data-slot="table"
+        className={cn("w-full text-sm tabular-nums", className)}
+        {...props}
+      />
     </div>
   );
 }
@@ -33,7 +37,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
-      className={cn("py-2 pr-4 font-medium last:pr-0", className)}
+      className={cn("py-2 pr-4 text-xs font-medium last:pr-0", className)}
       {...props}
     />
   );

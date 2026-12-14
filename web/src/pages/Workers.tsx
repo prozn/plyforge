@@ -92,7 +92,7 @@ export function Workers() {
       </PageHeader>
       <Totals />
       {none ? (
-        <p className="text-muted-foreground mt-6 rounded-xl border border-dashed px-6 py-12 text-center text-sm">
+        <p className="text-muted-foreground mt-6 rounded-lg border border-dashed px-6 py-12 text-center text-sm">
           {mine ? "None of your workers has connected yet." : "No worker has connected yet."} Create
           a worker token, then connect a worker with it.
         </p>
@@ -143,7 +143,7 @@ export function Workers() {
                 toggle={
                   <button
                     type="button"
-                    className="ml-2 text-sky-600 normal-case dark:text-sky-400"
+                    className="text-muted-foreground hover:text-foreground ml-2 font-normal underline underline-offset-4"
                     onClick={() => setShowOffline(!showOffline)}
                   >
                     {showOffline ? "hide" : "show"}
@@ -291,11 +291,11 @@ function Section({
   return (
     <tbody aria-label={title}>
       <tr>
-        <td
-          colSpan={HEADINGS.length}
-          className="text-muted-foreground px-2 pt-4 pb-1 text-xs font-medium tracking-wider uppercase"
-        >
-          {title} {total !== undefined && <span className="tabular-nums opacity-70">{total}</span>}
+        <td colSpan={HEADINGS.length} className="px-2 pt-5 pb-1.5 text-sm font-semibold">
+          {title}{" "}
+          {total !== undefined && (
+            <span className="text-muted-foreground font-medium tabular-nums">{total}</span>
+          )}
           {toggle}
         </td>
       </tr>
@@ -336,7 +336,7 @@ function Row({ worker }: { worker: WorkerRow }) {
           <Link
             to="/tests/$testId"
             params={{ testId: worker.current_test.id }}
-            className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className="font-medium underline-offset-4 hover:underline"
             onClick={(event) => event.stopPropagation()}
           >
             {testName(worker.current_test)}
@@ -359,10 +359,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         {worker.bench_nps === null ? "–" : npsLabel(worker.bench_nps)}
       </td>
       <td
-        className={cn(
-          "px-2 py-1.5",
-          worker.out_of_date ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
-        )}
+        className={cn("px-2 py-1.5", worker.out_of_date ? "text-warning" : "text-muted-foreground")}
         title={worker.out_of_date ? "Differs from the instance's version" : undefined}
       >
         {worker.version}
@@ -383,7 +380,7 @@ export function testName(test: { id: number; title: string; engine: string; dev_
 }
 
 const STATE_TONES: Record<WorkerState, string> = {
-  playing: "bg-green-500/15 text-green-700 dark:text-green-300",
+  playing: "bg-positive-soft text-positive",
   idle: "bg-muted text-muted-foreground",
   offline: "bg-muted text-muted-foreground",
 };
@@ -402,7 +399,7 @@ export function WorkerStateBadge({ state }: { state: WorkerState }) {
       )}
       data-testid="worker-state"
     >
-      {state === "playing" && <span className="size-1.5 animate-pulse rounded-full bg-green-500" />}
+      {state === "playing" && <span className="size-1.5 animate-pulse rounded-full bg-positive" />}
       {STATE_LABELS[state]}
     </span>
   );
@@ -425,7 +422,7 @@ export function DisabledBadge({
     <span
       title={label}
       className={cn(
-        "inline-block max-w-72 truncate rounded bg-red-500/15 px-1.5 py-0.5 align-middle text-xs font-medium text-red-700 dark:text-red-300",
+        "inline-block max-w-72 truncate rounded bg-negative-soft px-1.5 py-0.5 align-middle text-xs font-medium text-negative",
         className,
       )}
       data-testid="worker-disabled"
@@ -459,8 +456,8 @@ export function ProblemBadges({
           className={cn(
             "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
             SEVERE_PROBLEMS.has(problem)
-              ? "bg-red-500/15 text-red-700 dark:text-red-300"
-              : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+              ? "bg-negative-soft text-negative"
+              : "bg-warning-soft text-warning",
           )}
           data-testid="worker-problem"
         >

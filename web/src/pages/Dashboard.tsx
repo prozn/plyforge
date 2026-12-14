@@ -120,8 +120,8 @@ export function Dashboard() {
 function NoTests() {
   const { me } = route.useRouteContext();
   return (
-    <section className="rounded-xl border border-dashed px-6 py-16 text-center">
-      <h1 className="text-lg font-semibold">No tests yet</h1>
+    <section className="rounded-lg border border-dashed px-6 py-16 text-center">
+      <h1 className="text-2xl font-semibold tracking-tight">No tests yet</h1>
       {me && (
         <>
           <p className="text-muted-foreground mt-1 text-sm">
@@ -144,7 +144,7 @@ function WebhooksWarning() {
   if (failing === 0) return null;
   return (
     <p
-      className="mb-3 rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-700"
+      className="mb-3 rounded-md border border-warning/40 px-3 py-2 text-sm text-warning"
       role="alert"
     >
       {failing === 1 ? "A webhook was" : `${failing} webhooks were`} turned off after a day of
@@ -171,8 +171,8 @@ function Totals() {
       <WebhooksWarning />
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="instance-totals">
         {tiles.map(([label, value, workers]) => (
-          <div key={label} className="rounded-lg border px-3 py-2">
-            <dt className="text-muted-foreground text-xs">
+          <div key={label} className="bg-card rounded-lg border px-4 py-3">
+            <dt className="text-muted-foreground text-xs font-medium">
               {workers ? (
                 <Link to="/workers" className="underline-offset-4 hover:underline">
                   {label}
@@ -181,7 +181,9 @@ function Totals() {
                 label
               )}
             </dt>
-            <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
+            <dd className="text-[26px] leading-tight font-semibold tracking-tight tabular-nums">
+              {value}
+            </dd>
           </div>
         ))}
       </dl>
@@ -203,8 +205,11 @@ function Section({
   return (
     <section aria-label={title}>
       <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
-          {title} <span className="tabular-nums opacity-70">{count}</span>
+        <h2 className="text-[15px] font-semibold">
+          {title}{" "}
+          <span className="text-muted-foreground text-[13px] font-medium tabular-nums">
+            {count}
+          </span>
         </h2>
         {controls}
       </div>
@@ -280,7 +285,7 @@ function TestRow({ test }: { test: Test }) {
       </td>
       <td className="truncate">{test.engine}</td>
       <td className="pr-3 font-mono text-xs" title={sides}>
-        <div className="truncate text-sky-600 dark:text-sky-400">{test.dev.ref}</div>
+        <div className="text-brand-tint truncate font-medium">{test.dev.ref}</div>
         <div className="text-muted-foreground truncate">vs {test.base.ref}</div>
       </td>
       <td className="text-muted-foreground text-xs">
@@ -322,8 +327,8 @@ function Progress({ test }: { test: Test }) {
   const fraction = Math.min(1, test.results.games / test.games);
   return (
     <div>
-      <div className="bg-muted h-2 rounded-full">
-        <div className="h-full rounded-full bg-sky-500" style={{ width: `${fraction * 100}%` }} />
+      <div className="bg-progress-track h-2 rounded-full">
+        <div className="bg-progress h-full rounded-full" style={{ width: `${fraction * 100}%` }} />
       </div>
       <div className="text-muted-foreground mt-0.5 text-[10px] tabular-nums">
         {Math.floor(fraction * 100)}%
@@ -338,10 +343,10 @@ function LlrBar({ llr, lower, upper }: { llr: number; lower: number; upper: numb
   const zero = at(0);
   const end = at(llr);
   return (
-    <div className="bg-muted relative h-2 rounded-full">
-      <div className="bg-border absolute inset-y-0 w-px" style={{ left: `${zero * 100}%` }} />
+    <div className="bg-progress-track relative h-2 rounded-full">
+      <div className="bg-subtle absolute inset-y-0 w-px" style={{ left: `${zero * 100}%` }} />
       <div
-        className={cn("absolute inset-y-0 rounded-full", llr >= 0 ? "bg-green-500" : "bg-red-500")}
+        className={cn("absolute inset-y-0 rounded-full", llr >= 0 ? "bg-positive" : "bg-negative")}
         style={{
           left: `${Math.min(zero, end) * 100}%`,
           width: `${Math.abs(end - zero) * 100}%`,
@@ -371,7 +376,7 @@ function Trend({ test }: { test: Test }) {
     <svg
       width={TREND_WIDTH}
       height={TREND_HEIGHT}
-      className={last >= 0 ? "text-green-500" : "text-red-500"}
+      className={last >= 0 ? "text-positive" : "text-negative"}
       role="img"
       aria-label="LLR trend"
     >
@@ -511,8 +516,12 @@ function FinishedFilters({ finished }: { finished: Finished }) {
       </NativeSelect>
       {me && (
         <Button
-          variant={mine ? "default" : "outline"}
+          variant="outline"
           size="sm"
+          className={cn(
+            mine &&
+              "border-brand bg-brand-soft text-brand-tint hover:bg-brand-soft hover:text-brand-tint",
+          )}
           aria-pressed={mine}
           onClick={() => setMine(!mine)}
         >

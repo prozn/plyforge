@@ -54,7 +54,7 @@ export function Books() {
 
   return (
     <div className="grid gap-6">
-      <h1 className="text-xl font-semibold">Books</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">Books</h1>
       <div className={me ? "grid gap-6 lg:grid-cols-[1fr_22rem]" : "grid gap-6"}>
         <section className="grid min-w-0 content-start gap-4">
           {books.data?.total === 0 && (

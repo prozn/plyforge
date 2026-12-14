@@ -17,8 +17,11 @@ type Batch = {
 };
 // The stub engine's bench on `main`, which both sides of the test play.
 const STUB_BENCH = 1234567;
-// The Elo line's colour in TestCharts.tsx, which the first SPSA parameter's line shares.
-const ACCENT: [number, number, number] = [14, 165, 233];
+type Rgb = [number, number, number];
+// The Elo line's colour: the light theme's --foreground, which useChartColours reads.
+const ELO_LINE: Rgb = [22, 24, 28];
+// The first SPSA parameter's line: PALETTE[0] in TestCharts.tsx.
+const FIRST_PARAMETER: Rgb = [14, 165, 233];
 
 /** A worker that speaks the protocol by hand, so the test decides when it reports. */
 async function fakeWorker(baseURL: string, token: string): Promise<APIRequestContext> {
@@ -84,8 +87,8 @@ async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch
   throw new Error(`the worker was never offered a Batch of test ${testId}`);
 }
 
-/** How many solid pixels of the accent colour the canvas of the chart `testId` holds. */
-function accentPixels(page: Page, testId: string): Promise<number> {
+/** How many solid pixels of `colour` the canvas of the chart `testId` holds. */
+function pixelsOf(page: Page, testId: string, colour: Rgb): Promise<number> {
   return page
     .getByTestId(testId)
     .locator("canvas")
@@ -100,12 +103,12 @@ function accentPixels(page: Page, testId: string): Promise<number> {
         if ((data[i + 3] ?? 0) > 200 && close(i, r) && close(i + 1, g) && close(i + 2, b)) count++;
       }
       return count;
-    }, ACCENT);
+    }, colour);
 }
 
 /** How many solid pixels of the Elo line's colour the Elo chart's canvas holds. */
 function eloPixels(page: Page): Promise<number> {
-  return accentPixels(page, "elo-chart");
+  return pixelsOf(page, "elo-chart", ELO_LINE);
 }
 
 /** The SPSA chart's canvas as an image, to tell when it has been drawn anew. */
@@ -224,7 +227,7 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
   expect((await reportOf([first])).ok()).toBe(true);
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 2 of 100");
   // The first sample draws Aggression's line from Iteration 0.
-  await expect.poll(() => accentPixels(page, "spsa-chart")).toBeGreaterThan(0);
+  await expect.poll(() => pixelsOf(page, "spsa-chart", FIRST_PARAMETER)).toBeGreaterThan(0);
   // Dev won every pair, so each parameter moved its sign's way: Δ is no longer 0.
   await expect(table.getByRole("row", { name: /Scale/ }).getByRole("cell").nth(3)).not.toHaveText(
     "0",
@@ -239,9 +242,9 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
   const legend = page.getByTestId("spsa-chart").locator(".u-legend .u-series");
   await legend.filter({ hasText: "Scale" }).click();
   await expect(legend.filter({ hasText: "Aggression" })).toHaveClass(/u-off/);
-  await expect.poll(() => accentPixels(page, "spsa-chart")).toBe(0);
+  await expect.poll(() => pixelsOf(page, "spsa-chart", FIRST_PARAMETER)).toBe(0);
   await legend.filter({ hasText: "Scale" }).click();
   await expect(legend.filter({ hasText: "Aggression" })).not.toHaveClass(/u-off/);
-  await expect.poll(() => accentPixels(page, "spsa-chart")).toBeGreaterThan(0);
+  await expect.poll(() => pixelsOf(page, "spsa-chart", FIRST_PARAMETER)).toBeGreaterThan(0);
   await worker.dispose();
 });

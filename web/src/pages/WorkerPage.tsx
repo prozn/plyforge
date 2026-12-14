@@ -38,7 +38,7 @@ export function WorkerPage() {
   if (query.error instanceof ApiProblem && query.error.status === 404) {
     return (
       <section className="py-16 text-center">
-        <h1 className="text-lg font-semibold">No such worker</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">No such worker</h1>
         <Link to="/workers" className="mt-2 inline-block text-sm underline underline-offset-2">
           All workers
         </Link>
@@ -55,7 +55,7 @@ export function WorkerPage() {
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">{worker.name}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{worker.name}</h1>
           <span className="text-muted-foreground font-mono text-sm">
             {worker.token_label === null ? worker.id.slice(0, 8) : worker.id}
           </span>
@@ -81,7 +81,7 @@ export function WorkerPage() {
             <Link
               to="/tests/$testId"
               params={{ testId: worker.current_test.id }}
-              className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+              className="font-medium underline-offset-4 hover:underline"
             >
               {testName(worker.current_test)}
             </Link>
@@ -142,7 +142,7 @@ function RetryAll({ worker }: { worker: WorkerDetail }) {
   return (
     <div className="flex items-center gap-2">
       {retry.error && (
-        <span className="text-sm text-red-600">{problemMessages(retry.error).join(" ")}</span>
+        <span className="text-sm text-negative">{problemMessages(retry.error).join(" ")}</span>
       )}
       <Button variant="outline" size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>
         Retry all blocks
@@ -157,11 +157,11 @@ function DisabledBanner({ worker, disabled }: { worker: WorkerDetail; disabled: 
   const enable = useWorkerAction(worker.id, () => enableWorker(worker.id));
   return (
     <section
-      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2"
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-negative/40 bg-negative/5 px-3 py-2"
       data-testid="worker-disabled-banner"
     >
       <div className="min-w-0 text-sm">
-        <p className="font-medium text-red-700 dark:text-red-300">
+        <p className="font-medium text-negative">
           Disabled by {disabled.by} {sinceLabel(disabled.since)}
         </p>
         <p className="break-words">{disabled.reason}</p>
@@ -173,7 +173,7 @@ function DisabledBanner({ worker, disabled }: { worker: WorkerDetail; disabled: 
       {worker.may_enable && (
         <div className="flex items-center gap-2">
           {enable.error && (
-            <span className="text-sm text-red-600">{problemMessages(enable.error).join(" ")}</span>
+            <span className="text-sm text-negative">{problemMessages(enable.error).join(" ")}</span>
           )}
           <Button
             variant="outline"
@@ -230,7 +230,7 @@ function Disable({ worker }: { worker: WorkerDetail }) {
         Cancel
       </Button>
       {disable.error && (
-        <span className="w-full text-sm text-red-600">
+        <span className="w-full text-sm text-negative">
           {problemMessages(disable.error).join(" ")}
         </span>
       )}
@@ -261,12 +261,12 @@ function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock })
         <Link
           to="/tests/$testId"
           params={{ testId: block.test.id }}
-          className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+          className="font-medium underline-offset-4 hover:underline"
         >
           {testName(block.test)}
         </Link>
       </td>
-      <td className="py-1.5 pr-3 break-words text-red-600">{blockLabel(block.block)}</td>
+      <td className="py-1.5 pr-3 break-words text-negative">{blockLabel(block.block)}</td>
       <td className="text-muted-foreground py-1.5 pr-3 whitespace-nowrap">
         {sinceLabel(block.block.since)}
       </td>
@@ -293,7 +293,7 @@ function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock })
           )}
         </div>
         {retry.error && (
-          <div className="text-xs text-red-600">{problemMessages(retry.error).join(" ")}</div>
+          <div className="text-xs text-negative">{problemMessages(retry.error).join(" ")}</div>
         )}
       </td>
     </tr>
@@ -347,10 +347,7 @@ function Capabilities({ worker }: { worker: WorkerDetail }) {
         ],
         [
           "Version",
-          <span
-            key="version"
-            className={cn(worker.out_of_date && "text-amber-600 dark:text-amber-400")}
-          >
+          <span key="version" className={cn(worker.out_of_date && "text-warning")}>
             {worker.version}
             {worker.out_of_date && " (differs from the instance's)"}
           </span>,
@@ -364,9 +361,10 @@ function Capabilities({ worker }: { worker: WorkerDetail }) {
 /** Cells shown per class at most; a bigger class says how many more it has. */
 const MAX_CELLS = 64;
 const CLASS_TONES = [
-  ["bg-sky-500", "bg-sky-500/20"],
-  ["bg-violet-500", "bg-violet-500/20"],
-  ["bg-teal-500", "bg-teal-500/20"],
+  // Shades rather than hues: each cell's title names its class.
+  ["bg-foreground/80", "bg-foreground/15"],
+  ["bg-muted-foreground", "bg-muted-foreground/20"],
+  ["bg-subtle", "bg-subtle/20"],
 ] as const;
 
 /** A square per physical core, lit for the cores the worker plays on, one colour a class. */
@@ -374,7 +372,7 @@ function CoreMap({ classes, known }: { classes: WorkerCoreClass[]; known: boolea
   return (
     <div className="flex max-w-60 flex-wrap gap-0.5" role="img" aria-label="Core map">
       {classes.flatMap((c, i) => {
-        const [on, off] = known ? (CLASS_TONES[i] ?? CLASS_TONES[0]) : ["bg-amber-500", "bg-muted"];
+        const [on, off] = known ? (CLASS_TONES[i] ?? CLASS_TONES[0]) : ["bg-warning", "bg-muted"];
         const cells = Array.from({ length: Math.min(c.cores, MAX_CELLS) }, (_, n) => (
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: cells are positions, never reordered
@@ -425,7 +423,7 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
               ))}
             </ul>
             {!worker.topology_known && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
+              <p className="text-xs text-warning">
                 The worker couldn't tell its Core classes or SMT siblings.
               </p>
             )}
@@ -453,10 +451,7 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: slot i is the i-th bar
             key={i}
             title={`slot ${i}: ${count(Math.round(slot.nps))} nps${slot.slow ? ", slow" : ""}`}
-            className={cn(
-              "min-w-[3px] flex-1 rounded-t",
-              slot.slow ? "bg-amber-500" : "bg-sky-500/70",
-            )}
+            className={cn("min-w-[3px] flex-1 rounded-t", slot.slow ? "bg-warning" : "bg-progress")}
             style={{ height: `${(slot.nps / max) * 100}%` }}
           />
         ))}
@@ -489,7 +484,7 @@ function Sparkline({ values }: { values: number[] }) {
             y={SPARK_HEIGHT - height}
             width={width - 1}
             height={height}
-            className="fill-sky-500/70"
+            className="fill-progress"
           >
             <title>{count(value)} games</title>
           </rect>
@@ -503,8 +498,15 @@ function Contribution({ worker }: { worker: WorkerDetail }) {
   const c = worker.contribution;
   const stat = (label: string, value: string, big = false) => (
     <div>
-      <div className="text-muted-foreground text-xs">{label}</div>
-      <div className={big ? "text-xl font-semibold" : "text-lg"}>{value}</div>
+      <div className="text-muted-foreground text-xs font-medium">{label}</div>
+      <div
+        className={cn(
+          "leading-tight tracking-tight",
+          big ? "text-[26px] font-semibold" : "text-lg font-medium",
+        )}
+      >
+        {value}
+      </div>
     </div>
   );
   return (
@@ -545,7 +547,7 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
                 <Link
                   to="/tests/$testId"
                   params={{ testId: batch.test.id }}
-                  className="text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+                  className="font-medium underline-offset-4 hover:underline"
                 >
                   {testName(batch.test)}
                 </Link>
@@ -556,9 +558,8 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
               <td
                 className={cn(
                   "pl-4",
-                  (batch.status === "expired" || batch.status === "blocked") &&
-                    "text-amber-600 dark:text-amber-400",
-                  batch.status === "playing" && "text-green-600 dark:text-green-400",
+                  (batch.status === "expired" || batch.status === "blocked") && "text-warning",
+                  batch.status === "playing" && "text-positive",
                 )}
               >
                 {batchResult(batch)}

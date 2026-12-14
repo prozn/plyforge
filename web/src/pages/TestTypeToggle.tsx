@@ -19,7 +19,7 @@ export function TestTypeToggle({
   onChange: (type: TestType) => void;
 }) {
   return (
-    <div className="bg-muted inline-flex w-fit rounded-lg p-0.5">
+    <div className="border-input bg-card inline-flex w-fit rounded-md border p-0.5">
       {TEST_TYPES.map((option) => (
         <button
           key={option.type}
@@ -27,10 +27,10 @@ export function TestTypeToggle({
           aria-pressed={value === option.type}
           onClick={() => onChange(option.type)}
           className={cn(
-            "rounded-md px-3 py-1 text-sm",
+            "rounded-sm px-3 py-1 text-sm font-medium",
             value === option.type
-              ? "bg-background shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
+              ? "bg-brand-soft text-brand-tint"
+              : "text-muted-foreground hover:text-foreground hover:bg-muted",
           )}
         >
           {option.label}

@@ -24,7 +24,7 @@ export function UserPage() {
   if (query.error instanceof ApiProblem && query.error.status === 404) {
     return (
       <section className="py-16 text-center">
-        <h1 className="text-lg font-semibold">No such member</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">No such member</h1>
         <Link to="/leaderboard" className="mt-2 inline-block text-sm underline underline-offset-2">
           Leaderboard
         </Link>
@@ -39,14 +39,14 @@ export function UserPage() {
         ← Leaderboard
       </Link>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">{user.username}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{user.username}</h1>
         <Badge>{ROLE_LABELS[user.role]}</Badge>
         {user.status === "deactivated" && <Badge>Deactivated</Badge>}
         <span className="text-muted-foreground text-sm">Joined {dayLabel(user.joined_at)}</span>
         {me && atLeast(me.role, "admin") && (
           <Link
             to={SETTINGS_SECTIONS.users.to}
-            className="ml-auto text-sm text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className="ml-auto text-sm font-medium underline-offset-4 hover:underline"
           >
             Manage in Settings
           </Link>
@@ -173,7 +173,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                   <Link
                     to="/tests/$testId"
                     params={{ testId: worker.current_test.id }}
-                    className="ml-2 text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+                    className="ml-2 font-medium underline-offset-4 hover:underline"
                   >
                     {testName(worker.current_test)}
                   </Link>
@@ -207,7 +207,7 @@ function RecentTests({ username }: { username: string }) {
           <Link
             to="/tests/$testId"
             params={{ testId: test.id }}
-            className="min-w-0 truncate text-sky-600 underline-offset-4 hover:underline dark:text-sky-400"
+            className="min-w-0 truncate font-medium underline-offset-4 hover:underline"
           >
             {testName({ ...test, dev_ref: test.dev.ref })}
           </Link>
