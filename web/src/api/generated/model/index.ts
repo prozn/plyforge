@@ -941,6 +941,16 @@ export interface Eligibility {
 }
 
 /**
+ * A test's logistic Elo and its 95% interval after some games: one point of a trend.
+ */
+export interface EloTrendPoint {
+  elo: number;
+  games: number;
+  high: number;
+  low: number;
+}
+
+/**
  * A member's fork, which their Dev Revisions come from.
  */
 export interface Fork {
@@ -1391,6 +1401,7 @@ export interface InstanceTotals {
   games_per_minute: number;
   tests_running: number;
   threads_busy: number;
+  threads_total: number;
   webhooks_auto_disabled: number | null;
   workers_connected: number;
   workers_playing: number;
@@ -2057,6 +2068,7 @@ export interface Test {
   dev_profile: string;
   dev_threads: number;
   draw: DrawAdjudication | null;
+  elo_trend: EloTrendPoint[] | null;
   endings: GameEndings;
   engine: string;
   eta_seconds: number | null;
@@ -2923,6 +2935,7 @@ export type ListTestsParams = {
   /** @minimum 0 */
   offset?: number;
   state?: TestState[];
+  type?: TestType[];
   engine?: string | null;
   author?: string | null;
   verdict?: VerdictFilter | null;

@@ -308,6 +308,8 @@ class TestFilters(Paging):
 
     # Any of these states.
     state: list[TestState] = []
+    # Any of these types.
+    type: list[TestType] = []
     # The Engine's slug.
     engine: str | None = None
     # The author's username, in any case.
@@ -994,6 +996,9 @@ class Test(Model):
     # SPRT tests only: up to about 50 LLRs from its history, oldest first and evenly
     # spaced by report, always ending with the latest, for the dashboard's trend line.
     llr_trend: list[float] | None
+    # Fixed-games tests that haven't ended only: up to about 50 points of their history,
+    # sampled as `llr_trend` is, for the dashboard's Elo chart. None before the first.
+    elo_trend: list[EloTrendPoint] | None
     # The workers playing it now.
     workers: int
     # Some worker is Blocked from it by a failed build, and no worker has built it.
@@ -1167,11 +1172,23 @@ class InstanceTotals(Model):
     # Workers playing a Batch now, and the CPU threads their games take.
     workers_playing: int
     threads_busy: int
+    # The CPU threads connected workers play on, counted as `threads_busy` counts them;
+    # a worker restricted to some Core classes offers only theirs.
+    threads_total: int
     # At the pace behind each test's ETA (ADR 0004).
     games_per_minute: float
     tests_running: int
     # Admins only, None for others: webhooks the instance turned off for failing.
     webhooks_auto_disabled: int | None
+
+
+class EloTrendPoint(Model):
+    """A test's logistic Elo and its 95% interval after some games: one point of a trend."""
+
+    games: int
+    elo: float
+    low: float
+    high: float
 
 
 class Interval(Model):

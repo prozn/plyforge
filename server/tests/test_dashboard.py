@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from conftest import draft, drawn_pairs, raw_worker, setup_test
+from conftest import draft, drawn_pairs, hello, raw_worker, setup_test
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
@@ -99,6 +99,28 @@ async def test_the_list_filters_finished_tests_by_verdict(
     assert await list_ids(instance, verdict="passed") == [passed]
     assert await list_ids(instance, verdict="failed") == [failed]
     assert await list_ids(instance, verdict="none") == [no_verdict]
+
+
+async def test_the_list_filters_tests_by_type_with_their_state_and_verdict(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    fixed, token = await setup_test(instance, stub_engine, games=2)
+    passed = await create_sprt(instance)
+    capped = await create_sprt(instance, games=2)
+    async with raw_worker(instance, token, threads=2) as worker:
+        for pentanomial in ([0, 0, 1, 0, 0], [0, 0, 10, 0, 10], [0, 0, 1, 0, 0]):
+            batch = await worker.request_batch()
+            assert batch is not None
+            report = scored_pairs(batch["pair_start"], pentanomial)
+            assert (await worker.report(batch["id"], **report)).status_code == HTTPStatus.OK
+    pending = await create_sprt(instance)
+
+    assert await list_ids(instance, type="sprt") == [pending, capped, passed]
+    assert await list_ids(instance, type="sprt", state="finished") == [capped, passed]
+    assert await list_ids(instance, type="sprt", verdict="none") == [capped]
+    assert await list_ids(instance, type="fixed_games", verdict="none") == [fixed]
+    assert await list_ids(instance, type=["fixed_games", "sprt"], state="pending") == [pending]
+    assert await list_ids(instance, type="spsa") == []
 
 
 async def get_test(instance: Instance, test_id: int) -> dict:
@@ -214,6 +236,57 @@ async def test_an_sprts_trend_samples_the_llr_stored_with_its_history(
     assert is_subsequence(long["llr_trend"], llrs)
 
 
+async def listed(instance: Instance, test_id: int) -> dict:
+    response = await instance.client.get("/api/v1/tests")
+    assert response.status_code == HTTPStatus.OK, response.text
+    [test] = [test for test in response.json()["items"] if test["id"] == test_id]
+    return test
+
+
+async def history_elos(instance: Instance, test_id: int) -> list[dict]:
+    """Each history point as an Elo trend shows it: its games and Elo's 95% interval."""
+    history = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()
+    return [
+        {
+            "games": 2 * point["pairs"],
+            "elo": point["elo"]["value"],
+            "low": point["elo"]["value"] - point["elo"]["error"],
+            "high": point["elo"]["value"] + point["elo"]["error"],
+        }
+        for point in history["points"]
+    ]
+
+
+# Reports in the Elo trend scenario, one point each: enough to be sampled.
+ELO_REPORTS = 60
+
+
+async def test_a_running_fixed_games_tests_elo_trend_samples_its_history(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=1000)
+    sprt_id = await create_sprt(instance)
+    async with raw_worker(instance, token, threads=16) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        assert batch["test_id"] == test_id
+        before = await listed(instance, test_id)
+        # Dev wins two pairs in three, so the Elo and its interval move with every report.
+        pentanomial = [0, 0, 0, 0, 0]
+        for count in range(1, ELO_REPORTS + 1):
+            pentanomial[4 if count % 3 else 0] += 1
+            reply = await worker.report(batch["id"], **scored_pairs(0, list(pentanomial)))
+            assert reply.status_code == HTTPStatus.OK, reply.text
+
+    trend = (await listed(instance, test_id))["elo_trend"]
+    points = await history_elos(instance, test_id)
+    assert before["elo_trend"] is None
+    assert (await listed(instance, sprt_id))["elo_trend"] is None
+    assert len(points) == ELO_REPORTS
+    # Every second of 60 points, and the last.
+    assert trend == [*points[::2], points[-1]]
+
+
 async def test_the_totals_count_the_workers_playing_and_their_pace(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -235,11 +308,47 @@ async def test_the_totals_count_the_workers_playing_and_their_pace(
         "workers_connected": 2,
         "workers_playing": 1,
         "threads_busy": 2,
+        "threads_total": 6,
         # Two slots at 10+0.1, a pair each 64 seconds at the nominal pace.
         "games_per_minute": pytest.approx(3.75),
         "tests_running": 1,
         "webhooks_auto_disabled": 0,
     }
+
+
+# A hybrid machine's Core classes, fastest first, with the worker restricted to its
+# P-cores: it plays on one CPU of each of the 8, and none of the 16 E-cores.
+P_CORES_ONLY = {
+    "classes": [
+        {"name": "P-cores", "cores": 8, "cpus": 16, "in_use": 8},
+        {"name": "E-cores", "cores": 16, "cpus": 16, "in_use": 0},
+    ],
+    "known": True,
+}
+P_CORE_THREADS = 8
+OTHER_THREADS = 2
+
+
+async def test_the_total_threads_are_those_connected_workers_play_on(
+    instance: Instance,
+) -> None:
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
+    empty = (await instance.client.get("/api/v1/instance/totals")).json()
+    async with raw_worker(instance, token, threads=4):
+        pass
+    instance.clock.advance(timedelta(minutes=6))
+    restricted = hello(P_CORE_THREADS, cpu_list=list(range(0, 16, 2)), topology=P_CORES_ONLY)
+    async with (
+        raw_worker(instance, token, threads=P_CORE_THREADS, hello_body=restricted),
+        raw_worker(instance, token, threads=OTHER_THREADS),
+    ):
+        totals = (await instance.client.get("/api/v1/instance/totals")).json()
+
+    assert empty["threads_total"] == 0
+    # The 8 threads the restricted worker reports, not its machine's 32 CPUs, and not
+    # the offline worker's 4.
+    assert totals["threads_total"] == P_CORE_THREADS + OTHER_THREADS
 
 
 async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
@@ -279,6 +388,7 @@ async def test_a_restarted_worker_counts_once_with_its_newest_batch(
         assert await before.request_batch() is not None
     # It restarts with fewer threads while its first lease is still live.
     async with raw_worker(instance, token, threads=1, worker_id=worker_id) as after:
+        restarted = (await instance.client.get("/api/v1/instance/totals")).json()
         assert await after.request_batch() is not None
         test = await get_test(instance, test_id)
         totals = (await instance.client.get("/api/v1/instance/totals")).json()
@@ -286,5 +396,7 @@ async def test_a_restarted_worker_counts_once_with_its_newest_batch(
     assert test["workers"] == 1
     # 500 pairs at one slot's nominal pace of a pair every 64 seconds.
     assert test["eta_seconds"] == pytest.approx(32_000)
-    assert totals["threads_busy"] == 1
+    # Its first Batch's two slots, but no more threads than it now offers.
+    assert (restarted["threads_busy"], restarted["threads_total"]) == (1, 1)
+    assert (totals["threads_busy"], totals["threads_total"]) == (1, 1)
     assert totals["games_per_minute"] == pytest.approx(1.875)

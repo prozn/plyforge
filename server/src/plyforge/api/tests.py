@@ -50,6 +50,7 @@ from plyforge.api.schemas import (
     DevSide,
     DraftSide,
     EffectiveSettings,
+    EloTrendPoint,
     Estimate,
     GameEndings,
     Interval,
@@ -257,37 +258,73 @@ def _remaining_pairs(test: models.Test, test_stats: TestStats | None) -> float |
     return test_stats.sprt.eta.remaining_pairs
 
 
-# About how many LLRs a test's trend line samples from its history.
+# Each pair is two games, one with each side as White.
+GAMES_PER_PAIR = 2
+
+# About how many points a test's trend lines sample from its history.
 TREND_POINTS = 50
 
 
-async def llr_trends(db: AsyncSession, tests: Iterable[models.Test]) -> dict[int, list[float]]:
-    """Each SPRT's trend line: every k-th LLR stored with its history, k chosen to give at
-    most TREND_POINTS, plus the latest. Read from the stored points, so no maths (ADR 0003)."""
-    ids = [test.id for test in tests if test.type == models.TestType.SPRT]
-    trends: dict[int, list[float]] = {test_id: [] for test_id in ids}
-    if not ids:
-        return trends
+@dataclass(frozen=True)
+class Trends:
+    """Tests' trend lines by test ID, for the dashboard: each SPRT's LLRs, and each
+    Fixed-games test's Elo with its 95% interval until it ends."""
+
+    llr: dict[int, list[float]]
+    elo: dict[int, list[EloTrendPoint]]
+
+
+def _sampled(ids: list[int], *where: ColumnElement[bool]) -> Select[int, models.ResultsPoint]:
+    """Every k-th of each test's history points meeting `where`, k chosen to give at most
+    TREND_POINTS, plus the latest, oldest first by test."""
     point = models.ResultsPoint
     numbered = (
         select(
-            point.test_id,
-            point.llr,
             point.id,
             func.row_number().over(partition_by=point.test_id, order_by=point.id).label("n"),
             func.count().over(partition_by=point.test_id).label("total"),
         )
-        .where(point.test_id.in_(ids), point.llr.is_not(None))
+        .where(point.test_id.in_(ids), *where)
         .subquery()
     )
     step = (numbered.c.total + TREND_POINTS - 1) // TREND_POINTS
-    rows = await db.execute(
-        select(numbered.c.test_id, numbered.c.llr)
+    return (
+        select(point.test_id, point)
+        .join(numbered, numbered.c.id == point.id)
         .where(or_((numbered.c.n - 1) % step == 0, numbered.c.n == numbered.c.total))
-        .order_by(numbered.c.test_id, numbered.c.id)
+        .order_by(point.test_id, point.id)
     )
-    for test_id, llr in rows:
-        trends[test_id].append(llr)
+
+
+async def trends_of(db: AsyncSession, tests: Iterable[models.Test]) -> Trends:
+    """The tests' trend lines, read from the stored history points, so no maths (ADR 0003).
+    An SPRT's is empty before its first point; a Fixed-games test's is left out until then,
+    and once it has ended: the dashboard charts only those still to play."""
+    tests = list(tests)
+    trends = Trends(
+        llr={test.id: [] for test in tests if test.type == models.TestType.SPRT}, elo={}
+    )
+    if trends.llr:
+        for test_id, point in await db.execute(
+            _sampled(list(trends.llr), models.ResultsPoint.llr.is_not(None))
+        ):
+            if point.llr is not None:
+                trends.llr[test_id].append(point.llr)
+    charted = [
+        test.id
+        for test in tests
+        if test.type == models.TestType.FIXED_GAMES and test.state in models.LIVE_STATES
+    ]
+    if charted:
+        for test_id, point in await db.execute(_sampled(charted)):
+            trends.elo.setdefault(test_id, []).append(
+                EloTrendPoint(
+                    games=GAMES_PER_PAIR * sum(point.pentanomial),
+                    elo=point.elo,
+                    low=point.elo - point.elo_error,
+                    high=point.elo + point.elo_error,
+                )
+            )
     return trends
 
 
@@ -302,7 +339,7 @@ def view_of(
     test: models.Test,
     author: str,
     now: datetime,
-    trends: dict[int, list[float]],
+    trends: Trends,
     *,
     public: bool = False,
 ) -> Test:
@@ -357,7 +394,7 @@ def view_of(
         pgns=pgns,
         priority=test.priority,
         throughput=test.throughput,
-        games=None if test.pairs is None else test.pairs * 2,
+        games=None if test.pairs is None else test.pairs * GAMES_PER_PAIR,
         sprt=None if sprt is None else sprt_settings_of(sprt),
         spsa=spsa_settings_of(test),
         spsa_progress=spsa_progress_of(test),
@@ -371,7 +408,8 @@ def view_of(
         ),
         endings=endings_of(test),
         stats=test_stats,
-        llr_trend=trends.get(test.id),
+        llr_trend=trends.llr.get(test.id),
+        elo_trend=trends.elo.get(test.id),
         workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
         build_failing=test.build_failing,
         eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
@@ -444,7 +482,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         return
     test, author = row
     latest = test.latest_point
-    view = view_of(test, author, services.clock.now(), await llr_trends(db, [test]))
+    view = view_of(test, author, services.clock.now(), await trends_of(db, [test]))
     event = TestUpdated(
         test=view,
         point=None if latest is None else point_of(latest),
@@ -924,7 +962,7 @@ async def create_test(
     await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, test=test)
     await db.commit()
     await publish_test(db, services, test.id)
-    return view_of(test, user.username, services.clock.now(), await llr_trends(db, [test]))
+    return view_of(test, user.username, services.clock.now(), await trends_of(db, [test]))
 
 
 async def _kept_bench(
@@ -1043,6 +1081,8 @@ def _matching(filters: TestFilters) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if filters.state:
         conditions.append(models.Test.state.in_(filters.state))
+    if filters.type:
+        conditions.append(models.Test.type.in_(filters.type))
     if filters.engine is not None:
         # By its slug now, or one it was renamed from.
         engine_ids = (
@@ -1078,7 +1118,7 @@ async def list_tests(
     now = services.clock.now()
 
     async def _to_items(found: Sequence[Row[models.Test, str]]) -> list[Test]:
-        trends = await llr_trends(db, [test for test, _ in found])
+        trends = await trends_of(db, [test for test, _ in found])
         return [view_of(test, author, now, trends, public=viewer is None) for test, author in found]
 
     return await paged_tuples(
@@ -1099,7 +1139,7 @@ async def find_test_view(
     if row is None:
         return None
     test, author = row
-    return view_of(test, author, now, await llr_trends(db, [test]), public=public)
+    return view_of(test, author, now, await trends_of(db, [test]), public=public)
 
 
 async def _test_view(

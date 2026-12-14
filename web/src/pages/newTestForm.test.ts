@@ -828,6 +828,7 @@ describe("setting descriptor registry", () => {
       games: 20000,
       id: 1,
       llr_trend: null,
+      elo_trend: null,
       overrides: {},
       pgns: { games: 0, bytes: 0, deleted: false },
       preset: null,
