@@ -1172,8 +1172,9 @@ class InstanceTotals(Model):
     # Workers playing a Batch now, and the CPU threads their games take.
     workers_playing: int
     threads_busy: int
-    # The CPU threads connected workers play on, counted as `threads_busy` counts them;
-    # a worker restricted to some Core classes offers only theirs.
+    # The CPU threads connected workers that aren't disabled play on, counted as
+    # `threads_busy` counts them; a worker restricted to some Core classes offers only
+    # theirs.
     threads_total: int
     # At the pace behind each test's ETA (ADR 0004).
     games_per_minute: float

@@ -339,15 +339,21 @@ async def test_the_total_threads_are_those_connected_workers_play_on(
         pass
     instance.clock.advance(timedelta(minutes=6))
     restricted = hello(P_CORE_THREADS, cpu_list=list(range(0, 16, 2)), topology=P_CORES_ONLY)
+    disabled_id = uuid.uuid4()
     async with (
         raw_worker(instance, token, threads=P_CORE_THREADS, hello_body=restricted),
         raw_worker(instance, token, threads=OTHER_THREADS),
+        raw_worker(instance, token, threads=4, worker_id=disabled_id),
     ):
+        disabled = await instance.client.post(
+            f"/api/v1/workers/{disabled_id}/disable", json={"reason": "flaky RAM"}
+        )
+        assert disabled.status_code == HTTPStatus.OK, disabled.text
         totals = (await instance.client.get("/api/v1/instance/totals")).json()
 
     assert empty["threads_total"] == 0
-    # The 8 threads the restricted worker reports, not its machine's 32 CPUs, and not
-    # the offline worker's 4.
+    # The 8 threads the restricted worker reports, not its machine's 32 CPUs; neither the
+    # offline worker's 4 nor the disabled one's, which is offered no work.
     assert totals["threads_total"] == P_CORE_THREADS + OTHER_THREADS
 
 
