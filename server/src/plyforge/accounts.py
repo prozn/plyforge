@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, func, select, update
 
-from plyforge.auth import end_all_sessions
+from plyforge.auth import delete_sessions
 from plyforge.models import ApiToken, Invite, PasswordReset, Role, User, UserStatus, WorkerToken
 from plyforge.security import keyed_hash, new_token
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.services import Services
@@ -91,11 +93,18 @@ async def lock_active_admins(db: AsyncSession) -> list[int]:
 
 
 async def deactivate(db: AsyncSession, services: Services, user: User) -> None:
-    """End the account's sessions and revoke its worker and API tokens. Its tests carry
-    on."""
+    """End the account's sessions and revoke its worker and API tokens, ending the event
+    streams they have open. Its tests carry on."""
+    for key in await take_access_away(db, user, services.clock.now()):
+        services.events.end_streams_of(key)
+
+
+async def take_access_away(db: AsyncSession, user: User, now: datetime) -> list[bytes]:
+    """Deactivate the account: end its sessions and revoke its worker and API tokens.
+    Returns the keys of the sessions and API tokens, whose event streams a running
+    instance ends."""
     user.status = UserStatus.DEACTIVATED
-    now = services.clock.now()
-    await end_all_sessions(db, services, user.id)
+    ended = await delete_sessions(db, user.id)
     await db.execute(
         update(WorkerToken)
         .where(WorkerToken.user_id == user.id, WorkerToken.revoked_at.is_(None))
@@ -107,5 +116,4 @@ async def deactivate(db: AsyncSession, services: Services, user: User) -> None:
         .values(revoked_at=now)
         .returning(ApiToken.token_hash)
     )
-    for key in revoked.all():
-        services.events.end_streams_of(key)
+    return [*ended, *revoked.all()]

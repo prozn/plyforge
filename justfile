@@ -135,6 +135,11 @@ web-dev:
 worker *args:
     PLYFORGE_WORKER_HOME=.dev/worker uv run plyforge-worker --url http://localhost:8000 {{ args }}
 
+# Run a `plyforge` command against the dev instance with `just serve` stopped, such as
+# `just plyforge backup > dev.tar`, `just plyforge restore < dev.tar` or `just plyforge access report`.
+plyforge *args: dev-db
+    @{{ dev_env }} PLYFORGE_URL=http://localhost:8000 uv run plyforge {{ args }}
+
 # Delete the dev instance's database, mirrors and worker config.
 dev-reset:
     docker rm --force --volumes {{ dev_db }} >/dev/null 2>&1 || true

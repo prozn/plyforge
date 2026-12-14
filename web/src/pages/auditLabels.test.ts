@@ -18,6 +18,16 @@ function entry(overrides: Partial<AuditEntry>): AuditEntry {
 }
 
 describe("entryDetail", () => {
+  it("counts what a `plyforge access` command took back", () => {
+    const revoked = entry({
+      action: "instance.tokens_revoked",
+      actor: null,
+      subject_type: "instance",
+      details: { api_tokens: 1, worker_tokens: 2 },
+    });
+    expect(entryDetail(revoked)).toBe("1 API token, 2 worker tokens");
+  });
+
   it("quotes a created test's title, if it has one", () => {
     const titled = entry({ details: { priority: 0, throughput: 100, title: "Faster movegen" } });
     expect(entryDetail(titled)).toBe("“Faster movegen”");

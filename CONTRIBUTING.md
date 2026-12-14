@@ -77,6 +77,10 @@ To work on the SPA with hot reload, run `uv run just serve-api` and
 `uv run just web-dev` instead of `just serve`, and open <http://localhost:5173>. The
 worker still connects to port 8000, because Vite proxies only the browser's routes.
 
+To run a `plyforge` command against the dev instance, stop `just serve` and use
+`uv run just plyforge …`, for example `uv run just plyforge backup > dev.tar` or
+`uv run just plyforge access report`. It sets the same `PLYFORGE_*` variables as `just serve`.
+
 `uv run just dev-reset` deletes the dev database, the repository mirrors and the worker
 config, so the next `just serve` prints a new setup link.
 

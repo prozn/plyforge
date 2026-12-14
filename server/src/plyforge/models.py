@@ -1176,6 +1176,11 @@ class AuditAction(enum.StrEnum):
     BUILD_PROFILE_DELETED = "build_profile.deleted"
     INSTANCE_SETTINGS_CHANGED = "instance.settings_changed"
     INSTANCE_DEFAULTS_CHANGED = "instance.defaults_changed"
+    # `plyforge access` took access back, as after restoring an older backup.
+    INSTANCE_SESSIONS_ENDED = "instance.sessions_ended"
+    INSTANCE_TOKENS_REVOKED = "instance.tokens_revoked"
+    INSTANCE_LINKS_REVOKED = "instance.links_revoked"
+    INSTANCE_SECRET_REPLACED = "instance.secret_replaced"  # noqa: S105  # an action, not a secret
     USER_REGISTERED = "user.registered"
     USER_APPROVED = "user.approved"
     USER_REJECTED = "user.rejected"
