@@ -73,8 +73,9 @@ const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
 // PROTOTYPE: the variants the switcher cycles.
 const VARIANTS = {
   A: "Current page",
-  B: "Refresh + comparison table",
+  B: "Refresh + table beside settings",
   C: "Refresh + paired list",
+  D: "Refresh + tidy paired list",
 };
 
 export function TestReport() {
@@ -82,7 +83,7 @@ export function TestReport() {
   const variant = raw && raw in VARIANTS ? raw : "B";
   return (
     <>
-      {variant === "A" ? <CurrentReport /> : <RefreshedReport paired={variant === "C"} />}
+      {variant === "A" ? <CurrentReport /> : <RefreshedReport config={variant} />}
       <PrototypeSwitcher variants={VARIANTS} current={variant} />
     </>
   );
@@ -413,7 +414,7 @@ function ConfigTag({
   return (
     <span
       title={title}
-      className="ml-auto inline-flex shrink-0 items-center rounded bg-warning-soft px-1.5 py-px text-[11px] font-medium text-warning ring-1 ring-warning/40"
+      className="ml-auto inline-flex shrink-0 items-center rounded bg-warning-soft font-sans px-1.5 py-px text-[11px] font-medium text-warning ring-1 ring-warning/40"
       data-testid={testId}
     >
       {children}
@@ -640,7 +641,7 @@ function CopyButton({ test }: { test: Test }) {
 // no panel notes, Configuration ahead of Workers and Dev/Base compared side by side.
 // ---------------------------------------------------------------------------------
 
-function RefreshedReport({ paired }: { paired: boolean }) {
+function RefreshedReport({ config }: { config: string }) {
   const { testId } = route.useParams();
   const { me } = appRoute.useRouteContext();
   useLiveTest(testId);
@@ -749,7 +750,11 @@ function RefreshedReport({ paired }: { paired: boolean }) {
       )}
 
       <HintPanel title="Configuration">
-        {paired ? <PairedConfiguration test={test} /> : <ComparedConfiguration test={test} />}
+        {config === "B" ? (
+          <ComparedConfiguration test={test} />
+        ) : (
+          <PairedConfiguration test={test} tidy={config === "D"} />
+        )}
       </HintPanel>
 
       <HintPanel title="Game endings" hint="Every ending counts as a normal result">
@@ -864,15 +869,33 @@ function testWideRows(test: Test): ConfigRow[] {
   ];
 }
 
-function ConfigItem({ test, term, value, testId, paths = [] }: ConfigRow & { test: Test }) {
+function ConfigItem({
+  test,
+  term,
+  value,
+  testId,
+  paths = [],
+  tidy = false,
+  tint = false,
+  className,
+}: ConfigRow & { test: Test; tidy?: boolean; tint?: boolean; className?: string }) {
   const { isOverride, isEdited } = cellMarks(test, paths);
   return (
-    <div className="flex items-center gap-3 border-b py-1.5">
-      <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
-      <dd className="truncate font-mono" data-testid={testId}>
+    <div className={cn("flex items-center gap-3 border-b py-1.5", className)}>
+      <dt className={cn("text-muted-foreground shrink-0", tidy ? "w-44" : "w-28")}>{term}</dt>
+      <dd
+        className={cn("truncate font-mono", tint && "text-brand-tint font-medium")}
+        data-testid={testId}
+      >
         {value}
       </dd>
-      <Marks isOverride={isOverride} isEdited={isEdited} />
+      {tidy ? (
+        <span className="flex gap-1 *:ml-0">
+          <Marks isOverride={isOverride} isEdited={isEdited} />
+        </span>
+      ) : (
+        <Marks isOverride={isOverride} isEdited={isEdited} />
+      )}
     </div>
   );
 }
@@ -890,11 +913,11 @@ function Marks({ isOverride, isEdited }: { isOverride: boolean; isEdited: boolea
   );
 }
 
-function TestWideList({ test }: { test: Test }) {
+function TestWideList({ test, single = false }: { test: Test; single?: boolean }) {
   return (
-    <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
+    <dl className={cn("grid gap-x-6 text-sm", !single && "sm:grid-cols-2")}>
       {testWideRows(test).map((row) => (
-        <ConfigItem key={row.term} test={test} {...row} />
+        <ConfigItem key={row.term} test={test} tidy={single} {...row} />
       ))}
     </dl>
   );
@@ -921,15 +944,15 @@ function ComparedConfiguration({ test }: { test: Test }) {
     );
   };
   return (
-    <div className="space-y-4">
-      <Table className="w-auto">
+    <div className="grid items-start gap-x-6 gap-y-4 lg:grid-cols-2">
+      <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-40 pr-8">Setting</TableHead>
-            <TableHead className="text-brand-tint min-w-56 pr-8">
+            <TableHead className="w-36">Setting</TableHead>
+            <TableHead className="text-brand-tint">
               {spsa ? "Tuned configuration" : "Dev"}
             </TableHead>
-            {!spsa && <TableHead className="min-w-56">Base</TableHead>}
+            {!spsa && <TableHead>Base</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -937,7 +960,9 @@ function ComparedConfiguration({ test }: { test: Test }) {
             const differs = !spsa && pair.dev?.key !== pair.base?.key;
             return (
               <TableRow key={pair.term}>
-                <TableCell className="text-muted-foreground">{pair.term}</TableCell>
+                <TableCell className="text-muted-foreground whitespace-nowrap">
+                  {pair.term}
+                </TableCell>
                 {valueCell(pair.dev, differs, true)}
                 {!spsa && valueCell(pair.base, differs, false)}
               </TableRow>
@@ -945,13 +970,14 @@ function ComparedConfiguration({ test }: { test: Test }) {
           })}
         </TableBody>
       </Table>
-      <TestWideList test={test} />
+      <TestWideList test={test} single />
     </div>
   );
 }
 
 /** Variant C: the one list, with each Dev setting beside its Base counterpart. */
-function PairedConfiguration({ test }: { test: Test }) {
+function PairedConfiguration({ test, tidy = false }: { test: Test; tidy?: boolean }) {
+  if (tidy) return <TidyPairedConfiguration test={test} />;
   const spsa = test.type === "spsa";
   const items: ReactNode[] = [];
   for (const pair of sidePairs(test)) {
@@ -980,5 +1006,62 @@ function PairedConfiguration({ test }: { test: Test }) {
       <dl className="grid gap-x-6 text-sm sm:grid-cols-2">{items}</dl>
       <TestWideList test={test} />
     </div>
+  );
+}
+
+/**
+ * Variant D: C tidied. One grid for everything: Engine spans both columns, terms wide
+ * enough not to wrap, tags beside their value, Dev's differing values in brand orange,
+ * and the test-wide settings carry on in the same grid.
+ */
+function TidyPairedConfiguration({ test }: { test: Test }) {
+  const spsa = test.type === "spsa";
+  const items: ReactNode[] = [];
+  const lower = (term: string) => term.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+  for (const pair of sidePairs(test)) {
+    const same = pair.dev?.key === pair.base?.key;
+    if (pair.term === "Engine" && same) {
+      items.push(
+        <ConfigItem
+          key="Engine"
+          test={test}
+          term="Engine"
+          value={test.engine}
+          tidy
+          className="sm:col-span-2"
+        />,
+      );
+      continue;
+    }
+    for (const [side, cell] of [
+      ["Dev", pair.dev],
+      ["Base", spsa ? undefined : pair.base],
+    ] as const) {
+      const term = `${side} ${pair.term === "Revision" ? "" : lower(pair.term)}`.trim();
+      items.push(
+        cell ? (
+          <ConfigItem
+            key={term}
+            test={test}
+            term={term}
+            value={cell.value}
+            paths={cell.paths}
+            tidy
+            tint={side === "Dev" && !spsa && !same}
+          />
+        ) : spsa ? null : (
+          <div key={term} className="hidden border-b sm:block" />
+        ),
+      );
+    }
+  }
+  const wide = testWideRows(test);
+  return (
+    <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
+      {items}
+      {wide.map((row) => (
+        <ConfigItem key={row.term} test={test} tidy {...row} />
+      ))}
+    </dl>
   );
 }
