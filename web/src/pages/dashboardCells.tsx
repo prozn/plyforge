@@ -2,9 +2,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Ban, CircleCheck, CircleX, Ellipsis, Flag, TriangleAlert } from "lucide-react";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { getListTestsQueryKey } from "@/api/generated";
 import type { EloTrendPoint, SprtSettings, Test } from "@/api/generated/model";
+import { Floating } from "@/components/ui/floating";
 import { itemLink } from "@/components/ui/link";
 import { problemMessages } from "@/lib/problems";
 import { useDismiss } from "@/lib/useDismiss";
@@ -94,7 +95,7 @@ export function ComparisonCell({ test, inline }: { test: Test; inline?: boolean 
     secondary = <span className="text-muted-foreground text-xs">{shown.tuning}</span>;
     full = [shown.title, `${shown.revision}, ${shown.tuning}`].filter(Boolean).join(": ");
   } else if (shown.kind === "titled") {
-    primary = <span className="font-medium">{shown.title}</span>;
+    primary = <span className="text-sm font-medium">{shown.title}</span>;
     secondary = (
       <span className="text-muted-foreground font-mono text-xs">
         <span className="text-brand-tint font-medium">{shown.dev}</span> vs {shown.base}
@@ -110,7 +111,7 @@ export function ComparisonCell({ test, inline }: { test: Test; inline?: boolean 
     return (
       <span className="flex min-w-0 items-baseline gap-2" title={full}>
         <span className="truncate">{primary}</span>
-        <span className="shrink-0 truncate">{secondary}</span>
+        <span className="truncate">{secondary}</span>
       </span>
     );
   }
@@ -182,6 +183,9 @@ export function EloCell({ test, large }: { test: Test; large?: boolean }) {
 export function ProgressCell({ test }: { test: Test }) {
   const shown = progress(test);
   const paused = test.state === "paused";
+  const [hovered, setHovered] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
   if (shown.kind === "count") {
     return (
       <div data-testid="progress">
@@ -206,7 +210,12 @@ export function ProgressCell({ test }: { test: Test }) {
   const zero = at(0);
   const end = at(llr);
   return (
-    <div className="group/progress relative" data-testid="progress">
+    <div
+      ref={bar}
+      data-testid="progress"
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+    >
       <div className="bg-progress-track relative h-1.5 rounded-full">
         <div className="bg-subtle absolute -inset-y-0.5 w-px" style={{ left: `${zero * 100}%` }} />
         <div
@@ -224,13 +233,19 @@ export function ProgressCell({ test }: { test: Test }) {
         </span>
         <span>{shown.games}</span>
       </div>
-      {test.llr_trend && test.llr_trend.length >= 2 && (
-        <div className="bg-card border-border-strong pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden rounded-md border px-2.5 py-2 shadow-lg group-hover/progress:block">
+      {hovered && test.llr_trend && test.llr_trend.length >= 2 && (
+        <Floating
+          anchor={bar}
+          ref={tip}
+          side="above"
+          align="start"
+          className="bg-card border-border-strong pointer-events-none rounded-md border px-2.5 py-2 shadow-lg"
+        >
           <LlrChart trend={test.llr_trend} lower={lower} upper={upper} width={160} height={36} />
           <div className="text-muted-foreground mt-1 text-xs whitespace-nowrap tabular-nums">
             LLR {llr.toFixed(2)} ({lower.toFixed(2)}, {upper.toFixed(2)}) · {shown.games}
           </div>
-        </div>
+        </Floating>
       )}
     </div>
   );
@@ -425,8 +440,10 @@ export function RowActions({ test }: { test: Test }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const ref = useRef<HTMLDivElement>(null);
-  useDismiss(open, close, ref);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const inside = useMemo(() => [trigger, menu], []);
+  useDismiss(open, close, inside);
   const change = useMutation({
     mutationFn: (action: StateAction) => CALLS[action](test.id),
     onSuccess: async () => {
@@ -444,8 +461,9 @@ export function RowActions({ test }: { test: Test }) {
     "hover:bg-muted rounded-sm px-3 py-1.5 text-left text-sm disabled:opacity-50 whitespace-nowrap";
   const menuId = `test-${test.id}-actions`;
   return (
-    <div ref={ref} className="relative flex justify-end">
+    <div className="flex justify-end">
       <button
+        ref={trigger}
         type="button"
         className={cn(
           "text-subtle hover:bg-border hover:text-foreground rounded p-1 transition-opacity",
@@ -460,9 +478,13 @@ export function RowActions({ test }: { test: Test }) {
         <Ellipsis className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
       {open && (
-        <div
+        <Floating
+          anchor={trigger}
+          ref={menu}
           id={menuId}
-          className="bg-card absolute top-full right-0 z-20 mt-1 grid min-w-36 rounded-md border p-1 shadow-lg"
+          side="below"
+          align="end"
+          className="bg-card grid min-w-36 rounded-md border p-1 shadow-lg"
         >
           <Link to="/tests/$testId" params={{ testId: test.id }} className={item}>
             Open
@@ -492,7 +514,7 @@ export function RowActions({ test }: { test: Test }) {
               {problemMessages(change.error).join(" ")}
             </p>
           )}
-        </div>
+        </Floating>
       )}
     </div>
   );

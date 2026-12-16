@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "./admin";
-import { CSRF, registerStub } from "./fixtures";
+import { CSRF, createTest, registerStub } from "./fixtures";
 
 test("a member registers an Engine and creates a Fixed-games test", async ({ page }) => {
   const repoUrl = process.env.PLYFORGE_E2E_REPO_URL;
@@ -174,4 +174,29 @@ test("an SPSA test has one Tuned configuration, which its clone keeps", async ({
     await expect(await page.request.delete(`/api/v1${path}`, { headers: CSRF })).toBeOK();
   }
   await expect(await page.request.put(defaults, { headers: CSRF, data: {} })).toBeOK();
+});
+
+test("a test's row menu opens over the page, not cut off by its table", async ({ page }) => {
+  await signIn(page);
+  await createTest(page);
+  await page.goto("/");
+  // The last row's menu reaches past the bottom of the table.
+  const row = page.getByRole("region", { name: "Queued" }).locator("tbody tr").last();
+  await row.hover();
+  const button = row.getByRole("button", { name: /^Actions for test #/ });
+  await button.click();
+  const menu = page.locator(`#${await button.getAttribute("aria-controls")}`);
+  await expect(menu).toBeVisible();
+  // Every item is on top where it is drawn, so none is clipped or covered.
+  const covered = await menu.evaluate(
+    (box) =>
+      [...box.children].filter((item) => {
+        const { left, top, width, height } = item.getBoundingClientRect();
+        const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+        return !hit || !item.contains(hit);
+      }).length,
+  );
+  expect(covered).toBe(0);
+  await menu.getByRole("link", { name: "Open" }).click();
+  await expect(page).toHaveURL(/\/tests\/\d+$/);
 });

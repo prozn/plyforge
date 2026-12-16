@@ -44,7 +44,7 @@ export function formatDuration(seconds: number | null): string {
 /** A signed number, an Elo to one decimal by default, with a true minus sign. */
 export function signed(value: number, decimals = 1): string {
   const text = Math.abs(value).toFixed(decimals);
-  return value < 0 && text !== "0.0" ? `−${text}` : `+${text}`;
+  return value < 0 && Number(text) !== 0 ? `−${text}` : `+${text}`;
 }
 
 export const VERDICT_LABELS: Record<NonNullable<Test["verdict"]>, string> = {

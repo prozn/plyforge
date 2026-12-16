@@ -8,6 +8,7 @@ import {
   networkLabel,
   pgnsLabel,
   showsProgress,
+  signed,
   stateLabel,
   testTypeLabel,
 } from "./testLabels";
@@ -22,6 +23,18 @@ describe("formatDuration", () => {
     [12 * 3600, "12h 0m"],
   ])("shows %s seconds as %s", (seconds, label) => {
     expect(formatDuration(seconds)).toBe(label);
+  });
+});
+
+describe("signed", () => {
+  it.each([
+    [3.21, 1, "+3.2"],
+    [-3.21, 1, "−3.2"],
+    [-0.01, 1, "+0.0"],
+    [-2.25, 2, "−2.25"],
+    [-0.001, 2, "+0.00"],
+  ])("writes %d to %d decimals as %s, with no minus on zero", (value, decimals, text) => {
+    expect(signed(value, decimals)).toBe(text);
   });
 });
 
