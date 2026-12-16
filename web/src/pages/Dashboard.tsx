@@ -358,6 +358,7 @@ function RunningViewSwitch({
 type Area = "id" | "cmp" | "elo" | "type" | "sub";
 
 type Column = {
+  /** Unique within a table, as it keys the column; the actions column's is blank. */
   heading: string;
   /** The column's width from `sm` up; the one without takes what's left. */
   width?: string;
@@ -470,11 +471,9 @@ function TestTable({ tests, columns }: { tests: Test[]; columns: Column[] }) {
         <table className="w-full table-fixed text-sm max-sm:block sm:min-w-[56rem]">
           <thead className="text-muted-foreground text-left text-xs max-sm:hidden">
             <tr className="border-b">
-              {columns.map((column, i) => (
+              {columns.map((column) => (
                 <th
-                  // Headings repeat as blanks, so the position keys them.
-                  // biome-ignore lint/suspicious/noArrayIndexKey: columns never reorder
-                  key={i}
+                  key={column.heading}
                   className={cn(
                     "px-3 py-2 font-medium whitespace-nowrap",
                     column.width,
@@ -498,10 +497,9 @@ function TestTable({ tests, columns }: { tests: Test[]; columns: Column[] }) {
                   "max-sm:[grid-template-areas:'id_cmp_elo'_'id_type_type'_'id_sub_sub']",
                 )}
               >
-                {columns.map((column, i) => (
+                {columns.map((column) => (
                   <td
-                    // biome-ignore lint/suspicious/noArrayIndexKey: columns never reorder
-                    key={i}
+                    key={column.heading}
                     className={cn(
                       "h-13 px-3 py-2 align-middle max-sm:h-auto max-sm:p-0",
                       column.right && "text-right",
