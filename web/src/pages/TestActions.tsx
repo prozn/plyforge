@@ -17,16 +17,16 @@ import { problemMessages } from "@/lib/problems";
 import { Field } from "./Field";
 import { controlActions } from "./testLabels";
 
-type StateAction = Exclude<TestAction, "edit" | "delete">;
+export type StateAction = Exclude<TestAction, "edit" | "delete">;
 
-const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
+export const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
   pause: pauseTest,
   resume: resumeTest,
   finish: finishTest,
   cancel: cancelTest,
 };
 
-const LABELS: Record<TestAction, string> = {
+export const TEST_ACTION_LABELS: Record<TestAction, string> = {
   pause: "Pause",
   resume: "Resume",
   edit: "Edit",
@@ -36,7 +36,7 @@ const LABELS: Record<TestAction, string> = {
 };
 
 // Asked before the actions that can't be undone.
-const CONFIRMATIONS: Partial<Record<TestAction, string>> = {
+export const CONFIRMATIONS: Partial<Record<TestAction, string>> = {
   finish: "Finish this test now, without a verdict? It can't be resumed.",
   cancel: "Cancel this test? It can't be resumed.",
   delete: "Delete this test and all its results? This can't be undone.",
@@ -90,7 +90,7 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
             aria-pressed={action === "edit" ? editing : undefined}
             onClick={() => run(action)}
           >
-            {LABELS[action]}
+            {TEST_ACTION_LABELS[action]}
           </Button>
         ))}
       </div>

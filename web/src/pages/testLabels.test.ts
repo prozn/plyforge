@@ -3,13 +3,12 @@ import type { Test } from "@/api/generated/model";
 import {
   bookLabel,
   controlActions,
-  eloLabel,
   formatDuration,
-  gamesLabel,
   mayRetry,
   networkLabel,
   pgnsLabel,
   showsProgress,
+  signed,
   stateLabel,
   testTypeLabel,
 } from "./testLabels";
@@ -27,50 +26,15 @@ describe("formatDuration", () => {
   });
 });
 
-describe("gamesLabel", () => {
-  it("counts the games and the test's total", () => {
-    expect(gamesLabel({ results: { games: 19500 }, games: 25000 })).toEqual({
-      played: "19,500",
-      total: "of 25,000",
-    });
-  });
-
-  it("has no total when an SPRT has no maximum", () => {
-    expect(gamesLabel({ results: { games: 56789 }, games: null })).toEqual({
-      played: "56,789",
-      total: null,
-    });
-  });
-});
-
-describe("eloLabel", () => {
-  const plain = {
-    pairs: 6,
-    elo: { value: 88.616, error: 118.566 },
-    los: 0.945,
-    nelo: { value: 160.449, error: 131.559 },
-    sprt: null,
-  };
-
-  it("shows the plain Elo and its 95% half-width", () => {
-    expect(eloLabel({ stats: plain })).toBe("+88.6 ± 118.6");
-  });
-
-  it("shows an SPRT's median-unbiased Elo with its interval, which need not be symmetric", () => {
-    const sprt = {
-      llr: 1.43,
-      elo: -3.456,
-      elo_low: -11.234,
-      elo_high: 8.765,
-      los: 0.31,
-      eta: null,
-    };
-
-    expect(eloLabel({ stats: { ...plain, sprt } })).toBe("−3.5 [−11.2, +8.8]");
-  });
-
-  it("is a dash before the first pair", () => {
-    expect(eloLabel({ stats: null })).toBe("–");
+describe("signed", () => {
+  it.each([
+    [3.21, 1, "+3.2"],
+    [-3.21, 1, "−3.2"],
+    [-0.01, 1, "+0.0"],
+    [-2.25, 2, "−2.25"],
+    [-0.001, 2, "+0.00"],
+  ])("writes %d to %d decimals as %s, with no minus on zero", (value, decimals, text) => {
+    expect(signed(value, decimals)).toBe(text);
   });
 });
 

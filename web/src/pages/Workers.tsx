@@ -1,6 +1,6 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { useLiveWorkers } from "@/api/events";
 import { useGetWorkerTotals, useListWorkers } from "@/api/generated";
 import type { WorkerDisabled, WorkerRow, WorkerState } from "@/api/generated/model";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { inlineLink, itemLink } from "@/components/ui/link";
 import { copyText } from "@/lib/clipboard";
 import { count } from "@/lib/format";
+import { useStoredToggle } from "@/lib/useStoredChoice";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
@@ -171,26 +172,6 @@ export function Workers() {
       )}
     </>
   );
-}
-
-/** A toggle kept in this browser, where storage allows. */
-function useStoredToggle(key: string | undefined): [boolean, (value: boolean) => void] {
-  const [value, setValue] = useState(() => {
-    try {
-      return key !== undefined && localStorage.getItem(key) === "1";
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    if (key === undefined) return;
-    try {
-      localStorage.setItem(key, value ? "1" : "0");
-    } catch {
-      // Storage may be blocked; the toggle then lasts until the page is left.
-    }
-  }, [key, value]);
-  return [value, setValue];
 }
 
 /** The one-line command that connects a worker, to copy, with a token of one's own. */
