@@ -817,7 +817,11 @@ function cellMarks(test: Test, paths: Path[]) {
 
 function revisionCell(side: Test["dev"], paths: Path[]): Cell {
   return {
-    value: <span className="font-mono text-[13px]">{`${side.ref} (${shortSha(side.sha)})`}</span>,
+    value: (
+      <span className="font-mono text-[13px]">
+        {side.ref} <span className="whitespace-nowrap">({shortSha(side.sha)})</span>
+      </span>
+    ),
     key: side.sha,
     paths,
   };
@@ -882,7 +886,9 @@ function ConfigItem({
   const { isOverride, isEdited } = cellMarks(test, paths);
   return (
     <div className={cn("flex items-center gap-3 border-b py-1.5", className)}>
-      <dt className={cn("text-muted-foreground shrink-0", tidy ? "w-44" : "w-28")}>{term}</dt>
+      <dt className={cn("text-muted-foreground shrink-0", tidy ? "w-32 sm:w-44" : "w-28")}>
+        {term}
+      </dt>
       <dd
         className={cn("truncate font-mono", tint && "text-brand-tint font-medium")}
         data-testid={testId}
@@ -915,7 +921,7 @@ function Marks({ isOverride, isEdited }: { isOverride: boolean; isEdited: boolea
 
 function TestWideList({ test, single = false }: { test: Test; single?: boolean }) {
   return (
-    <dl className={cn("grid gap-x-6 text-sm", !single && "sm:grid-cols-2")}>
+    <dl className={cn("grid min-w-0 grid-cols-1 gap-x-6 text-sm", !single && "sm:grid-cols-2")}>
       {testWideRows(test).map((row) => (
         <ConfigItem key={row.term} test={test} tidy={single} {...row} />
       ))}
@@ -934,8 +940,8 @@ function ComparedConfiguration({ test }: { test: Test }) {
     const { isOverride, isEdited } = cellMarks(test, cell.paths);
     return (
       <TableCell className={cn("font-mono", differs && dev && "text-brand-tint font-medium")}>
-        <div className="flex items-center gap-2">
-          <span className="truncate">{cell.value}</span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="break-words">{cell.value}</span>
           <span className="flex gap-1 *:ml-0">
             <Marks isOverride={isOverride} isEdited={isEdited} />
           </span>
@@ -1037,7 +1043,10 @@ function TidyPairedConfiguration({ test }: { test: Test }) {
       ["Dev", pair.dev],
       ["Base", spsa ? undefined : pair.base],
     ] as const) {
-      const term = `${side} ${pair.term === "Revision" ? "" : lower(pair.term)}`.trim();
+      // An SPSA test has one Tuned configuration: plain labels, as the form uses.
+      const term = spsa
+        ? pair.term
+        : `${side} ${pair.term === "Revision" ? "" : lower(pair.term)}`.trim();
       items.push(
         cell ? (
           <ConfigItem
@@ -1057,7 +1066,7 @@ function TidyPairedConfiguration({ test }: { test: Test }) {
   }
   const wide = testWideRows(test);
   return (
-    <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
+    <dl className="grid grid-cols-1 gap-x-6 text-sm sm:grid-cols-2">
       {items}
       {wide.map((row) => (
         <ConfigItem key={row.term} test={test} tidy {...row} />
