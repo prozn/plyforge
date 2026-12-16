@@ -702,11 +702,11 @@ function RefreshedReport({ paired }: { paired: boolean }) {
         )}
       </header>
 
-      <div className="grid gap-4 md:grid-cols-[1fr_360px]">
+      <div className="grid items-start gap-4 md:grid-cols-[1fr_360px]">
         <div className="relative min-w-0">
           <CopyButton test={test} />
           <pre
-            className="bg-muted h-full rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
+            className="bg-muted rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
             data-testid="test-stats"
           >
             {statsLines(test).join("\n")}
@@ -913,28 +913,30 @@ function ComparedConfiguration({ test }: { test: Test }) {
       <TableCell className={cn("font-mono", differs && dev && "text-brand-tint font-medium")}>
         <div className="flex items-center gap-2">
           <span className="truncate">{cell.value}</span>
-          <Marks isOverride={isOverride} isEdited={isEdited} />
+          <span className="flex gap-1 *:ml-0">
+            <Marks isOverride={isOverride} isEdited={isEdited} />
+          </span>
         </div>
       </TableCell>
     );
   };
   return (
     <div className="space-y-4">
-      <Table>
+      <Table className="w-auto">
         <TableHeader>
           <TableRow>
-            <TableHead className="w-40">Setting</TableHead>
-            <TableHead className="text-brand-tint">
+            <TableHead className="w-40 pr-8">Setting</TableHead>
+            <TableHead className="text-brand-tint min-w-56 pr-8">
               {spsa ? "Tuned configuration" : "Dev"}
             </TableHead>
-            {!spsa && <TableHead>Base</TableHead>}
+            {!spsa && <TableHead className="min-w-56">Base</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
           {pairs.map((pair) => {
             const differs = !spsa && pair.dev?.key !== pair.base?.key;
             return (
-              <TableRow key={pair.term} className={cn(differs && "bg-brand-soft")}>
+              <TableRow key={pair.term}>
                 <TableCell className="text-muted-foreground">{pair.term}</TableCell>
                 {valueCell(pair.dev, differs, true)}
                 {!spsa && valueCell(pair.base, differs, false)}

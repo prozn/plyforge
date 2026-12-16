@@ -85,10 +85,11 @@ export function PentanomialChart({
     // PROTOTYPE: LL strong red … WW strong green.
     const neutral = colours.bar;
     const hues = [colours.fail, colours.fail, neutral, colours.pass, colours.pass];
-    const fills = [0.85, 0.4, 0.45, 0.4, 0.85].map((alpha, i) =>
+    const fills = [0.85, 0.5, 0.5, 0.5, 0.85].map((alpha, i) =>
       withAlpha(hues[i] ?? neutral, alpha),
     );
-    const strokes = hues.map((hue) => hue ?? neutral);
+    // No outline: each bar is its fill alone.
+    const strokes = fills;
     const disp = diverging
       ? {
           fill: { unit: 3 as const, values: () => fills },
