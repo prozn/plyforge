@@ -20,6 +20,7 @@ import type {
   TestWorker,
   TestWorkers,
 } from "@/api/generated/model";
+import { PrototypeSwitcher } from "@/components/PrototypeSwitcher";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { inlineLink } from "@/components/ui/link";
 import {
@@ -41,7 +42,13 @@ import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
 import { mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
-import { type FormSettingPath, formatParameters, reportRows } from "./testSettings";
+import {
+  type FormSettingPath,
+  formatParameters,
+  reportRows,
+  SIDE_SETTING_ROWS,
+  SIDE_SETTINGS,
+} from "./testSettings";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
@@ -63,7 +70,25 @@ const VERDICT_STYLES: Record<NonNullable<Test["verdict"]>, string> = {
 };
 
 /** One test's report. It follows the test's event stream, so it updates in place. */
+// PROTOTYPE: the variants the switcher cycles.
+const VARIANTS = {
+  A: "Current page",
+  B: "Refresh + comparison table",
+  C: "Refresh + paired list",
+};
+
 export function TestReport() {
+  const { variant: raw } = route.useSearch();
+  const variant = raw && raw in VARIANTS ? raw : "B";
+  return (
+    <>
+      {variant === "A" ? <CurrentReport /> : <RefreshedReport paired={variant === "C"} />}
+      <PrototypeSwitcher variants={VARIANTS} current={variant} />
+    </>
+  );
+}
+
+function CurrentReport() {
   const { testId } = route.useParams();
   const { me } = appRoute.useRouteContext();
   useLiveTest(testId);
@@ -607,5 +632,351 @@ function CopyButton({ test }: { test: Test }) {
     <Button variant="outline" size="sm" className="absolute top-2 right-2" onClick={copy}>
       {COPY_LABELS[status]}
     </Button>
+  );
+}
+
+// ---------------------------------------------------------------------------------
+// PROTOTYPE: the refreshed page. Full width, LLR and Elo side by side, coloured charts,
+// no panel notes, Configuration ahead of Workers and Dev/Base compared side by side.
+// ---------------------------------------------------------------------------------
+
+function RefreshedReport({ paired }: { paired: boolean }) {
+  const { testId } = route.useParams();
+  const { me } = appRoute.useRouteContext();
+  useLiveTest(testId);
+  const query = useGetTest(testId, { query: { refetchInterval: 60_000 } });
+  const history = useGetTestHistory(testId).data;
+  const test = query.data;
+  if (query.error instanceof ApiProblem && query.error.status === 404) {
+    return <Gone testId={testId} />;
+  }
+  if (!test) return null;
+  const eloTitle = test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)";
+
+  return (
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-muted-foreground w-full text-sm">
+          {test.engine} · #{test.id} · {TEST_TYPE_LABELS[test.type]}
+          {test.title && (
+            <>
+              {" · "}
+              <span className="text-brand-tint">{test.dev.ref}</span> vs {test.base.ref}
+            </>
+          )}
+        </span>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {test.title || (
+            <>
+              <span className="text-brand-tint">{test.dev.ref}</span>{" "}
+              <span className="text-muted-foreground">vs</span> {test.base.ref}
+            </>
+          )}
+        </h1>
+        <StateBadge test={test} />
+        {me && Object.keys(test.sources).length > 0 && (
+          <Link
+            to="/tests/new"
+            search={{ clone: test.id }}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-auto")}
+            title="A new test from this one's Revisions, Preset and Overrides, with today's defaults"
+          >
+            Clone
+          </Link>
+        )}
+        {test.build_failing && (
+          <span
+            className="inline-flex items-center rounded-md bg-negative-soft px-2 py-0.5 text-xs font-medium text-negative"
+            data-testid="build-failing"
+            title="A worker failed to build this test's engines, and none has built them"
+          >
+            Build failing
+          </span>
+        )}
+        <Pgns test={test} downloadable={me !== null} />
+        {me && <TestActions test={test} me={me} />}
+        {test.description && (
+          <p className="text-muted-foreground w-full text-sm whitespace-pre-wrap">
+            {test.description}
+          </p>
+        )}
+      </header>
+
+      <div className="grid gap-4 md:grid-cols-[1fr_360px]">
+        <div className="relative min-w-0">
+          <CopyButton test={test} />
+          <pre
+            className="bg-muted h-full rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
+            data-testid="test-stats"
+          >
+            {statsLines(test).join("\n")}
+          </pre>
+        </div>
+        <HintPanel title="Pentanomial" hint="Pairs by Dev's points">
+          <PentanomialChart pentanomial={test.results.pentanomial} diverging />
+        </HintPanel>
+      </div>
+
+      {test.spsa ? (
+        <>
+          <HintPanel
+            title="Parameters"
+            hint="(value − start) / c by Iterations played; click a name to show it alone"
+          >
+            <SpsaChart spsa={test.spsa} samples={history?.samples ?? []} />
+          </HintPanel>
+          {test.spsa_progress && (
+            <HintPanel title="Parameter values" hint="c is the magnitude of the next Perturbation">
+              <ParameterTable spsa={test.spsa} progress={test.spsa_progress} />
+            </HintPanel>
+          )}
+        </>
+      ) : (
+        <div className={cn("grid gap-4", test.sprt && "lg:grid-cols-2")}>
+          {test.sprt && (
+            <HintPanel title="LLR" hint="By pairs played, between the bounds where the test stops">
+              <LlrChart
+                points={history?.points ?? []}
+                lower={test.sprt.lower}
+                upper={test.sprt.upper}
+              />
+            </HintPanel>
+          )}
+          <HintPanel title={eloTitle} hint="With its 95% interval, by pairs played">
+            <EloChart points={history?.points ?? []} toned />
+          </HintPanel>
+        </div>
+      )}
+
+      <HintPanel title="Configuration">
+        {paired ? <PairedConfiguration test={test} /> : <ComparedConfiguration test={test} />}
+      </HintPanel>
+
+      <HintPanel title="Game endings" hint="Every ending counts as a normal result">
+        <GameEndingsList test={test} />
+      </HintPanel>
+
+      <HintPanel title="Workers" hint="Blocked workers first">
+        <WorkersTable test={test} />
+      </HintPanel>
+
+      {me && <History testId={test.id} />}
+    </div>
+  );
+}
+
+/** A panel whose note is a tooltip on its heading rather than a subheading. */
+function HintPanel({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="bg-card min-w-0 rounded-lg border">
+      <div className="border-b px-3 py-2">
+        <h2 className={cn("text-sm font-semibold", hint && "cursor-help")} title={hint}>
+          {title}
+        </h2>
+      </div>
+      <div className="p-3">{children}</div>
+    </section>
+  );
+}
+
+type Path = FormSettingPath | "base.ref";
+interface Cell {
+  value: ReactNode;
+  // Compared to tell whether Dev and Base differ.
+  key: string;
+  paths: Path[];
+}
+interface SidePair {
+  term: string;
+  dev: Cell | undefined;
+  base: Cell | undefined;
+}
+
+function cellMarks(test: Test, paths: Path[]) {
+  const overridden = overriddenPaths(test.type, test.overrides);
+  return {
+    isOverride: paths.some((path) =>
+      path === "base.ref" ? test.sources[path] === "override" : overridden.has(path),
+    ),
+    isEdited: paths.some((path) => test.sources[path] === "edited"),
+  };
+}
+
+function revisionCell(side: Test["dev"], paths: Path[]): Cell {
+  return {
+    value: <span className="font-mono text-[13px]">{`${side.ref} (${shortSha(side.sha)})`}</span>,
+    key: side.sha,
+    paths,
+  };
+}
+
+/** Everything that may differ between Dev and Base, as pairs. */
+function sidePairs(test: Test): SidePair[] {
+  const plain = (value: string, paths: Path[] = []): Cell => ({ value, key: value, paths });
+  const pairs: SidePair[] = [
+    { term: "Engine", dev: plain(test.engine), base: plain(test.base_engine) },
+    {
+      term: "Revision",
+      dev: revisionCell(test.dev, []),
+      base: revisionCell(test.base, ["base.ref"]),
+    },
+    {
+      term: "Bench",
+      dev: plain(benchLabel(test.dev.bench)),
+      base: plain(benchLabel(test.base.bench)),
+    },
+  ];
+  for (const setting of SIDE_SETTINGS) {
+    const cell = (side: "dev" | "base") => {
+      const row = SIDE_SETTING_ROWS.find((r) => r.side === side && r.key === setting.key);
+      const shown = row?.reportRow(test);
+      return shown ? plain(shown.value, shown.paths) : undefined;
+    };
+    const dev = cell("dev");
+    const base = cell("base");
+    if (dev || base) pairs.push({ term: setting.sharedLabel, dev, base });
+  }
+  return pairs;
+}
+
+/** The settings the whole test shares. */
+function testWideRows(test: Test): ConfigRow[] {
+  return [
+    { term: "Preset", value: test.preset ?? "None" },
+    ...reportRows(test, "time"),
+    { term: "Reference NPS", value: test.reference_nps.toLocaleString() },
+    ...reportRows(test, "scaling"),
+    ...reportRows(test, "rules"),
+    ...reportRows(test, "scheduling"),
+    ...(test.sprt ? sprtRows(test.sprt) : []),
+    ...(test.spsa ? spsaRows(test.spsa) : []),
+    { term: "Author", value: test.author },
+    { term: "Created", value: dateTime(test.created_at) },
+    { term: "Finished", value: test.finished_at ? dateTime(test.finished_at) : "–" },
+  ];
+}
+
+function ConfigItem({ test, term, value, testId, paths = [] }: ConfigRow & { test: Test }) {
+  const { isOverride, isEdited } = cellMarks(test, paths);
+  return (
+    <div className="flex items-center gap-3 border-b py-1.5">
+      <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
+      <dd className="truncate font-mono" data-testid={testId}>
+        {value}
+      </dd>
+      <Marks isOverride={isOverride} isEdited={isEdited} />
+    </div>
+  );
+}
+
+function Marks({ isOverride, isEdited }: { isOverride: boolean; isEdited: boolean }) {
+  return (
+    <>
+      {isOverride && (
+        <ConfigTag title="Set by the test's author" testId="override-tag">
+          Override
+        </ConfigTag>
+      )}
+      {isEdited && <ConfigTag title="Changed since the test was created">Edited</ConfigTag>}
+    </>
+  );
+}
+
+function TestWideList({ test }: { test: Test }) {
+  return (
+    <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
+      {testWideRows(test).map((row) => (
+        <ConfigItem key={row.term} test={test} {...row} />
+      ))}
+    </dl>
+  );
+}
+
+/** Variant B: a Setting | Dev | Base table, Dev's differing values highlighted. */
+function ComparedConfiguration({ test }: { test: Test }) {
+  const spsa = test.type === "spsa";
+  const pairs = sidePairs(test).filter(
+    (pair) => !(pair.term === "Engine" && pair.dev?.key === pair.base?.key),
+  );
+  const valueCell = (cell: Cell | undefined, differs: boolean, dev: boolean) => {
+    if (!cell) return <TableCell className="text-muted-foreground">–</TableCell>;
+    const { isOverride, isEdited } = cellMarks(test, cell.paths);
+    return (
+      <TableCell className={cn("font-mono", differs && dev && "text-brand-tint font-medium")}>
+        <div className="flex items-center gap-2">
+          <span className="truncate">{cell.value}</span>
+          <Marks isOverride={isOverride} isEdited={isEdited} />
+        </div>
+      </TableCell>
+    );
+  };
+  return (
+    <div className="space-y-4">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-40">Setting</TableHead>
+            <TableHead className="text-brand-tint">
+              {spsa ? "Tuned configuration" : "Dev"}
+            </TableHead>
+            {!spsa && <TableHead>Base</TableHead>}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {pairs.map((pair) => {
+            const differs = !spsa && pair.dev?.key !== pair.base?.key;
+            return (
+              <TableRow key={pair.term} className={cn(differs && "bg-brand-soft")}>
+                <TableCell className="text-muted-foreground">{pair.term}</TableCell>
+                {valueCell(pair.dev, differs, true)}
+                {!spsa && valueCell(pair.base, differs, false)}
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      <TestWideList test={test} />
+    </div>
+  );
+}
+
+/** Variant C: the one list, with each Dev setting beside its Base counterpart. */
+function PairedConfiguration({ test }: { test: Test }) {
+  const spsa = test.type === "spsa";
+  const items: ReactNode[] = [];
+  for (const pair of sidePairs(test)) {
+    const same = pair.dev?.key === pair.base?.key;
+    if (pair.term === "Engine" && same) {
+      items.push(<ConfigItem key="Engine" test={test} term="Engine" value={test.engine} />);
+      items.push(<div key="Engine-filler" className="hidden border-b sm:block" />);
+      continue;
+    }
+    for (const [side, cell] of [
+      ["Dev", pair.dev],
+      ["Base", spsa ? undefined : pair.base],
+    ] as const) {
+      const term = `${side} ${pair.term === "Revision" ? "" : pair.term.toLowerCase()}`.trim();
+      items.push(
+        cell ? (
+          <ConfigItem key={term} test={test} term={term} value={cell.value} paths={cell.paths} />
+        ) : (
+          <div key={term} className="hidden border-b sm:block" />
+        ),
+      );
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <dl className="grid gap-x-6 text-sm sm:grid-cols-2">{items}</dl>
+      <TestWideList test={test} />
+    </div>
   );
 }

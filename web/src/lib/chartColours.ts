@@ -32,7 +32,7 @@ const FALLBACK = {
 };
 
 /** `#rrggbb` as `rgba(…)` with `alpha`. */
-function withAlpha(hex: string, alpha: number): string {
+export function withAlpha(hex: string, alpha: number): string {
   const value = Number.parseInt(hex.replace("#", ""), 16);
   return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
 }

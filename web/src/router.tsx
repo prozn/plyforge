@@ -213,6 +213,10 @@ const testRoute = createRoute({
     parse: ({ testId }) => ({ testId: Number(testId) }),
     stringify: ({ testId }) => ({ testId: String(testId) }),
   },
+  // PROTOTYPE: which layout variant to show.
+  validateSearch: (search: Record<string, unknown>): { variant?: string } => ({
+    variant: typeof search.variant === "string" ? search.variant : undefined,
+  }),
   component: TestReport,
 });
 

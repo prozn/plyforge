@@ -2,7 +2,7 @@
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
 import type { ResultsPoint, SpsaSample, SpsaSettings } from "@/api/generated/model";
-import { type ChartColours, useChartColours } from "@/lib/chartColours";
+import { type ChartColours, useChartColours, withAlpha } from "@/lib/chartColours";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
 import { eloSeries } from "./eloSeries";
 import { spsaSeries } from "./spsaProgress";
@@ -71,11 +71,30 @@ function label(u: uPlot, colour: string, text: string, x: number, y: number) {
 }
 
 /** Pairs by Dev's points, one bar per pentanomial bucket. */
-export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
+export function PentanomialChart({
+  pentanomial,
+  diverging = false,
+}: {
+  pentanomial: number[];
+  diverging?: boolean;
+}) {
   const colours = useChartColours();
   const options = useMemo<ChartOptions>(() => {
     const bars = uPlot.paths.bars;
     const axis = axisStyle(colours);
+    // PROTOTYPE: LL strong red … WW strong green.
+    const neutral = colours.bar;
+    const hues = [colours.fail, colours.fail, neutral, colours.pass, colours.pass];
+    const fills = [0.85, 0.4, 0.45, 0.4, 0.85].map((alpha, i) =>
+      withAlpha(hues[i] ?? neutral, alpha),
+    );
+    const strokes = hues.map((hue) => hue ?? neutral);
+    const disp = diverging
+      ? {
+          fill: { unit: 3 as const, values: () => fills },
+          stroke: { unit: 3 as const, values: () => strokes },
+        }
+      : undefined;
     return {
       height: 200,
       legend: { show: false },
@@ -99,7 +118,7 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
           label: "Pairs",
           stroke: colours.bar,
           fill: colours.barFill,
-          paths: bars?.({ size: [0.6, 64] }),
+          paths: bars?.({ size: [0.6, 64], disp }),
           points: { show: false },
         },
       ],
@@ -119,7 +138,7 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
         ],
       },
     };
-  }, [colours]);
+  }, [colours, diverging]);
   const data = useMemo<uPlot.AlignedData>(() => [[0, 1, 2, 3, 4], pentanomial], [pentanomial]);
   const ref = useUPlot(options, data);
   return <div ref={ref} data-testid="pentanomial-chart" />;
@@ -178,11 +197,22 @@ const lonePoint: uPlot.Series.Points.Show = (_u, _series, first, last) => first 
  * Elo and its 95% interval against pairs played, from the test's history: the
  * median-unbiased estimate for an SPRT test, the normal approximation otherwise.
  */
-export function EloChart({ points }: { points: ResultsPoint[] }) {
+export function EloChart({ points, toned = false }: { points: ResultsPoint[]; toned?: boolean }) {
   // The tooltip reads the latest points without drawing a new chart.
   const latest = useRef(points);
   latest.current = points;
-  const colours = useChartColours();
+  const base = useChartColours();
+  // PROTOTYPE: the dashboard's rule, green once the 95% interval is above 0, red below.
+  const last = eloSeries(points);
+  const lo = last.low.at(-1);
+  const hi = last.high.at(-1);
+  const tone =
+    !toned || lo == null || hi == null ? "neutral" : lo > 0 ? "pass" : hi < 0 ? "fail" : "neutral";
+  const colours = useMemo<ChartColours>(() => {
+    if (tone === "neutral") return base;
+    const hue = base[tone];
+    return { ...base, line: hue, lineSoft: withAlpha(hue, 0.7), band: withAlpha(hue, 0.14) };
+  }, [base, tone]);
   const options = useMemo<ChartOptions>(
     () => ({
       height: 260,
