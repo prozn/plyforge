@@ -2,6 +2,7 @@
 // variables, so they are read from the theme's tokens on the document root, and read
 // again when the system colour scheme changes.
 import { useEffect, useState } from "react";
+import type { Significance } from "./significance";
 
 export interface ChartColours {
   /** Axes, tick labels and reference lines. */
@@ -34,15 +35,12 @@ const FALLBACK = {
 export type EloColours = Pick<ChartColours, "line" | "lineSoft" | "band">;
 
 /**
- * The Elo chart's colours for its tone, as the dashboard's Elo trend colours it: green
+ * The Elo chart's colours for its significance, as the dashboard's Elo trend colours it: green
  * once Dev is ahead, red once behind, and the neutral line until then.
  */
-export function eloColours(
-  colours: ChartColours,
-  tone: "positive" | "negative" | "neutral",
-): EloColours {
-  if (tone === "neutral") return colours;
-  const hue = tone === "positive" ? colours.pass : colours.fail;
+export function eloColours(colours: ChartColours, significance: Significance): EloColours {
+  if (significance === "neutral") return colours;
+  const hue = significance === "positive" ? colours.pass : colours.fail;
   return { line: hue, lineSoft: withAlpha(hue, 0.7), band: withAlpha(hue, 0.14) };
 }
 

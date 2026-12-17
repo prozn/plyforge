@@ -8,6 +8,7 @@ import type { EloTrendPoint, SprtSettings, Test } from "@/api/generated/model";
 import { Floating } from "@/components/ui/floating";
 import { itemLink } from "@/components/ui/link";
 import { problemMessages } from "@/lib/problems";
+import { type Significance, significance } from "@/lib/significance";
 import { useDismiss } from "@/lib/useDismiss";
 import { cn } from "@/lib/utils";
 import {
@@ -18,9 +19,7 @@ import {
   planned,
   progress,
   relativeTime,
-  type Significance,
 } from "./dashboardLabels";
-import { eloTone } from "./eloSeries";
 import { CALLS, CONFIRMATIONS, type StateAction, TEST_ACTION_LABELS } from "./TestActions";
 import { controlActions, showsProgress, TEST_TYPE_LABELS } from "./testLabels";
 
@@ -397,7 +396,7 @@ export function EloChart({
   ].join(" ");
   const latest = trend.at(-1);
   const colour = { positive: "text-positive", negative: "text-negative", neutral: "text-progress" }[
-    eloTone(latest)
+    significance(latest)
   ];
   return (
     <svg

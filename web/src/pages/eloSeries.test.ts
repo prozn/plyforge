@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ResultsPoint } from "@/api/generated/model";
-import { eloSeries, eloTone } from "./eloSeries";
+import { eloSeries } from "./eloSeries";
 
 const AT = "2026-11-29T10:00:00Z";
 
@@ -36,17 +36,5 @@ describe("eloSeries", () => {
       low: [-11],
       high: [30],
     });
-  });
-});
-
-describe("eloTone", () => {
-  it.each([
-    [{ low: 0.5, high: 9 }, "positive"],
-    [{ low: -9, high: -0.5 }, "negative"],
-    [{ low: -3, high: 4 }, "neutral"],
-    [{ low: 0, high: 4 }, "neutral"],
-    [undefined, "neutral"],
-  ] as const)("calls %o %s", (interval, tone) => {
-    expect(eloTone(interval)).toBe(tone);
   });
 });

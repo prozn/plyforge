@@ -8,8 +8,9 @@ import {
   pentanomialFills,
   useChartColours,
 } from "@/lib/chartColours";
+import { significance } from "@/lib/significance";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
-import { eloSeries, eloTone } from "./eloSeries";
+import { eloSeries } from "./eloSeries";
 import { spsaSeries } from "./spsaProgress";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
@@ -85,7 +86,7 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
     const bars = uPlot.paths.bars;
     const axis = axisStyle(colours);
     const fills = pentanomialFills(colours);
-    // Each bar is its fill alone, with no outline.
+    // Each bar is outlined in its own fill, which darkens its edge as both are translucent.
     const perBar = { unit: 3 as const, values: () => fills };
     return {
       height: 200,
@@ -195,9 +196,9 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
   const last = series.low.length - 1;
   const low = series.low[last];
   const high = series.high[last];
-  const tone = eloTone(low === undefined || high === undefined ? undefined : { low, high });
+  const shown = significance(low === undefined || high === undefined ? undefined : { low, high });
   const themed = useChartColours();
-  const colours = useMemo(() => ({ ...themed, ...eloColours(themed, tone) }), [themed, tone]);
+  const colours = useMemo(() => ({ ...themed, ...eloColours(themed, shown) }), [themed, shown]);
   const options = useMemo<ChartOptions>(
     () => ({
       height: 260,
@@ -255,7 +256,12 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
   const ref = useUPlot(options, data);
   return (
     <div className="relative">
-      <div ref={ref} data-testid="elo-chart" data-points={points.length} data-tone={tone} />
+      <div
+        ref={ref}
+        data-testid="elo-chart"
+        data-points={points.length}
+        data-significance={shown}
+      />
       {points.length === 0 && (
         <p className="text-muted-foreground absolute inset-0 grid place-items-center text-sm">
           Elo appears once the first pairs finish.
