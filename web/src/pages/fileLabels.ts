@@ -34,8 +34,11 @@ export function sizeLabel(bytes: number): string {
   return `${shown} ${UNITS[unit]}`;
 }
 
-/** The orphaned files of a kind, such as `2 orphaned files, 1.5 KB`; null when none. */
-export function orphanedLabel(stored: StoredFiles): string | null {
+/** The orphaned files no live record names: how many, and their bytes. */
+export type Orphans = Pick<StoredFiles, "orphaned_files" | "orphaned_bytes">;
+
+/** Orphaned files, such as `2 orphaned files, 1.5 KB`; null when none. */
+export function orphanedLabel(stored: Orphans): string | null {
   const files = stored.orphaned_files;
   if (files === 0) return null;
   const noun = files === 1 ? "file" : "files";

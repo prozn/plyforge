@@ -41,7 +41,7 @@ describe("plyforgeBytes and allOrphans", () => {
   it("add up every kind of file", () => {
     const stored = storage({ total: 100 * GB, free: 60 * GB });
     expect(plyforgeBytes(stored)).toBe(6 * GB);
-    expect(allOrphans(stored)).toEqual({ bytes: 0, orphaned_files: 3, orphaned_bytes: 150 });
+    expect(allOrphans(stored)).toEqual({ orphaned_files: 3, orphaned_bytes: 150 });
   });
 });
 

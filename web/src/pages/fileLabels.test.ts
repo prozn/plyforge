@@ -12,11 +12,11 @@ describe("sizeLabel", () => {
 
 describe("orphanedLabel", () => {
   it("counts the orphaned files and their size, or says nothing when there are none", () => {
-    expect(orphanedLabel({ bytes: 0, orphaned_files: 0, orphaned_bytes: 0 })).toBeNull();
-    expect(orphanedLabel({ bytes: 9, orphaned_files: 1, orphaned_bytes: 1536 })).toBe(
+    expect(orphanedLabel({ orphaned_files: 0, orphaned_bytes: 0 })).toBeNull();
+    expect(orphanedLabel({ orphaned_files: 1, orphaned_bytes: 1536 })).toBe(
       "1 orphaned file, 1.5 KB",
     );
-    expect(orphanedLabel({ bytes: 0, orphaned_files: 1200, orphaned_bytes: 2048 })).toBe(
+    expect(orphanedLabel({ orphaned_files: 1200, orphaned_bytes: 2048 })).toBe(
       "1,200 orphaned files, 2 KB",
     );
   });

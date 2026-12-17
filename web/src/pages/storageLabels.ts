@@ -1,6 +1,6 @@
 // What the Storage page works out from the instance's storage totals and settings.
-import type { DiskSpace, InstanceStorage, StoredFiles } from "@/api/generated/model";
-import { sizeLabel } from "./fileLabels";
+import type { DiskSpace, InstanceStorage } from "@/api/generated/model";
+import { type Orphans, sizeLabel } from "./fileLabels";
 
 export type DiskPart = "books" | "networks" | "pgns" | "other";
 
@@ -19,15 +19,15 @@ export interface DiskShare {
  */
 export function diskShares(storage: InstanceStorage): DiskShare[] {
   const { books, networks, pgns, disk } = storage;
-  const counted = books.bytes + networks.bytes + pgns.bytes;
+  const counted = plyforgeBytes(storage);
   return [
     { part: "books", label: "Books", note: "Plain text", bytes: books.bytes },
     { part: "networks", label: "Networks", note: "As uploaded", bytes: networks.bytes },
     { part: "pgns", label: "PGNs", note: "Compressed", bytes: pgns.bytes },
     {
       part: "other",
-      label: "Everything else",
-      note: "Orphaned files and the rest of the disk",
+      label: "Other",
+      note: "Orphaned files, the database and anything else on this disk",
       // Never below zero, should the disk be measured as files are added.
       bytes: Math.max(0, disk.total_bytes - disk.free_bytes - counted),
     },
@@ -45,9 +45,8 @@ export function isLowOnSpace({ total_bytes, free_bytes }: DiskSpace): boolean {
 }
 
 /** The orphaned files of every kind together. */
-export function allOrphans({ books, networks, pgns }: InstanceStorage): StoredFiles {
+export function allOrphans({ books, networks, pgns }: InstanceStorage): Orphans {
   return {
-    bytes: 0,
     orphaned_files: books.orphaned_files + networks.orphaned_files + pgns.orphaned_files,
     orphaned_bytes: books.orphaned_bytes + networks.orphaned_bytes + pgns.orphaned_bytes,
   };

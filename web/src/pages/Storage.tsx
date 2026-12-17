@@ -7,7 +7,7 @@ import {
   useGetInstanceSettings,
   useGetInstanceStorage,
 } from "@/api/generated";
-import type { InstanceSettingsUpdate, InstanceStorage } from "@/api/generated/model";
+import type { DiskSpace, InstanceSettingsUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import { orphanedLabel, sizeLabel } from "./fileLabels";
 import {
   allOrphans,
   type DiskPart,
+  type DiskShare,
   diskShares,
   isLowOnSpace,
   mbEquivalent,
@@ -104,7 +105,7 @@ function DiskOverview() {
             <span className="text-foreground font-medium">{sizeLabel(plyforgeBytes(stored))}</span>
           </p>
         </div>
-        <DiskBar storage={stored} />
+        <DiskBar disk={disk} shares={shares} />
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-4">
           {shares.map(({ part, label, note, bytes }) => (
             <div key={part}>
@@ -132,16 +133,16 @@ function DiskOverview() {
 }
 
 /** The disk as a bar: each share of the used space, then the free space as the track. */
-function DiskBar({ storage }: { storage: InstanceStorage }) {
-  const total = storage.disk.total_bytes;
+function DiskBar({ disk, shares }: { disk: DiskSpace; shares: DiskShare[] }) {
+  const total = disk.total_bytes;
   if (total === 0) return null;
   return (
     <div
       role="img"
-      aria-label={`${sizeLabel(storage.disk.free_bytes)} free of ${sizeLabel(total)}`}
+      aria-label={`${sizeLabel(disk.free_bytes)} free of ${sizeLabel(total)}`}
       className="bg-progress-track flex h-4 gap-0.5 overflow-hidden rounded"
     >
-      {diskShares(storage)
+      {shares
         .filter(({ bytes }) => bytes > 0)
         .map(({ part, label, bytes }) => (
           <div
