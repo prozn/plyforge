@@ -33,15 +33,15 @@ import {
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { AuditTable } from "./AuditEntries";
+import { type ConfigPath, type SideValue, sideRows } from "./configurationRows";
 import { overriddenPaths } from "./defaultsLayers";
-import { shortSha } from "./Field";
 import { gameEndingRows } from "./gameEndings";
 import { Pager } from "./Pager";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
 import { mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
-import { type FormSettingPath, formatParameters, reportRows } from "./testSettings";
+import { formatParameters, reportRows } from "./testSettings";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
@@ -78,21 +78,22 @@ export function TestReport() {
   if (!test) return null;
 
   return (
-    <div className="max-w-5xl space-y-5">
+    <div className="space-y-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-muted-foreground w-full text-sm">
           {test.engine} · #{test.id} · {TEST_TYPE_LABELS[test.type]}
           {test.title && (
             <>
               {" · "}
-              {test.dev.ref} vs {test.base.ref}
+              <span className="text-brand-tint">{test.dev.ref}</span> vs {test.base.ref}
             </>
           )}
         </span>
         <h1 className="text-2xl font-semibold tracking-tight">
           {test.title || (
             <>
-              {test.dev.ref} <span className="text-muted-foreground">vs</span> {test.base.ref}
+              <span className="text-brand-tint">{test.dev.ref}</span>{" "}
+              <span className="text-muted-foreground">vs</span> {test.base.ref}
             </>
           )}
         </h1>
@@ -125,64 +126,65 @@ export function TestReport() {
         )}
       </header>
 
-      <div className="grid gap-4 md:grid-cols-[1fr_300px]">
+      <div className="grid items-start gap-4 md:grid-cols-[1fr_360px]">
         <div className="relative min-w-0">
           <CopyButton test={test} />
           <pre
-            className="bg-muted h-full rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
+            className="bg-muted rounded-lg border p-4 pr-20 font-mono text-sm leading-6 break-words whitespace-pre-wrap tabular-nums"
             data-testid="test-stats"
           >
             {statsLines(test).join("\n")}
           </pre>
         </div>
-        <Panel title="Pentanomial" note={`Pairs by Dev's points: ${PENTANOMIAL_LABELS.join(", ")}`}>
+        <Panel title="Pentanomial" hint={`Pairs by Dev's points: ${PENTANOMIAL_LABELS.join(", ")}`}>
           <PentanomialChart pentanomial={test.results.pentanomial} />
         </Panel>
       </div>
-
-      {test.sprt && (
-        <Panel title="LLR" note="By pairs played, between the bounds where the test stops">
-          <LlrChart
-            points={history?.points ?? []}
-            lower={test.sprt.lower}
-            upper={test.sprt.upper}
-          />
-        </Panel>
-      )}
 
       {test.spsa ? (
         <>
           <Panel
             title="Parameters"
-            note="(value − start) / c by Iterations played; click a name to show it alone"
+            hint="(value − start) / c by Iterations played; click a name to show it alone"
           >
             <SpsaChart spsa={test.spsa} samples={history?.samples ?? []} />
           </Panel>
           {test.spsa_progress && (
-            <Panel title="Parameter values" note="c is the magnitude of the next Perturbation">
+            <Panel title="Parameter values">
               <ParameterTable spsa={test.spsa} progress={test.spsa_progress} />
             </Panel>
           )}
         </>
       ) : (
-        <Panel
-          title={test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)"}
-          note="With its 95% interval, by pairs played"
-        >
-          <EloChart points={history?.points ?? []} />
-        </Panel>
+        <div className={cn("grid gap-4", test.sprt && "lg:grid-cols-2")}>
+          {test.sprt && (
+            <Panel title="LLR" hint="By pairs played, between the bounds where the test stops">
+              <LlrChart
+                points={history?.points ?? []}
+                lower={test.sprt.lower}
+                upper={test.sprt.upper}
+              />
+            </Panel>
+          )}
+          <Panel
+            title={test.sprt ? "Elo (median-unbiased)" : "Elo (normal approximation)"}
+            hint="With its 95% interval, by pairs played"
+          >
+            <EloChart points={history?.points ?? []} />
+          </Panel>
+        </div>
       )}
-
-      <Panel title="Workers" note="Blocked workers first">
-        <WorkersTable test={test} />
-      </Panel>
-
-      <Panel title="Game endings" note="Every ending counts as a normal result">
-        <GameEndingsList test={test} />
-      </Panel>
 
       <Panel title="Configuration">
         <Configuration test={test} />
+      </Panel>
+
+      <Panel title="Game endings" hint="Every ending counts as a normal result">
+        <GameEndingsList test={test} />
+      </Panel>
+
+      <Panel title="Workers">
+        <WorkersTable test={test} />
       </Panel>
 
       {me && <History testId={test.id} />}
@@ -208,11 +210,11 @@ function History({ testId }: { testId: number }) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
       data-testid="test-history"
     >
-      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 px-3 py-2 select-none group-open:border-b">
-        <h2 className="text-sm font-semibold">History</h2>
-        <span className="text-muted-foreground text-xs">
-          Who did what to this test, newest first
-        </span>
+      <summary
+        className="cursor-pointer px-3 py-2 select-none group-open:border-b"
+        title="Who did what to this test, newest first"
+      >
+        <h2 className="inline text-sm font-semibold">History</h2>
       </summary>
       <div className="p-3">
         <AuditTable entries={page?.items ?? []} />
@@ -282,12 +284,14 @@ export function StateBadge({ test }: { test: Test }) {
   );
 }
 
-function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+/** A titled card. A `hint` explaining it shows as the title's tooltip. */
+function Panel({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <section className="bg-card min-w-0 rounded-lg border">
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {note && <span className="text-muted-foreground text-xs">{note}</span>}
+      <div className="border-b px-3 py-2">
+        <h2 className={cn("text-sm font-semibold", hint && "cursor-help")} title={hint}>
+          {title}
+        </h2>
       </div>
       <div className="p-3">{children}</div>
     </section>
@@ -298,49 +302,107 @@ function dateTime(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
-/** A row of the Configuration. */
+/** A test-wide row of the Configuration. */
 interface ConfigRow {
   term: string;
   value: ReactNode;
   testId?: string;
   // The settings it shows, whose sources mark it as an Override or edited.
-  paths?: (FormSettingPath | "base.ref")[];
+  paths?: ConfigPath[];
+  // Kept to one line, for a value whose whole text is in its tooltip.
+  truncate?: boolean;
+}
+
+/** Whether the test's author overrode any of `paths`, and whether any was edited since. */
+function marksOf(test: Test, paths: ConfigPath[]) {
+  const overridden = overriddenPaths(test.type, test.overrides);
+  return {
+    // Base's Revision isn't in the defaults stack's Overrides, but its source says
+    // whether the author typed it.
+    isOverride: paths.some((path) =>
+      path === "base.ref" ? test.sources[path] === "override" : overridden.has(path),
+    ),
+    isEdited: paths.some((path) => test.sources[path] === "edited"),
+  };
 }
 
 /**
  * The test's settings as it was created, each marked where its author overrode it, even
- * with the default's own value, or where it was edited since.
+ * with the default's own value, or where it was edited since: what Dev and Base each
+ * play, beside the settings the whole test shares.
  */
 function Configuration({ test }: { test: Test }) {
-  const overridden = overriddenPaths(test.type, test.overrides);
-  const baseEngine: ConfigRow[] =
-    test.base_engine === test.engine ? [] : [{ term: "Base Engine", value: test.base_engine }];
-  const rows: ConfigRow[] = [
-    { term: "Engine", value: test.engine },
-    ...baseEngine,
-    {
-      term: "Dev",
-      value: (
-        <span className="font-mono text-[13px]">{`${test.dev.ref} (${shortSha(test.dev.sha)})`}</span>
-      ),
-      testId: "dev-revision",
-    },
-    {
-      term: "Base",
-      value: (
-        <span className="font-mono text-[13px]">{`${test.base.ref} (${shortSha(test.base.sha)})`}</span>
-      ),
-      testId: "base-revision",
-      paths: ["base.ref"],
-    },
-    { term: "Dev bench", value: benchLabel(test.dev.bench) },
-    { term: "Base bench", value: benchLabel(test.base.bench) },
+  return (
+    <div className="grid items-start gap-x-6 gap-y-4 lg:grid-cols-2">
+      <SideTable test={test} />
+      <dl className="grid min-w-0 grid-cols-1 text-sm" data-testid="test-wide-settings">
+        {testWideRows(test).map(({ term, value, testId, paths = [], truncate }) => (
+          <div key={term} className="flex items-center gap-3 border-b py-1.5">
+            <dt className="text-muted-foreground w-32 shrink-0 sm:w-44">{term}</dt>
+            <dd
+              className={cn("min-w-0 font-mono", truncate ? "truncate" : "wrap-anywhere")}
+              data-testid={testId}
+            >
+              {value}
+            </dd>
+            <ConfigTags {...marksOf(test, paths)} />
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/**
+ * Setting | Dev | Base, with Dev's value in the brand tint where it differs from Base's.
+ * An SPSA test has one column, its Tuned configuration.
+ */
+function SideTable({ test }: { test: Test }) {
+  const spsa = test.type === "spsa";
+  const cell = (side: SideValue | undefined, tinted: boolean) => (
+    <TableCell className={cn("font-mono", tinted && "text-brand-tint font-medium")}>
+      {side ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="wrap-anywhere" data-testid={side.testId}>
+            {side.value}
+          </span>
+          <ConfigTags {...marksOf(test, side.paths)} />
+        </div>
+      ) : (
+        <span className="text-muted-foreground">–</span>
+      )}
+    </TableCell>
+  );
+  return (
+    <Table className="table-fixed" data-testid="side-settings">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-28 sm:w-40">Setting</TableHead>
+          <TableHead className="text-brand-tint">{spsa ? "Tuned configuration" : "Dev"}</TableHead>
+          {!spsa && <TableHead>Base</TableHead>}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {sideRows(test).map((row) => (
+          <TableRow key={row.term}>
+            <TableCell className="text-muted-foreground">{row.term}</TableCell>
+            {cell(row.dev, row.differs)}
+            {!spsa && cell(row.base, false)}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** The settings the whole test shares, and when and by whom it was created. */
+function testWideRows(test: Test): ConfigRow[] {
+  return [
     { term: "Preset", value: test.preset ?? "None" },
     ...reportRows(test, "time"),
     { term: "Reference NPS", value: test.reference_nps.toLocaleString() },
     ...reportRows(test, "scaling"),
     ...reportRows(test, "rules"),
-    ...reportRows(test, "sides"),
     ...reportRows(test, "scheduling"),
     ...(test.sprt ? sprtRows(test.sprt) : []),
     ...(test.spsa ? spsaRows(test.spsa) : []),
@@ -348,31 +410,18 @@ function Configuration({ test }: { test: Test }) {
     { term: "Created", value: dateTime(test.created_at) },
     { term: "Finished", value: test.finished_at ? dateTime(test.finished_at) : "–" },
   ];
+}
+
+function ConfigTags({ isOverride, isEdited }: { isOverride: boolean; isEdited: boolean }) {
   return (
-    <dl className="grid gap-x-6 text-sm sm:grid-cols-2">
-      {rows.map(({ term, value, testId, paths = [] }) => {
-        // Base's Revision isn't in the defaults stack's Overrides, but its source says
-        // whether the author typed it.
-        const isOverride = paths.some((path) =>
-          path === "base.ref" ? test.sources[path] === "override" : overridden.has(path),
-        );
-        const isEdited = paths.some((path) => test.sources[path] === "edited");
-        return (
-          <div key={term} className="flex items-center gap-3 border-b py-1.5 last:border-b-0">
-            <dt className="text-muted-foreground w-28 shrink-0">{term}</dt>
-            <dd className="truncate font-mono" data-testid={testId}>
-              {value}
-            </dd>
-            {isOverride && (
-              <ConfigTag title="Set by the test's author" testId="override-tag">
-                Override
-              </ConfigTag>
-            )}
-            {isEdited && <ConfigTag title="Changed since the test was created">Edited</ConfigTag>}
-          </div>
-        );
-      })}
-    </dl>
+    <>
+      {isOverride && (
+        <ConfigTag title="Set by the test's author" testId="override-tag">
+          Override
+        </ConfigTag>
+      )}
+      {isEdited && <ConfigTag title="Changed since the test was created">Edited</ConfigTag>}
+    </>
   );
 }
 
@@ -388,16 +437,12 @@ function ConfigTag({
   return (
     <span
       title={title}
-      className="ml-auto inline-flex shrink-0 items-center rounded bg-warning-soft px-1.5 py-px text-[11px] font-medium text-warning ring-1 ring-warning/40"
+      className="inline-flex shrink-0 items-center rounded bg-warning-soft px-1.5 py-px font-sans text-[11px] font-medium text-warning ring-1 ring-warning/40"
       data-testid={testId}
     >
       {children}
     </span>
   );
-}
-
-function benchLabel(bench: number | null): string {
-  return bench === null ? "From the first worker" : bench.toLocaleString();
 }
 
 /**
@@ -516,7 +561,9 @@ function ParameterTable({ spsa, progress }: { spsa: SpsaSettings; progress: Spsa
           <TableHead className="text-right">Δ</TableHead>
           <TableHead className="text-right">Min</TableHead>
           <TableHead className="text-right">Max</TableHead>
-          <TableHead className="text-right">Current c</TableHead>
+          <TableHead className="text-right" title="c is the magnitude of the next Perturbation">
+            Current c
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -588,6 +635,7 @@ function spsaRows(spsa: SpsaSettings): ConfigRow[] {
       ),
       testId: "spsa-parameters",
       paths: ["parameters"],
+      truncate: true,
     },
   ];
 }

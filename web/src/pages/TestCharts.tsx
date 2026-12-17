@@ -2,9 +2,14 @@
 import { useMemo, useRef } from "react";
 import uPlot from "uplot";
 import type { ResultsPoint, SpsaSample, SpsaSettings } from "@/api/generated/model";
-import { type ChartColours, useChartColours } from "@/lib/chartColours";
+import {
+  type ChartColours,
+  eloColours,
+  pentanomialFills,
+  useChartColours,
+} from "@/lib/chartColours";
 import { type ChartOptions, useUPlot } from "@/lib/useUPlot";
-import { eloSeries } from "./eloSeries";
+import { eloSeries, eloTone } from "./eloSeries";
 import { spsaSeries } from "./spsaProgress";
 
 export const PENTANOMIAL_LABELS = ["LL", "LD", "WL+DD", "WD", "WW"];
@@ -70,12 +75,18 @@ function label(u: uPlot, colour: string, text: string, x: number, y: number) {
   ctx.restore();
 }
 
-/** Pairs by Dev's points, one bar per pentanomial bucket. */
+/**
+ * Pairs by Dev's points, one bar per pentanomial bucket, from red for the pairs Dev
+ * lost to green for those it won.
+ */
 export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
   const colours = useChartColours();
   const options = useMemo<ChartOptions>(() => {
     const bars = uPlot.paths.bars;
     const axis = axisStyle(colours);
+    const fills = pentanomialFills(colours);
+    // Each bar is its fill alone, with no outline.
+    const perBar = { unit: 3 as const, values: () => fills };
     return {
       height: 200,
       legend: { show: false },
@@ -97,9 +108,7 @@ export function PentanomialChart({ pentanomial }: { pentanomial: number[] }) {
         {},
         {
           label: "Pairs",
-          stroke: colours.bar,
-          fill: colours.barFill,
-          paths: bars?.({ size: [0.6, 64] }),
+          paths: bars?.({ size: [0.6, 64], disp: { fill: perBar, stroke: perBar } }),
           points: { show: false },
         },
       ],
@@ -182,7 +191,13 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
   // The tooltip reads the latest points without drawing a new chart.
   const latest = useRef(points);
   latest.current = points;
-  const colours = useChartColours();
+  const series = useMemo(() => eloSeries(points), [points]);
+  const last = series.low.length - 1;
+  const low = series.low[last];
+  const high = series.high[last];
+  const tone = eloTone(low === undefined || high === undefined ? undefined : { low, high });
+  const themed = useChartColours();
+  const colours = useMemo(() => ({ ...themed, ...eloColours(themed, tone) }), [themed, tone]);
   const options = useMemo<ChartOptions>(
     () => ({
       height: 260,
@@ -233,14 +248,14 @@ export function EloChart({ points }: { points: ResultsPoint[] }) {
     }),
     [colours],
   );
-  const data = useMemo<uPlot.AlignedData>(() => {
-    const { pairs, value, low, high } = eloSeries(points);
-    return [pairs, value, low, high];
-  }, [points]);
+  const data = useMemo<uPlot.AlignedData>(
+    () => [series.pairs, series.value, series.low, series.high],
+    [series],
+  );
   const ref = useUPlot(options, data);
   return (
     <div className="relative">
-      <div ref={ref} data-testid="elo-chart" data-points={points.length} />
+      <div ref={ref} data-testid="elo-chart" data-points={points.length} data-tone={tone} />
       {points.length === 0 && (
         <p className="text-muted-foreground absolute inset-0 grid place-items-center text-sm">
           Elo appears once the first pairs finish.

@@ -121,7 +121,7 @@ test("on a phone every page fits the screen", async ({ page }) => {
   await expectToFitTheScreen(page);
 });
 
-test("on a phone the test page stacks the pentanomial chart below the stats", async ({ page }) => {
+test("on a phone the test page stacks its panels and fits the screen", async ({ page }) => {
   await signIn(page);
   await page.goto(`/tests/${await createTest(page)}`);
   await expect(page.getByTestId("elo-chart")).toBeVisible();
@@ -134,6 +134,15 @@ test("on a phone the test page stacks the pentanomial chart below the stats", as
     expect(chart.y).toBeGreaterThanOrEqual(stats.y + stats.height);
     expect(chart.width).toBeGreaterThan(300);
   }
+  // The Dev | Base table fits its panel rather than scrolling within it.
+  const sides = page.getByTestId("side-settings");
+  await expect(sides).toContainText("Revision");
+  expect(
+    await sides.evaluate((table) => {
+      const container = table.parentElement;
+      return container ? container.scrollWidth - container.clientWidth : 0;
+    }),
+  ).toBeLessThanOrEqual(0);
   await expectToFitTheScreen(page);
 });
 

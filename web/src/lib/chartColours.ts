@@ -15,7 +15,6 @@ export interface ChartColours {
   band: string;
   /** Neutral data bars. */
   bar: string;
-  barFill: string;
   pass: string;
   fail: string;
 }
@@ -30,6 +29,38 @@ const FALLBACK = {
   negative: "#e06464",
   progress: "#8a9099",
 };
+
+/** The colours of the Elo chart's line, its interval bounds and the band between. */
+export type EloColours = Pick<ChartColours, "line" | "lineSoft" | "band">;
+
+/**
+ * The Elo chart's colours for its tone, as the dashboard's Elo trend colours it: green
+ * once Dev is ahead, red once behind, and the neutral line until then.
+ */
+export function eloColours(
+  colours: ChartColours,
+  tone: "positive" | "negative" | "neutral",
+): EloColours {
+  if (tone === "neutral") return colours;
+  const hue = tone === "positive" ? colours.pass : colours.fail;
+  return { line: hue, lineSoft: withAlpha(hue, 0.7), band: withAlpha(hue, 0.14) };
+}
+
+/**
+ * One fill per pentanomial bucket, LL to WW: strong red, soft red, neutral, soft
+ * green, strong green.
+ */
+export function pentanomialFills(colours: ChartColours): string[] {
+  const strong = 0.85;
+  const soft = 0.5;
+  return [
+    withAlpha(colours.fail, strong),
+    withAlpha(colours.fail, soft),
+    withAlpha(colours.bar, soft),
+    withAlpha(colours.pass, soft),
+    withAlpha(colours.pass, strong),
+  ];
+}
 
 /** `#rrggbb` as `rgba(…)` with `alpha`. */
 function withAlpha(hex: string, alpha: number): string {
@@ -56,7 +87,6 @@ function read(): ChartColours {
     lineSoft: withAlpha(muted, 0.8),
     band: withAlpha(foreground, 0.08),
     bar: progress,
-    barFill: withAlpha(progress, 0.6),
     pass: token("--positive", FALLBACK.positive),
     fail: token("--negative", FALLBACK.negative),
   };

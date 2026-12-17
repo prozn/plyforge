@@ -148,7 +148,9 @@ test("an SPSA test has one Tuned configuration, which its clone keeps", async ({
   const created = new URL(page.url()).pathname;
   const revision = /^main \([0-9a-f]{8}\)$/;
   await expect(page.getByTestId("dev-revision")).toHaveText(revision);
-  await expect(page.getByTestId("base-revision")).toHaveText(revision);
+  // The page shows the one Tuned configuration, with no Base beside it.
+  await expect(page.getByTestId("side-settings")).toContainText("Tuned configuration");
+  await expect(page.getByTestId("base-revision")).toHaveCount(0);
   const test = await (await page.request.get(`/api/v1${created}`)).json();
   expect([test.dev_hash, test.base_hash]).toEqual([32, 32]);
 

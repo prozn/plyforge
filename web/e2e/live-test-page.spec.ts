@@ -104,12 +104,19 @@ function pixelsOf(page: Page, testId: string, colour: Rgb): Promise<number> {
     }, colour);
 }
 
-/** The Elo line's colour: the theme's --foreground, which the chart draws it in. */
+/**
+ * The Elo line's colour: the theme's --positive once Dev is ahead, --negative once
+ * behind, and --foreground until then, by the tone the chart says it shows.
+ */
 async function eloLine(page: Page): Promise<Rgb> {
-  const hex = await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue("--foreground").trim(),
+  const tone = await page.getByTestId("elo-chart").getAttribute("data-tone");
+  const token =
+    tone === "positive" ? "--positive" : tone === "negative" ? "--negative" : "--foreground";
+  const hex = await page.evaluate(
+    (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
+    token,
   );
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`--foreground is not a hex colour: ${hex}`);
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`${token} is not a hex colour: ${hex}`);
   const value = Number.parseInt(hex.slice(1), 16);
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
 }
