@@ -668,6 +668,14 @@ export interface DisableWorker {
 }
 
 /**
+ * A disk's size and the space free on it, in bytes.
+ */
+export interface DiskSpace {
+  free_bytes: number;
+  total_bytes: number;
+}
+
+/**
  * Settings each side of a test has its own value of.
  */
 export interface SideSettings {
@@ -1386,10 +1394,11 @@ export interface StoredFiles {
 }
 
 /**
- * What the instance stores under `/data` for each kind of file.
+ * What the instance stores under `/data` for each kind of file, and the disk it is on.
  */
 export interface InstanceStorage {
   books: StoredFiles;
+  disk: DiskSpace;
   networks: StoredFiles;
   pgns: StoredFiles;
 }

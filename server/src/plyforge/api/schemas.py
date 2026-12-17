@@ -1153,8 +1153,16 @@ class StoredFiles(Model):
     orphaned_bytes: int
 
 
+class DiskSpace(Model):
+    """A disk's size and the space free on it, in bytes."""
+
+    total_bytes: int
+    # What the instance may still use, leaving out any space reserved for the system.
+    free_bytes: int
+
+
 class InstanceStorage(Model):
-    """What the instance stores under `/data` for each kind of file."""
+    """What the instance stores under `/data` for each kind of file, and the disk it is on."""
 
     # The plain text of live Books.
     books: StoredFiles
@@ -1162,6 +1170,8 @@ class InstanceStorage(Model):
     networks: StoredFiles
     # Saved PGNs, gzip-compressed as their workers uploaded them.
     pgns: StoredFiles
+    # The disk holding `/data`, whatever else is on it.
+    disk: DiskSpace
 
 
 class InstanceTotals(Model):

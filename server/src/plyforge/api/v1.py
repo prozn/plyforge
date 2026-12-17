@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterable
 from http import HTTPStatus
 
+import anyio
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
 from pydantic import JsonValue
@@ -21,6 +22,7 @@ from plyforge.api.deps import (
     Viewer,
 )
 from plyforge.api.schemas import (
+    DiskSpace,
     InstanceEvent,
     InstanceSettings,
     InstanceSettingsUpdate,
@@ -34,6 +36,7 @@ from plyforge.api.schemas import (
 from plyforge.api.tests import GAMES_PER_PAIR, prune_pgns
 from plyforge.audit import CREDENTIAL_SET, INSTANCE
 from plyforge.defaults import INSTANCE_DEFAULTS, InstanceDefaults, instance_issues, layer_changes
+from plyforge.file_store import disk_space
 from plyforge.github import OAuthApp, callback_url
 from plyforge.problems import RESPONSES, Invalid, Problem
 from plyforge.settings import Settings
@@ -191,12 +194,14 @@ async def set_instance_defaults(
 
 @router.get("/instance/storage", tags=["instance"])
 async def get_instance_storage(_: AdminUser, db: Db, services: ServicesDep) -> InstanceStorage:
-    """How much disk the instance's Books, Networks and PGNs take, and the orphaned
-    files of each that no live record names."""
+    """How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+    each that no live record names, and the size and free space of the disk they are on."""
+    disk = await anyio.to_thread.run_sync(disk_space, services.settings.data_dir)
     return InstanceStorage(
         books=StoredFiles.model_validate(await services.books.disk_usage(db)),
         networks=StoredFiles.model_validate(await services.networks.disk_usage(db)),
         pgns=StoredFiles.model_validate(await services.pgns.disk_usage(db)),
+        disk=DiskSpace.model_validate(disk),
     )
 
 

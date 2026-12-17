@@ -690,8 +690,8 @@ export const getGetInstanceStorageUrl = () => {
 };
 
 /**
- * How much disk the instance's Books, Networks and PGNs take, and the orphaned
- * files of each that no live record names.
+ * How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+ * each that no live record names, and the size and free space of the disk they are on.
  * @summary Get Instance Storage
  */
 export const getInstanceStorage = async (
@@ -734,8 +734,8 @@ export type GetInstanceStorageQueryResult = NonNullable<
 export type GetInstanceStorageQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
- * How much disk the instance's Books, Networks and PGNs take, and the orphaned
- * files of each that no live record names.
+ * How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+ * each that no live record names, and the size and free space of the disk they are on.
  * @summary Get Instance Storage
  */
 export function useGetInstanceStorage<
@@ -757,8 +757,8 @@ export function useGetInstanceStorage<
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * How much disk the instance's Books, Networks and PGNs take, and the orphaned
- * files of each that no live record names.
+ * How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+ * each that no live record names, and the size and free space of the disk they are on.
  * @summary Get Instance Storage
  */
 export function useGetInstanceStorage<
@@ -782,8 +782,8 @@ export function useGetInstanceStorage<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * How much disk the instance's Books, Networks and PGNs take, and the orphaned
- * files of each that no live record names.
+ * How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+ * each that no live record names, and the size and free space of the disk they are on.
  * @summary Get Instance Storage
  */
 export function useGetInstanceStorage<
@@ -797,8 +797,8 @@ export function useGetInstanceStorage<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * How much disk the instance's Books, Networks and PGNs take, and the orphaned
- * files of each that no live record names.
+ * How much disk the instance's Books, Networks and PGNs take, the orphaned files of
+ * each that no live record names, and the size and free space of the disk they are on.
  * @summary Get Instance Storage
  */
 export function useGetInstanceStorage<

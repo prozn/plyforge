@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { type FormEvent, useState } from "react";
 import {
   getGetInstanceSettingsQueryKey,
   getGetInstanceStorageQueryKey,
@@ -7,25 +7,41 @@ import {
   useGetInstanceSettings,
   useGetInstanceStorage,
 } from "@/api/generated";
-import type { InstanceSettingsUpdate } from "@/api/generated/model";
+import type { InstanceSettingsUpdate, InstanceStorage } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { statLabel, statValue } from "@/components/ui/stat";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 import { orphanedLabel, sizeLabel } from "./fileLabels";
+import {
+  allOrphans,
+  type DiskPart,
+  diskShares,
+  isLowOnSpace,
+  mbEquivalent,
+  plyforgeBytes,
+  tightensRetention,
+} from "./storageLabels";
 
 /**
- * Storage, for admins: how long PGNs are kept, the disk each kind of file takes and the
- * largest Book and Network.
+ * Storage, for admins: the disk `/data` is on and what uses it, how long PGNs are kept and
+ * the largest Book and Network members may add.
  */
 export function Storage() {
   return (
-    <div className="grid max-w-3xl gap-4">
+    <>
       <PageHeader title="Storage" />
-      <PgnRetention />
-      <DiskUsage />
-      <UploadLimits />
-    </div>
+      <div className="grid gap-6">
+        <DiskOverview />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <PgnRetention />
+          <UploadLimits />
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -44,13 +60,151 @@ function useUpdateSettings() {
   });
 }
 
+const FILLS: Record<DiskPart, string> = {
+  books: "bg-series-1",
+  networks: "bg-series-2",
+  pgns: "bg-series-3",
+  other: "bg-progress/40",
+};
+
+/** Free space on the disk holding `/data`, a bar of what uses the rest, and the orphaned
+ * files no live record names. */
+function DiskOverview() {
+  const storage = useGetInstanceStorage();
+  if (storage.isError) {
+    return (
+      <p className="text-negative text-sm" role="alert">
+        Couldn't read the disk usage. Reload the page to try again.
+      </p>
+    );
+  }
+  if (!storage.data) return null;
+  const stored = storage.data;
+  const { disk } = stored;
+  const low = isLowOnSpace(disk);
+  const shares = diskShares(stored);
+  const orphans = orphanedLabel(allOrphans(stored));
+
+  return (
+    <Card>
+      <CardContent className="grid gap-5">
+        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+          <div>
+            <h2 className={statLabel}>Free disk space</h2>
+            <p className={cn(statValue, low && "text-negative")}>
+              {sizeLabel(disk.free_bytes)}{" "}
+              <span className="text-muted-foreground text-sm font-normal tracking-normal">
+                of {sizeLabel(disk.total_bytes)}
+                {low && " · running low"}
+              </span>
+            </p>
+          </div>
+          <p className="text-muted-foreground text-sm">
+            Plyforge's files take{" "}
+            <span className="text-foreground font-medium">{sizeLabel(plyforgeBytes(stored))}</span>
+          </p>
+        </div>
+        <DiskBar storage={stored} />
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-4">
+          {shares.map(({ part, label, note, bytes }) => (
+            <div key={part}>
+              <dt className="flex items-center gap-2 text-sm">
+                <span aria-hidden className={cn("inline-block size-2.5 rounded-sm", FILLS[part])} />
+                {label}
+              </dt>
+              <dd className="mt-1 text-lg font-semibold tabular-nums">{sizeLabel(bytes)}</dd>
+              <dd className="text-muted-foreground text-xs">{note}</dd>
+            </div>
+          ))}
+        </dl>
+        {orphans && (
+          <p className="bg-warning-soft rounded-md px-3 py-2 text-sm">
+            <span className="text-warning font-medium">{orphans}.</span>{" "}
+            <span className="text-muted-foreground">
+              They are in <code>/data</code>, but no live Book, Network or test names them, such as
+              a deleted Book's file that could not be removed.
+            </span>
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The disk as a bar: each share of the used space, then the free space as the track. */
+function DiskBar({ storage }: { storage: InstanceStorage }) {
+  const total = storage.disk.total_bytes;
+  if (total === 0) return null;
+  return (
+    <div
+      role="img"
+      aria-label={`${sizeLabel(storage.disk.free_bytes)} free of ${sizeLabel(total)}`}
+      className="bg-progress-track flex h-4 gap-0.5 overflow-hidden rounded"
+    >
+      {diskShares(storage)
+        .filter(({ bytes }) => bytes > 0)
+        .map(({ part, label, bytes }) => (
+          <div
+            key={part}
+            title={`${label}: ${sizeLabel(bytes)}`}
+            // At least a sliver, so a small share still shows.
+            className={cn("min-w-1", FILLS[part])}
+            style={{ width: `${(bytes / total) * 100}%` }}
+          />
+        ))}
+    </div>
+  );
+}
+
 /** A retention limit as typed: a whole number, or null for none when left blank. */
 function limitOf(text: FormDataEntryValue | null): number | null {
   const trimmed = String(text ?? "").trim();
   return trimmed === "" ? null : Number(trimmed);
 }
 
-/** The two PGN retention rules, each off when left blank. */
+/** A number input with its unit inside the box and, for MB, its size in GB beside it. */
+function Amount({
+  id,
+  name,
+  unit,
+  defaultValue,
+  placeholder,
+  required,
+}: {
+  id: string;
+  name: string;
+  unit: "days" | "MB";
+  defaultValue: number | null;
+  placeholder?: string;
+  required?: boolean;
+}) {
+  const [text, setText] = useState(String(defaultValue ?? ""));
+  const equivalent = unit === "MB" ? mbEquivalent(text) : null;
+  return (
+    <div className="flex items-center gap-3">
+      <div className="relative w-44">
+        <Input
+          id={id}
+          name={name}
+          type="number"
+          min={1}
+          required={required}
+          defaultValue={defaultValue ?? ""}
+          placeholder={placeholder}
+          onChange={(event) => setText(event.target.value)}
+          className="pr-14"
+        />
+        <span className="text-muted-foreground pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm">
+          {unit}
+        </span>
+      </div>
+      {equivalent && <span className="text-muted-foreground text-sm">{equivalent}</span>}
+    </div>
+  );
+}
+
+/** The two PGN retention rules, each off when left blank. Adding or lowering one deletes
+ * PGNs as soon as it is saved, so that asks first. */
 function PgnRetention() {
   const settings = useGetInstanceSettings().data;
   const mutation = useUpdateSettings();
@@ -58,95 +212,64 @@ function PgnRetention() {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!settings) return;
     const form = new FormData(event.currentTarget);
-    mutation.mutate({
+    const after = {
       pgn_retention_days: limitOf(form.get("pgn_retention_days")),
       pgn_max_mb: limitOf(form.get("pgn_max_mb")),
-    });
+    };
+    if (
+      tightensRetention(settings, after) &&
+      !window.confirm("This deletes the PGNs outside the new limits now. It can't be undone.")
+    ) {
+      return;
+    }
+    mutation.mutate(after);
   }
 
   return (
-    <section className="grid gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-semibold">PGN retention</h2>
-        <p className="text-muted-foreground text-sm">
-          Tests that save PGNs keep them until these delete them, finished tests' only, oldest
-          first. Leave one blank to keep PGNs regardless.
-        </p>
-      </div>
-      <form onSubmit={save} className="grid max-w-sm gap-3">
-        <Field label="Delete PGNs this many days after a test finishes">
-          {(id) => (
-            <Input
-              id={id}
-              name="pgn_retention_days"
-              type="number"
-              min={1}
-              defaultValue={settings.pgn_retention_days ?? ""}
-            />
-          )}
-        </Field>
-        <Field label="Keep all PGNs within this many MB">
-          {(id) => (
-            <Input
-              id={id}
-              name="pgn_max_mb"
-              type="number"
-              min={1}
-              defaultValue={settings.pgn_max_mb ?? ""}
-            />
-          )}
-        </Field>
-        <Button type="submit" variant="outline" disabled={mutation.isPending}>
-          Save retention
-        </Button>
-        <FormError error={mutation.error} />
-      </form>
-    </section>
-  );
-}
-
-/**
- * The disk each kind of file takes under `/data`, each file counted once, with the orphaned
- * files no live record names.
- */
-function DiskUsage() {
-  const storage = useGetInstanceStorage().data;
-  if (!storage) return null;
-  const kinds = [
-    { label: "Books", stored: storage.books, note: "plain text" },
-    { label: "Networks", stored: storage.networks, note: "as uploaded" },
-    { label: "PGNs", stored: storage.pgns, note: "compressed" },
-  ];
-  const orphaned = kinds.some(({ stored }) => stored.orphaned_files > 0);
-  return (
-    <section className="grid gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-semibold">Disk usage</h2>
-        <p className="text-muted-foreground text-sm">
-          The disk the instance's files take, each file once however many use it.
-        </p>
-      </div>
-      <dl className="grid max-w-md grid-cols-[auto_1fr_auto] gap-x-4 gap-y-1 text-sm">
-        {kinds.map(({ label, stored, note }) => {
-          const orphans = orphanedLabel(stored);
-          return (
-            <div key={label} className="contents">
-              <dt className="font-medium">{label}</dt>
-              <dd className="text-muted-foreground">{note}</dd>
-              <dd className="text-right tabular-nums">{sizeLabel(stored.bytes)}</dd>
-              {orphans && <dd className="col-span-3 text-warning">{orphans}</dd>}
-            </div>
-          );
-        })}
-      </dl>
-      {orphaned && (
-        <p className="text-muted-foreground max-w-md text-sm">
-          Orphaned files are in <code>/data</code> but no live Book, Network or test names them,
-          such as a deleted Book's file that could not be removed. They are not in the totals above.
-        </p>
-      )}
-    </section>
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>PGN retention</h2>
+        </CardTitle>
+        <CardDescription>
+          Deletes the PGNs of ended tests, oldest first. Running tests keep theirs.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={save} className="grid gap-4">
+          <Field label="Delete after a test ends" hint="Blank keeps them whatever their age.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="pgn_retention_days"
+                unit="days"
+                defaultValue={settings.pgn_retention_days}
+                placeholder="Never"
+              />
+            )}
+          </Field>
+          <Field label="Keep all PGNs within" hint="Blank sets no limit.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="pgn_max_mb"
+                unit="MB"
+                defaultValue={settings.pgn_max_mb}
+                placeholder="No limit"
+              />
+            )}
+          </Field>
+          <FormError error={mutation.error} />
+          <div>
+            <Button type="submit" variant="outline" disabled={mutation.isPending}>
+              Save retention
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -166,43 +289,47 @@ function UploadLimits() {
   }
 
   return (
-    <section className="grid gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-semibold">Upload limits</h2>
-        <p className="text-muted-foreground text-sm">
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Upload limits</h2>
+        </CardTitle>
+        <CardDescription>
           The largest file of each kind members may add. Files already added stay.
-        </p>
-      </div>
-      <form onSubmit={save} className="grid max-w-sm gap-3">
-        <Field label="Largest Book, in MB of plain text">
-          {(id) => (
-            <Input
-              id={id}
-              name="max_book_mb"
-              type="number"
-              min={1}
-              required
-              defaultValue={settings.max_book_mb}
-            />
-          )}
-        </Field>
-        <Field label="Largest Network, in MB as uploaded">
-          {(id) => (
-            <Input
-              id={id}
-              name="max_network_mb"
-              type="number"
-              min={1}
-              required
-              defaultValue={settings.max_network_mb}
-            />
-          )}
-        </Field>
-        <Button type="submit" variant="outline" disabled={mutation.isPending}>
-          Save upload limits
-        </Button>
-        <FormError error={mutation.error} />
-      </form>
-    </section>
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={save} className="grid gap-4">
+          <Field label="Largest Book" hint="Measured as plain text.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="max_book_mb"
+                unit="MB"
+                required
+                defaultValue={settings.max_book_mb}
+              />
+            )}
+          </Field>
+          <Field label="Largest Network" hint="Measured as uploaded.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="max_network_mb"
+                unit="MB"
+                required
+                defaultValue={settings.max_network_mb}
+              />
+            )}
+          </Field>
+          <FormError error={mutation.error} />
+          <div>
+            <Button type="submit" variant="outline" disabled={mutation.isPending}>
+              Save upload limits
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

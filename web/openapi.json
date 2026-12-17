@@ -1542,6 +1542,25 @@
         "title": "DisableWorker",
         "type": "object"
       },
+      "DiskSpace": {
+        "description": "A disk's size and the space free on it, in bytes.",
+        "properties": {
+          "free_bytes": {
+            "title": "Free Bytes",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_bytes",
+          "free_bytes"
+        ],
+        "title": "DiskSpace",
+        "type": "object"
+      },
       "DraftOverrides": {
         "additionalProperties": false,
         "description": "A test draft's Overrides: test-wide settings, and per-side ones as the type plays\nthem. A Fixed-games or SPRT test gives each side's under `dev` and `base`; an SPSA\ntest, whose one configuration plays both sides, gives them without a side, as a\nPreset does.",
@@ -3036,10 +3055,13 @@
         "type": "object"
       },
       "InstanceStorage": {
-        "description": "What the instance stores under `/data` for each kind of file.",
+        "description": "What the instance stores under `/data` for each kind of file, and the disk it is on.",
         "properties": {
           "books": {
             "$ref": "#/components/schemas/StoredFiles"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/DiskSpace"
           },
           "networks": {
             "$ref": "#/components/schemas/StoredFiles"
@@ -3051,7 +3073,8 @@
         "required": [
           "books",
           "networks",
-          "pgns"
+          "pgns",
+          "disk"
         ],
         "title": "InstanceStorage",
         "type": "object"
@@ -11483,7 +11506,7 @@
     },
     "/api/v1/instance/storage": {
       "get": {
-        "description": "How much disk the instance's Books, Networks and PGNs take, and the orphaned\nfiles of each that no live record names.",
+        "description": "How much disk the instance's Books, Networks and PGNs take, the orphaned files of\neach that no live record names, and the size and free space of the disk they are on.",
         "operationId": "get_instance_storage",
         "responses": {
           "200": {
