@@ -289,7 +289,8 @@ function Engines({ user }: { user: UserProfile }) {
           <Link
             to={engineDetailsPath(me !== null)}
             params={{ slug: engine.slug }}
-            className={cn(itemLink, "font-medium")}
+            className={cn(itemLink, "min-w-0 truncate font-medium")}
+            title={engine.name}
           >
             {engine.name}
           </Link>
