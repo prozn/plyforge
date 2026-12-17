@@ -1,23 +1,25 @@
-import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  type UseMutationResult,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useState } from "react";
 import {
   createInvite,
   createPasswordReset,
-  getGetInstanceSettingsQueryKey,
   getListInvitesQueryKey,
   getListUsersQueryKey,
   rejectUser,
   revokeInvite,
-  updateInstanceSettings,
   updateUser,
-  useGetInstanceSettings,
   useListInvites,
   useListUsers,
 } from "@/api/generated";
-import type { InstanceSettingsUpdate, InviteCreate, User, UserUpdate } from "@/api/generated/model";
+import type { InviteCreate, User, UserUpdate } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -86,23 +88,46 @@ function RoleSelect({
   );
 }
 
-/** Users, for admins: who joins, their roles and access, and how people sign in. Each
- * member's contribution is on their user page, linked from the Leaderboard. */
+/** Users, for admins: who is waiting to join, every account's role and access, and the
+ * Invites not yet used. Who may join and how people sign in are on Access. Each member's
+ * contribution is on their user page, linked from the Leaderboard. */
 export function Users() {
+  const [inviting, setInviting] = useState(false);
+  const [invitesOffset, setInvitesOffset] = useState(0);
+  const queryClient = useQueryClient();
+  const create = useMutation({
+    mutationFn: (body: InviteCreate) => createInvite(body),
+    onSuccess: () => {
+      setInviting(false);
+      setInvitesOffset(0);
+      return queryClient.invalidateQueries({ queryKey: getListInvitesQueryKey() });
+    },
+  });
+
   return (
     <>
-      <PageHeader title="Users" />
-      <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
-        <section className="grid content-start gap-6">
-          <Pending />
-          <Accounts />
-        </section>
-        <aside className="grid content-start gap-6">
-          <Invites />
-          <Registration />
-          <PublicViewSettings />
-          <GitHubSignIn />
-        </aside>
+      <PageHeader title="Users">
+        <Button
+          variant="outline"
+          onClick={() => {
+            setInviting(!inviting);
+            create.reset();
+          }}
+        >
+          {inviting ? "Close" : "Create Invite"}
+        </Button>
+      </PageHeader>
+      <div className="grid gap-6">
+        {inviting && <InviteForm create={create} />}
+        {create.data && (
+          <OneTimeLink
+            title="Copy this Invite link now: it won't be shown again. It works once."
+            link={create.data.link}
+          />
+        )}
+        <Pending />
+        <Accounts />
+        <Invites offset={invitesOffset} onOffset={setInvitesOffset} />
       </div>
     </>
   );
@@ -277,26 +302,13 @@ function Accounts() {
   );
 }
 
-function Invites() {
-  const [offset, setOffset] = useState(0);
-  const invites = useListInvites(
-    { limit: INVITES_PAGE, offset },
-    { query: { placeholderData: keepPreviousData } },
-  ).data;
-  const queryClient = useQueryClient();
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: getListInvitesQueryKey() });
-  const create = useMutation({
-    mutationFn: (body: InviteCreate) => createInvite(body),
-    onSuccess: () => {
-      setOffset(0);
-      return invalidate();
-    },
-  });
-  const revoke = useMutation({
-    mutationFn: (id: number) => revokeInvite(id),
-    onSuccess: invalidate,
-  });
-
+/** Creating an Invite: the role it joins with and how long it works. The page shows the
+ * link once it is made. */
+function InviteForm({
+  create,
+}: {
+  create: UseMutationResult<Awaited<ReturnType<typeof createInvite>>, Error, InviteCreate>;
+}) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -306,13 +318,16 @@ function Invites() {
     });
   }
 
-  const now = Date.now();
   return (
     <Card>
       <CardHeader>
         <CardTitle>
-          <h2>Invite someone</h2>
+          <h2>Create an Invite</h2>
         </CardTitle>
+        <CardDescription>
+          A link that lets one person join with the role you choose, without waiting for approval.
+          It works once.
+        </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
         <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
@@ -335,211 +350,55 @@ function Invites() {
             Create Invite
           </Button>
         </form>
-        <FormError error={create.error ?? revoke.error} />
-        {create.data && (
-          <OneTimeLink
-            title="Copy this Invite link now: it won't be shown again. It works once."
-            link={create.data.link}
-          />
-        )}
-        {invites && invites.total > 0 && (
-          <>
-            <ul className="bg-card divide-y rounded-md border text-sm">
-              {invites.items.map((invite) => {
-                const expired = Date.parse(invite.expires_at) <= now;
-                return (
-                  <li key={invite.id} className="flex items-center gap-2 p-2">
-                    <div className="mr-auto">
-                      <p>{ROLE_LABELS[invite.role]}</p>
-                      <p className="text-muted-foreground text-xs">
-                        {expired ? "Expired" : `Expires ${formatTime(invite.expires_at)}`} · by{" "}
-                        {invite.created_by}
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={revoke.isPending}
-                      onClick={() => revoke.mutate(invite.id)}
-                    >
-                      Revoke
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-            <Pager page={invites} size={INVITES_PAGE} onOffset={setOffset} newestFirst />
-          </>
-        )}
+        <FormError error={create.error} />
       </CardContent>
     </Card>
   );
 }
 
-/** Changes instance settings, keeping every card's copy of them current. */
-function useUpdateInstanceSettings() {
+/** The Invites not yet used, newest first, each revocable. Hidden while there are none. */
+function Invites({ offset, onOffset }: { offset: number; onOffset: (offset: number) => void }) {
+  const invites = useListInvites(
+    { limit: INVITES_PAGE, offset },
+    { query: { placeholderData: keepPreviousData } },
+  ).data;
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: InstanceSettingsUpdate) => updateInstanceSettings(body),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(getGetInstanceSettingsQueryKey(), updated);
-    },
+  const revoke = useMutation({
+    mutationFn: (id: number) => revokeInvite(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: getListInvitesQueryKey() }),
   });
-}
+  if (!invites || invites.total === 0) return null;
 
-function PublicViewSettings() {
-  const settings = useGetInstanceSettings().data;
-  const change = useUpdateInstanceSettings();
-  if (!settings) return null;
+  const now = Date.now();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>Public view</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-2 text-sm">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={settings.public_view}
-            disabled={change.isPending}
-            onChange={(event) => change.mutate({ public_view: event.target.checked })}
-          />
-          Enable Public view
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={settings.allow_search_engines}
-            disabled={change.isPending}
-            onChange={(event) => change.mutate({ allow_search_engines: event.target.checked })}
-          />
-          Allow search engines
-        </label>
-        <FormError error={change.error} />
-      </CardContent>
-    </Card>
-  );
-}
-
-function Registration() {
-  const settings = useGetInstanceSettings().data;
-  const id = useId();
-  const change = useUpdateInstanceSettings();
-  if (!settings) return null;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>Registration</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-2 text-sm">
-        <label htmlFor={id} className="flex items-center gap-2">
-          <input
-            id={id}
-            type="checkbox"
-            checked={settings.open_registration}
-            disabled={change.isPending}
-            onChange={(event) => change.mutate({ open_registration: event.target.checked })}
-          />
-          Open registration
-        </label>
-        <p className="text-muted-foreground text-xs">
-          People may register without an Invite, at {window.location.origin}/register. You approve
-          each new account before it can be used.
-        </p>
-        <FormError error={change.error} />
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The OAuth app GitHub sign-in uses. An admin registers it at GitHub with the callback
- * URL shown, then turns sign-in on. The secret is write-only. */
-function GitHubSignIn() {
-  const settings = useGetInstanceSettings().data;
-  const enabledId = useId();
-  const change = useUpdateInstanceSettings();
-  if (!settings) return null;
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const secretInput = event.currentTarget.elements.namedItem("github_client_secret");
-    const form = new FormData(event.currentTarget);
-    const clientId = String(form.get("github_client_id")).trim();
-    const secret = String(form.get("github_client_secret"));
-    change.mutate(
-      { github_client_id: clientId || undefined, github_client_secret: secret || undefined },
-      {
-        onSuccess: () => {
-          if (secretInput instanceof HTMLInputElement) secretInput.value = "";
-        },
-      },
-    );
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>GitHub sign-in</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-4 text-sm">
-        <p className="text-muted-foreground text-xs">
-          Register an OAuth app at GitHub with this callback URL, then enter its client ID and
-          secret.
-        </p>
-        <pre className="bg-muted overflow-x-auto rounded p-3 font-mono text-xs">
-          {settings.github_callback_url}
-        </pre>
-        <form onSubmit={save} className="grid gap-3">
-          <Field label="Client ID">
-            {(id) => (
-              <Input
-                id={id}
-                name="github_client_id"
-                defaultValue={settings.github_client_id ?? ""}
-                autoComplete="off"
-              />
-            )}
-          </Field>
-          <Field label="Client secret">
-            {(id) => (
-              <Input
-                id={id}
-                name="github_client_secret"
-                type="password"
-                autoComplete="off"
-                placeholder={settings.github_client_secret_set ? "Saved; type to replace" : ""}
-              />
-            )}
-          </Field>
-          <Button type="submit" variant="outline" disabled={change.isPending}>
-            Save OAuth app
-          </Button>
-        </form>
-        <label htmlFor={enabledId} className="flex items-center gap-2">
-          <input
-            id={enabledId}
-            type="checkbox"
-            checked={settings.github_sign_in}
-            disabled={change.isPending}
-            onChange={(event) => change.mutate({ github_sign_in: event.target.checked })}
-          />
-          Allow GitHub sign-in
-        </label>
-        <p className="text-muted-foreground text-xs">
-          People may join and sign in with GitHub as well as a password. Turning it off leaves
-          accounts that sign in only with GitHub needing a password-reset link.
-        </p>
-        <FormError
-          error={change.error}
-          labels={{ github_client_id: "Client ID", github_client_secret: "Client secret" }}
-        />
-      </CardContent>
-    </Card>
+    <div className="grid gap-2">
+      <h2 className="font-semibold">Invites</h2>
+      <FormError error={revoke.error} />
+      <ul className="bg-card divide-y rounded-md border text-sm">
+        {invites.items.map((invite) => {
+          const expired = Date.parse(invite.expires_at) <= now;
+          return (
+            <li key={invite.id} className="flex items-center gap-2 p-3">
+              <div className="mr-auto">
+                <p>{ROLE_LABELS[invite.role]}</p>
+                <p className="text-muted-foreground text-xs">
+                  {expired ? "Expired" : `Expires ${formatTime(invite.expires_at)}`} · by{" "}
+                  {invite.created_by}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate(invite.id)}
+              >
+                Revoke
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      <Pager page={invites} size={INVITES_PAGE} onOffset={onOffset} newestFirst />
+    </div>
   );
 }

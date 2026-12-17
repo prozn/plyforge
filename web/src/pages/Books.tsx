@@ -26,6 +26,7 @@ import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import {
+  type BookForm,
   blockedReason,
   defaultLabel,
   isInstanceDefault,
@@ -34,7 +35,7 @@ import {
   uploadParams,
   VARIANT_LABELS,
 } from "./bookLabels";
-import { Field } from "./Field";
+import { Field, PageHeader } from "./Field";
 import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
 import { engineDetailsPath } from "./settingsSections";
@@ -43,10 +44,27 @@ import { TEST_STATE_LABELS } from "./testLabels";
 const appRoute = getRouteApi("/_app");
 const PAGE_SIZE = 50;
 
+/** The upload behind Add Book, kept by the page so its result shows once the form closes. */
+function useUploadBook(onAdded: () => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ file, fields }: { file: File; fields: BookForm }) =>
+      uploadBook(file, uploadParams(fields, file.name)),
+    onSuccess: () => {
+      onAdded();
+      return queryClient.invalidateQueries({ queryKey: getListBooksQueryKey() });
+    },
+  });
+}
+
+type UploadBook = ReturnType<typeof useUploadBook>;
+
 /** Settings › Books: the instance's Books, adding one, and deleting those nothing uses. */
 export function Books() {
   const { me } = appRoute.useRouteContext();
   const [offset, setOffset] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const upload = useUploadBook(() => setAdding(false));
   const books = useListBooks(
     { limit: PAGE_SIZE, offset },
     { query: { placeholderData: keepPreviousData } },
@@ -54,43 +72,56 @@ export function Books() {
   const shown = books.data?.items ?? [];
 
   return (
-    <div className="grid gap-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Books</h1>
-      <div className={me ? "grid gap-6 lg:grid-cols-[1fr_22rem]" : "grid gap-6"}>
-        <section className="grid min-w-0 content-start gap-4">
-          {books.data?.total === 0 && (
-            <p className="text-muted-foreground text-sm">
-              No Books yet.{me && " Add one to open tests from it."}
-            </p>
-          )}
-          {shown.length > 0 && (
-            <div className="overflow-x-auto">
-              <Table className="min-w-[56rem]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Book</TableHead>
-                    <TableHead>Hash</TableHead>
-                    <TableHead className="text-right">Positions</TableHead>
-                    <TableHead className="text-right">Size</TableHead>
-                    <TableHead>Source</TableHead>
-                    <TableHead>Added by</TableHead>
-                    <TableHead>Default in</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shown.map((book) => (
-                    <BookRow key={book.sha256} book={book} />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          <Pager page={books.data} size={PAGE_SIZE} onOffset={setOffset} />
-        </section>
-        {me && <AddBook />}
+    <>
+      <PageHeader title="Books">
+        {me && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setAdding(!adding);
+              upload.reset();
+            }}
+          >
+            {adding ? "Close" : "Add Book"}
+          </Button>
+        )}
+      </PageHeader>
+      <div className="grid gap-4">
+        {me && adding && <AddBook upload={upload} />}
+        {upload.data && upload.variables && (
+          <p className="text-sm" role="status">
+            {savedMessage(upload.data, upload.variables.fields.name)}
+          </p>
+        )}
+        {books.data?.total === 0 && (
+          <p className="text-muted-foreground text-sm">
+            No Books yet.{me && " Add one to open tests from it."}
+          </p>
+        )}
+        {shown.length > 0 && (
+          <Table className="min-w-[56rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Book</TableHead>
+                <TableHead>Hash</TableHead>
+                <TableHead className="text-right">Positions</TableHead>
+                <TableHead className="text-right">Size</TableHead>
+                <TableHead>Source</TableHead>
+                <TableHead>Added by</TableHead>
+                <TableHead>Default in</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((book) => (
+                <BookRow key={book.sha256} book={book} />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        <Pager page={books.data} size={PAGE_SIZE} onOffset={setOffset} />
       </div>
-    </div>
+    </>
   );
 }
 
@@ -238,32 +269,22 @@ function DefaultLink({ use }: { use: BookDefault }) {
 }
 
 /** Upload a Book: a plain or compressed EPD or PGN file, with its name and variant. */
-function AddBook() {
-  const queryClient = useQueryClient();
+function AddBook({ upload }: { upload: UploadBook }) {
   const [variant, setVariant] = useState<BookVariant>("standard");
-  const upload = useMutation({
-    mutationFn: ({ file, form }: { file: File; form: FormData }) =>
-      uploadBook(
-        file,
-        uploadParams(
-          { name: String(form.get("name")), variant, plies: String(form.get("plies") ?? "") },
-          file.name,
-        ),
-      ),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: getListBooksQueryKey() }),
-  });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
+    const form = new FormData(event.currentTarget);
     const file = form.get("file");
     if (!(file instanceof File)) return;
-    upload.mutate({ file, form }, { onSuccess: () => formElement.reset() });
+    upload.mutate({
+      file,
+      fields: { name: String(form.get("name")), variant, plies: String(form.get("plies") ?? "") },
+    });
   }
 
   return (
-    <Card className="content-start self-start">
+    <Card>
       <CardHeader>
         <CardTitle>
           <h2>Add a Book</h2>
@@ -271,41 +292,42 @@ function AddBook() {
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="grid gap-4">
-          <Field label="File" hint="EPD or PGN, plain or compressed with gzip, ZIP or Zstandard.">
-            {(id) => (
-              <Input id={id} name="file" type="file" required accept=".epd,.pgn,.gz,.zip,.zst" />
-            )}
-          </Field>
-          <Field label="Name" hint="Unique on the instance.">
-            {(id) => <Input id={id} name="name" required maxLength={64} />}
-          </Field>
-          <Field label="Variant">
-            {(id) => (
-              <NativeSelect
-                id={id}
-                value={variant}
-                onChange={(event) => setVariant(event.target.value === "frc" ? "frc" : "standard")}
-              >
-                <option value="standard">Standard</option>
-                <option value="frc">FRC</option>
-              </NativeSelect>
-            )}
-          </Field>
-          <Field
-            label="Plies"
-            hint="PGN only: how many plies of each game to play. Empty plays every move."
-          >
-            {(id) => <Input id={id} name="plies" type="number" min={1} max={1000} />}
-          </Field>
-          {upload.data && upload.variables && (
-            <p className="text-sm" role="status">
-              {savedMessage(upload.data, String(upload.variables.form.get("name")))}
-            </p>
-          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="File" hint="EPD or PGN, plain or compressed with gzip, ZIP or Zstandard.">
+              {(id) => (
+                <Input id={id} name="file" type="file" required accept=".epd,.pgn,.gz,.zip,.zst" />
+              )}
+            </Field>
+            <Field label="Name" hint="Unique on the instance.">
+              {(id) => <Input id={id} name="name" required maxLength={64} />}
+            </Field>
+            <Field label="Variant">
+              {(id) => (
+                <NativeSelect
+                  id={id}
+                  value={variant}
+                  onChange={(event) =>
+                    setVariant(event.target.value === "frc" ? "frc" : "standard")
+                  }
+                >
+                  <option value="standard">Standard</option>
+                  <option value="frc">FRC</option>
+                </NativeSelect>
+              )}
+            </Field>
+            <Field
+              label="Plies"
+              hint="PGN only: how many plies of each game to play. Empty plays every move."
+            >
+              {(id) => <Input id={id} name="plies" type="number" min={1} max={1000} />}
+            </Field>
+          </div>
           <FormError error={upload.error} labels={{ name: "Name", plies: "Plies" }} />
-          <Button type="submit" disabled={upload.isPending}>
-            {upload.isPending ? "Uploading…" : "Add Book"}
-          </Button>
+          <div>
+            <Button type="submit" disabled={upload.isPending}>
+              {upload.isPending ? "Uploading…" : "Add Book"}
+            </Button>
+          </div>
         </form>
       </CardContent>
     </Card>

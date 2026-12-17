@@ -10,6 +10,8 @@ test("an admin invites a member, who joins and may control only their own tests"
   const testId = await createTest(page);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: "Users", exact: true }).click();
+  // The header's button opens the form, then becomes Close, leaving the form's own.
+  await page.getByRole("button", { name: "Create Invite" }).click();
   await page.getByLabel("Role", { exact: true }).selectOption("member");
   await page.getByRole("button", { name: "Create Invite" }).click();
   const link = await page.getByRole("status").locator("pre").textContent();
@@ -32,7 +34,7 @@ test("an admin invites a member, who joins and may control only their own tests"
     "Engines",
     "Books",
   ]);
-  for (const path of ["users", "storage", "test-defaults", "audit-log"]) {
+  for (const path of ["users", "access", "storage", "test-defaults", "audit-log"]) {
     await joiner.goto(`/settings/${path}`);
     await expect(joiner).toHaveURL(/\/settings\/engines$/);
   }
@@ -61,7 +63,7 @@ test("an admin invites a member, who joins and may control only their own tests"
     "Books",
     "Audit log",
   ]);
-  for (const path of ["users", "storage", "test-defaults"]) {
+  for (const path of ["users", "access", "storage", "test-defaults"]) {
     await joiner.goto(`/settings/${path}`);
     await expect(joiner).toHaveURL(/\/settings\/engines$/);
   }

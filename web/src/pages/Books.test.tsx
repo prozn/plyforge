@@ -112,6 +112,9 @@ const rowOf = (name: string) =>
 const deleteIn = (name: string) =>
   [...(rowOf(name)?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Delete");
 
+const buttonNamed = (name: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.textContent === name);
+
 async function click(element: HTMLElement | undefined) {
   expect(element).toBeDefined();
   await act(async () => element?.click());
@@ -180,9 +183,20 @@ describe("the Books page", () => {
     expect(sent.some((r) => r.method === "DELETE")).toBe(false);
   });
 
-  it("uploads the chosen file as the body, with its name and variant", async () => {
+  it("keeps Add Book closed until asked, so the table has the page's width", async () => {
+    serve({ username: "bea", role: "member", status: "active" }, [book("Openings")]);
+
+    await openPage();
+
+    expect(container.querySelector('input[name="file"]')).toBeNull();
+    await click(buttonNamed("Add Book"));
+    expect(container.querySelector('input[name="file"]')).not.toBeNull();
+  });
+
+  it("uploads the chosen file as the body, with its name and variant, then closes", async () => {
     const sent = serve({ username: "bea", role: "member", status: "active" }, []);
     await openPage();
+    await click(buttonNamed("Add Book"));
     const file = new File(["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n"], "b.epd");
     const fileInput = container.querySelector<HTMLInputElement>('input[name="file"]');
     const nameInput = container.querySelector<HTMLInputElement>('input[name="name"]');
@@ -204,6 +218,7 @@ describe("the Books page", () => {
       variant: "standard",
       filename: "b.epd",
     });
-    expect(container.textContent).toContain("Added Openings.");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Added Openings.");
+    expect(container.querySelector('input[name="file"]')).toBeNull();
   });
 });

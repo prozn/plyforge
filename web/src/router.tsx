@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { getGetMeQueryOptions, getGetPublicViewQueryOptions } from "@/api/generated";
 import type { Role } from "@/api/generated/model";
+import { Access } from "@/pages/Access";
 import { Account } from "@/pages/Account";
 import { ApiTokens } from "@/pages/ApiTokens";
 import { AppShell } from "@/pages/AppShell";
@@ -180,6 +181,7 @@ const booksRoute = settingsSection(SETTINGS_SECTIONS.books, Books);
 const testDefaultsRoute = settingsSection(SETTINGS_SECTIONS.testDefaults, TestDefaults);
 const storageRoute = settingsSection(SETTINGS_SECTIONS.storage, Storage);
 const usersRoute = settingsSection(SETTINGS_SECTIONS.users, Users);
+const accessRoute = settingsSection(SETTINGS_SECTIONS.access, Access);
 const auditRoute = settingsSection(SETTINGS_SECTIONS.auditLog, AuditLog);
 const WEBHOOKS = SETTINGS_SECTIONS.webhooks;
 const webhooksRoute = settingsSection(WEBHOOKS, Webhooks);
@@ -345,6 +347,7 @@ const routeTree = rootRoute.addChildren([
       testDefaultsRoute,
       storageRoute,
       usersRoute,
+      accessRoute,
       webhooksRoute,
       webhookRoute,
       auditRoute,

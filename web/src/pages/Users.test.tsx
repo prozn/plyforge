@@ -4,7 +4,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InstanceSettings, Invite, User } from "@/api/generated/model";
+import type { Invite, User } from "@/api/generated/model";
 import { pagedResponse } from "@/api/pagedResponse";
 import { makeRouter } from "@/router";
 
@@ -32,20 +32,6 @@ const ADMIN: User = {
   username: "ada",
   role: "admin",
   status: "active",
-};
-
-const SETTINGS: InstanceSettings = {
-  allow_search_engines: false,
-  github_callback_url: "http://plyforge.test/auth/github/callback",
-  github_client_id: null,
-  github_client_secret_set: false,
-  github_sign_in: false,
-  max_book_mb: 100,
-  max_network_mb: 100,
-  open_registration: true,
-  pgn_max_mb: null,
-  pgn_retention_days: null,
-  public_view: false,
 };
 
 function makeUser(username: string, status: User["status"] = "active"): User {
@@ -104,7 +90,6 @@ describe("Users page pagination", () => {
       vi.fn<typeof fetch>(async (input) => {
         const url = new URL(String(input), "http://plyforge.test");
         if (url.pathname === "/api/v1/me") return Response.json(ADMIN);
-        if (url.pathname === "/api/v1/instance-settings") return Response.json(SETTINGS);
         if (url.pathname === "/api/v1/users") {
           const statuses = url.searchParams.getAll("status");
           return pagedResponse(url, statuses.includes("pending") ? pending : accounts);
@@ -139,5 +124,42 @@ describe("Users page pagination", () => {
     expect(container.textContent).toContain("member-51");
     expect(container.textContent).toContain("51–60 of 60");
     expect(container.textContent).toContain("inviter-5");
+  });
+});
+
+describe("creating an Invite", () => {
+  it("opens from the header, closes once made and keeps the one-time link on show", async () => {
+    const sent: { method: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input), "http://plyforge.test");
+        const method = init?.method ?? "GET";
+        if (url.pathname === "/api/v1/me") return Response.json(ADMIN);
+        if (url.pathname === "/api/v1/users") return pagedResponse(url, [ADMIN]);
+        if (url.pathname === "/api/v1/invites" && method === "POST") {
+          sent.push({ method, body: JSON.parse(String(init?.body)) });
+          return Response.json(
+            { ...makeInvite(1), link: "http://plyforge.test/register?invite=secret" },
+            { status: 201 },
+          );
+        }
+        if (url.pathname === "/api/v1/invites") return pagedResponse(url, []);
+        return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
+      }),
+    );
+    await openUsersPage();
+    expect(container.querySelector("input[name='expires_in_days']")).toBeNull();
+
+    await act(async () => buttonNamed("Create Invite").click());
+    const form = container.querySelector("input[name='expires_in_days']")?.closest("form");
+    await act(async () => form?.requestSubmit());
+    await settle();
+
+    expect(sent).toEqual([{ method: "POST", body: { role: "member", expires_in_days: 7 } }]);
+    expect(container.querySelector("input[name='expires_in_days']")).toBeNull();
+    expect(container.querySelector("[role='status'] pre")?.textContent).toBe(
+      "http://plyforge.test/register?invite=secret",
+    );
   });
 });
