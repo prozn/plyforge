@@ -93,7 +93,7 @@ test("on a phone every page fits the screen", async ({ page }) => {
   for (const [section, ready] of [
     ["Books", page.getByText("No Books yet").or(page.getByRole("table"))],
     ["Test defaults", page.getByTestId("layer-instance")],
-    ["Storage", page.getByRole("heading", { name: "Disk usage" })],
+    ["Storage", page.getByRole("heading", { name: "Free disk space" })],
     ["Users", page.getByRole("heading", { name: "Accounts" })],
     ["Audit log", page.getByTestId("audit-entry")],
   ] as const) {

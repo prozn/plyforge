@@ -35,7 +35,7 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
   }
   await sections.getByText("Storage", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "PGN retention" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Disk usage" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Free disk space" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Upload limits" })).toBeVisible();
 });
 
