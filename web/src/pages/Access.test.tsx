@@ -139,4 +139,15 @@ describe("Access", () => {
     expect(button("Edit OAuth app")).toBeDefined();
     expect(switchFor("GitHub sign-in").disabled).toBe(false);
   });
+
+  it("lets GitHub sign-in be switched off even without an OAuth app", async () => {
+    const patches = serve({ ...SETTINGS, github_sign_in: true });
+    await openPage();
+
+    await act(async () => switchFor("GitHub sign-in").click());
+    await settle();
+
+    expect(patches).toEqual([{ github_sign_in: false }]);
+    expect(switchFor("GitHub sign-in").disabled).toBe(true);
+  });
 });

@@ -9,6 +9,7 @@ import type { InstanceSettings, InstanceSettingsUpdate } from "@/api/generated/m
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 
@@ -94,32 +95,45 @@ export function Access() {
   );
 }
 
-/** A setting's title and what it does, with its switch, and any button beside it, on the
- * right and anything else, such as a form, below. `control` gets the id of the title,
- * which names the switch. */
+/** A setting's title and what it does, with its switch on the right, any `action` button
+ * beside the switch, and anything else, such as a form, below. `control` gets the id of
+ * the title, which names the switch. */
 function SettingRow({
   title,
   hint,
   control,
+  action,
   children,
 }: {
   title: string;
   hint: ReactNode;
   control: (titleId: string) => ReactNode;
+  action?: ReactNode;
   children?: ReactNode;
 }) {
   const id = useId();
   return (
     <section className="grid gap-3 p-5">
-      {/* Controls wider than a switch drop below the text where the row is too narrow. */}
-      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-1 basis-52">
+      {/* The switch keeps to the right on every row; on a phone the action, too wide to
+          sit beside it, goes below the text instead. */}
+      <div
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 gap-y-3",
+          action && "sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3",
+        )}
+      >
+        <div className="sm:mr-3">
           <h2 id={id} className="text-sm font-medium">
             {title}
           </h2>
           <p className="text-muted-foreground mt-1 max-w-prose text-sm">{hint}</p>
         </div>
-        <div className="flex items-center gap-3">{control(id)}</div>
+        {action && (
+          <div className="col-start-1 row-start-2 sm:col-start-2 sm:row-start-1">{action}</div>
+        )}
+        <div className={cn("col-start-2 row-start-1 pt-0.5", action && "sm:col-start-3")}>
+          {control(id)}
+        </div>
       </div>
       {children}
     </section>
@@ -147,18 +161,19 @@ function GitHubSignIn({
           ? "People may join and sign in with GitHub as well as a password. Turning it off leaves accounts that sign in only with GitHub needing a password-reset link."
           : "People may join and sign in with GitHub as well as a password. It needs an OAuth app at GitHub first."
       }
+      action={
+        <Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>
+          {editing ? "Cancel" : hasApp ? "Edit OAuth app" : "Set up OAuth app"}
+        </Button>
+      }
       control={(id) => (
-        <>
-          <Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>
-            {editing ? "Cancel" : hasApp ? "Edit OAuth app" : "Set up OAuth app"}
-          </Button>
-          <Switch
-            aria-labelledby={id}
-            checked={settings.github_sign_in}
-            disabled={busy || !hasApp}
-            onCheckedChange={(on) => onFlip({ github_sign_in: on })}
-          />
-        </>
+        <Switch
+          aria-labelledby={id}
+          checked={settings.github_sign_in}
+          // Without an app it can't be switched on, but it can always be switched off.
+          disabled={busy || (!hasApp && !settings.github_sign_in)}
+          onCheckedChange={(on) => onFlip({ github_sign_in: on })}
+        />
       )}
     >
       {editing && (
