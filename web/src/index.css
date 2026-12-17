@@ -38,6 +38,14 @@
   --negative-soft: rgb(197 58 58 / 10%);
   --progress-track: #e7e9ec;
   --progress: #6b717b;
+  /*
+   * Categorical series, for charts that tell things apart, such as kinds of file. Never
+   * orange or a status colour. Checked for colour-blind separation and contrast on the
+   * card surface in each theme.
+   */
+  --series-1: #2a78d6;
+  --series-2: #d9639f;
+  --series-3: #6a4ce2;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -63,6 +71,9 @@
     --negative-soft: rgb(224 100 100 / 14%);
     --progress-track: #24272c;
     --progress: #c9cdd3;
+    --series-1: #338ced;
+    --series-2: #e24d8b;
+    --series-3: #9887ef;
   }
 }
 
@@ -102,6 +113,9 @@
   --color-destructive: var(--negative);
   --color-progress: var(--progress);
   --color-progress-track: var(--progress-track);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
 }
 
 @layer base {

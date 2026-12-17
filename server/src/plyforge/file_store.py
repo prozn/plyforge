@@ -13,6 +13,7 @@ takes on disk, and the orphaned files no live record names, come from `disk_usag
 
 import contextlib
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -202,6 +203,22 @@ def disk_usage(root: Path, recorded: Collection[Path]) -> DiskUsage:
                 orphaned_files += 1
                 orphaned_bytes += size
     return DiskUsage(used, orphaned_files, orphaned_bytes)
+
+
+@dataclass(frozen=True)
+class DiskSpace:
+    """The size of a disk and the space free on it for the instance to use."""
+
+    total_bytes: int
+    free_bytes: int
+
+
+def disk_space(path: Path) -> DiskSpace:
+    """The disk that holds `path`, or that will once it is created. Blocking: call it
+    outside the event loop."""
+    existing = next(candidate for candidate in (path, *path.parents) if candidate.exists())
+    usage = shutil.disk_usage(existing)
+    return DiskSpace(total_bytes=usage.total, free_bytes=usage.free)
 
 
 class RecordedStore(Protocol):

@@ -44,6 +44,8 @@ const SETTINGS: InstanceSettings = {
 };
 
 const NONE = { bytes: 0, orphaned_files: 0, orphaned_bytes: 0 };
+const GB = 1024 ** 3;
+const DISK = { total_bytes: 100 * GB, free_bytes: 60 * GB };
 
 interface Sent {
   method: string;
@@ -55,9 +57,9 @@ interface Sent {
  * The instance as the Storage page sees it: storage answers with each of `storages` in
  * turn, the last one from then on, or fails when there is none. Returns what the page sent.
  */
-function serve(storages: InstanceStorage[]): Sent[] {
+function serve(storages: InstanceStorage[], initial: InstanceSettings = SETTINGS): Sent[] {
   const sent: Sent[] = [];
-  let settings = SETTINGS;
+  let settings = initial;
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input, init) => {
@@ -103,10 +105,11 @@ async function openPage() {
   await settle();
 }
 
+/** The card headed `title`. */
 const section = (title: string) =>
-  [...container.querySelectorAll("section")].find(
-    (element) => element.querySelector("h2")?.textContent === title,
-  );
+  [...container.querySelectorAll("h2")]
+    .find((heading) => heading.textContent === title)
+    ?.closest("[data-slot='card']");
 
 function typeInto(name: string, value: string) {
   const input = container.querySelector<HTMLInputElement>(`input[name='${name}']`);
@@ -115,29 +118,46 @@ function typeInto(name: string, value: string) {
 }
 
 describe("Storage", () => {
-  it("shows each kind's total and flags its orphaned files", async () => {
+  it("shows the free space, each kind's total and the orphaned files of every kind", async () => {
     serve([
       {
         books: { bytes: 1536, orphaned_files: 2, orphaned_bytes: 2048 },
         networks: { bytes: 3 * 1024 * 1024, orphaned_files: 0, orphaned_bytes: 0 },
-        pgns: NONE,
+        pgns: { ...NONE, orphaned_files: 1, orphaned_bytes: 1024 },
+        disk: DISK,
       },
     ]);
 
     await openPage();
 
-    const storage = section("Disk usage")?.textContent ?? "";
+    const storage = section("Free disk space")?.textContent ?? "";
+    expect(storage).toContain("60 GB of 100 GB");
+    expect(storage).not.toContain("running low");
     expect(storage).toContain("Books");
     expect(storage).toContain("1.5 KB");
-    expect(storage).toContain("2 orphaned files, 2 KB");
     expect(storage).toContain("3 MB");
     expect(storage).toContain("0 B");
-    expect(storage.match(/orphaned files?, /g)).toHaveLength(1);
+    expect(storage).toContain("3 orphaned files, 3 KB");
+  });
+
+  it("says when free space is under a tenth of the disk", async () => {
+    serve([
+      {
+        books: NONE,
+        networks: NONE,
+        pgns: NONE,
+        disk: { total_bytes: 100 * GB, free_bytes: 9 * GB },
+      },
+    ]);
+
+    await openPage();
+
+    expect(section("Free disk space")?.textContent).toContain("running low");
   });
 
   it("saves both upload limits and shows the totals again, which saving may change", async () => {
-    const before = { books: NONE, networks: NONE, pgns: { ...NONE, bytes: 2048 } };
-    const after = { books: NONE, networks: NONE, pgns: NONE };
+    const before = { books: NONE, networks: NONE, pgns: { ...NONE, bytes: 2048 }, disk: DISK };
+    const after = { books: NONE, networks: NONE, pgns: NONE, disk: DISK };
     const sent = serve([before, after]);
     await openPage();
 
@@ -151,7 +171,31 @@ describe("Storage", () => {
     expect(patches.map((request) => request.body)).toEqual([
       { max_book_mb: 100, max_network_mb: 200 },
     ]);
-    expect(section("Disk usage")?.textContent).not.toContain("2 KB");
+    expect(section("Free disk space")?.textContent).not.toContain("2 KB");
+  });
+
+  it("asks before a retention limit is added or lowered, which deletes PGNs at once", async () => {
+    const stored = { books: NONE, networks: NONE, pgns: NONE, disk: DISK };
+    const sent = serve([stored], { ...SETTINGS, pgn_retention_days: 30 });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await openPage();
+    const form = section("PGN retention")?.querySelector("form");
+
+    typeInto("pgn_max_mb", "100");
+    await act(async () => form?.requestSubmit());
+    await settle();
+    // Raising the age limit and removing the size limit delete nothing, so they don't ask.
+    typeInto("pgn_max_mb", "");
+    typeInto("pgn_retention_days", "60");
+    await act(async () => form?.requestSubmit());
+    await settle();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const patches = sent.filter((request) => request.method === "PATCH");
+    expect(patches.map((request) => request.body)).toEqual([
+      { pgn_retention_days: 60, pgn_max_mb: null },
+    ]);
   });
 
   it("keeps the upload limits when the totals can't be read", async () => {

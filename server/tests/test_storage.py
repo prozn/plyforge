@@ -1,6 +1,7 @@
 """What the instance stores under `/data`, by kind of file, for admins."""
 
 import gzip
+import shutil
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Literal
@@ -44,11 +45,23 @@ async def test_a_new_instance_stores_nothing_of_any_kind(instance: Instance) -> 
     await instance.create_first_admin()
 
     nothing = {"bytes": 0, "orphaned_files": 0, "orphaned_bytes": 0}
-    assert await storage(instance.client) == {
+    stored = await storage(instance.client)
+    assert {kind: stored[kind] for kind in ("books", "networks", "pgns")} == {
         "books": nothing,
         "networks": nothing,
         "pgns": nothing,
     }
+
+
+async def test_the_disk_holding_data_shows_its_size_and_free_space(instance: Instance) -> None:
+    """Before anything is stored, when `/data` may not exist yet, its disk is measured."""
+    await instance.create_first_admin()
+
+    disk = (await storage(instance.client))["disk"]
+
+    # Free space moves as anything on the machine writes, so only its bounds are fixed.
+    assert disk["total_bytes"] == shutil.disk_usage(instance.data_dir.parent).total
+    assert 0 < disk["free_bytes"] <= disk["total_bytes"]
 
 
 async def test_only_admins_see_what_the_instance_stores(instance: Instance) -> None:
@@ -166,7 +179,7 @@ async def test_files_no_live_record_names_are_flagged_as_orphaned_apart_from_sta
 
     found = await storage(instance.client)
 
-    assert found == {
+    assert {kind: found[kind] for kind in ("books", "networks", "pgns")} == {
         "books": {"bytes": 0, "orphaned_files": 1, "orphaned_bytes": len(EPD)},
         "networks": {"bytes": 0, "orphaned_files": 1, "orphaned_bytes": len(WEIGHTS)},
         "pgns": {"bytes": len(kept), "orphaned_files": 1, "orphaned_bytes": 1},
