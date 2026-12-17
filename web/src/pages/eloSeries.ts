@@ -23,3 +23,15 @@ export function eloSeries(points: ResultsPoint[]): EloSeries {
   }
   return series;
 }
+
+/** Whether an Elo interval shows Dev ahead, behind, or not yet either. */
+export type EloTone = "positive" | "negative" | "neutral";
+
+/**
+ * The tone of the latest Elo interval: positive once it is above 0, negative once
+ * below, neutral while it straddles 0 or there is none.
+ */
+export function eloTone(latest: { low: number; high: number } | undefined): EloTone {
+  if (!latest) return "neutral";
+  return latest.low > 0 ? "positive" : latest.high < 0 ? "negative" : "neutral";
+}

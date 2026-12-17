@@ -20,6 +20,7 @@ import {
   relativeTime,
   type Significance,
 } from "./dashboardLabels";
+import { eloTone } from "./eloSeries";
 import { CALLS, CONFIRMATIONS, type StateAction, TEST_ACTION_LABELS } from "./TestActions";
 import { controlActions, showsProgress, TEST_TYPE_LABELS } from "./testLabels";
 
@@ -395,11 +396,9 @@ export function EloChart({
     ...trend.toReversed().map((p) => `${x(p.games)},${y(p.low)}`),
   ].join(" ");
   const latest = trend.at(-1);
-  const colour = latest
-    ? { positive: "text-positive", negative: "text-negative", neutral: "text-progress" }[
-        latest.low > 0 ? "positive" : latest.high < 0 ? "negative" : "neutral"
-      ]
-    : "text-progress";
+  const colour = { positive: "text-positive", negative: "text-negative", neutral: "text-progress" }[
+    eloTone(latest)
+  ];
   return (
     <svg
       width={width}

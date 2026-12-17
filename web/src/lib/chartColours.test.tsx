@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ChartColours, useChartColours } from "./chartColours";
+import { type ChartColours, eloColours, pentanomialFills, useChartColours } from "./chartColours";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -100,5 +100,47 @@ describe("useChartColours", () => {
     act(() => root.render(<Probe />));
 
     expect(last()).toMatchObject({ line: "#8a9099", pass: "#36b981", fail: "#e06464" });
+  });
+});
+
+const THEMED: ChartColours = {
+  axis: "#8a9099",
+  grid: "#e1e3e7",
+  line: "#16181c",
+  lineSoft: "rgba(92, 98, 108, 0.8)",
+  band: "rgba(22, 24, 28, 0.08)",
+  bar: "#6b717b",
+  pass: "#13804f",
+  fail: "#c53a3a",
+};
+
+describe("eloColours", () => {
+  it("draws Dev ahead in the pass colour and behind in the fail colour", () => {
+    expect(eloColours(THEMED, "positive")).toEqual({
+      line: "#13804f",
+      lineSoft: "rgba(19, 128, 79, 0.7)",
+      band: "rgba(19, 128, 79, 0.14)",
+    });
+    expect(eloColours(THEMED, "negative").line).toBe("#c53a3a");
+  });
+
+  it("keeps the neutral line while the interval straddles 0", () => {
+    expect(eloColours(THEMED, "neutral")).toMatchObject({
+      line: THEMED.line,
+      lineSoft: THEMED.lineSoft,
+      band: THEMED.band,
+    });
+  });
+});
+
+describe("pentanomialFills", () => {
+  it("runs from strong red for LL through neutral to strong green for WW", () => {
+    expect(pentanomialFills(THEMED)).toEqual([
+      "rgba(197, 58, 58, 0.85)",
+      "rgba(197, 58, 58, 0.5)",
+      "rgba(107, 113, 123, 0.5)",
+      "rgba(19, 128, 79, 0.5)",
+      "rgba(19, 128, 79, 0.85)",
+    ]);
   });
 });
