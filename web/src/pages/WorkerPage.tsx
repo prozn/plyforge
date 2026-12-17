@@ -22,6 +22,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { inlineLink, itemLink } from "@/components/ui/link";
+import { Panel } from "@/components/ui/panel";
 import { statLabel, statValue } from "@/components/ui/stat";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
@@ -107,22 +108,10 @@ export function WorkerPage() {
       <Panel title="Contribution">
         <Contribution worker={worker} />
       </Panel>
-      <Panel title="Recent batches" note="The newest 8">
+      <Panel title="Recent batches" hint="The newest 8">
         <Batches batches={worker.batches} />
       </Panel>
     </div>
-  );
-}
-
-function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="bg-card min-w-0 rounded-lg border">
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {note && <span className="text-muted-foreground text-xs">{note}</span>}
-      </div>
-      <div className="p-3">{children}</div>
-    </section>
   );
 }
 

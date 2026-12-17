@@ -10,7 +10,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from plyforge import models
 from plyforge.accounts import named
-from plyforge.api.contribution import contribution_by, cpu_hours
+from plyforge.api.contribution import contribution_by, cpu_hours, games_per_day
 from plyforge.api.schemas import (
     LeaderboardFilters,
     LeaderboardPage,
@@ -22,6 +22,9 @@ from plyforge.api.schemas import (
 from plyforge.api.worker_views import member_workers
 from plyforge.problems import Problem
 from plyforge.workers import inactive_since
+
+# The days a user page charts games for: the Leaderboard's window.
+PROFILE_DAYS = 30
 
 
 def _count_by(key: InstrumentedAttribute[int], *conditions: ColumnElement[bool]) -> Select:
@@ -176,6 +179,9 @@ async def profile(
     )
     return UserProfile(
         **row.model_dump(),
+        games_per_day=await games_per_day(
+            db, now, PROFILE_DAYS, models.WorkerToken.user_id == user.id
+        ),
         tokens=[] if public else await _tokens(db, user.id, now),
         workers=await member_workers(db, user.id, now, public=public),
         owned_engines=[

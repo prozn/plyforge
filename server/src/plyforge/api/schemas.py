@@ -1899,6 +1899,8 @@ class UserProfile(LeaderboardRow):
     """A user page: their Leaderboard row, contribution per worker token, their workers
     and the Engines they own."""
 
+    # Their games on each of the last 30 days, oldest first, ending today (UTC).
+    games_per_day: list[int]
     # Their tokens not revoked, and revoked ones that connected workers; most games first.
     tokens: list[TokenContribution]
     # Active workers first, as the Workers table sorts them, then the others by when they

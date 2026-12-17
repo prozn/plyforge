@@ -1,8 +1,9 @@
 """The Leaderboard and user pages: what each member contributes.
 
 The Leaderboard lists every member who isn't awaiting approval, by games over the last 30
-days, with deactivated members behind a switch. A user page shows a member's
-contribution per worker token, their workers and the Engines they own.
+days, with deactivated members behind a switch. A user page shows a member's games per
+day over that window, their contribution per worker token, their workers and the Engines
+they own.
 """
 
 from datetime import timedelta
@@ -180,6 +181,25 @@ async def test_a_user_page_shows_contribution_per_token_workers_and_owned_engine
     assert bobs["owned_engines"] == []
     assert adas["owned_engines"] == [{"slug": "stub", "name": "Stub", "archived": False}]
     assert (adas["tests"], adas["engines"], adas["workers"]) == (1, 1, [])
+
+
+async def test_a_user_page_charts_games_per_day_over_all_their_workers(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_stub_test(stub_engine, 2000)
+    bob = await instance.join("bob")
+    laptop = await new_token(bob, "laptop")
+    await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    instance.clock.advance(timedelta(days=2))
+    await play(instance, laptop, "3", 1)
+
+    today = await user_page(instance, "bob")
+    instance.clock.advance(timedelta(days=28))
+    month_later = await user_page(instance, "bob")
+
+    assert today["games_per_day"] == [0] * 27 + [6, 0, 2]
+    # The first day has left the 30-day window.
+    assert month_later["games_per_day"] == [0, 2] + [0] * 28
 
 
 async def test_unknown_and_pending_accounts_have_no_user_page(instance: Instance) -> None:

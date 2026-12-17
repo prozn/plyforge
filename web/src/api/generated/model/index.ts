@@ -2476,6 +2476,7 @@ export interface UserProfile {
   games: number;
   games_30d: number;
   games_7d: number;
+  games_per_day: number[];
   joined_at: string;
   owned_engines: OwnedEngine[];
   role: Role;

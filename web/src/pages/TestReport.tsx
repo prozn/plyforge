@@ -22,6 +22,7 @@ import type {
 } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { inlineLink } from "@/components/ui/link";
+import { Panel } from "@/components/ui/panel";
 import {
   Table,
   TableBody,
@@ -281,20 +282,6 @@ export function StateBadge({ test }: { test: Test }) {
       )}
       {stateLabel(test)}
     </span>
-  );
-}
-
-/** A titled card. A `hint` explaining it shows as the title's tooltip. */
-function Panel({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <section className="bg-card min-w-0 rounded-lg border">
-      <div className="border-b px-3 py-2">
-        <h2 className={cn("text-sm font-semibold", hint && "cursor-help")} title={hint}>
-          {title}
-        </h2>
-      </div>
-      <div className="p-3">{children}</div>
-    </section>
   );
 }
 
