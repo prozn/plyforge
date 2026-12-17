@@ -16,6 +16,7 @@ export const SETTINGS_SECTIONS = {
   testDefaults: section("/test-defaults", "Test defaults", "admin"),
   storage: section("/storage", "Storage", "admin"),
   users: section("/users", "Users", "admin"),
+  access: section("/access", "Access", "admin"),
   webhooks: section("/webhooks", "Webhooks", "admin"),
   auditLog: section("/audit-log", "Audit log", "approver"),
 };

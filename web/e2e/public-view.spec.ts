@@ -17,9 +17,9 @@ test("visitors and pending accounts browse the Public view without member contro
     await expect(visitor).toHaveURL(/\/sign-in\?/);
     await expect(visitor.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
 
-    await page.goto("/settings/users");
-    await page.getByLabel("Enable Public view").click();
-    await expect(page.getByLabel("Enable Public view")).toBeChecked();
+    await page.goto("/settings/access");
+    await page.getByRole("switch", { name: "Public view" }).click();
+    await expect(page.getByRole("switch", { name: "Public view" })).toBeChecked();
     await expect(
       await page.request.patch(settings, {
         headers: CSRF,

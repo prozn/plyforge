@@ -23,12 +23,21 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
     "Test defaults",
     "Storage",
     "Users",
+    "Access",
     "Webhooks",
     "Audit log",
   ]);
   await expect(page.getByRole("link", { name: "Books", exact: true })).toHaveCount(1);
 
-  for (const name of ["Books", "Test defaults", "Storage", "Users", "Webhooks", "Audit log"]) {
+  for (const name of [
+    "Books",
+    "Test defaults",
+    "Storage",
+    "Users",
+    "Access",
+    "Webhooks",
+    "Audit log",
+  ]) {
     await sections.getByText(name, { exact: true }).click();
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
     await expect(sections.getByText(name, { exact: true })).toHaveAttribute("aria-current", "page");

@@ -95,6 +95,7 @@ test("on a phone every page fits the screen", async ({ page }) => {
     ["Test defaults", page.getByTestId("layer-instance")],
     ["Storage", page.getByRole("heading", { name: "Free disk space" })],
     ["Users", page.getByRole("heading", { name: "Accounts" })],
+    ["Access", page.getByRole("switch", { name: "Public view" })],
     ["Audit log", page.getByTestId("audit-entry")],
   ] as const) {
     await expectPageToFit(page, ready, async () => {
