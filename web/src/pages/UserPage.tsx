@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { stateLabel } from "./testLabels";
+import { UserPagePrototype } from "./UserPage.prototype";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
 
@@ -36,6 +37,7 @@ export function UserPage() {
   }
   const user = query.data;
   if (!user) return null;
+  if (import.meta.env.DEV) return <UserPagePrototype user={user} signedIn={me !== null} />;
   return (
     <div className="max-w-5xl space-y-4">
       <Link to="/leaderboard" className="text-muted-foreground hover:text-foreground text-sm">
@@ -114,7 +116,7 @@ function EmptyState({ children }: { children: string }) {
   return <p className="text-muted-foreground text-sm">{children}</p>;
 }
 
-function Tokens({ user }: { user: UserProfile }) {
+export function Tokens({ user }: { user: UserProfile }) {
   if (user.tokens.length === 0) return <EmptyState>No worker tokens.</EmptyState>;
   const number = "px-2 py-1 text-right tabular-nums";
   return (
@@ -143,7 +145,7 @@ function Tokens({ user }: { user: UserProfile }) {
   );
 }
 
-function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean }) {
+export function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean }) {
   if (user.workers.length === 0) return <EmptyState>No worker has connected yet.</EmptyState>;
   return (
     <div className="overflow-x-auto">
@@ -221,7 +223,7 @@ function RecentTests({ username }: { username: string }) {
   );
 }
 
-function Engines({ user }: { user: UserProfile }) {
+export function Engines({ user }: { user: UserProfile }) {
   const { me } = appRoute.useRouteContext();
   if (user.owned_engines.length === 0) return <EmptyState>Owns no Engines.</EmptyState>;
   return (
