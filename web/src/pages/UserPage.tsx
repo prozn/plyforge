@@ -261,7 +261,14 @@ function RecentTests({ username }: { username: string }) {
           >
             #{test.id}
           </Link>
-          <Link to="/tests/$testId" params={{ testId: test.id }} className="min-w-0">
+          <Link
+            to="/tests/$testId"
+            params={{ testId: test.id }}
+            className="flex min-w-0 items-baseline gap-2"
+          >
+            <span className="text-muted-foreground max-w-[40%] shrink-0 truncate text-xs">
+              {test.engine}
+            </span>
             <ComparisonCell test={test} inline />
           </Link>
           <span className="justify-self-end">
