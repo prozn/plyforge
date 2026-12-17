@@ -94,8 +94,9 @@ export function Access() {
   );
 }
 
-/** A setting's title and what it does, with its switch on the right and anything else,
- * such as a form, below. `control` gets the id of the title, which names it. */
+/** A setting's title and what it does, with its switch, and any button beside it, on the
+ * right and anything else, such as a form, below. `control` gets the id of the title,
+ * which names the switch. */
 function SettingRow({
   title,
   hint,
@@ -110,14 +111,15 @@ function SettingRow({
   const id = useId();
   return (
     <section className="grid gap-3 p-5">
-      <div className="flex items-start gap-6">
-        <div className="min-w-0 flex-1">
+      {/* Controls wider than a switch drop below the text where the row is too narrow. */}
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-52">
           <h2 id={id} className="text-sm font-medium">
             {title}
           </h2>
           <p className="text-muted-foreground mt-1 max-w-prose text-sm">{hint}</p>
         </div>
-        <div className="pt-0.5">{control(id)}</div>
+        <div className="flex items-center gap-3">{control(id)}</div>
       </div>
       {children}
     </section>
@@ -146,27 +148,22 @@ function GitHubSignIn({
           : "People may join and sign in with GitHub as well as a password. It needs an OAuth app at GitHub first."
       }
       control={(id) => (
-        <Switch
-          aria-labelledby={id}
-          checked={settings.github_sign_in}
-          disabled={busy || !hasApp}
-          onCheckedChange={(on) => onFlip({ github_sign_in: on })}
-        />
+        <>
+          <Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>
+            {editing ? "Cancel" : hasApp ? "Edit OAuth app" : "Set up OAuth app"}
+          </Button>
+          <Switch
+            aria-labelledby={id}
+            checked={settings.github_sign_in}
+            disabled={busy || !hasApp}
+            onCheckedChange={(on) => onFlip({ github_sign_in: on })}
+          />
+        </>
       )}
     >
-      {editing ? (
+      {editing && (
         <div className="bg-muted/50 rounded-md p-4">
-          <OAuthAppForm
-            settings={settings}
-            onCancel={() => setEditing(false)}
-            onSaved={() => setEditing(false)}
-          />
-        </div>
-      ) : (
-        <div>
-          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-            {hasApp ? "Edit OAuth app" : "Set up OAuth app"}
-          </Button>
+          <OAuthAppForm settings={settings} onSaved={() => setEditing(false)} />
         </div>
       )}
     </SettingRow>
@@ -175,15 +172,7 @@ function GitHubSignIn({
 
 /** The OAuth app GitHub sign-in uses. An admin registers it at GitHub with the callback
  * URL shown, then enters its client ID and secret here. */
-function OAuthAppForm({
-  settings,
-  onCancel,
-  onSaved,
-}: {
-  settings: InstanceSettings;
-  onCancel: () => void;
-  onSaved: () => void;
-}) {
+function OAuthAppForm({ settings, onSaved }: { settings: InstanceSettings; onSaved: () => void }) {
   const change = useUpdateInstanceSettings();
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -235,12 +224,9 @@ function OAuthAppForm({
         error={change.error}
         labels={{ github_client_id: "Client ID", github_client_secret: "Client secret" }}
       />
-      <div className="flex gap-2">
+      <div>
         <Button type="submit" size="sm" disabled={change.isPending}>
           Save OAuth app
-        </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
         </Button>
       </div>
     </form>
