@@ -9,20 +9,8 @@ import type {
   TestResults,
 } from "@/api/generated/model";
 import { count, dayLabel } from "@/lib/format";
+import { type Significance, significance } from "@/lib/significance";
 import { signed } from "./testLabels";
-
-export type Significance = "positive" | "negative" | "neutral";
-
-/**
- * Positive only when the whole 95% interval lies above zero, negative only when it
- * lies wholly below, and neutral otherwise: colour says whether a difference is
- * significant, never which way the estimate leans.
- */
-export function significance(low: number, high: number): Significance {
-  if (low > 0) return "positive";
-  if (high < 0) return "negative";
-  return "neutral";
-}
 
 /**
  * The Elo and its 95% interval: an SPRT's median-unbiased Elo with its interval,
@@ -39,14 +27,14 @@ export function eloSummary(
     return {
       value: signed(elo),
       interval: `[${signed(elo_low)}, ${signed(elo_high)}]`,
-      significance: significance(elo_low, elo_high),
+      significance: significance({ low: elo_low, high: elo_high }),
     };
   }
   const { value, error } = stats.elo;
   return {
     value: signed(value),
     interval: `± ${error.toFixed(1)}`,
-    significance: significance(value - error, value + error),
+    significance: significance({ low: value - error, high: value + error }),
   };
 }
 
