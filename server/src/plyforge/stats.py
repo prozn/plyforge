@@ -1,8 +1,10 @@
 """The statistics of a test, computed from its pentanomial counts.
 
-A port of Fishtest's `LLRcalc`, `stat_util`, `sprt` and `brownian` modules
-(official-stockfish/fishtest@ea59d0c, `server/fishtest/stats/`) to the standard
-library. `docs/research/sprt-elo-maths.md` gives the formulas and their sources.
+An implementation of Michel Van den Bergh's SPRT and Elo formulas in the standard
+library, using Fishtest's statistical modules (`LLRcalc`, `stat_util`, `sprt` and
+`brownian`, official-stockfish/fishtest@ea59d0c, `server/fishtest/stats/`) as an
+algorithmic reference. `docs/research/sprt-elo-maths.md` gives the formulas and their
+sources.
 
 Every function is pure. A pentanomial is the count of finished game pairs by Dev's
 points: LL, LD, WL+DD, WD, WW. Before any maths, a zero count becomes 1e-3, as in
