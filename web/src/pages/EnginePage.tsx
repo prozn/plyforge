@@ -39,6 +39,7 @@ import { FormError } from "./AuthCard";
 import { CredentialFields } from "./CredentialFields";
 import { EngineBadges } from "./EngineBadges";
 import { EngineDefaults, Presets } from "./EngineDefaults";
+import { EnginePagePrototype } from "./EnginePage.prototype";
 import {
   compilersLabel,
   makeCommand,
@@ -83,11 +84,12 @@ export function EnginePage({ slug }: { slug: string }) {
     return <p className="text-muted-foreground text-sm">No Engine is called {slug}.</p>;
   }
   if (!engine.data) return null;
+  if (import.meta.env.DEV) return <EnginePagePrototype engine={engine.data} />;
   return <EngineDetails engine={engine.data} />;
 }
 
 /** Shows a mutation's result on the page and in the Engines list. */
-function useEngineMutation<T>(engine: Engine, call: (value: T) => Promise<Engine>) {
+export function useEngineMutation<T>(engine: Engine, call: (value: T) => Promise<Engine>) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
@@ -217,6 +219,23 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /** The Engine's name, slug, repo URL, default Base ref and Reference NPS. */
 function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void }) {
+  return (
+    <Panel title="Edit Engine">
+      <EngineSettingsForm engine={engine} onDone={onDone} />
+    </Panel>
+  );
+}
+
+// PROTOTYPE: the form alone, so the Repository panel can turn into it.
+export function EngineSettingsForm({
+  engine,
+  onDone,
+  onCancel,
+}: {
+  engine: Engine;
+  onDone: () => void;
+  onCancel?: () => void;
+}) {
   const mutation = useEngineMutation(engine, (body: EngineUpdate) =>
     updateEngine(engine.slug, body),
   );
@@ -237,76 +256,77 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
   }
 
   return (
-    <Panel title="Edit Engine">
-      <form onSubmit={submit} className="grid gap-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
-            {(id) => (
-              <Input id={id} name="name" required maxLength={64} defaultValue={engine.name} />
-            )}
-          </Field>
-          <Field label="Slug" hint="Its URLs. The old slug keeps leading here.">
-            {(id) => (
-              <Input
-                id={id}
-                name="slug"
-                required
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                defaultValue={engine.slug}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field
-            label="Repository URL"
-            hint="The canonical URL, from any git host. Another host drops the read credential."
-          >
-            {(id) => (
-              <Input
-                id={id}
-                name="repo_url"
-                required
-                defaultValue={engine.repo_url ?? undefined}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field label="Default Base ref">
-            {(id) => (
-              <Input
-                id={id}
-                name="default_base_ref"
-                required
-                defaultValue={engine.default_base_ref}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field label="Reference NPS" hint="Used by profiles that don't set their own.">
-            {(id) => (
-              <Input
-                id={id}
-                name="reference_nps"
-                type="number"
-                min={1}
-                required
-                defaultValue={engine.reference_nps}
-              />
-            )}
-          </Field>
-        </div>
-        <FormError error={mutation.error} />
-        <div>
-          <Button type="submit" disabled={mutation.isPending}>
-            Save
+    <form onSubmit={submit} className="grid gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Name">
+          {(id) => <Input id={id} name="name" required maxLength={64} defaultValue={engine.name} />}
+        </Field>
+        <Field label="Slug" hint="Its URLs. The old slug keeps leading here.">
+          {(id) => (
+            <Input
+              id={id}
+              name="slug"
+              required
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              defaultValue={engine.slug}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field
+          label="Repository URL"
+          hint="The canonical URL, from any git host. Another host drops the read credential."
+        >
+          {(id) => (
+            <Input
+              id={id}
+              name="repo_url"
+              required
+              defaultValue={engine.repo_url ?? undefined}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field label="Default Base ref">
+          {(id) => (
+            <Input
+              id={id}
+              name="default_base_ref"
+              required
+              defaultValue={engine.default_base_ref}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field label="Reference NPS" hint="Used by profiles that don't set their own.">
+          {(id) => (
+            <Input
+              id={id}
+              name="reference_nps"
+              type="number"
+              min={1}
+              required
+              defaultValue={engine.reference_nps}
+            />
+          )}
+        </Field>
+      </div>
+      <FormError error={mutation.error} />
+      <div className="flex gap-2">
+        <Button type="submit" disabled={mutation.isPending}>
+          Save
+        </Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
           </Button>
-        </div>
-      </form>
-    </Panel>
+        )}
+      </div>
+    </form>
   );
 }
 
-function Repository({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Repository({ engine, editable }: { engine: Engine; editable: boolean }) {
   const { me } = appRoute.useRouteContext();
   return (
     <dl className="grid gap-3">
@@ -511,9 +531,26 @@ function RecentTests({ engine }: { engine: Engine }) {
   );
 }
 
-function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Profiles({
+  engine,
+  editable,
+  adding,
+  onAddDone,
+}: {
+  engine: Engine;
+  editable: boolean;
+  // PROTOTYPE: when given, the heading's "Add profile" opens the form above the table.
+  adding?: boolean;
+  onAddDone?: () => void;
+}) {
   // The profile being edited, by name, or "" for a new one.
-  const [editing, setEditing] = useState<string | null>(null);
+  const [ownEditing, setEditing] = useState<string | null>(null);
+  const controlled = adding !== undefined;
+  const editing = controlled && adding ? "" : ownEditing;
+  const done = () => {
+    setEditing(null);
+    onAddDone?.();
+  };
   const makeDefault = useEngineMutation(engine, (name: string) =>
     updateBuildProfile(engine.slug, name, { is_default: true }),
   );
@@ -522,6 +559,9 @@ function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
 
   return (
     <div className="grid gap-4">
+      {controlled && editable && editing !== null && (
+        <ProfileForm key={editing} engine={engine} profile={editedProfile} onDone={done} />
+      )}
       <div className="overflow-x-auto">
         <Table className="min-w-[44rem]">
           <TableHeader>
@@ -598,14 +638,14 @@ function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
         </Table>
       </div>
       <FormError error={makeDefault.error ?? remove.error} />
-      {editable && editing === null && (
+      {!controlled && editable && editing === null && (
         <div>
           <Button variant="outline" size="sm" onClick={() => setEditing("")}>
             Add profile
           </Button>
         </div>
       )}
-      {editable && editing !== null && (
+      {!controlled && editable && editing !== null && (
         <ProfileForm
           key={editing}
           engine={engine}
@@ -670,7 +710,7 @@ function ProfileForm({
   );
 }
 
-function Owners({ engine, editable }: { engine: Engine; editable: boolean }) {
+export function Owners({ engine, editable }: { engine: Engine; editable: boolean }) {
   const { me } = appRoute.useRouteContext();
   const add = useEngineMutation(engine, (username: string) => addOwner(engine.slug, { username }));
   const remove = useEngineMutation(engine, (username: string) =>

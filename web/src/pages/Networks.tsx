@@ -52,10 +52,16 @@ export function Networks({
   engine,
   editable,
   deletable,
+  rowDefault = false,
+  uploadOpen,
 }: {
   engine: Engine;
   editable: boolean;
   deletable: boolean;
+  // PROTOTYPE: mark and choose the default in the rows instead of the picker.
+  rowDefault?: boolean;
+  // PROTOTYPE: when given, the upload form shows at the top only while open.
+  uploadOpen?: boolean;
 }) {
   const [offset, setOffset] = useState(0);
   const networks = useListNetworks(
@@ -67,7 +73,8 @@ export function Networks({
 
   return (
     <div className="grid gap-4">
-      {editable && <DefaultNetworkPicker engine={engine} />}
+      {editable && uploadOpen === true && <UploadNetwork engine={engine} />}
+      {editable && !rowDefault && <DefaultNetworkPicker engine={engine} />}
       {networks.data?.total === 0 && (
         <p className="text-muted-foreground text-sm">
           No Networks yet.
@@ -84,7 +91,7 @@ export function Networks({
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead>Added by</TableHead>
                 <TableHead>Tests using it</TableHead>
-                {deletable && <TableHead />}
+                {(deletable || (rowDefault && editable)) && <TableHead />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -94,6 +101,7 @@ export function Networks({
                   engine={engine}
                   network={network}
                   deletable={deletable}
+                  chooseDefault={rowDefault && editable}
                 />
               ))}
             </TableBody>
@@ -102,7 +110,7 @@ export function Networks({
       )}
       <Pager page={networks.data} size={PAGE_SIZE} onOffset={setOffset} />
       <DeletedNetworks engine={engine} />
-      {editable && <UploadNetwork engine={engine} />}
+      {editable && uploadOpen === undefined && <UploadNetwork engine={engine} />}
     </div>
   );
 }
@@ -116,10 +124,12 @@ function NetworkRow({
   engine,
   network,
   deletable,
+  chooseDefault = false,
 }: {
   engine: Engine;
   network: Network;
   deletable: boolean;
+  chooseDefault?: boolean;
 }) {
   const queryClient = useQueryClient();
   // The Network as it was read afresh on the last Delete, after which the row says what
@@ -140,6 +150,11 @@ function NetworkRow({
       queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
   });
   const reason = checked === null ? null : blockedReason(checked, { archived });
+  const choose = useMutation({
+    mutationFn: (sha256: string | null) => setDefaultNetwork(engine.slug, { sha256 }),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
+  });
 
   return (
     <>
@@ -164,25 +179,47 @@ function NetworkRow({
         <TableCell className="whitespace-normal">
           <TestLinks tests={network.in_use_by} />
         </TableCell>
-        {deletable && (
-          <TableCell className="text-right">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              Delete
-            </Button>
+        {(deletable || chooseDefault) && (
+          <TableCell className="space-x-3 text-right text-xs whitespace-nowrap">
+            {chooseDefault && network.state === "live" && !network.is_default && (
+              <button
+                type="button"
+                className="underline"
+                disabled={choose.isPending}
+                onClick={() => choose.mutate(network.sha256)}
+              >
+                Make default
+              </button>
+            )}
+            {chooseDefault && network.is_default && (
+              <button
+                type="button"
+                className="underline"
+                disabled={choose.isPending}
+                onClick={() => choose.mutate(null)}
+              >
+                Clear default
+              </button>
+            )}
+            {deletable && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                Delete
+              </Button>
+            )}
           </TableCell>
         )}
       </TableRow>
-      {(reason !== null || remove.error !== null) && (
+      {(reason !== null || remove.error !== null || choose.error !== null) && (
         <TableRow>
           <TableCell colSpan={6} className="bg-muted/40 whitespace-normal">
             <div className="grid gap-2 text-sm" role="status">
               {reason !== null && <p className="font-medium">{reason}</p>}
-              <FormError error={remove.error} />
+              <FormError error={remove.error ?? choose.error} />
             </div>
           </TableCell>
         </TableRow>
