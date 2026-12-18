@@ -16,14 +16,14 @@ packages = []
 [dependency-groups]
 dev = [
   "asgi-lifespan==2.1.0",
-  "httpx2==2.17.0",
-  "hypothesis==6.170.24",
+  "httpx2==2.18.1",
+  "hypothesis==6.177.1",
   "pytest==9.2.0",
   "pytest-xdist==3.9.0",
-  "ruff==0.17.6",
+  "ruff==0.17.8",
   "rust-just==1.59.0",
   "testcontainers[postgres]==4.15.0",
-  "ty==0.0.112",
+  "ty==0.0.115",
 ]
 
 [tool.uv]
