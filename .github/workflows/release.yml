@@ -88,11 +88,31 @@ jobs:
         env:
           BUILDER: ${{ steps.buildx.outputs.name }}
 
-  pypi:
+  # One job and environment per package: PyPI keys a pending trusted publisher on the
+  # repository, workflow and environment, so two new projects can't share an environment.
+  # The protocol goes first, since the worker depends on it.
+  pypi-protocol:
     needs: [images, dist]
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-protocol
+      url: https://pypi.org/project/plyforge-protocol/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/protocol/
+
+  pypi-worker:
+    needs: pypi-protocol
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-worker
       url: https://pypi.org/project/plyforge-worker/
     permissions:
       id-token: write
@@ -102,9 +122,11 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/worker/
 
   github-release:
-    needs: pypi
+    needs: pypi-worker
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,6 +136,6 @@ jobs:
           name: dist
           path: dist/
       # The notes list the merged pull requests by label, as .github/release.yml groups them.
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*/*
         env:
           GH_TOKEN: ${{ github.token }}

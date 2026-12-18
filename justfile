@@ -90,11 +90,11 @@ release-images version *args:
     "${build[@]}" "${tags[@]}" .
     "${build[@]}" -f worker/Dockerfile -t {{ release_worker_image }}:{{ version }} .
 
-# Build the protocol and worker packages that PyPI gets into dist/.
+# Build the protocol and worker packages that PyPI gets, into dist/protocol and dist/worker.
 dist:
     rm -rf dist
-    uv build --package plyforge-protocol --out-dir dist
-    uv build --package plyforge-worker --out-dir dist
+    uv build --package plyforge-protocol --out-dir dist/protocol
+    uv build --package plyforge-worker --out-dir dist/worker
 
 # Check the shared version against the tag (vX.Y.Z), or with no tag for consistency.
 version-check *tag:
