@@ -8663,6 +8663,10 @@
       "WorkerTest": {
         "description": "A test as the worker pages name it.",
         "properties": {
+          "base_ref": {
+            "title": "Base Ref",
+            "type": "string"
+          },
           "dev_ref": {
             "title": "Dev Ref",
             "type": "string"
@@ -8675,20 +8679,48 @@
             "title": "Id",
             "type": "integer"
           },
+          "spsa_parameters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spsa Parameters"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
           "title": {
             "title": "Title",
             "type": "string"
           },
           "type": {
             "$ref": "#/components/schemas/TestType"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "type",
+          "state",
+          "verdict",
           "title",
           "engine",
-          "dev_ref"
+          "dev_ref",
+          "base_ref",
+          "spsa_parameters"
         ],
         "title": "WorkerTest",
         "type": "object"

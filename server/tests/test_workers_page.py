@@ -3,7 +3,7 @@
 Every worker that ever connected is listed, never deleted: Playing and Idle while it
 was seen within the instance's inactive threshold, Offline after. Problems show only
 as badges on its row. Its page shows its Blocks, Capabilities and core layout,
-contribution and recent Batches.
+contribution and recent Batches, naming each test as the user page does.
 """
 
 import uuid
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from stub_engine import DEFAULT_BENCH
+from test_spsa_perturbations import PARAMETERS, start_spsa_test
 
 from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker, setup_test, worker_client
 from plyforge_protocol import PROTOCOL_VERSION, WORKER_ID_HEADER
@@ -91,9 +92,13 @@ async def test_a_worker_playing_a_batch_shows_its_test_and_counts_in_the_totals(
     assert rows[0]["current_test"] == {
         "id": test_id,
         "type": "fixed_games",
+        "state": "running",
+        "verdict": None,
         "title": "",
         "engine": "stub",
         "dev_ref": "patch",
+        "base_ref": "main",
+        "spsa_parameters": None,
     }
     assert rows[0]["games_7d"] == 6  # noqa: PLR2004  # three finished pairs
     assert rows[0]["bench_nps"] == 1e6  # noqa: PLR2004  # RawWorker's bench
@@ -357,7 +362,7 @@ async def test_the_worker_page_shows_its_capabilities_and_core_layout(instance: 
         "games_7d": 0,
         "games_30d": 0,
         "cpu_hours": 0.0,
-        "games_per_day": [0] * 14,
+        "games_per_day": [0] * 30,
     }
 
 
@@ -391,20 +396,24 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
         "games_30d": 6,
         # Two threads per game, for three minutes.
         "cpu_hours": pytest.approx(batch["concurrency"] * 2 * 3 / 60),
-        "games_per_day": [0] * 13 + [6],
+        "games_per_day": [0] * 29 + [6],
     }
     assert later["contribution"]["games_7d"] == 0
     assert later["contribution"]["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
-    assert later["contribution"]["games_per_day"] == [0] * 5 + [6] + [0] * 8
+    assert later["contribution"]["games_per_day"] == [0] * 21 + [6] + [0] * 8
     assert today["batches"] == [
         {
             "id": batch["id"],
             "test": {
                 "id": test_id,
                 "type": "fixed_games",
+                "state": "running",
+                "verdict": None,
                 "title": "",
                 "engine": "stub",
                 "dev_ref": "patch",
+                "base_ref": "main",
+                "spsa_parameters": None,
             },
             "pairs": batch["pair_count"],
             "finished_pairs": 3,
@@ -421,7 +430,7 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
     assert later["state"] == "offline"
 
 
-async def test_the_page_lists_the_newest_8_batches_finished_ones_marked(
+async def test_the_page_lists_the_newest_10_batches_finished_ones_marked(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     # A long time control keeps each Batch to a pair or two, though the worker reports
@@ -430,7 +439,7 @@ async def test_the_page_lists_the_newest_8_batches_finished_ones_marked(
 
     async with raw_worker(instance, token, 1, hello_body=hello(1)) as worker:
         ids = []
-        for _ in range(9):
+        for _ in range(11):
             batch = await worker.request_batch()
             assert batch is not None
             last = batch["pair_start"] + batch["pair_count"] - 1
@@ -441,6 +450,20 @@ async def test_the_page_lists_the_newest_8_batches_finished_ones_marked(
 
     assert [b["id"] for b in page["batches"]] == ids[:0:-1]
     assert {b["status"] for b in page["batches"]} == {"finished"}
+
+
+async def test_an_spsa_test_is_named_by_its_parameter_count(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await start_spsa_test(instance, stub_engine, iterations=100)
+
+    async with raw_worker(instance, token, 2, hello_body=hello(2)) as worker:
+        batch = await worker.request_batch()
+        assert batch is not None
+        page = await worker_page(instance, str(worker.client.headers[WORKER_ID_HEADER]))
+
+    assert page["batches"][0]["test"]["id"] == test_id
+    assert page["batches"][0]["test"]["spsa_parameters"] == len(PARAMETERS)
 
 
 async def blocked_worker(instance: Instance, token: str, tests: int = 1) -> tuple[str, list[int]]:

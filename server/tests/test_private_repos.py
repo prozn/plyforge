@@ -389,6 +389,7 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
     assert detail["blocks"][0]["build_log"] is False
     assert detail["blocks"][0]["test"]["dev_ref"] == sha[:8]
     assert detail["batches"][0]["test"]["dev_ref"] == sha[:8]
+    assert detail["batches"][0]["test"]["base_ref"] == snapshot["base"]["ref"]
     assert all(not detail[key] for key in ("may_disable", "may_enable", "may_retry_all"))
     assert (await visitor.get(f"{path}/workers/{worker_id}/build-log")).status_code == (
         HTTPStatus.UNAUTHORIZED

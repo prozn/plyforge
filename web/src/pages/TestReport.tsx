@@ -268,7 +268,7 @@ function Pgns({ test, downloadable }: { test: Test; downloadable: boolean }) {
   );
 }
 
-export function StateBadge({ test }: { test: Test }) {
+export function StateBadge({ test }: { test: Pick<Test, "state" | "verdict"> }) {
   return (
     <span
       className={cn(

@@ -18,22 +18,29 @@ import type {
   WorkerCoreClass,
   WorkerDetail,
   WorkerDisabled,
+  WorkerTest,
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { inlineLink, itemLink } from "@/components/ui/link";
 import { Panel } from "@/components/ui/panel";
-import { statLabel, statValue } from "@/components/ui/stat";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
-import { OS_LABELS, ProblemBadges, sinceLabel, testName, WorkerStateBadge } from "./Workers";
-import { blockLabel, coreUseLabel, cpuListLabel, npsLabel } from "./workerLabels";
+import { ContributionTotals } from "./ContributionTotals";
+import { ComparisonText } from "./dashboardCells";
+import { comparisonText } from "./dashboardLabels";
+import { StateBadge } from "./TestReport";
+import { OS_LABELS, ProblemBadges, sinceLabel, WorkerStateBadge } from "./Workers";
+import { blockLabel, coreUseLabel, cpuListLabel, npsLabel, workerComparison } from "./workerLabels";
 
 const route = getRouteApi("/_app/workers/$workerId");
 
-/** One worker, Report style: its Blocks, Capabilities, core layout, contribution and
- * recent Batches, live. */
+/** The Batches the page lists, newest first: as many as the API sends. */
+const RECENT_BATCHES = 10;
+
+/** One worker, Report style, at the app's full width: its contribution, Blocks,
+ * Capabilities, core layout and recent Batches, live. */
 export function WorkerPage() {
   const { workerId } = route.useParams();
   useLiveWorkers(workerId);
@@ -52,7 +59,7 @@ export function WorkerPage() {
   if (!worker) return null;
   const coreUse = coreUseLabel(worker.core_classes);
   return (
-    <div className="max-w-5xl space-y-4">
+    <div className="space-y-4">
       <Link to="/workers" className="text-muted-foreground hover:text-foreground text-sm">
         ← Workers
       </Link>
@@ -86,7 +93,7 @@ export function WorkerPage() {
               params={{ testId: worker.current_test.id }}
               className={cn(itemLink, "font-medium")}
             >
-              {testName(worker.current_test)}
+              {comparisonText(workerComparison(worker.current_test))}
             </Link>
           </>
         ) : (
@@ -94,10 +101,13 @@ export function WorkerPage() {
         )}{" "}
         · last seen {sinceLabel(worker.last_seen_at)}
       </p>
-      <Panel title={`Blocks (${worker.blocks.length})`}>
-        <Blocks worker={worker} />
-      </Panel>
-      <div className="grid gap-4 md:grid-cols-2">
+      <ContributionTotals totals={worker.contribution} />
+      {worker.blocks.length > 0 && (
+        <Panel title={`Blocks (${worker.blocks.length})`}>
+          <Blocks worker={worker} />
+        </Panel>
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Capabilities">
           <Capabilities worker={worker} />
         </Panel>
@@ -105,10 +115,7 @@ export function WorkerPage() {
           <CoreLayout worker={worker} />
         </Panel>
       </div>
-      <Panel title="Contribution">
-        <Contribution worker={worker} />
-      </Panel>
-      <Panel title="Recent batches" hint="The newest 8">
+      <Panel title="Recent batches" hint={`The newest ${RECENT_BATCHES}`}>
         <Batches batches={worker.batches} />
       </Panel>
     </div>
@@ -229,10 +236,21 @@ function Disable({ worker }: { worker: WorkerDetail }) {
   );
 }
 
+/** A test's ID and comparison, as one link to its page. */
+function TestLink({ test }: { test: WorkerTest }) {
+  return (
+    <Link
+      to="/tests/$testId"
+      params={{ testId: test.id }}
+      className={cn(itemLink, "flex min-w-0 items-baseline gap-2")}
+    >
+      <span className="text-muted-foreground font-mono text-xs">#{test.id}</span>
+      <ComparisonText shown={workerComparison(test)} inline />
+    </Link>
+  );
+}
+
 function Blocks({ worker }: { worker: WorkerDetail }) {
-  if (worker.blocks.length === 0) {
-    return <p className="text-muted-foreground text-sm">Not blocked from any test.</p>;
-  }
   return (
     <table className="w-full text-sm" data-testid="worker-blocks">
       <tbody>
@@ -248,14 +266,11 @@ function BlockRow({ workerId, block }: { workerId: string; block: WorkerBlock })
   const retry = useWorkerAction(workerId, () => retryWorkerBlock(workerId, block.test.id));
   return (
     <tr className="border-t align-top first:border-0">
-      <td className="py-1.5 pr-3 whitespace-nowrap">
-        <Link
-          to="/tests/$testId"
-          params={{ testId: block.test.id }}
-          className={cn(itemLink, "font-medium")}
-        >
-          {testName(block.test)}
-        </Link>
+      <td className="max-w-80 py-1.5 pr-3">
+        <TestLink test={block.test} />
+      </td>
+      <td className="py-1.5 pr-3">
+        <StateBadge test={block.test} />
       </td>
       <td className="py-1.5 pr-3 break-words text-negative">{blockLabel(block.block)}</td>
       <td className="text-muted-foreground py-1.5 pr-3 whitespace-nowrap">
@@ -351,19 +366,27 @@ function Capabilities({ worker }: { worker: WorkerDetail }) {
 
 /** Cells shown per class at most; a bigger class says how many more it has. */
 const MAX_CELLS = 64;
+/** Each Core class's colour, fastest first, solid for a core in use and faint for an idle
+ * one. A class past the last reuses it: each cell's title names its class. */
 const CLASS_TONES = [
-  // Shades rather than hues: each cell's title names its class.
-  ["bg-foreground/80", "bg-foreground/15"],
-  ["bg-muted-foreground", "bg-muted-foreground/20"],
-  ["bg-subtle", "bg-subtle/20"],
+  ["bg-series-1", "bg-series-1/20"],
+  ["bg-series-2", "bg-series-2/20"],
+  ["bg-series-3", "bg-series-3/20"],
 ] as const;
+/** For a worker that couldn't tell its Core classes apart. */
+const UNKNOWN_TONES = ["bg-warning", "bg-muted"] as const;
+
+function classTones(index: number, known: boolean): readonly [string, string] {
+  if (!known) return UNKNOWN_TONES;
+  return CLASS_TONES[index] ?? CLASS_TONES[2];
+}
 
 /** A square per physical core, lit for the cores the worker plays on, one colour a class. */
 function CoreMap({ classes, known }: { classes: WorkerCoreClass[]; known: boolean }) {
   return (
     <div className="flex max-w-60 flex-wrap gap-0.5" role="img" aria-label="Core map">
       {classes.flatMap((c, i) => {
-        const [on, off] = known ? (CLASS_TONES[i] ?? CLASS_TONES[0]) : ["bg-warning", "bg-muted"];
+        const [on, off] = classTones(i, known);
         const cells = Array.from({ length: Math.min(c.cores, MAX_CELLS) }, (_, n) => (
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: cells are positions, never reordered
@@ -405,11 +428,19 @@ function CoreLayout({ worker }: { worker: WorkerDetail }) {
               </span>
             </div>
             <ul className="text-muted-foreground text-xs">
-              {worker.core_classes.map((c) => (
-                <li key={c.name}>
-                  {c.name}: {c.in_use} of {c.cores} cores in use
-                  {c.cpus > c.cores && `, ${c.cpus} CPUs`}
-                  {c.cpu_list && <span className="font-mono"> ({cpuListLabel(c.cpu_list)})</span>}
+              {worker.core_classes.map((c, i) => (
+                <li key={c.name} className="flex items-baseline gap-1.5">
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 self-center rounded-[2px]",
+                      classTones(i, worker.topology_known)[0],
+                    )}
+                  />
+                  <span>
+                    {c.name}: {c.in_use} of {c.cores} cores in use
+                    {c.cpus > c.cores && `, ${c.cpus} CPUs`}
+                    {c.cpu_list && <span className="font-mono"> ({cpuListLabel(c.cpu_list)})</span>}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -451,62 +482,6 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
   );
 }
 
-const SPARK_WIDTH = 168;
-const SPARK_HEIGHT = 30;
-
-/** Games per day as bars, oldest first. */
-function Sparkline({ values }: { values: number[] }) {
-  const max = Math.max(...values, 1);
-  const width = SPARK_WIDTH / values.length;
-  return (
-    <svg
-      width={SPARK_WIDTH}
-      height={SPARK_HEIGHT}
-      role="img"
-      aria-label="Games per day, last 14 days"
-    >
-      {values.map((value, i) => {
-        const height = (value / max) * SPARK_HEIGHT;
-        return (
-          <rect
-            // biome-ignore lint/suspicious/noArrayIndexKey: day i is the i-th bar
-            key={i}
-            x={i * width}
-            y={SPARK_HEIGHT - height}
-            width={width - 1}
-            height={height}
-            className="fill-progress"
-          >
-            <title>{count(value)} games</title>
-          </rect>
-        );
-      })}
-    </svg>
-  );
-}
-
-function Contribution({ worker }: { worker: WorkerDetail }) {
-  const c = worker.contribution;
-  const stat = (label: string, value: string, big = false) => (
-    <div>
-      <div className={statLabel}>{label}</div>
-      <div className={big ? statValue : "text-lg leading-tight font-medium"}>{value}</div>
-    </div>
-  );
-  return (
-    <div className="flex flex-wrap items-end gap-6 text-sm tabular-nums">
-      {stat("Games, all time", count(c.games), true)}
-      {stat("Last 7 days", count(c.games_7d))}
-      {stat("Last 30 days", count(c.games_30d))}
-      {stat("CPU-hours", count(Math.round(c.cpu_hours)))}
-      <div>
-        <div className="text-muted-foreground text-xs">Games per day, 14 days</div>
-        <Sparkline values={c.games_per_day} />
-      </div>
-    </div>
-  );
-}
-
 function Batches({ batches }: { batches: WorkerBatch[] }) {
   if (batches.length === 0) {
     return <p className="text-muted-foreground text-sm">No batches yet.</p>;
@@ -518,6 +493,7 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
           <tr>
             <th className="py-1 font-medium">Batch</th>
             <th className="font-medium">Test</th>
+            <th className="font-medium">State</th>
             <th className="text-right font-medium">Pairs</th>
             <th className="pl-4 font-medium">Result</th>
             <th className="text-right font-medium">Started</th>
@@ -527,14 +503,11 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
           {batches.map((batch) => (
             <tr key={batch.id} className="border-t">
               <td className="text-muted-foreground py-1 font-mono text-xs">{batch.id}</td>
-              <td>
-                <Link
-                  to="/tests/$testId"
-                  params={{ testId: batch.test.id }}
-                  className={cn(itemLink, "font-medium")}
-                >
-                  {testName(batch.test)}
-                </Link>
+              <td className="max-w-80 pr-3">
+                <TestLink test={batch.test} />
+              </td>
+              <td className="pr-3">
+                <StateBadge test={batch.test} />
               </td>
               <td className="text-right">
                 {batch.finished_pairs} / {batch.pairs}
