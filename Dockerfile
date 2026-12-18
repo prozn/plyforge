@@ -14,7 +14,7 @@ FROM python:3.14-slim AS python
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
+COPY pyproject.toml uv.lock LICENSE ./
 COPY protocol/pyproject.toml protocol/
 COPY server/pyproject.toml server/
 COPY worker/pyproject.toml worker/
@@ -24,7 +24,10 @@ COPY server/ server/
 RUN uv sync --locked --no-dev --package plyforge --no-editable
 
 FROM python:3.14-slim
-LABEL org.opencontainers.image.source=https://github.com/prozn/plyforge
+LABEL org.opencontainers.image.source=https://github.com/prozn/plyforge \
+    org.opencontainers.image.licenses=GPL-3.0-or-later \
+    org.opencontainers.image.title=plyforge \
+    org.opencontainers.image.description="A Plyforge instance: the web UI, API and worker orchestrator for testing chess engines."
 # git mirrors Engine repos to resolve Revisions. pg_dump and pg_restore back up the
 # database and dump it before migrations; they come from the PostgreSQL apt repository,
 # since they must be no older than the server, which is the bundled postgres:18.

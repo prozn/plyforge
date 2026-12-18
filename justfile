@@ -86,7 +86,8 @@ release-images version *args:
     for tag in $(uv run python tools/release_version.py tags {{ version }}); do
         tags+=(-t "{{ release_image }}:$tag")
     done
-    build=(docker buildx build --platform linux/amd64,linux/arm64 {{ args }})
+    build=(docker buildx build --platform linux/amd64,linux/arm64
+        --label org.opencontainers.image.version={{ version }} {{ args }})
     "${build[@]}" "${tags[@]}" .
     "${build[@]}" -f worker/Dockerfile -t {{ release_worker_image }}:{{ version }} .
 

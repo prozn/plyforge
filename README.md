@@ -46,16 +46,22 @@ docker worker). The worker will not install build tools automatically. [`docs/wo
 has the install route for each OS, service recipes for systemd, launchd and Task
 Scheduler, and a note on hybrid CPUs.
 
+## License
+
+plyforge is free software, licensed under the
+[GNU General Public License v3.0 or later](LICENSE).
+
 ## Credits
 
 plyforge builds on the work of these open-source projects:
 
 - **[Fishtest](https://github.com/official-stockfish/fishtest)**, Stockfish's testing
-  framework. plyforge's statistics are a port of Fishtest's `LLRcalc`, `stat_util`,
-  `sprt` and `brownian` modules: pentanomial log-likelihood ratios, SPRT bounds,
-  normalised Elo, and the median-unbiased Elo estimate with its confidence interval.
-  The tests check plyforge's results against worked examples of the same maths.
-  The theory comes from Michel Van den Bergh's notes, which Fishtest's code cites.
+  framework. plyforge's statistical calculations implement Michel Van den Bergh's SPRT
+  and Elo formulas, using Fishtest's statistical modules (`LLRcalc`, `stat_util`,
+  `sprt` and `brownian`) as an algorithmic reference: pentanomial log-likelihood
+  ratios, SPRT bounds, normalised Elo, and the median-unbiased Elo estimate with its
+  confidence interval. The tests check plyforge's results against worked examples of
+  the same maths.
 - **[OpenBench](https://github.com/AndyGrant/OpenBench)** by Andrew Grant is the
   model for plyforge: a distributed testing framework for a team's own engines, with
   contributed workers that build each revision from source. plyforge follows its
