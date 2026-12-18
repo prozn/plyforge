@@ -375,18 +375,28 @@ function VariantA({ engine }: { engine: Engine }) {
 
 const TABS = [
   { key: "overview", label: "Overview" },
-  { key: "builds", label: "Builds" },
-  { key: "defaults", label: "Defaults" },
+  { key: "builds", label: "Build Profiles & Networks" },
+  { key: "defaults", label: "Default Settings" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
 /** Overview (Repository, Recent tests, Owners) · Builds (Profiles, Networks) · Defaults
  * (Test defaults, Presets). */
 function VariantB({ engine }: { engine: Engine }) {
-  const [tab, setTab] = useState<TabKey>("overview");
+  // The tab lives in ?tab= so a link can open it.
+  const [tab, setTabState] = useState<TabKey>(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return TABS.find((x) => x.key === t)?.key ?? "overview";
+  });
+  const setTab = (next: TabKey) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next);
+    window.history.replaceState(window.history.state, "", url);
+    setTabState(next);
+  };
   return (
     <div className="grid gap-4">
-      <div role="tablist" className="flex gap-1 border-b">
+      <div role="tablist" className="flex gap-1 overflow-x-auto border-b">
         {TABS.map(({ key, label }) => (
           <button
             key={key}
@@ -395,7 +405,7 @@ function VariantB({ engine }: { engine: Engine }) {
             aria-selected={tab === key}
             onClick={() => setTab(key)}
             className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm",
+              "-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap",
               tab === key
                 ? "border-brand text-foreground font-medium"
                 : "text-muted-foreground hover:text-foreground border-transparent",
@@ -421,7 +431,7 @@ function VariantB({ engine }: { engine: Engine }) {
         </div>
       )}
       {tab === "defaults" && (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="grid items-start gap-4 lg:grid-cols-2">
           <DefaultsPanel engine={engine} />
           <PresetsPanel engine={engine} />
         </div>
