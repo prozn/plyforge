@@ -44,10 +44,10 @@ from plyforge.services import Services
 from plyforge.workers import SERVER_VERSION, SlotBench, inactive_since, slot_bench
 from plyforge_protocol import PROTOCOL_VERSION, Capabilities
 
-# The 8 newest Batches show on the worker page.
-RECENT_BATCHES = 8
-# The worker page charts the games of this many days.
-CONTRIBUTION_DAYS = 14
+# The 10 newest Batches show on the worker page.
+RECENT_BATCHES = 10
+# The worker page charts the games of this many days, as the user page does.
+CONTRIBUTION_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -109,29 +109,61 @@ async def _worker_tests(
     db: AsyncSession, test_ids: set[int], *, public: bool
 ) -> dict[int, WorkerTest]:
     """The tests by ID as worker pages name them, redacted here for the Public view:
-    only here are the pinned commit and whether the Engine is private to hand."""
+    only here are the pinned commits and whether each side's Engine is private to hand."""
+    dev_engine = aliased(models.Engine)
+    base_engine = aliased(models.Engine)
     rows = await db.execute(
         select(
             models.Test.id,
             models.Test.type,
+            models.Test.state,
+            models.Test.verdict,
             models.Test.title,
-            models.Engine.slug,
+            dev_engine.slug,
             models.Test.dev_ref,
             models.Test.dev_sha,
-            models.Engine.credential_set_at.is_not(None),
+            dev_engine.credential_set_at.is_not(None),
+            models.Test.base_ref,
+            models.Test.base_sha,
+            base_engine.credential_set_at.is_not(None),
+            func.jsonb_array_length(models.SpsaState.parameters),
         )
-        .join(models.Engine, models.Engine.id == models.Test.dev_engine_id)
+        .join(dev_engine, dev_engine.id == models.Test.dev_engine_id)
+        .join(base_engine, base_engine.id == models.Test.base_engine_id)
+        .outerjoin(models.SpsaState, models.SpsaState.test_id == models.Test.id)
         .where(models.Test.id.in_(test_ids))
     )
+
+    def ref(ref: str, sha: str, private: bool) -> str:
+        return short_commit_ref(ref, sha) if public and private else ref
+
     return {
         test_id: WorkerTest(
             id=test_id,
             type=type_,
+            state=state,
+            verdict=verdict,
             title=title,
             engine=slug,
-            dev_ref=short_commit_ref(ref, sha) if public and private else ref,
+            dev_ref=ref(dev_ref, dev_sha, dev_private),
+            base_ref=ref(base_ref, base_sha, base_private),
+            spsa_parameters=parameters,
         )
-        for test_id, type_, title, slug, ref, sha, private in rows
+        for (
+            test_id,
+            type_,
+            state,
+            verdict,
+            title,
+            slug,
+            dev_ref,
+            dev_sha,
+            dev_private,
+            base_ref,
+            base_sha,
+            base_private,
+            parameters,
+        ) in rows
     }
 
 

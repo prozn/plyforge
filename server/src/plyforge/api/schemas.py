@@ -1697,11 +1697,16 @@ class WorkerTest(Model):
 
     id: int
     type: TestType
+    state: TestState
+    verdict: Verdict | None
     # The author's title; empty if they gave none.
     title: str
-    # Dev's Engine and Revision.
+    # Dev's Engine and Revision, and Base's Revision.
     engine: str
     dev_ref: str
+    base_ref: str
+    # An SPSA test's number of tuned parameters; None for other types.
+    spsa_parameters: int | None
 
 
 class WorkerCoreClass(Model):
@@ -1836,7 +1841,7 @@ class Contribution(Model):
     # Each Batch's games at once, times the threads one takes, times the time from
     # handing it out to its latest report.
     cpu_hours: float
-    # The last 14 days', oldest first, ending today (UTC).
+    # The last 30 days', oldest first, ending today (UTC).
     games_per_day: list[int]
 
 

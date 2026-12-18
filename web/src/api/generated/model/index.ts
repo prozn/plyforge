@@ -2412,11 +2412,15 @@ export interface WorkerCoreClass {
  * A test as the worker pages name it.
  */
 export interface WorkerTest {
+  base_ref: string;
   dev_ref: string;
   engine: string;
   id: number;
+  spsa_parameters: number | null;
+  state: TestState;
   title: string;
   type: TestType;
+  verdict: Verdict | null;
 }
 
 export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];

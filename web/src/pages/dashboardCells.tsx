@@ -12,7 +12,9 @@ import { type Significance, significance } from "@/lib/significance";
 import { useDismiss } from "@/lib/useDismiss";
 import { cn } from "@/lib/utils";
 import {
+  type Comparison,
   comparison,
+  comparisonText,
   type EndedKind,
   eloSummary,
   endedKind,
@@ -86,14 +88,17 @@ const devTint = "text-brand-tint font-mono";
  * line, as a live panel's heading does.
  */
 export function ComparisonCell({ test, inline }: { test: Test; inline?: boolean }) {
-  const shown = comparison(test);
+  return <ComparisonText shown={comparison(test)} inline={inline} />;
+}
+
+/** `ComparisonCell` for a comparison already worked out, as a page without whole tests
+ * has. */
+export function ComparisonText({ shown, inline }: { shown: Comparison; inline?: boolean }) {
   let primary: ReactNode;
   let secondary: ReactNode;
-  let full: string;
   if (shown.kind === "spsa") {
     primary = <span className={cn(devTint, "text-[13px] font-medium")}>{shown.revision}</span>;
     secondary = <span className="text-muted-foreground text-xs">{shown.tuning}</span>;
-    full = [shown.title, `${shown.revision}, ${shown.tuning}`].filter(Boolean).join(": ");
   } else if (shown.kind === "titled") {
     primary = <span className="text-sm font-medium">{shown.title}</span>;
     secondary = (
@@ -101,12 +106,11 @@ export function ComparisonCell({ test, inline }: { test: Test; inline?: boolean 
         <span className="text-brand-tint font-medium">{shown.dev}</span> vs {shown.base}
       </span>
     );
-    full = `${shown.title}: ${shown.dev} vs ${shown.base}`;
   } else {
     primary = <span className={cn(devTint, "text-[13px] font-medium")}>{shown.dev}</span>;
     secondary = <span className="text-muted-foreground font-mono text-xs">vs {shown.base}</span>;
-    full = `${shown.dev} vs ${shown.base}`;
   }
+  const full = comparisonText(shown);
   if (inline) {
     return (
       <span className="flex min-w-0 items-baseline gap-2" title={full}>

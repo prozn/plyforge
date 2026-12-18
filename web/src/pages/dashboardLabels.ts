@@ -43,6 +43,15 @@ export type Comparison =
   | { kind: "refs"; dev: string; base: string }
   | { kind: "spsa"; title: string; revision: string; tuning: string };
 
+/** What a test's comparison is made of: its refs and how many parameters an SPSA test tunes. */
+export interface Compared {
+  type: Test["type"];
+  title: string;
+  devRef: string;
+  baseRef: string;
+  spsaParameters: number;
+}
+
 /**
  * What a test compares, for two lines: its title over Dev vs Base, or Dev's ref over
  * Base's. An SPSA test has one Tuned configuration and no Dev or Base, so it shows its
@@ -51,19 +60,39 @@ export type Comparison =
 export function comparison(
   test: Pick<Test, "type" | "title" | "dev" | "base" | "spsa">,
 ): Comparison {
+  return comparisonOf({
+    type: test.type,
+    title: test.title,
+    devRef: test.dev.ref,
+    baseRef: test.base.ref,
+    spsaParameters: test.spsa?.parameters.length ?? 0,
+  });
+}
+
+/** `comparison` from the parts alone, for a page that has no whole test. */
+export function comparisonOf(test: Compared): Comparison {
   if (test.type === "spsa") {
-    const params = test.spsa?.parameters.length ?? 0;
+    const params = test.spsaParameters;
     return {
       kind: "spsa",
       title: test.title,
-      revision: test.dev.ref,
+      revision: test.devRef,
       tuning: `tuning ${params} ${params === 1 ? "param" : "params"}`,
     };
   }
   if (test.title) {
-    return { kind: "titled", title: test.title, dev: test.dev.ref, base: test.base.ref };
+    return { kind: "titled", title: test.title, dev: test.devRef, base: test.baseRef };
   }
-  return { kind: "refs", dev: test.dev.ref, base: test.base.ref };
+  return { kind: "refs", dev: test.devRef, base: test.baseRef };
+}
+
+/** A comparison as one line of text, as its cell's tooltip gives it. */
+export function comparisonText(shown: Comparison): string {
+  if (shown.kind === "spsa") {
+    return [shown.title, `${shown.revision}, ${shown.tuning}`].filter(Boolean).join(": ");
+  }
+  if (shown.kind === "titled") return `${shown.title}: ${shown.dev} vs ${shown.base}`;
+  return `${shown.dev} vs ${shown.base}`;
 }
 
 export type Progress =

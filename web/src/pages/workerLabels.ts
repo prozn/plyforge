@@ -4,8 +4,10 @@ import type {
   WorkerCoreClass,
   WorkerDisabled,
   WorkerProblem,
+  WorkerTest,
 } from "@/api/generated/model";
 import { count, share } from "@/lib/format";
+import { type Comparison, comparisonOf } from "./dashboardLabels";
 
 const SIDES = { dev: "Dev", base: "Base" };
 
@@ -128,4 +130,15 @@ export function cpuListLabel(cpus: number[]): string {
     start = i + 1;
   });
   return parts.join(",");
+}
+
+/** What a test a worker played compares, as the dashboard and user page show it. */
+export function workerComparison(test: WorkerTest): Comparison {
+  return comparisonOf({
+    type: test.type,
+    title: test.title,
+    devRef: test.dev_ref,
+    baseRef: test.base_ref,
+    spsaParameters: test.spsa_parameters ?? 0,
+  });
 }

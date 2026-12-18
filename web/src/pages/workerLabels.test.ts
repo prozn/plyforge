@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Block, TestWorker } from "@/api/generated/model";
+import type { Block, TestWorker, WorkerTest } from "@/api/generated/model";
 import {
   coreUseLabel,
   cpuListLabel,
   disabledLabel,
   npsLabel,
   problemLabel,
+  workerComparison,
   workerStatusLabel,
 } from "./workerLabels";
 
@@ -236,5 +237,33 @@ describe("disabledLabel", () => {
       since: "2026-12-07T10:00:00Z",
     };
     expect(disabledLabel(disabled)).toBe("Disabled by ada: flaky RAM");
+  });
+});
+
+describe("workerComparison", () => {
+  const test: WorkerTest = {
+    id: 7,
+    type: "sprt",
+    state: "running",
+    verdict: null,
+    title: "",
+    engine: "stub",
+    dev_ref: "patch",
+    base_ref: "main",
+    spsa_parameters: null,
+  };
+
+  it("names a test by Dev vs Base, as the dashboard does", () => {
+    expect(workerComparison(test)).toEqual({ kind: "refs", dev: "patch", base: "main" });
+  });
+
+  it("names an SPSA test by its Revision and the parameters it tunes", () => {
+    const spsa: WorkerTest = { ...test, type: "spsa", title: "Tune", spsa_parameters: 3 };
+    expect(workerComparison(spsa)).toEqual({
+      kind: "spsa",
+      title: "Tune",
+      revision: "patch",
+      tuning: "tuning 3 params",
+    });
   });
 });
