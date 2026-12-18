@@ -5,7 +5,7 @@ import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from http import HTTPStatus
 
 from sqlalchemy import Row, Select, func, select
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, lazyload
 
 from plyforge import models, pace
-from plyforge.api.contribution import GAMES, contribution_by, cpu_hours
+from plyforge.api.contribution import contribution_by, cpu_hours, games_per_day
 from plyforge.api.paging import paged_tuples
 from plyforge.api.redaction import short_commit_ref
 from plyforge.api.schemas import (
@@ -422,24 +422,12 @@ async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -
     mine = models.Batch.worker_id == worker_id
     totals = (await db.execute(contribution_by(models.Batch.worker_id, now).where(mine))).first()
     _, total, games_7d, games_30d, cpu_seconds = totals or (worker_id, 0, 0, 0, 0)
-    today = now.astimezone(UTC).date()
-    first = datetime.combine(today - timedelta(days=CONTRIBUTION_DAYS - 1), time(), UTC)
-    per_day = [0] * CONTRIBUTION_DAYS
-    recent = await db.execute(
-        select(models.Batch.reported_at, GAMES).where(mine, models.Batch.reported_at >= first)
-    )
-    for reported_at, played in recent:
-        if reported_at is None:
-            continue
-        index = (reported_at.astimezone(UTC).date() - first.date()).days
-        if 0 <= index < CONTRIBUTION_DAYS:
-            per_day[index] += played
     return Contribution(
         games=int(total),
         games_7d=int(games_7d or 0),
         games_30d=int(games_30d or 0),
         cpu_hours=cpu_hours(cpu_seconds),
-        games_per_day=per_day,
+        games_per_day=await games_per_day(db, now, CONTRIBUTION_DAYS, mine),
     )
 
 

@@ -1,15 +1,16 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { ApiProblem } from "@/api/fetcher";
 import { useGetUser, useListTests } from "@/api/generated";
 import type { UserProfile } from "@/api/generated/model";
 import { inlineLink, itemLink } from "@/components/ui/link";
+import { Panel } from "@/components/ui/panel";
 import { statLabel, statValue } from "@/components/ui/stat";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
+import { ComparisonCell, EloCell } from "./dashboardCells";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
-import { stateLabel } from "./testLabels";
+import { StateBadge } from "./TestReport";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
 
@@ -18,8 +19,9 @@ const appRoute = getRouteApi("/_app");
 
 const RECENT_TESTS = 10;
 
-/** A member's public page: their contribution, per worker token too, their workers,
- * recent tests and the Engines they own. Tokens show only by label. */
+/** A member's public page: their contribution, with a bar for each of the last 30 days
+ * and per worker token too, their workers, recent tests and the Engines they own. Tokens
+ * show only by label. */
 export function UserPage() {
   const { username } = route.useParams();
   const { me } = appRoute.useRouteContext();
@@ -37,7 +39,7 @@ export function UserPage() {
   const user = query.data;
   if (!user) return null;
   return (
-    <div className="max-w-5xl space-y-4">
+    <div className="space-y-4">
       <Link to="/leaderboard" className="text-muted-foreground hover:text-foreground text-sm">
         ← Leaderboard
       </Link>
@@ -56,16 +58,25 @@ export function UserPage() {
         )}
       </div>
       <Totals user={user} />
+      <Panel
+        title={
+          <>
+            Workers{" "}
+            <span className="text-muted-foreground font-normal">
+              · {count(user.active_workers)} active of {count(user.workers.length)}
+            </span>
+          </>
+        }
+      >
+        <Workers user={user} showTokens={me !== null} />
+      </Panel>
       {me && (
         <Panel title="Contribution by worker token">
           <Tokens user={user} />
         </Panel>
       )}
-      <Panel title={`Workers (${user.workers.length})`}>
-        <Workers user={user} showTokens={me !== null} />
-      </Panel>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Panel title="Recent tests" note={`The newest ${RECENT_TESTS}`}>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="Recent tests" hint={`The newest ${RECENT_TESTS}`}>
           <RecentTests username={user.username} />
         </Panel>
         <Panel title={`Engines owned (${user.owned_engines.length})`}>
@@ -76,37 +87,75 @@ export function UserPage() {
   );
 }
 
-function Panel({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+/** Games over the last 30 days, the Leaderboard's measure, beside a bar for each day;
+ * then the shorter and longer totals. */
+function Totals({ user }: { user: UserProfile }) {
+  const minor: [string, number][] = [
+    ["Last 7 days", user.games_7d],
+    ["All time", user.games],
+    ["CPU-hours", Math.round(user.cpu_hours)],
+  ];
   return (
-    <section className="bg-card min-w-0 rounded-lg border">
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {note && <span className="text-muted-foreground text-xs">{note}</span>}
+    <section className="bg-card grid gap-x-8 gap-y-4 rounded-lg border px-4 py-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-end">
+      <div>
+        <div className={statLabel}>Games, last 30 days</div>
+        <div className={cn(statValue, "text-4xl")}>{count(user.games_30d)}</div>
       </div>
-      <div className="p-3">{children}</div>
+      <div className="min-w-0">
+        <GamesPerDay values={user.games_per_day} />
+        <div className="text-muted-foreground mt-1 flex justify-between text-[11px]">
+          <span>30 days ago</span>
+          <span>today</span>
+        </div>
+      </div>
+      <dl className="grid grid-cols-3 gap-6">
+        {minor.map(([label, value]) => (
+          <div key={label}>
+            <dt className={statLabel}>{label}</dt>
+            <dd className="text-lg leading-tight font-medium tabular-nums">{count(value)}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
 
-function Totals({ user }: { user: UserProfile }) {
-  const stats: [string, number][] = [
-    ["Active workers", user.active_workers],
-    ["Games 7d", user.games_7d],
-    ["Games 30d", user.games_30d],
-    ["Games", user.games],
-    ["CPU-hours", Math.round(user.cpu_hours)],
-    ["Tests", user.tests],
-    ["Engines", user.engines],
-  ];
+const LAST_WEEK = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A bar per day, oldest first and ending today (UTC); the last 7 days, which the "Last 7
+ * days" total counts, are darker. */
+function GamesPerDay({ values }: { values: number[] }) {
+  const max = Math.max(...values, 1);
+  const today = Date.now();
   return (
-    <dl className="bg-card grid grid-cols-2 gap-4 rounded-lg border px-4 py-3 sm:grid-cols-4 lg:grid-cols-7">
-      {stats.map(([label, value]) => (
-        <div key={label}>
-          <dt className={statLabel}>{label}</dt>
-          <dd className={statValue}>{count(value)}</dd>
-        </div>
-      ))}
-    </dl>
+    <div
+      className="flex h-14 w-full items-end gap-px"
+      role="img"
+      aria-label={`Games per day, last ${values.length} days`}
+    >
+      {values.map((value, i) => {
+        const daysAgo = values.length - 1 - i;
+        const day = new Date(today - daysAgo * DAY_MS).toISOString().slice(0, 10);
+        return (
+          // The full-height column carries the tooltip, so a day without games has one.
+          <div
+            key={day}
+            className="flex h-full flex-1 items-end"
+            title={`${day}: ${count(value)} games`}
+          >
+            <div
+              className={cn(
+                "w-full rounded-t-sm",
+                daysAgo < LAST_WEEK ? "bg-progress" : "bg-progress/45",
+              )}
+              // A day with any games keeps a sliver of a bar.
+              style={{ height: `${Math.max((value / max) * 100, value > 0 ? 2 : 0)}%` }}
+            />
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -206,15 +255,36 @@ function RecentTests({ username }: { username: string }) {
   return (
     <ul className="divide-y text-sm">
       {tests.items.map((test) => (
-        <li key={test.id} className="flex items-baseline gap-2 py-1.5">
+        <li
+          key={test.id}
+          className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 py-2 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_5.5rem_6rem]"
+        >
           <Link
             to="/tests/$testId"
             params={{ testId: test.id }}
-            className={cn(itemLink, "min-w-0 truncate font-medium")}
+            className={cn(itemLink, "font-mono text-xs font-medium")}
           >
-            {testName({ ...test, dev_ref: test.dev.ref })}
+            #{test.id}
           </Link>
-          <span className="text-muted-foreground ml-auto shrink-0 text-xs">{stateLabel(test)}</span>
+          <Link
+            to="/tests/$testId"
+            params={{ testId: test.id }}
+            className="flex min-w-0 items-baseline gap-2"
+          >
+            <span className="text-muted-foreground max-w-[40%] shrink-0 truncate text-xs">
+              {test.engine}
+            </span>
+            <ComparisonCell test={test} inline />
+          </Link>
+          <span className="justify-self-end">
+            <StateBadge test={test} />
+          </span>
+          <span className="max-sm:hidden">
+            <EloCell test={test} />
+          </span>
+          <span className="text-right text-xs whitespace-nowrap tabular-nums max-sm:hidden">
+            {count(test.results.games)} games
+          </span>
         </li>
       ))}
     </ul>
@@ -231,7 +301,8 @@ function Engines({ user }: { user: UserProfile }) {
           <Link
             to={engineDetailsPath(me !== null)}
             params={{ slug: engine.slug }}
-            className={cn(itemLink, "font-medium")}
+            className={cn(itemLink, "min-w-0 truncate font-medium")}
+            title={engine.name}
           >
             {engine.name}
           </Link>

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { signIn } from "./admin";
+import { admin, signIn } from "./admin";
 import { CSRF, createTest } from "./fixtures";
 
 // An iPhone-sized screen. Signing in first also proves the sign-in page fits.
@@ -115,6 +115,14 @@ test("on a phone every page fits the screen", async ({ page }) => {
     await openMenu(page);
     await page.getByRole("link", { name: "Tests" }).click();
   });
+  // The user page: its stats band, the Workers table and Recent tests' rows.
+  await expectPageToFit(page, page.getByTestId("test-state"), async () => {
+    await openMenu(page);
+    await page.getByRole("link", { name: "Leaderboard" }).click();
+    await page.getByRole("link", { name: admin.username, exact: true }).click();
+  });
+  await openMenu(page);
+  await page.getByRole("link", { name: "Tests" }).click();
   await page.getByRole("link", { name: "New test" }).click();
   await page.getByLabel("Dev Engine").selectOption({ label: LONG_NAME });
   await expect(page.getByText(`${LONG_NAME} has no Presets.`)).toBeVisible();

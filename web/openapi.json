@@ -7003,6 +7003,13 @@
             "title": "Games 7D",
             "type": "integer"
           },
+          "games_per_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Games Per Day",
+            "type": "array"
+          },
           "joined_at": {
             "format": "date-time",
             "title": "Joined At",
@@ -7056,6 +7063,7 @@
           "tests",
           "engines",
           "joined_at",
+          "games_per_day",
           "tokens",
           "workers",
           "owned_engines"
