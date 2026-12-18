@@ -1,0 +1,141 @@
+# A vX.Y.Z tag releases that version: CONTRIBUTING.md has the steps. The full CI matrix,
+# the version check, the multi-arch image build and the upgrade test all pass before
+# anything is published: the images to GHCR, plyforge-protocol and plyforge-worker to
+# PyPI, then the GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --locked just version-check "$GITHUB_REF_NAME"
+      - id: version
+        # The release before this one, which the upgrade test starts from; none for v1.0.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          previous="$(uv run --locked python tools/release_version.py previous "$version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version, upgrading from ${previous:-nothing}."
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  dist:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --locked just dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  images:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-qemu-action@v4
+      # Not the default builder, so `just image` still loads the image the upgrade test
+      # upgrades to.
+      - id: buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          use: false
+      - name: Build the images
+        run: uv run --locked just release-images "$VERSION" --builder "$BUILDER"
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
+      - name: Upgrade test
+        if: env.PREVIOUS != ''
+        run: uv run --locked just upgrade-test "$PREVIOUS"
+      # From the builder's cache: nothing is built again.
+      - name: Publish the images
+        run: uv run --locked just release-images "$VERSION" --builder "$BUILDER" --push
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
+
+  # One job and environment per package: PyPI keys a pending trusted publisher on the
+  # repository, workflow and environment, so two new projects can't share an environment.
+  # The protocol goes first, since the worker depends on it.
+  pypi-protocol:
+    needs: [images, dist]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-protocol
+      url: https://pypi.org/project/plyforge-protocol/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/protocol/
+
+  pypi-worker:
+    needs: pypi-protocol
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-worker
+      url: https://pypi.org/project/plyforge-worker/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/worker/
+
+  github-release:
+    needs: pypi-worker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # The notes list the merged pull requests by label, as .github/release.yml groups them.
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*/*
+        env:
+          GH_TOKEN: ${{ github.token }}

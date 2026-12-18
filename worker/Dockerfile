@@ -25,7 +25,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/python
 RUN uv python install 3.14
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
+COPY pyproject.toml uv.lock LICENSE ./
 COPY protocol/pyproject.toml protocol/
 COPY server/pyproject.toml server/
 COPY worker/pyproject.toml worker/
@@ -35,6 +35,10 @@ COPY worker/ worker/
 RUN uv sync --locked --no-dev --package plyforge-worker --no-editable
 
 FROM ${UBUNTU}
+LABEL org.opencontainers.image.source=https://github.com/prozn/plyforge \
+    org.opencontainers.image.licenses=GPL-3.0-or-later \
+    org.opencontainers.image.title=plyforge-worker \
+    org.opencontainers.image.description="A Plyforge worker with gcc, clang and Rust, for Linux hosts."
 # gcc and clang, with llvm-profdata and the compiler runtimes clang's PGO builds need,
 # make and git to build engines, and curl for rustup.
 RUN apt-get update \

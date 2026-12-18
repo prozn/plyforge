@@ -3,6 +3,8 @@ name = "plyforge-worker"
 version = "0.1.0"
 description = "Plays engine-testing games for a Plyforge instance."
 requires-python = ">=3.14"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = [
   "anyio==4.16.0",
   "httpx2==2.17.0",
@@ -10,6 +12,11 @@ dependencies = [
   "plyforge-protocol==0.1.0",
   "pydantic==2.14.4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/prozn/plyforge"
+Documentation = "https://github.com/prozn/plyforge/blob/main/docs/workers.md"
+Issues = "https://github.com/prozn/plyforge/issues"
 
 [project.scripts]
 plyforge-worker = "plyforge_worker.cli:main"

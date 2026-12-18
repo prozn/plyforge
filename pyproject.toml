@@ -38,7 +38,7 @@ plyforge-protocol = { workspace = true }
 plyforge-worker = { workspace = true }
 
 [tool.pytest.ini_options]
-testpaths = ["server/tests", "worker/tests"]
+testpaths = ["server/tests", "worker/tests", "tools/tests"]
 pythonpath = ["server/tests", "tools"]
 addopts = ["--import-mode=importlib", "--strict-markers", "-p", "anyio", "-m", "not native"]
 # `just test-worker` runs the native tests too.

@@ -1,0 +1,196 @@
+# Thin wrappers over the `just` recipes. Each job runs when the paths it tests change,
+# and "CI passed" is the one check that branch protection requires. The release
+# workflow calls this one for the full matrix: on a tag every job runs.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    # Weekly, for the Windows worker job only: it runs if worker code changed that week.
+    - cron: "23 5 * * 1"
+
+# A newer push or pull request update cancels the run it replaces; the weekly run keeps
+# its own group, so a merge doesn't cancel it.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      server: ${{ steps.all.outputs.run || steps.filter.outputs.server }}
+      worker: ${{ steps.all.outputs.run || steps.filter.outputs.worker }}
+      web: ${{ steps.all.outputs.run || steps.filter.outputs.web }}
+      e2e: ${{ steps.all.outputs.run || steps.filter.outputs.e2e }}
+      smoke: ${{ steps.all.outputs.run || steps.filter.outputs.smoke }}
+      windows: ${{ steps.all.outputs.run || steps.weekly.outputs.run || steps.filter.outputs.worker }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: all
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        run: echo run=true >> "$GITHUB_OUTPUT"
+      - id: weekly
+        if: github.event_name == 'schedule'
+        run: |
+          changed="$(git log --since='8 days ago' --format=%H -- worker protocol tools .github justfile pyproject.toml uv.lock | head -n 1)"
+          if [ -n "$changed" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo "No worker changes this week."; fi
+      - id: filter
+        if: steps.all.outcome == 'skipped' && github.event_name != 'schedule'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            everything: &everything
+              - .github/**
+              - justfile
+              - pyproject.toml
+              - uv.lock
+            server:
+              - *everything
+              - protocol/**
+              - server/**
+              - tools/**
+            worker:
+              - *everything
+              - protocol/**
+              - worker/**
+              - tools/**
+            web:
+              - *everything
+              - web/**
+            e2e:
+              - *everything
+              - protocol/**
+              - server/**
+              - web/**
+              - tools/stub_engine.py
+              - tools/stub_engine/**
+              - Dockerfile
+              - .dockerignore
+              - compose.yml
+            smoke:
+              - *everything
+              - protocol/**
+              - server/**
+              - worker/**
+              - tools/smoke.py
+              - tools/live_instance.py
+              - Dockerfile
+              - .dockerignore
+              - compose.yml
+
+  # The fast checks: no database or Docker.
+  lint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+        with:
+          web: true
+      - run: uv run --locked just lint
+      - run: uv run --locked just test-tools
+
+  server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: uv run --locked just test-parallel
+      - run: uv run --locked just alembic-check
+
+  worker-linux:
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: uv run --locked just test-worker
+
+  # The worker as docs/workers.md installs it on Windows: MSYS2 UCRT64 with gcc, clang
+  # and GNU-ABI Rust, run from the UCRT64 shell.
+  worker-windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-llvm-tools
+            mingw-w64-ucrt-x86_64-rust
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --locked just test-worker
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+        with:
+          web: true
+      - run: uv run --locked just test-web
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+        with:
+          web: true
+      - run: pnpm -C web exec playwright install-deps chromium
+      - run: uv run --locked just e2e
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          if-no-files-found: ignore
+
+  # A real engine's real games through a real worker against the built image.
+  smoke:
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: uv run --locked just smoke
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [changes, lint, server, worker-linux, worker-windows, web, e2e, smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "Every job that ran passed."

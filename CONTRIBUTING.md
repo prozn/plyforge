@@ -27,7 +27,7 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 
 | Recipe | What it runs |
 |---|---|
-| `just lint` | `ruff format --check`, `ruff check`, ty, Biome, `tsc` and the API drift check. No database or Docker. GitHub runs this on every pull request. |
+| `just lint` | `ruff format --check`, `ruff check`, ty, Biome, `tsc`, the API drift check and the version check. No database or Docker. |
 | `just fix` | The formatters and safe lint fixes |
 | `just test` | The server's scenario tests in one process (Docker for Postgres) |
 | `just test-parallel` | The same tests across up to four pytest processes, each with its own Postgres container |
@@ -40,11 +40,16 @@ installing it. Every task has a recipe; add one rather than documenting a comman
 | `just record-toolchain` | Record this machine's compiler outputs into `tools/toolchain_outputs/` for the probe tests |
 | `just record-topology NAME` | Record this machine's CPU topology into `tools/topology_outputs/` for the topology probe tests |
 | `just serve`, `just worker` and friends | A local instance and worker for manual testing; see [below](#running-a-local-instance-and-worker) |
-| `just ci` | Everything: lint, pytest, `alembic check`, Vitest, the image build and Playwright |
+| `just smoke` | Mudskipper, a small real engine, plays a few real fastchess games through this checkout's worker against the built image. Needs Docker, the network, rustup, make and git. |
+| `just upgrade-test VERSION` | Seeds an instance on release `VERSION`'s image, upgrades it to the built image and checks the data survived |
+| `just test-tools` | The tests of the release tooling in `tools/` |
+| `just version-check [vX.Y.Z]`, `just bump X.Y.Z` | Check or set the one version the packages share; see [Releasing](#releasing) |
+| `just ci` | Everything but the smoke and upgrade tests: lint, pytest, the tools' tests, `alembic check`, Vitest, the image build and Playwright |
 
-Run `just ci` before you open a pull request. Until v1.0 only `just lint` runs on GitHub.
+Run `just ci` before you open a pull request.
 Lint finishes regenerating the API client first. Then `just test-parallel` runs alongside
-the worker tests, Alembic check, Vitest and end-to-end tests, which run in that order.
+the tools' tests, worker tests, Alembic check, Vitest and end-to-end tests, which run in
+that order.
 On machines with limited memory, use `PYTEST_XDIST_AUTO_NUM_WORKERS=2 uv run just ci`
 to limit the server tests to two processes.
 
@@ -193,6 +198,10 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   pinning tests start real processes on Linux.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
 - **End to end** (`web/e2e/`): Playwright against the built image under compose.
+- **Release tooling** (`tools/tests/`): the version check and bump, the image tags and
+  the previous release, on copies of the version files and lists of tags. `just smoke`
+  and `just upgrade-test` are end-to-end checks themselves, run in CI rather than
+  tested.
 
 ### Keeping tests fast and deterministic
 
@@ -222,6 +231,41 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   shows races that pass at full speed.
 
 New behaviour comes with tests; there is no coverage gate.
+
+## GitHub CI
+
+`.github/workflows/ci.yml` runs the recipes on pull requests and pushes to `main`,
+each job only when the paths it tests change: lint (always), the server tests and
+Alembic check, the worker tests on Linux and Windows, Vitest, Playwright, and the smoke
+test. The Windows worker job also runs weekly if worker code changed that week. "CI
+passed" is the one required check: it fails if any job that ran failed. Run the
+workflow by hand (Actions → CI → Run workflow) to run every job.
+
+The Windows job installs the toolchain the way `docs/workers.md` documents it: MSYS2
+UCRT64 with gcc, clang and Rust, with the tests run from the UCRT64 shell.
+
+Renovate (`.github/renovate.json5`) opens grouped dependency updates every Monday.
+
+## Releasing
+
+The instance, the worker and the protocol share one version, in each package's
+`pyproject.toml` and the protocol pins. `compose.yml` and `.env.example` name its major
+version, the image tag a deployment follows. To release `X.Y.Z`:
+
+1. On a branch, `uv run just bump X.Y.Z` sets all of them and updates `uv.lock`.
+   Merge it.
+2. Tag the merge commit `vX.Y.Z` and push the tag.
+
+`.github/workflows/release.yml` then runs the whole CI matrix and checks the versions
+against the tag. It builds the amd64 and arm64 images, and runs `just upgrade-test`
+from the previous release (v1.0 has none, so it skips this). Only then does it publish:
+
+- `ghcr.io/prozn/plyforge` as `X.Y.Z`, `X.Y` and `X`. Compose follows `X`, so a pull
+  brings minor and patch releases but never a new major.
+- `ghcr.io/prozn/plyforge-worker:X.Y.Z`.
+- `plyforge-protocol` and `plyforge-worker` on PyPI, by trusted publishing.
+- The GitHub release, with notes grouped by the `breaking`, `feature` and `fix` labels
+  (`.github/release.yml`) and the packages attached.
 
 ## Pull requests
 
