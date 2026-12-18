@@ -11,6 +11,11 @@ dependencies = [
   "pydantic==2.14.4",
 ]
 
+[project.urls]
+Homepage = "https://github.com/prozn/plyforge"
+Documentation = "https://github.com/prozn/plyforge/blob/main/docs/workers.md"
+Issues = "https://github.com/prozn/plyforge/issues"
+
 [project.scripts]
 plyforge-worker = "plyforge_worker.cli:main"
 

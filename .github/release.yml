@@ -1,0 +1,11 @@
+# Groups the GitHub release's generated notes by the pull requests' labels.
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: Features
+      labels: [feature]
+    - title: Fixes
+      labels: [fix]
+    - title: Other changes
+      labels: ["*"]

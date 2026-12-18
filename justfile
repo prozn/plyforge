@@ -5,6 +5,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 image := "ghcr.io/prozn/plyforge:dev"
 worker_image := "ghcr.io/prozn/plyforge-worker:dev"
+release_image := "ghcr.io/prozn/plyforge"
+release_worker_image := "ghcr.io/prozn/plyforge-worker"
 
 # List the recipes.
 default:
@@ -75,6 +77,37 @@ image:
 worker-image:
     docker build -f worker/Dockerfile -t {{ worker_image }} .
 
+# Needs buildx, and QEMU off arm64. Tags X.Y.Z, X.Y and X; the worker image only X.Y.Z.
+# Build the release's multi-arch images for `version`; `--push` publishes them.
+release-images version *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    IFS=. read -r major minor _ <<< "{{ version }}"
+    build=(docker buildx build --platform linux/amd64,linux/arm64 {{ args }})
+    "${build[@]}" -t {{ release_image }}:{{ version }} -t {{ release_image }}:"$major.$minor" \
+        -t {{ release_image }}:"$major" .
+    "${build[@]}" -f worker/Dockerfile -t {{ release_worker_image }}:{{ version }} .
+
+# Build the protocol and worker packages that PyPI gets into dist/.
+dist:
+    rm -rf dist
+    uv build --package plyforge-protocol --out-dir dist
+    uv build --package plyforge-worker --out-dir dist
+
+# With no tag, fail if they differ from each other.
+# Fail if the packages' versions and protocol pins differ from the tag (vX.Y.Z).
+version-check *tag:
+    uv run python tools/release_version.py check {{ tag }}
+
+# Set every package's version and protocol pin to `version` (X.Y.Z) for a release.
+bump version:
+    uv run python tools/release_version.py bump {{ version }}
+    uv lock
+
+# The tests of the release tooling in tools/.
+test-tools:
+    uv run pytest tools/tests
+
 # Playwright against the built image, run under compose on a spare port.
 [positional-arguments]
 e2e *args: image
@@ -94,13 +127,45 @@ e2e *args: image
         PLYFORGE_E2E_REPO_URL=file:///e2e-repos/stub-engine.git \
         pnpm -C web exec playwright test "$@"
 
+# Needs Docker, the network, rustup, make and git.
+# A real engine plays real games through this checkout's worker against the built image.
+smoke: image
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PLYFORGE_VERSION=dev PLYFORGE_PORT=18081 PLYFORGE_URL=http://localhost:18081
+    compose=(docker compose -p plyforge-smoke -f compose.yml)
+    trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1' EXIT
+    "${compose[@]}" up -d --wait
+    link="$("${compose[@]}" logs app | grep -o 'http[^ ]*/setup?token=[^ ]*' | tail -n 1)"
+    uv run python tools/smoke.py "$PLYFORGE_URL" "$link"
+
+# Needs Docker. `from` is a released version, such as 1.2.0, or any local image tag.
+# Upgrade an instance seeded on release `from`'s image to the built image.
+upgrade-test from: image
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PLYFORGE_PORT=18082 PLYFORGE_URL=http://localhost:18082
+    export PLYFORGE_E2E_REPOS="$(mktemp -d)"
+    state="$(mktemp)"
+    uv run python tools/stub_engine.py "$PLYFORGE_E2E_REPOS/stub-engine.git"
+    printf '[safe]\n\tdirectory = *\n' > "$PLYFORGE_E2E_REPOS/gitconfig"
+    chmod -R a+rX "$PLYFORGE_E2E_REPOS"
+    compose=(docker compose -p plyforge-upgrade -f compose.yml -f web/e2e/compose.e2e.yml)
+    trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1; rm -rf "$PLYFORGE_E2E_REPOS" "$state"' EXIT
+    PLYFORGE_VERSION={{ from }} "${compose[@]}" up -d --wait
+    link="$("${compose[@]}" logs app | grep -o 'http[^ ]*/setup?token=[^ ]*' | tail -n 1)"
+    uv run python tools/upgrade_check.py seed "$PLYFORGE_URL" "$link" \
+        file:///e2e-repos/stub-engine.git "$state"
+    PLYFORGE_VERSION=dev "${compose[@]}" up -d --wait
+    uv run python tools/upgrade_check.py verify "$PLYFORGE_URL" "$state"
+
 # Run all checks (needs Docker). Lint regenerates the API client before the build.
 ci: lint _ci-tests
 
 [parallel]
 _ci-tests: test-parallel _ci-other
 
-_ci-other: test-worker alembic-check test-web e2e
+_ci-other: test-tools test-worker alembic-check test-web e2e
 
 # A local instance for manual testing. Its state lives in `.dev/` and the
 # `plyforge-dev-db` container; `just dev-reset` removes both.

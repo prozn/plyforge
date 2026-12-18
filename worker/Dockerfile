@@ -35,6 +35,7 @@ COPY worker/ worker/
 RUN uv sync --locked --no-dev --package plyforge-worker --no-editable
 
 FROM ${UBUNTU}
+LABEL org.opencontainers.image.source=https://github.com/prozn/plyforge
 # gcc and clang, with llvm-profdata and the compiler runtimes clang's PGO builds need,
 # make and git to build engines, and curl for rustup.
 RUN apt-get update \

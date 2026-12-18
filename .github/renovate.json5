@@ -1,0 +1,44 @@
+// Weekly dependency updates, one pull request per group. Dependencies are pinned to
+// exact versions, so every update is a pull request that CI checks.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  schedule: ["before 6am on monday"],
+  lockFileMaintenance: { enabled: true, schedule: ["before 6am on monday"] },
+  // pnpm in the Dockerfile's `npm install --global pnpm@X`, kept with web/package.json's.
+  customManagers: [
+    {
+      customType: "regex",
+      managerFilePatterns: ["/(^|/)Dockerfile$/"],
+      matchStrings: ["pnpm@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      depNameTemplate: "pnpm",
+      datasourceTemplate: "npm",
+    },
+  ],
+  packageRules: [
+    { groupName: "Python dependencies", matchManagers: ["pep621"] },
+    { groupName: "web dependencies", matchManagers: ["npm"] },
+    { groupName: "web dependencies", matchDepNames: ["pnpm"] },
+    { groupName: "GitHub Actions", matchManagers: ["github-actions"] },
+    { groupName: "Docker images", matchManagers: ["dockerfile", "docker-compose"] },
+    { groupName: "uv", matchDepNames: ["ghcr.io/astral-sh/uv", "uv_build"] },
+    {
+      // The workspace's own packages pin each other at the release version.
+      matchDepNames: ["plyforge", "plyforge-protocol", "plyforge-worker"],
+      enabled: false,
+    },
+    {
+      // A Postgres major needs a backup and restore, so it waits for a Plyforge major
+      // (docs/deploy.md, "Upgrading Postgres").
+      matchDepNames: ["postgres"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
+      // Python moves with `requires-python`, by hand.
+      matchDepNames: ["python"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
+  ],
+}

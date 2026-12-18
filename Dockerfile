@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# Node builds the SPA and goes no further: the runtime image is Python only.
-FROM node:24-slim AS web
+# Node builds the SPA and goes no further: the runtime image is Python only. The SPA is
+# the same on every architecture, so a multi-arch build makes it once, natively.
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 RUN npm install --global pnpm@12.23.0
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -23,6 +24,7 @@ COPY server/ server/
 RUN uv sync --locked --no-dev --package plyforge --no-editable
 
 FROM python:3.14-slim
+LABEL org.opencontainers.image.source=https://github.com/prozn/plyforge
 # git mirrors Engine repos to resolve Revisions. pg_dump and pg_restore back up the
 # database and dump it before migrations; they come from the PostgreSQL apt repository,
 # since they must be no older than the server, which is the bundled postgres:18.

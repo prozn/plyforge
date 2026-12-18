@@ -42,7 +42,9 @@ The worker updates itself to the instance's version. [`docs/workers.md`](docs/wo
 covers its options, versions, PGN uploads and the Linux Docker image.
 
 The worker requires that the host system has the required build toolchain installed (unless running a
-docker worker). The worker will not install build tools automatically.
+docker worker). The worker will not install build tools automatically. [`docs/workers.md`](docs/workers.md#installing)
+has the install route for each OS, service recipes for systemd, launchd and Task
+Scheduler, and a note on hybrid CPUs.
 
 ## Credits
 
