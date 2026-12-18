@@ -330,9 +330,9 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
     assert saved.status_code == HTTPStatus.OK, saved.text
     await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
     sha = private_engine.sha("patch")
-    test_id = (await instance.create_test("stub", dev_ref=f"{sha}~0", base_ref="main~0", games=200))[
-        "id"
-    ]
+    test_id = (
+        await instance.create_test("stub", dev_ref=f"{sha}~0", base_ref="main~0", games=200)
+    )["id"]
     token = (await instance.new_worker_token("private token label"))["token"]
 
     visitor = await instance.browser()
