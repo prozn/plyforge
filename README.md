@@ -2,7 +2,7 @@
 
 # plyforge
 
-A self-hosted testing service for chess engines, built for small teams. You register
+A self-hosted testing service for chess engines. You register
 an engine's git repository and start a test between two revisions. The instance splits
 the test into batches of games and hands them to the workers that team members run on
 their own machines. Each worker builds both revisions, plays the games through
@@ -15,6 +15,14 @@ container and a Postgres database on the server side, and a single Python comman
 each worker. It is early in development. The road to v1 is tracked in
 [issue #39](https://github.com/prozn/plyforge/issues/39).
 
+## Key features
+
+- SPRT & Fixed Game Tests, SPSA Tuning
+- Live charts (SPSA Parameters, SPRT LLR & Elo, Pentanomial)
+- Layered test defaults (site-wide, engine, presets) for quick test creation
+- Webhook notiifications (Discord, Slack, generic signed JSON)
+- Single command worker deployment
+
 ## Running it
 
 `compose.yml` and `.env.example` deploy an instance with Docker Compose; the comments
@@ -24,7 +32,7 @@ worker for manual testing, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Running a worker
 
-Each team member runs a worker with a worker token from the instance:
+Create a worker token in the WebUI, then run a worker with the following command:
 
 ```sh
 uvx plyforge-worker --url https://plyforge.example --token plfw_…
@@ -33,12 +41,8 @@ uvx plyforge-worker --url https://plyforge.example --token plfw_…
 The worker updates itself to the instance's version. [`docs/workers.md`](docs/workers.md)
 covers its options, versions, PGN uploads and the Linux Docker image.
 
-## Webhook payloads
-
-New webhook events use Public view redaction even on closed instances. Worker names
-appear as owner plus short ID, worker token labels are null, private revisions use
-short hashes, and test action lists are empty. Redelivery sends the snapshot saved
-when the event was queued, including events queued before this change.
+The worker requires that the host system has the required build toolchain installed (unless running a
+docker worker). The worker will not install build tools automatically.
 
 ## Credits
 
