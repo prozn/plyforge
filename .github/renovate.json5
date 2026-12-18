@@ -5,6 +5,9 @@
   extends: ["config:recommended"],
   schedule: ["before 6am on monday"],
   lockFileMaintenance: { enabled: true, schedule: ["before 6am on monday"] },
+  // pnpm refuses lock file entries under a day old (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION),
+  // so wait longer than that. It also gives other ecosystems time for a bad release to be pulled.
+  minimumReleaseAge: "3 days",
   // pnpm in the Dockerfile's `npm install --global pnpm@X`, kept with web/package.json's.
   customManagers: [
     {
