@@ -13,8 +13,10 @@ on:
     # Weekly, for the Windows worker job only: it runs if worker code changed that week.
     - cron: "23 5 * * 1"
 
+# A newer push or pull request update cancels the run it replaces; the weekly run keeps
+# its own group, so a merge doesn't cancel it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -43,7 +45,7 @@ jobs:
       - id: weekly
         if: github.event_name == 'schedule'
         run: |
-          changed="$(git log --since='8 days ago' --format=%H -- worker protocol tools pyproject.toml uv.lock | head -n 1)"
+          changed="$(git log --since='8 days ago' --format=%H -- worker protocol tools .github justfile pyproject.toml uv.lock | head -n 1)"
           if [ -n "$changed" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo "No worker changes this week."; fi
       - id: filter
         if: steps.all.outcome == 'skipped' && github.event_name != 'schedule'
@@ -99,7 +101,6 @@ jobs:
         with:
           web: true
       - run: uv run --locked just lint
-      - run: uv run --locked just version-check
       - run: uv run --locked just test-tools
 
   server:

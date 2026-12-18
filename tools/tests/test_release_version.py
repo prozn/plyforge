@@ -70,3 +70,30 @@ def test_bump_takes_only_a_plain_version(workspace: Path, version: str) -> None:
 def test_check_takes_only_a_release_tag(workspace: Path, tag: str) -> None:
     with pytest.raises(release_version.VersionError):
         release_version.check(workspace, tag)
+
+
+RELEASED = ["v1.0.0", "v1.0.1", "v1.1.0", "v2.0.0", "not-a-release", "v2.1.0-rc1"]
+
+
+@pytest.mark.parametrize(
+    ("version", "tags"),
+    [
+        ("2.1.0", ["2.1.0", "2.1", "2"]),
+        ("1.1.1", ["1.1.1", "1.1", "1"]),
+        # A patch to an older minor moves no tag that a newer release holds.
+        ("1.0.2", ["1.0.2", "1.0"]),
+        ("1.0.0", ["1.0.0"]),
+    ],
+)
+def test_floating_tags_move_only_forwards(version: str, tags: list[str]) -> None:
+    assert release_version.image_tags(version, [*RELEASED, f"v{version}"]) == tags
+
+
+@pytest.mark.parametrize(
+    ("version", "previous"),
+    [("2.1.0", "2.0.0"), ("1.0.2", "1.0.1"), ("1.0.0", None), ("0.9.0", None)],
+)
+def test_the_upgrade_test_starts_from_the_newest_earlier_release(
+    version: str, previous: str | None
+) -> None:
+    assert release_version.previous_release(version, RELEASED) == previous

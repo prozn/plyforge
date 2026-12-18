@@ -26,10 +26,11 @@ jobs:
       - id: version
         # The release before this one, which the upgrade test starts from; none for v1.0.
         run: |
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "previous=${previous#v}" >> "$GITHUB_OUTPUT"
-          echo "Releasing ${GITHUB_REF_NAME#v}, upgrading from ${previous:-nothing}."
+          version="${GITHUB_REF_NAME#v}"
+          previous="$(uv run --locked python tools/release_version.py previous "$version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version, upgrading from ${previous:-nothing}."
 
   ci:
     uses: ./.github/workflows/ci.yml

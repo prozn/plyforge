@@ -90,8 +90,9 @@ for example for `$(file …)`, needs Homebrew's (`brew install make`) on the `PA
 
 Start the worker once by hand with `--url` and `--token` so that it saves them. A
 service then needs only `uvx plyforge-worker`. Services start with a short `PATH`, so
-each recipe sets one that includes uv (`~/.local/bin`) and, for Rust engines, cargo
-(`~/.cargo/bin`); the worker relaunches itself through `uvx` to update. Each recipe
+the systemd and launchd recipes set one that includes uv (`~/.local/bin`) and, for Rust
+engines, cargo (`~/.cargo/bin`); the worker relaunches itself through `uvx` to update.
+On Windows, MSYS2's launcher adds its tools to your Windows `PATH`. Each recipe
 restarts the worker if it fails, and keeps it at normal priority:
 [on a hybrid CPU](#hybrid-cpus) a low-priority process can be moved to the slow cores.
 

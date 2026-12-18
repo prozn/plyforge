@@ -3,8 +3,8 @@ against the instance's image. `just smoke` starts the image and runs this.
 
     python tools/smoke.py URL SETUP_LINK
 
-It sets up the instance, registers Mudskipper (a small Rust engine) at two pinned
-commits, starts a Fixed-games test between them, and runs this checkout's worker until
+It sets up the instance, registers Mudskipper (a small Rust engine), starts a
+Fixed-games test between two pinned commits, and runs this checkout's worker until
 the test finishes. The worker downloads its pinned fastchess, and the build fetches
 Mudskipper's network and pinned Rust toolchain, so this needs the network, rustup,
 make and git.

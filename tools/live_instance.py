@@ -16,7 +16,7 @@ from pydantic import BaseModel
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-ADMIN = {"username": "smoke", "password": "smoke-password-not-secret"}
+ADMIN = {"username": "admin", "password": "release-check-password-not-secret"}
 CSRF = {"X-Plyforge-CSRF": "1"}
 
 
@@ -28,7 +28,7 @@ class Account(BaseModel):
     username: str
 
 
-class Created(BaseModel):
+class CreatedTest(BaseModel):
     id: int
 
 
@@ -110,7 +110,7 @@ class LiveInstance:
         return self.request("GET", f"/api/v1/engines/{slug}", Engine)
 
     def create_test(self, draft: Mapping[str, object]) -> int:
-        return self.request("POST", "/api/v1/tests", Created, draft).id
+        return self.request("POST", "/api/v1/tests", CreatedTest, draft).id
 
     def test(self, test_id: int) -> Test:
         return self.request("GET", f"/api/v1/tests/{test_id}", Test)

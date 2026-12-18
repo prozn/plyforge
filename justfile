@@ -17,8 +17,8 @@ setup:
     uv sync --locked
     pnpm -C web install --frozen-lockfile
 
-# The fast checks GitHub runs: no database or Docker needed.
-lint: lint-python lint-web api-check
+# The fast checks: no database or Docker needed.
+lint: lint-python lint-web api-check version-check
 
 lint-python:
     uv run ruff format --check
@@ -77,15 +77,17 @@ image:
 worker-image:
     docker build -f worker/Dockerfile -t {{ worker_image }} .
 
-# Needs buildx, and QEMU off arm64. Tags X.Y.Z, X.Y and X; the worker image only X.Y.Z.
-# Build the release's multi-arch images for `version`; `--push` publishes them.
+# Build the release's amd64 and arm64 images for `version`; `--push` publishes them.
 release-images version *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    IFS=. read -r major minor _ <<< "{{ version }}"
+    # X.Y.Z, and X.Y and X unless a newer release holds them; the worker image X.Y.Z only.
+    tags=()
+    for tag in $(uv run python tools/release_version.py tags {{ version }}); do
+        tags+=(-t "{{ release_image }}:$tag")
+    done
     build=(docker buildx build --platform linux/amd64,linux/arm64 {{ args }})
-    "${build[@]}" -t {{ release_image }}:{{ version }} -t {{ release_image }}:"$major.$minor" \
-        -t {{ release_image }}:"$major" .
+    "${build[@]}" "${tags[@]}" .
     "${build[@]}" -f worker/Dockerfile -t {{ release_worker_image }}:{{ version }} .
 
 # Build the protocol and worker packages that PyPI gets into dist/.
@@ -94,12 +96,11 @@ dist:
     uv build --package plyforge-protocol --out-dir dist
     uv build --package plyforge-worker --out-dir dist
 
-# With no tag, fail if they differ from each other.
-# Fail if the packages' versions and protocol pins differ from the tag (vX.Y.Z).
+# Check the shared version against the tag (vX.Y.Z), or with no tag for consistency.
 version-check *tag:
     uv run python tools/release_version.py check {{ tag }}
 
-# Set every package's version and protocol pin to `version` (X.Y.Z) for a release.
+# Set the shared version to `version` (X.Y.Z) for a release.
 bump version:
     uv run python tools/release_version.py bump {{ version }}
     uv lock
@@ -127,8 +128,7 @@ e2e *args: image
         PLYFORGE_E2E_REPO_URL=file:///e2e-repos/stub-engine.git \
         pnpm -C web exec playwright test "$@"
 
-# Needs Docker, the network, rustup, make and git.
-# A real engine plays real games through this checkout's worker against the built image.
+# Real games of a real engine through this worker against the image (Docker, network, rustup).
 smoke: image
     #!/usr/bin/env bash
     set -euo pipefail
@@ -139,8 +139,7 @@ smoke: image
     link="$("${compose[@]}" logs app | grep -o 'http[^ ]*/setup?token=[^ ]*' | tail -n 1)"
     uv run python tools/smoke.py "$PLYFORGE_URL" "$link"
 
-# Needs Docker. `from` is a released version, such as 1.2.0, or any local image tag.
-# Upgrade an instance seeded on release `from`'s image to the built image.
+# Upgrade an instance seeded on release `from`'s image (such as 1.2.0) to the built image.
 upgrade-test from: image
     #!/usr/bin/env bash
     set -euo pipefail
