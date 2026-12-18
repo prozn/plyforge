@@ -1,21 +1,12 @@
 // The contribution strip that leads the user and worker pages.
+import type { Contribution } from "@/api/generated/model";
 import { statLabel, statValue } from "@/components/ui/stat";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** The games someone's workers, or one worker, finished, as their pages show them. */
-export interface Totals {
-  games: number;
-  games_7d: number;
-  games_30d: number;
-  cpu_hours: number;
-  // Oldest first, ending today (UTC).
-  games_per_day: number[];
-}
-
 /** Games over the last 30 days, the Leaderboard's measure, beside a bar for each day;
  * then the shorter and longer totals. */
-export function ContributionTotals({ totals }: { totals: Totals }) {
+export function ContributionTotals({ totals }: { totals: Contribution }) {
   const minor: [string, number][] = [
     ["Last 7 days", totals.games_7d],
     ["All time", totals.games],

@@ -330,7 +330,7 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
     assert saved.status_code == HTTPStatus.OK, saved.text
     await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
     sha = private_engine.sha("patch")
-    test_id = (await instance.create_test("stub", dev_ref=f"{sha}~0", base_ref="main", games=200))[
+    test_id = (await instance.create_test("stub", dev_ref=f"{sha}~0", base_ref="main~0", games=200))[
         "id"
     ]
     token = (await instance.new_worker_token("private token label"))["token"]
@@ -389,7 +389,8 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
     assert detail["blocks"][0]["build_log"] is False
     assert detail["blocks"][0]["test"]["dev_ref"] == sha[:8]
     assert detail["batches"][0]["test"]["dev_ref"] == sha[:8]
-    assert detail["batches"][0]["test"]["base_ref"] == snapshot["base"]["ref"]
+    # Base's ref as typed is `main~0`, which the Public view shows as the branch.
+    assert detail["batches"][0]["test"]["base_ref"] == snapshot["base"]["ref"] == "main"
     assert all(not detail[key] for key in ("may_disable", "may_enable", "may_retry_all"))
     assert (await visitor.get(f"{path}/workers/{worker_id}/build-log")).status_code == (
         HTTPStatus.UNAUTHORIZED

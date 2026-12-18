@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TestStats } from "@/api/generated/model";
 import {
   comparison,
+  comparisonText,
   eloSummary,
   endedKind,
   planned,
@@ -301,5 +302,23 @@ describe("totalsTiles", () => {
       games: { value: "0.0", context: "Currently idle" },
       tests: { value: "0", context: "0 queued · 0 paused" },
     });
+  });
+});
+
+describe("comparisonText", () => {
+  it("puts a title before Dev vs Base", () => {
+    expect(comparisonText({ kind: "titled", title: "LMR", dev: "patch", base: "main" })).toBe(
+      "LMR: patch vs main",
+    );
+  });
+
+  it("gives Dev vs Base alone without a title", () => {
+    expect(comparisonText({ kind: "refs", dev: "patch", base: "main" })).toBe("patch vs main");
+  });
+
+  it("gives an SPSA test's Revision and tuning, after its title if it has one", () => {
+    const spsa = { kind: "spsa", revision: "patch", tuning: "tuning 3 params" } as const;
+    expect(comparisonText({ ...spsa, title: "Tune" })).toBe("Tune: patch, tuning 3 params");
+    expect(comparisonText({ ...spsa, title: "" })).toBe("patch, tuning 3 params");
   });
 });
