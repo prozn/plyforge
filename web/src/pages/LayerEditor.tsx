@@ -64,6 +64,7 @@ export function LayerEditor({
   onSave,
   saving,
   error,
+  flush = false,
 }: {
   kind: LayerKind;
   rows: LayerRow[];
@@ -79,6 +80,8 @@ export function LayerEditor({
   onSave: (values: Overrides) => void;
   saving: boolean;
   error: Error | null;
+  // Rows straight in the surrounding panel's body rather than in a box of their own.
+  flush?: boolean;
 }) {
   const [values, setValues] = useState<Overrides>(saved);
   const [editing, setEditing] = useState<FormSettingPath | null>(null);
@@ -92,8 +95,11 @@ export function LayerEditor({
     formatValue(path, value, names, networkNames);
   const shownPaths = new Set<string>(rows.map((row) => row.path));
   return (
-    <div className="grid gap-2">
-      <div className="bg-card rounded-lg border py-1" data-testid={`layer-${kind}`}>
+    <div className={cn("grid gap-2", flush && "pb-3 [&>:not(:first-child)]:mx-3")}>
+      <div
+        className={cn("py-1", !flush && "bg-card rounded-lg border")}
+        data-testid={`layer-${kind}`}
+      >
         {rows.map((row) => {
           const given = row.path in values;
           const below = inherited(row.path);

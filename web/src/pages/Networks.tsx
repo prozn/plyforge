@@ -14,7 +14,7 @@ import { uploadFile } from "@/api/upload";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { itemLink } from "@/components/ui/link";
-import { NativeSelect } from "@/components/ui/native-select";
+import { CountedTitle, Panel } from "@/components/ui/panel";
 import {
   Table,
   TableBody,
@@ -23,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import { Badge } from "./Badge";
 import { Field } from "./Field";
@@ -30,10 +31,8 @@ import { FILE_STATE_LABELS, shortHash, sizeLabel } from "./fileLabels";
 import { blockedReason, sidesLabel } from "./networkLabels";
 import { Pager } from "./Pager";
 import { TEST_STATE_LABELS } from "./testLabels";
-import { useNetworksQuery } from "./useNetworks";
 
 const PAGE_SIZE = 50;
-const NO_NETWORKS: readonly Network[] = [];
 
 /** What the form says once an upload is saved: a file the Engine already has keeps its
  * Network, which is live again if it was deleted or missing. */
@@ -43,10 +42,10 @@ function uploadedMessage(saved: Pick<Network, "name">, status: number): string {
 }
 
 /**
- * The Engine's Networks: live and missing ones in a table, where its Owners and approvers
- * choose the default, upload more and delete those nothing uses, and deleted ones apart,
- * which nothing may choose. `editable` is for changes a live Engine takes; `deletable`
- * for deleting, which an archived Engine takes too.
+ * The Engine's Networks panel: live and missing ones in a table, where its Owners and
+ * approvers make one the default, upload more and delete those nothing uses, and deleted
+ * ones apart, which nothing may choose. `editable` is for changes a live Engine takes;
+ * `deletable` for deleting, which an archived Engine takes too.
  */
 export function Networks({
   engine,
@@ -64,61 +63,80 @@ export function Networks({
     { query: { placeholderData: keepPreviousData } },
   );
   const shown = networks.data?.items ?? [];
+  const [uploading, setUploading] = useState(false);
 
   return (
-    <div className="grid gap-4">
-      {editable && <DefaultNetworkPicker engine={engine} />}
-      {networks.data?.total === 0 && (
-        <p className="text-muted-foreground text-sm">
-          No Networks yet.
-          {editable && " Upload one for tests to load as the engine's weights."}
-        </p>
-      )}
-      {shown.length > 0 && (
-        <div className="overflow-x-auto">
-          <Table className="min-w-[40rem]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Network</TableHead>
-                <TableHead>Hash</TableHead>
-                <TableHead className="text-right">Size</TableHead>
-                <TableHead>Added by</TableHead>
-                <TableHead>Tests using it</TableHead>
-                {deletable && <TableHead />}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.map((network) => (
-                <NetworkRow
-                  key={network.sha256}
-                  engine={engine}
-                  network={network}
-                  deletable={deletable}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-      <Pager page={networks.data} size={PAGE_SIZE} onOffset={setOffset} />
-      <DeletedNetworks engine={engine} />
-      {editable && <UploadNetwork engine={engine} />}
-    </div>
+    <Panel
+      title={<CountedTitle label="Networks" count={count(networks.data?.total ?? 0)} />}
+      action={
+        editable &&
+        !uploading && (
+          <Button variant="outline" size="sm" className="h-7" onClick={() => setUploading(true)}>
+            Upload Network
+          </Button>
+        )
+      }
+    >
+      <div className="grid gap-4">
+        {editable && uploading && (
+          <UploadNetwork engine={engine} onClose={() => setUploading(false)} />
+        )}
+        {networks.data?.total === 0 && (
+          <p className="text-muted-foreground text-sm">
+            No Networks yet.
+            {editable && " Upload one for tests to load as the engine's weights."}
+          </p>
+        )}
+        {shown.length > 0 && (
+          <div className="overflow-x-auto">
+            <Table className="min-w-[40rem]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Network</TableHead>
+                  <TableHead>Hash</TableHead>
+                  <TableHead className="text-right">Size</TableHead>
+                  <TableHead>Added by</TableHead>
+                  <TableHead>Tests using it</TableHead>
+                  {(editable || deletable) && <TableHead />}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {shown.map((network) => (
+                  <NetworkRow
+                    key={network.sha256}
+                    engine={engine}
+                    network={network}
+                    editable={editable}
+                    deletable={deletable}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        <Pager page={networks.data} size={PAGE_SIZE} onOffset={setOffset} />
+        <DeletedNetworks engine={engine} />
+      </div>
+    </Panel>
   );
 }
 
 /**
- * A Network's row. Delete reads the Network afresh, as the list may be out of date, and
- * asks first, unless something keeps it in use: then the row says what, as it does when
- * the instance refuses.
+ * A Network's row. A live one can be made the default, which each side of a new test uses
+ * unless something else picks a Network; a default whose file went missing stays the
+ * default until it is cleared. Delete reads the Network afresh, as the list may be out of
+ * date, and asks first, unless something keeps it in use: then the row says what, as it
+ * does when the instance refuses.
  */
 function NetworkRow({
   engine,
   network,
+  editable,
   deletable,
 }: {
   engine: Engine;
   network: Network;
+  editable: boolean;
   deletable: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -140,6 +158,13 @@ function NetworkRow({
       queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
   });
   const reason = checked === null ? null : blockedReason(checked, { archived });
+  const choose = useMutation({
+    mutationFn: (sha256: string | null) => setDefaultNetwork(engine.slug, { sha256 }),
+    // Chosen or refused, the list shows each Network as it is now.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
+  });
+  const error = remove.error ?? choose.error;
 
   return (
     <>
@@ -164,25 +189,48 @@ function NetworkRow({
         <TableCell className="whitespace-normal">
           <TestLinks tests={network.in_use_by} />
         </TableCell>
-        {deletable && (
-          <TableCell className="text-right">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              Delete
-            </Button>
+        {(editable || deletable) && (
+          <TableCell className="space-x-3 text-right text-xs whitespace-nowrap">
+            {editable && network.state === "live" && !network.is_default && (
+              <button
+                type="button"
+                className="underline"
+                disabled={choose.isPending}
+                title="Each side of a new test uses the default unless something else picks a Network. Tests already created keep theirs."
+                onClick={() => choose.mutate(network.sha256)}
+              >
+                Make default
+              </button>
+            )}
+            {editable && network.is_default && (
+              <button
+                type="button"
+                className="underline"
+                disabled={choose.isPending}
+                onClick={() => choose.mutate(null)}
+              >
+                Clear default
+              </button>
+            )}
+            {deletable && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                Delete
+              </Button>
+            )}
           </TableCell>
         )}
       </TableRow>
-      {(reason !== null || remove.error !== null) && (
+      {(reason !== null || error !== null) && (
         <TableRow>
           <TableCell colSpan={6} className="bg-muted/40 whitespace-normal">
             <div className="grid gap-2 text-sm" role="status">
               {reason !== null && <p className="font-medium">{reason}</p>}
-              <FormError error={remove.error} />
+              <FormError error={error} />
             </div>
           </TableCell>
         </TableRow>
@@ -207,62 +255,6 @@ function TestLinks({ tests }: { tests: NetworkTestUse[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/**
- * The Engine's default Network, chosen from its live ones, or none. A default whose file
- * went missing stays shown as chosen, but can't be chosen again until it is uploaded.
- */
-function DefaultNetworkPicker({ engine }: { engine: Engine }) {
-  const queryClient = useQueryClient();
-  const all = useNetworksQuery(engine.slug);
-  const networks = all.data ?? NO_NETWORKS;
-  const current = networks.find((network) => network.is_default);
-  const choices = networks.filter((network) => network.state === "live" || network.is_default);
-  const choose = useMutation({
-    mutationFn: (sha256: string | null) => setDefaultNetwork(engine.slug, { sha256 }),
-    // Chosen or refused, the list shows each Network as it is now.
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: getListNetworksQueryKey(engine.slug) }),
-  });
-  // While a choice is on its way, show it rather than the default it replaces.
-  const shown = choose.isPending ? (choose.variables ?? "") : (current?.sha256 ?? "");
-
-  return (
-    <div className="grid gap-2">
-      <Field
-        label="Default Network"
-        hint="What each side of a new test uses unless something else picks a Network. Tests already created keep theirs."
-      >
-        {(id) => (
-          <NativeSelect
-            id={id}
-            name="default-network"
-            className="max-w-sm"
-            value={shown}
-            disabled={all.data === undefined || choose.isPending}
-            onChange={(event) =>
-              choose.mutate(event.target.value === "" ? null : event.target.value)
-            }
-          >
-            <option value="">None</option>
-            {choices.map((network) => (
-              <option
-                key={network.sha256}
-                value={network.sha256}
-                disabled={network.state !== "live"}
-              >
-                {network.state === "live"
-                  ? network.name
-                  : `${network.name} (${FILE_STATE_LABELS[network.state]})`}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      <FormError error={choose.error} />
-    </div>
   );
 }
 
@@ -303,7 +295,7 @@ function DeletedNetworks({ engine }: { engine: Engine }) {
 }
 
 /** Upload a Network, sent as it is, with its name; shows how much has gone. */
-function UploadNetwork({ engine }: { engine: Engine }) {
+function UploadNetwork({ engine, onClose }: { engine: Engine; onClose: () => void }) {
   const queryClient = useQueryClient();
   // The fraction of the file sent so far, while an upload is under way.
   const [progress, setProgress] = useState(0);
@@ -350,9 +342,12 @@ function UploadNetwork({ engine }: { engine: Engine }) {
         </p>
       )}
       <FormError error={upload.error} labels={{ name: "Name" }} />
-      <div>
+      <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={upload.isPending}>
-          {upload.isPending ? "Uploading…" : "Upload Network"}
+          {upload.isPending ? "Uploading…" : "Upload"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+          Close
         </Button>
       </div>
     </form>

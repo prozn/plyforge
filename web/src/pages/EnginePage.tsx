@@ -22,9 +22,9 @@ import {
 } from "@/api/generated";
 import type { BuildProfile, Engine, EngineUpdate } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { itemLink } from "@/components/ui/link";
+import { CountedTitle, Panel } from "@/components/ui/panel";
 import {
   Table,
   TableBody,
@@ -33,7 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { count } from "@/lib/format";
+import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { CredentialFields } from "./CredentialFields";
@@ -46,44 +46,47 @@ import {
   mayRemoveOwner,
   needsConfirming,
   requiresLabel,
-  testCountsLabel,
 } from "./engineSettings";
+import { ENGINE_TABS, type EngineTab } from "./engineTabs";
 import { Field } from "./Field";
 import { Networks } from "./Networks";
 import { draftOf, NEW_PROFILE, ProfileFields, profileBody } from "./ProfileFields";
+import { RecentTestList } from "./RecentTestList";
 import { engineDetailsPath, enginesPath } from "./settingsSections";
-import { stateLabel } from "./testLabels";
 import { lockedSettings } from "./testSettings";
 
 const appRoute = getRouteApi("/_app");
 
+const RECENT_TESTS = 10;
+
 /**
- * One long page about an Engine: its repository and forks, recent tests, Build profiles,
- * Networks, test defaults and Presets, and Owners. An archived Engine is read-only, apart from
- * Unarchive and deleting its Networks.
+ * An Engine's page, in three tabs: Overview (its repository and forks, recent tests and
+ * Owners), Build profiles & Networks, and Default settings (test defaults and Presets).
+ * An archived Engine is read-only, apart from Unarchive and deleting its Networks.
  */
-export function EnginePage({ slug }: { slug: string }) {
+export function EnginePage({ slug, tab = "overview" }: { slug: string; tab?: EngineTab }) {
   const { me } = appRoute.useRouteContext();
   const navigate = useNavigate();
   const engine = useGetEngine(slug);
   const renamed = engine.data !== undefined && engine.data.slug !== slug;
 
-  // An old slug redirects to the Engine under its slug now.
+  // An old slug redirects to the Engine under its slug now, on the same tab.
   useEffect(() => {
     if (renamed && engine.data) {
       void navigate({
         to: engineDetailsPath(me !== null),
         params: { slug: engine.data.slug },
+        search: { tab: tab === "overview" ? undefined : tab },
         replace: true,
       });
     }
-  }, [renamed, engine.data, me, navigate]);
+  }, [renamed, engine.data, me, navigate, tab]);
 
   if (engine.error instanceof ApiProblem && engine.error.status === 404) {
     return <p className="text-muted-foreground text-sm">No Engine is called {slug}.</p>;
   }
   if (!engine.data) return null;
-  return <EngineDetails engine={engine.data} />;
+  return <EngineDetails engine={engine.data} tab={tab} />;
 }
 
 /** Shows a mutation's result on the page and in the Engines list. */
@@ -106,20 +109,19 @@ function useEngineMutation<T>(engine: Engine, call: (value: T) => Promise<Engine
   });
 }
 
-function EngineDetails({ engine }: { engine: Engine }) {
+function EngineDetails({ engine, tab }: { engine: Engine; tab: EngineTab }) {
   const { me } = appRoute.useRouteContext();
   const archived = engine.archived_at !== null;
   const canEdit = me !== null && mayEditEngine(engine, me);
   const editable = canEdit && !archived;
   // An Owner who isn't an approver keeps the priority and throughput an approver set.
   const layerAccess = { editable, locked: lockedSettings(me) };
-  const [editing, setEditing] = useState(false);
   const archive = useEngineMutation(engine, (on: boolean) =>
     on ? archiveEngine(engine.slug) : unarchiveEngine(engine.slug),
   );
 
   return (
-    <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Link to={enginesPath(me !== null)} className={cn(itemLink, "text-muted-foreground text-sm")}>
         ← Engines
       </Link>
@@ -135,11 +137,6 @@ function EngineDetails({ engine }: { engine: Engine }) {
             <Link to="/tests/new" search={{ engine: engine.slug }} className={buttonVariants()}>
               New test
             </Link>
-          )}
-          {editable && (
-            <Button variant="outline" onClick={() => setEditing(!editing)}>
-              {editing ? "Close" : "Edit"}
-            </Button>
           )}
           {canEdit && (
             <Button
@@ -162,47 +159,78 @@ function EngineDetails({ engine }: { engine: Engine }) {
         </div>
       </div>
       <FormError error={archive.error} />
-      <p className="text-muted-foreground text-sm">
-        {testCountsLabel(engine.tests)} · owners {engine.owners.join(", ")}
-      </p>
-      {editing && editable && <EngineSettings engine={engine} onDone={() => setEditing(false)} />}
-      <div className="grid gap-6 md:grid-cols-2">
-        <Panel title="Repository">
-          <Repository engine={engine} editable={editable} />
-        </Panel>
-        <Panel title="Recent tests">
+      {engine.archived_at !== null && (
+        <section
+          className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm"
+          data-testid="engine-archived-banner"
+        >
+          <p className="font-medium">Archived on {dayLabel(engine.archived_at)}</p>
+          <p className="text-muted-foreground">
+            Read-only apart from Unarchive and deleting Networks; its tests stay.
+          </p>
+        </section>
+      )}
+      <Tabs engine={engine} current={tab} />
+      {tab === "overview" && (
+        // On a phone: Repository, Recent tests, Owners. Wide, Owners sits under Repository.
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+          <div className="contents lg:flex lg:flex-col lg:gap-4">
+            <Repository engine={engine} editable={editable} />
+            <Owners engine={engine} editable={editable} className="order-last lg:order-none" />
+          </div>
           <RecentTests engine={engine} />
-        </Panel>
-      </div>
-      <Panel title="Build profiles">
-        <Profiles engine={engine} editable={editable} />
-      </Panel>
-      <Panel title="Networks">
-        <Networks engine={engine} editable={editable} deletable={canEdit} />
-      </Panel>
-      <Panel title="Test defaults">
-        <EngineDefaults engine={engine} access={layerAccess} />
-      </Panel>
-      <Panel title="Presets">
-        <Presets engine={engine} access={layerAccess} />
-      </Panel>
-      <Panel title="Owners">
-        <Owners engine={engine} editable={editable} />
-      </Panel>
+        </div>
+      )}
+      {tab === "builds" && (
+        <>
+          <Profiles engine={engine} editable={editable} />
+          <Networks engine={engine} editable={editable} deletable={canEdit} />
+        </>
+      )}
+      {tab === "defaults" && (
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <EngineDefaults engine={engine} access={layerAccess} />
+          <Presets engine={engine} access={layerAccess} />
+        </div>
+      )}
     </div>
   );
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+/** The tabs, as links so each has its own URL; shorter names on a phone keep them on one
+ * line. */
+function Tabs({ engine, current }: { engine: Engine; current: EngineTab }) {
+  const { me } = appRoute.useRouteContext();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>{title}</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
+    <nav aria-label={`${engine.name} sections`} className="flex gap-1 border-b">
+      {ENGINE_TABS.map(({ key, label, short }) => (
+        <Link
+          key={key}
+          to={engineDetailsPath(me !== null)}
+          params={{ slug: engine.slug }}
+          search={{ tab: key === "overview" ? undefined : key }}
+          aria-current={key === current ? "page" : undefined}
+          className={cn(
+            "-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap max-sm:px-2",
+            key === current
+              ? "border-brand text-foreground font-medium"
+              : "text-muted-foreground hover:text-foreground border-transparent",
+          )}
+        >
+          <span className="sm:hidden">{short}</span>
+          <span className="max-sm:hidden">{label}</span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** A button in a Panel's heading bar. */
+function HeadingAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button variant="outline" size="sm" className="h-7" onClick={onClick}>
+      {children}
+    </Button>
   );
 }
 
@@ -215,7 +243,47 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The Engine's name, slug, repo URL, default Base ref and Reference NPS. */
+/** The Engine's repository and forks; Edit turns the panel into the form for its name,
+ * slug, repo URL, default Base ref and Reference NPS. */
+function Repository({ engine, editable }: { engine: Engine; editable: boolean }) {
+  const { me } = appRoute.useRouteContext();
+  const [editing, setEditing] = useState(false);
+  return (
+    <Panel
+      title="Repository"
+      action={
+        editable && !editing && <HeadingAction onClick={() => setEditing(true)}>Edit</HeadingAction>
+      }
+    >
+      {editable && editing ? (
+        <EngineSettings engine={engine} onDone={() => setEditing(false)} />
+      ) : (
+        <dl className="grid gap-3">
+          <Row label="Repository">
+            <span className="font-mono text-xs break-all">
+              {engine.repo_url ?? "Private repository"}
+            </span>
+          </Row>
+          <Row label="Default Base">
+            <span className="font-mono text-xs">{engine.default_base_ref}</span>
+          </Row>
+          <Row label="Reference NPS">{count(engine.reference_nps)}</Row>
+          {me && (
+            <Row label="Read credential">
+              <Credential engine={engine} editable={editable} />
+            </Row>
+          )}
+          {engine.repo_url !== null && (
+            <Row label="Forks">
+              <Forks engine={engine} />
+            </Row>
+          )}
+        </dl>
+      )}
+    </Panel>
+  );
+}
+
 function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void }) {
   const mutation = useEngineMutation(engine, (body: EngineUpdate) =>
     updateEngine(engine.slug, body),
@@ -237,99 +305,84 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
   }
 
   return (
-    <Panel title="Edit Engine">
-      <form onSubmit={submit} className="grid gap-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
-            {(id) => (
-              <Input id={id} name="name" required maxLength={64} defaultValue={engine.name} />
-            )}
-          </Field>
-          <Field label="Slug" hint="Its URLs. The old slug keeps leading here.">
-            {(id) => (
-              <Input
-                id={id}
-                name="slug"
-                required
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                defaultValue={engine.slug}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field
-            label="Repository URL"
-            hint="The canonical URL, from any git host. Another host drops the read credential."
-          >
-            {(id) => (
-              <Input
-                id={id}
-                name="repo_url"
-                required
-                defaultValue={engine.repo_url ?? undefined}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field label="Default Base ref">
-            {(id) => (
-              <Input
-                id={id}
-                name="default_base_ref"
-                required
-                defaultValue={engine.default_base_ref}
-                className="font-mono"
-              />
-            )}
-          </Field>
-          <Field label="Reference NPS" hint="Used by profiles that don't set their own.">
-            {(id) => (
-              <Input
-                id={id}
-                name="reference_nps"
-                type="number"
-                min={1}
-                required
-                defaultValue={engine.reference_nps}
-              />
-            )}
-          </Field>
-        </div>
-        <FormError error={mutation.error} />
-        <div>
-          <Button type="submit" disabled={mutation.isPending}>
-            Save
-          </Button>
-        </div>
-      </form>
-    </Panel>
+    <form onSubmit={submit} className="grid gap-4" aria-label="Edit Engine">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Name">
+          {(id) => <Input id={id} name="name" required maxLength={64} defaultValue={engine.name} />}
+        </Field>
+        <Field label="Slug" hint="Its URLs. The old slug keeps leading here.">
+          {(id) => (
+            <Input
+              id={id}
+              name="slug"
+              required
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              defaultValue={engine.slug}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field
+          label="Repository URL"
+          hint="The canonical URL, from any git host. Another host drops the read credential."
+        >
+          {(id) => (
+            <Input
+              id={id}
+              name="repo_url"
+              required
+              defaultValue={engine.repo_url ?? undefined}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field label="Default Base ref">
+          {(id) => (
+            <Input
+              id={id}
+              name="default_base_ref"
+              required
+              defaultValue={engine.default_base_ref}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field label="Reference NPS" hint="Used by profiles that don't set their own.">
+          {(id) => (
+            <Input
+              id={id}
+              name="reference_nps"
+              type="number"
+              min={1}
+              required
+              defaultValue={engine.reference_nps}
+            />
+          )}
+        </Field>
+      </div>
+      <FormError error={mutation.error} />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={mutation.isPending}>
+          Save
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
-function Repository({ engine, editable }: { engine: Engine; editable: boolean }) {
-  const { me } = appRoute.useRouteContext();
+/** The newest tests with the Engine on Dev. */
+function RecentTests({ engine }: { engine: Engine }) {
+  const tests = useListTests(
+    { engine: engine.slug, limit: RECENT_TESTS },
+    { query: { refetchInterval: 60_000 } },
+  ).data;
   return (
-    <dl className="grid gap-3">
-      <Row label="Repository">
-        <span className="font-mono text-xs break-all">
-          {engine.repo_url ?? "Private repository"}
-        </span>
-      </Row>
-      <Row label="Default Base">
-        <span className="font-mono text-xs">{engine.default_base_ref}</span>
-      </Row>
-      <Row label="Reference NPS">{count(engine.reference_nps)}</Row>
-      {me && (
-        <Row label="Read credential">
-          <Credential engine={engine} editable={editable} />
-        </Row>
-      )}
-      {engine.repo_url !== null && (
-        <Row label="Forks">
-          <Forks engine={engine} />
-        </Row>
-      )}
-    </dl>
+    <Panel title="Recent tests" hint={`The newest ${RECENT_TESTS} with ${engine.name} on Dev`}>
+      {tests && <RecentTestList tests={tests.items} showEngine={false} />}
+    </Panel>
   );
 }
 
@@ -487,30 +540,8 @@ function Forks({ engine }: { engine: Engine }) {
   );
 }
 
-function RecentTests({ engine }: { engine: Engine }) {
-  const tests = useListTests({ engine: engine.slug, limit: 8 });
-  const items = tests.data?.items ?? [];
-  if (tests.data && items.length === 0) {
-    return <p className="text-muted-foreground text-sm">No tests yet.</p>;
-  }
-  return (
-    <ul className="grid gap-1 text-sm">
-      {items.map((test) => (
-        <li key={test.id} className="flex justify-between gap-3">
-          <Link
-            to="/tests/$testId"
-            params={{ testId: test.id }}
-            className={cn(itemLink, "truncate font-mono text-xs")}
-          >
-            {test.dev.ref} vs {test.base.ref}
-          </Link>
-          <span className="text-muted-foreground shrink-0">{stateLabel(test)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
+/** The Engine's Build profiles; "Add profile" and each row's Edit open the form at the
+ * top of the panel. */
 function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
   // The profile being edited, by name, or "" for a new one.
   const [editing, setEditing] = useState<string | null>(null);
@@ -521,99 +552,102 @@ function Profiles({ engine, editable }: { engine: Engine; editable: boolean }) {
   const editedProfile = engine.build_profiles.find((p) => p.name === editing);
 
   return (
-    <div className="grid gap-4">
-      <div className="overflow-x-auto">
-        <Table className="min-w-[44rem]">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Profile</TableHead>
-              <TableHead>Build</TableHead>
-              <TableHead>Compilers</TableHead>
-              <TableHead>Requires</TableHead>
-              <TableHead className="text-right">Reference NPS</TableHead>
-              <TableHead>Bench check</TableHead>
-              {editable && <TableHead />}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {engine.build_profiles.map((profile) => (
-              <TableRow key={profile.name}>
-                <TableCell className="font-medium">
-                  {profile.name}
-                  {profile.is_default && (
-                    <span className="text-muted-foreground ml-1 text-xs">default</span>
-                  )}
-                </TableCell>
-                <TableCell className="font-mono text-xs">{makeCommand(profile)}</TableCell>
-                <TableCell className="text-xs">{compilersLabel(profile.compilers)}</TableCell>
-                <TableCell className="text-muted-foreground text-xs">
-                  {requiresLabel(profile)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {profile.reference_nps === null ? (
-                    <span className="text-muted-foreground">
-                      {count(engine.reference_nps)} (Engine's)
-                    </span>
-                  ) : (
-                    count(profile.reference_nps)
-                  )}
-                </TableCell>
-                <TableCell>{profile.check_bench ? "On" : "Off"}</TableCell>
-                {editable && (
-                  <TableCell className="space-x-3 text-right text-xs whitespace-nowrap">
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => setEditing(profile.name)}
-                    >
-                      Edit
-                    </button>
-                    {!profile.is_default && (
-                      <>
-                        <button
-                          type="button"
-                          className="underline"
-                          onClick={() => makeDefault.mutate(profile.name)}
-                        >
-                          Make default
-                        </button>
-                        <button
-                          type="button"
-                          className="underline"
-                          onClick={() => {
-                            if (window.confirm(`Delete the Build profile ${profile.name}?`)) {
-                              remove.mutate(profile.name);
-                            }
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </>
+    <Panel
+      title={<CountedTitle label="Build profiles" count={count(engine.build_profiles.length)} />}
+      action={
+        editable &&
+        editing === null && (
+          <HeadingAction onClick={() => setEditing("")}>Add profile</HeadingAction>
+        )
+      }
+    >
+      <div className="grid gap-4">
+        {editable && editing !== null && (
+          <ProfileForm
+            key={editing}
+            engine={engine}
+            profile={editedProfile}
+            onDone={() => setEditing(null)}
+          />
+        )}
+        <div className="overflow-x-auto">
+          <Table className="min-w-[44rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Profile</TableHead>
+                <TableHead>Build</TableHead>
+                <TableHead>Compilers</TableHead>
+                <TableHead>Requires</TableHead>
+                <TableHead className="text-right">Reference NPS</TableHead>
+                <TableHead>Bench check</TableHead>
+                {editable && <TableHead />}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {engine.build_profiles.map((profile) => (
+                <TableRow key={profile.name}>
+                  <TableCell className="font-medium">
+                    {profile.name}
+                    {profile.is_default && (
+                      <span className="text-muted-foreground ml-1 text-xs">default</span>
                     )}
                   </TableCell>
-                )}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <FormError error={makeDefault.error ?? remove.error} />
-      {editable && editing === null && (
-        <div>
-          <Button variant="outline" size="sm" onClick={() => setEditing("")}>
-            Add profile
-          </Button>
+                  <TableCell className="font-mono text-xs">{makeCommand(profile)}</TableCell>
+                  <TableCell className="text-xs">{compilersLabel(profile.compilers)}</TableCell>
+                  <TableCell className="text-muted-foreground text-xs">
+                    {requiresLabel(profile)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {profile.reference_nps === null ? (
+                      <span className="text-muted-foreground">
+                        {count(engine.reference_nps)} (Engine's)
+                      </span>
+                    ) : (
+                      count(profile.reference_nps)
+                    )}
+                  </TableCell>
+                  <TableCell>{profile.check_bench ? "On" : "Off"}</TableCell>
+                  {editable && (
+                    <TableCell className="space-x-3 text-right text-xs whitespace-nowrap">
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => setEditing(profile.name)}
+                      >
+                        Edit
+                      </button>
+                      {!profile.is_default && (
+                        <>
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={() => makeDefault.mutate(profile.name)}
+                          >
+                            Make default
+                          </button>
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={() => {
+                              if (window.confirm(`Delete the Build profile ${profile.name}?`)) {
+                                remove.mutate(profile.name);
+                              }
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
-      )}
-      {editable && editing !== null && (
-        <ProfileForm
-          key={editing}
-          engine={engine}
-          profile={editedProfile}
-          onDone={() => setEditing(null)}
-        />
-      )}
-    </div>
+        <FormError error={makeDefault.error ?? remove.error} />
+      </div>
+    </Panel>
   );
 }
 
@@ -670,7 +704,15 @@ function ProfileForm({
   );
 }
 
-function Owners({ engine, editable }: { engine: Engine; editable: boolean }) {
+function Owners({
+  engine,
+  editable,
+  className,
+}: {
+  engine: Engine;
+  editable: boolean;
+  className?: string;
+}) {
   const { me } = appRoute.useRouteContext();
   const add = useEngineMutation(engine, (username: string) => addOwner(engine.slug, { username }));
   const remove = useEngineMutation(engine, (username: string) =>
@@ -686,38 +728,44 @@ function Owners({ engine, editable }: { engine: Engine; editable: boolean }) {
   }
 
   return (
-    <div className="grid gap-3">
-      <ul className="flex flex-wrap items-center gap-2 text-sm">
-        {engine.owners.map((owner, index) => (
-          <li key={owner} className="bg-muted flex items-center gap-1 rounded-full px-2.5 py-0.5">
-            {owner}
-            {index === 0 && <span className="text-muted-foreground text-xs">(first)</span>}
-            {!archived && mayRemoveOwner(engine, owner, me) && (
-              <button
-                type="button"
-                aria-label={`Remove ${owner}`}
-                className="text-muted-foreground hover:text-foreground ml-1"
-                onClick={() => {
-                  if (window.confirm(`Stop ${owner} owning ${engine.name}?`)) remove.mutate(owner);
-                }}
-              >
-                ×
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {editable && (
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-          <Field label="Add co-owner">
-            {(id) => <Input id={id} name="username" required className="w-48" />}
-          </Field>
-          <Button type="submit" size="sm" disabled={add.isPending}>
-            Add
-          </Button>
-        </form>
-      )}
-      <FormError error={add.error ?? remove.error} />
-    </div>
+    <Panel
+      title={<CountedTitle label="Owners" count={count(engine.owners.length)} />}
+      className={className}
+    >
+      <div className="grid gap-3">
+        <ul className="flex flex-wrap items-center gap-2 text-sm">
+          {engine.owners.map((owner, index) => (
+            <li key={owner} className="bg-muted flex items-center gap-1 rounded-full px-2.5 py-0.5">
+              {owner}
+              {index === 0 && <span className="text-muted-foreground text-xs">(first)</span>}
+              {!archived && mayRemoveOwner(engine, owner, me) && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${owner}`}
+                  className="text-muted-foreground hover:text-foreground ml-1"
+                  onClick={() => {
+                    if (window.confirm(`Stop ${owner} owning ${engine.name}?`))
+                      remove.mutate(owner);
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {editable && (
+          <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+            <Field label="Add co-owner">
+              {(id) => <Input id={id} name="username" required className="w-48" />}
+            </Field>
+            <Button type="submit" size="sm" disabled={add.isPending}>
+              Add
+            </Button>
+          </form>
+        )}
+        <FormError error={add.error ?? remove.error} />
+      </div>
+    </Panel>
   );
 }

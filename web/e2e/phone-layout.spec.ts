@@ -90,6 +90,13 @@ test("on a phone every page fits the screen", async ({ page }) => {
   await expectPageToFit(page, page.getByRole("heading", { name: LONG_NAME, level: 1 }), () =>
     page.getByRole("link", { name: LONG_NAME }).click(),
   );
+  // The Engine page's other tabs, under the short names they take on a phone.
+  for (const [tab, ready] of [
+    ["Profiles & Networks", page.getByRole("heading", { name: /^Networks · / })],
+    ["Defaults", page.getByTestId("layer-engine")],
+  ] as const) {
+    await expectPageToFit(page, ready, () => page.getByRole("link", { name: tab }).click());
+  }
   for (const [section, ready] of [
     ["Books", page.getByText("No Books yet").or(page.getByRole("table"))],
     ["Test defaults", page.getByTestId("layer-instance")],

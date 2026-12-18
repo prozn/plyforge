@@ -19,6 +19,8 @@ import type {
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CountedTitle, Panel } from "@/components/ui/panel";
+import { count } from "@/lib/format";
 import { FormError } from "./AuthCard";
 import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { type LayerAccess, LayerEditor, usePreviewRefresh } from "./LayerEditor";
@@ -36,20 +38,23 @@ function profileNames(engine: Engine): string[] {
 }
 
 /**
- * The Engine's test defaults for each test type, over the instance's: test-wide values
- * apply to tests with it on Dev, and each side's to the side it plays.
+ * The Engine's Test defaults panel, for each test type, over the instance's: test-wide
+ * values apply to tests with it on Dev, and each side's to the side it plays. The rows
+ * run to the panel's edges, as on the New test form.
  */
 export function EngineDefaults({ engine, access }: { engine: Engine; access: LayerAccess }) {
   const [type, setType] = useState<TestType>("sprt");
   return (
-    <div className="grid gap-3">
-      <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-        Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
-        side it plays. A setting it leaves out takes the instance's.
-      </p>
-      <TestTypeToggle value={type} onChange={setType} />
+    <Panel title="Test defaults" flush>
+      <div className="grid gap-3 border-b p-3">
+        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+          Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
+          side it plays. A setting it leaves out takes the instance's.
+        </p>
+        <TestTypeToggle value={type} onChange={setType} />
+      </div>
       <EngineDefaultsEditor key={type} engine={engine} type={type} access={access} />
-    </div>
+    </Panel>
   );
 }
 
@@ -102,6 +107,7 @@ function EngineDefaultsEditor({
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}
       error={mutation.error}
+      flush
     />
   );
 }
@@ -125,8 +131,9 @@ function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
 }
 
 /**
- * The Engine's named Presets, which tests with it on Dev may apply over its defaults.
- * A Preset applies to either test type, and its per-side values to both sides.
+ * The Engine's Presets panel: named sets of settings, which tests with it on Dev may apply
+ * over its defaults. A Preset applies to either test type, and its per-side values to both
+ * sides. Each is a row that opens onto its settings.
  */
 export function Presets({ engine, access }: { engine: Engine; access: LayerAccess }) {
   const [name, setName] = useState("");
@@ -140,33 +147,35 @@ export function Presets({ engine, access }: { engine: Engine; access: LayerAcces
   }
 
   return (
-    <div className="grid gap-4">
-      {engine.presets.length === 0 && (
-        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-          {engine.name} has no Presets.
-        </p>
-      )}
-      {engine.presets.map((preset) => (
-        <PresetItem key={preset.name} engine={engine} preset={preset} access={access} />
-      ))}
-      {access.editable && (
-        <form onSubmit={submit} className="grid gap-2">
-          <div className="flex gap-2">
-            <Input
-              aria-label="New Preset's name"
-              placeholder="LTC"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="max-w-xs"
-            />
-            <Button type="submit" variant="outline" disabled={create.isPending || !name.trim()}>
-              Add Preset
-            </Button>
-          </div>
-          <FormError error={create.error} />
-        </form>
-      )}
-    </div>
+    <Panel title={<CountedTitle label="Presets" count={count(engine.presets.length)} />} flush>
+      <div className="grid divide-y">
+        {engine.presets.length === 0 && (
+          <p className="text-muted-foreground p-3 text-sm [overflow-wrap:anywhere]">
+            {engine.name} has no Presets.
+          </p>
+        )}
+        {engine.presets.map((preset) => (
+          <PresetItem key={preset.name} engine={engine} preset={preset} access={access} />
+        ))}
+        {access.editable && (
+          <form onSubmit={submit} className="grid gap-2 p-3">
+            <div className="flex gap-2">
+              <Input
+                aria-label="New Preset's name"
+                placeholder="LTC"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="max-w-xs"
+              />
+              <Button type="submit" variant="outline" disabled={create.isPending || !name.trim()}>
+                Add Preset
+              </Button>
+            </div>
+            <FormError error={create.error} />
+          </form>
+        )}
+      </div>
+    </Panel>
   );
 }
 
@@ -187,7 +196,7 @@ function PresetItem({
   const networks = useNetworks(engine.slug);
   const saved = fromLayer("preset", preset.settings);
   return (
-    <details className="bg-card group rounded-lg border" data-testid={`preset-${preset.name}`}>
+    <details className="group" data-testid={`preset-${preset.name}`}>
       <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 select-none">
         <span className="font-medium">{preset.name}</span>
         <span className="text-muted-foreground text-xs">
@@ -223,8 +232,10 @@ function PresetItem({
           </span>
         )}
       </summary>
-      <div className="grid gap-2 border-t p-3">
-        <FormError error={remove.error ?? (update.variables?.name ? update.error : null)} />
+      <div className="grid gap-2 border-t">
+        <div className="mx-3 mt-3 empty:hidden">
+          <FormError error={remove.error ?? (update.variables?.name ? update.error : null)} />
+        </div>
         <LayerEditor
           key={JSON.stringify(saved)}
           kind="preset"
@@ -239,6 +250,7 @@ function PresetItem({
           onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
           saving={update.isPending}
           error={update.variables?.settings ? update.error : null}
+          flush
         />
       </div>
     </details>
