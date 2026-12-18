@@ -93,12 +93,15 @@ function Panel({
   hint,
   action,
   className,
+  flush = false,
   children,
 }: {
   title: ReactNode;
   hint?: string;
   action?: ReactNode;
   className?: string;
+  // The body's content runs to the panel's edges, as the New test page's settings do.
+  flush?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -109,7 +112,7 @@ function Panel({
         </h2>
         {action}
       </div>
-      <div className="p-3">{children}</div>
+      <div className={flush ? undefined : "p-3"}>{children}</div>
     </section>
   );
 }
@@ -323,8 +326,8 @@ function NetworksPanel({ engine, className }: { engine: Engine; className?: stri
 function DefaultsPanel({ engine, className }: { engine: Engine; className?: string }) {
   const { layer } = useAccess(engine);
   return (
-    <Panel title="Test defaults" className={className}>
-      <EngineDefaults engine={engine} access={layer} />
+    <Panel title="Test defaults" className={className} flush>
+      <EngineDefaults engine={engine} access={layer} flush />
     </Panel>
   );
 }
@@ -332,8 +335,12 @@ function DefaultsPanel({ engine, className }: { engine: Engine; className?: stri
 function PresetsPanel({ engine, className }: { engine: Engine; className?: string }) {
   const { layer } = useAccess(engine);
   return (
-    <Panel title={<Counted label="Presets" n={engine.presets.length} />} className={className}>
-      <Presets engine={engine} access={layer} />
+    <Panel
+      title={<Counted label="Presets" n={engine.presets.length} />}
+      className={className}
+      flush
+    >
+      <Presets engine={engine} access={layer} flush />
     </Panel>
   );
 }
@@ -374,9 +381,9 @@ function VariantA({ engine }: { engine: Engine }) {
 // ---------------------------------------------------------------- B: tabs
 
 const TABS = [
-  { key: "overview", label: "Overview" },
-  { key: "builds", label: "Build Profiles & Networks" },
-  { key: "defaults", label: "Default Settings" },
+  { key: "overview", label: "Overview", short: "Overview" },
+  { key: "builds", label: "Build profiles & Networks", short: "Profiles & Networks" },
+  { key: "defaults", label: "Default settings", short: "Defaults" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -396,8 +403,8 @@ function VariantB({ engine }: { engine: Engine }) {
   };
   return (
     <div className="grid gap-4">
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b">
-        {TABS.map(({ key, label }) => (
+      <div role="tablist" className="flex gap-1 border-b">
+        {TABS.map(({ key, label, short }) => (
           <button
             key={key}
             type="button"
@@ -405,23 +412,25 @@ function VariantB({ engine }: { engine: Engine }) {
             aria-selected={tab === key}
             onClick={() => setTab(key)}
             className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap",
+              "-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap max-sm:px-2",
               tab === key
                 ? "border-brand text-foreground font-medium"
                 : "text-muted-foreground hover:text-foreground border-transparent",
             )}
           >
-            {label}
+            <span className="sm:hidden">{short}</span>
+            <span className="max-sm:hidden">{label}</span>
           </button>
         ))}
       </div>
       {tab === "overview" && (
-        <div className="grid items-start gap-4 lg:grid-cols-2">
-          <div className="grid gap-4">
-            <RepositoryPanel engine={engine} />
-            <OwnersPanel engine={engine} />
+        // On a phone: Repository, Recent tests, Owners (Q19); wide, Owners under Repository.
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+          <div className="contents lg:flex lg:flex-col lg:gap-4">
+            <RepositoryPanel engine={engine} className="order-1" />
+            <OwnersPanel engine={engine} className="order-3" />
           </div>
-          <RecentTestsPanel engine={engine} />
+          <RecentTestsPanel engine={engine} className="order-2" />
         </div>
       )}
       {tab === "builds" && (

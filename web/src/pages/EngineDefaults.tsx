@@ -19,6 +19,7 @@ import type {
 } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { FormError } from "./AuthCard";
 import { engineInherited, fromLayer, layerRows, toLayer } from "./defaultsLayers";
 import { type LayerAccess, LayerEditor, usePreviewRefresh } from "./LayerEditor";
@@ -39,16 +40,27 @@ function profileNames(engine: Engine): string[] {
  * The Engine's test defaults for each test type, over the instance's: test-wide values
  * apply to tests with it on Dev, and each side's to the side it plays.
  */
-export function EngineDefaults({ engine, access }: { engine: Engine; access: LayerAccess }) {
+export function EngineDefaults({
+  engine,
+  access,
+  flush = false,
+}: {
+  engine: Engine;
+  access: LayerAccess;
+  // PROTOTYPE: the intro and type toggle in a strip, the rows straight in the panel body.
+  flush?: boolean;
+}) {
   const [type, setType] = useState<TestType>("sprt");
   return (
-    <div className="grid gap-3">
-      <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-        Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
-        side it plays. A setting it leaves out takes the instance's.
-      </p>
-      <TestTypeToggle value={type} onChange={setType} />
-      <EngineDefaultsEditor key={type} engine={engine} type={type} access={access} />
+    <div className={cn("grid", flush ? "gap-0" : "gap-3")}>
+      <div className={cn("grid gap-3", flush && "border-b px-3 py-3")}>
+        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+          Test-wide settings apply when {engine.name} plays Dev; Dev and Base settings apply to the
+          side it plays. A setting it leaves out takes the instance's.
+        </p>
+        <TestTypeToggle value={type} onChange={setType} />
+      </div>
+      <EngineDefaultsEditor key={type} engine={engine} type={type} access={access} flush={flush} />
     </div>
   );
 }
@@ -57,10 +69,12 @@ function EngineDefaultsEditor({
   engine,
   type,
   access,
+  flush,
 }: {
   engine: Engine;
   type: TestType;
   access: LayerAccess;
+  flush: boolean;
 }) {
   const queryClient = useQueryClient();
   const refresh = usePreviewRefresh();
@@ -102,6 +116,7 @@ function EngineDefaultsEditor({
       onSave={(values) => mutation.mutate(values)}
       saving={mutation.isPending}
       error={mutation.error}
+      flush={flush}
     />
   );
 }
@@ -128,7 +143,16 @@ function usePresetMutation<T>(call: (value: T) => Promise<Engine>) {
  * The Engine's named Presets, which tests with it on Dev may apply over its defaults.
  * A Preset applies to either test type, and its per-side values to both sides.
  */
-export function Presets({ engine, access }: { engine: Engine; access: LayerAccess }) {
+export function Presets({
+  engine,
+  access,
+  flush = false,
+}: {
+  engine: Engine;
+  access: LayerAccess;
+  // PROTOTYPE: each Preset a row of the panel body, its settings straight under it.
+  flush?: boolean;
+}) {
   const [name, setName] = useState("");
   const create = usePresetMutation((presetName: string) =>
     createPreset(engine.slug, { name: presetName, settings: {} }),
@@ -140,17 +164,23 @@ export function Presets({ engine, access }: { engine: Engine; access: LayerAcces
   }
 
   return (
-    <div className="grid gap-4">
+    <div className={cn("grid", flush ? "divide-y" : "gap-4")}>
       {engine.presets.length === 0 && (
-        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+        <p className={cn("text-muted-foreground text-sm [overflow-wrap:anywhere]", flush && "p-3")}>
           {engine.name} has no Presets.
         </p>
       )}
       {engine.presets.map((preset) => (
-        <PresetItem key={preset.name} engine={engine} preset={preset} access={access} />
+        <PresetItem
+          key={preset.name}
+          engine={engine}
+          preset={preset}
+          access={access}
+          flush={flush}
+        />
       ))}
       {access.editable && (
-        <form onSubmit={submit} className="grid gap-2">
+        <form onSubmit={submit} className={cn("grid gap-2", flush && "p-3")}>
           <div className="flex gap-2">
             <Input
               aria-label="New Preset's name"
@@ -174,10 +204,12 @@ function PresetItem({
   engine,
   preset,
   access,
+  flush,
 }: {
   engine: Engine;
   preset: Preset;
   access: LayerAccess;
+  flush: boolean;
 }) {
   const update = usePresetMutation((body: PresetUpdate) =>
     updatePreset(engine.slug, preset.name, body),
@@ -187,7 +219,10 @@ function PresetItem({
   const networks = useNetworks(engine.slug);
   const saved = fromLayer("preset", preset.settings);
   return (
-    <details className="bg-card group rounded-lg border" data-testid={`preset-${preset.name}`}>
+    <details
+      className={cn("group", !flush && "bg-card rounded-lg border")}
+      data-testid={`preset-${preset.name}`}
+    >
       <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 select-none">
         <span className="font-medium">{preset.name}</span>
         <span className="text-muted-foreground text-xs">
@@ -223,7 +258,7 @@ function PresetItem({
           </span>
         )}
       </summary>
-      <div className="grid gap-2 border-t p-3">
+      <div className={cn("grid gap-2", flush ? "border-t border-dashed" : "border-t p-3")}>
         <FormError error={remove.error ?? (update.variables?.name ? update.error : null)} />
         <LayerEditor
           key={JSON.stringify(saved)}
@@ -239,6 +274,7 @@ function PresetItem({
           onSave={(values) => update.mutate({ settings: toLayer("preset", values) })}
           saving={update.isPending}
           error={update.variables?.settings ? update.error : null}
+          flush={flush}
         />
       </div>
     </details>
