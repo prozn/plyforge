@@ -249,8 +249,8 @@ Renovate (`.github/renovate.json5`) opens grouped dependency updates every Monda
 ## Releasing
 
 The instance, the worker and the protocol share one version, in each package's
-`pyproject.toml` and the protocol pins. `compose.yml` and `.env.example` name its major
-version, the image tag a deployment follows. To release `X.Y.Z`:
+`pyproject.toml` and the protocol pins. `compose.yml` names its major version, the image
+tag a deployment follows unless `.env` sets `PLYFORGE_VERSION`. To release `X.Y.Z`:
 
 1. On a branch, `uv run just bump X.Y.Z` sets all of them and updates `uv.lock`.
    Merge it.

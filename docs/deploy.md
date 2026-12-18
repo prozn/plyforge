@@ -384,8 +384,11 @@ docker compose pull
 docker compose up -d
 ```
 
-`compose.yml` follows a major version (`PLYFORGE_VERSION=0`), so this brings minor and
-patch releases but never a breaking one. At startup, if the new version has database
+`compose.yml` follows a major version, so this brings minor and patch releases but never
+a breaking one. To move to a new major version, read its release notes, then take that
+release's `compose.yml` or set `PLYFORGE_VERSION` in `.env` to the new major version,
+such as `2`. A `PLYFORGE_VERSION` in `.env` overrides `compose.yml`, so remove it again
+once `compose.yml` names the version you want. At startup, if the new version has database
 migrations to run, the app first dumps the database to `/data/pre-migration/`, keeping
 the newest three dumps. If that dump fails, it doesn't migrate and doesn't start. An
 instance never starts on a database that a newer version of Plyforge has migrated.

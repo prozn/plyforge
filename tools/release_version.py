@@ -27,11 +27,9 @@ if TYPE_CHECKING:
 PACKAGES = ("protocol", "server", "worker")
 _PIN = re.compile(r'"plyforge-protocol==([^"]*)"')
 _VERSION = re.compile(r'(?m)^version = "([^"]*)"$')
-# The files that name the major version a deployment follows, and where.
-FOLLOWERS = (
-    ("compose.yml", re.compile(r"(?<=\$\{PLYFORGE_VERSION:-)[^}]*(?=\})")),
-    (".env.example", re.compile(r"(?m)(?<=^PLYFORGE_VERSION=).*$")),
-)
+# The major version a deployment follows: the image tag compose.yml defaults to.
+_COMPOSE = "compose.yml"
+_FOLLOWS = re.compile(r"(?<=\$\{PLYFORGE_VERSION:-)[^}]*(?=\})")
 _SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
@@ -74,12 +72,11 @@ def check(root: Path, tag: str | None = None) -> list[str]:
         if place.version != expected
     ]
     major = expected.split(".", maxsplit=1)[0]
-    for name, pattern in FOLLOWERS:
-        match = pattern.search((root / name).read_text())
-        if match is None:
-            problems.append(f"{name}: names no major version to follow")
-        elif match[0] != major:
-            problems.append(f"{name}: follows major version {match[0]}, not {major}")
+    match = _FOLLOWS.search((root / _COMPOSE).read_text())
+    if match is None:
+        problems.append(f"{_COMPOSE}: names no major version to follow")
+    elif match[0] != major:
+        problems.append(f"{_COMPOSE}: follows major version {match[0]}, not {major}")
     return problems
 
 
@@ -92,9 +89,8 @@ def bump(root: Path, version: str) -> None:
         text = _VERSION.sub(f'version = "{version}"', path.read_text(), count=1)
         path.write_text(_PIN.sub(f'"plyforge-protocol=={version}"', text))
     major = version.split(".", maxsplit=1)[0]
-    for name, pattern in FOLLOWERS:
-        path = root / name
-        path.write_text(pattern.sub(major, path.read_text(), count=1))
+    compose = root / _COMPOSE
+    compose.write_text(_FOLLOWS.sub(major, compose.read_text(), count=1))
 
 
 def image_tags(version: str, tags: Iterable[str]) -> list[str]:
