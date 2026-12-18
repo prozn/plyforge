@@ -20,6 +20,8 @@ test("a member registers an Engine and creates a Fixed-games test", async ({ pag
   await expect(
     page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Engines" }),
   ).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Build profiles & Networks" }).click();
+  await expect(page).toHaveURL(/\/settings\/engines\/stub\?tab=builds$/);
   await expect(page.getByRole("cell", { name: "cd src && make" })).toBeVisible();
   await page.getByRole("link", { name: "← Engines" }).click();
   await expect(page.getByRole("link", { name: "Stub", exact: true })).toBeVisible();

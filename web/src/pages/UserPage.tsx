@@ -8,9 +8,8 @@ import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "./Badge";
 import { ContributionTotals } from "./ContributionTotals";
-import { ComparisonCell, EloCell } from "./dashboardCells";
+import { RecentTestList } from "./RecentTestList";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
-import { StateBadge } from "./TestReport";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
 
@@ -179,44 +178,7 @@ function RecentTests({ username }: { username: string }) {
     { query: { refetchInterval: 60_000 } },
   ).data;
   if (!tests) return null;
-  if (tests.items.length === 0) return <EmptyState>No tests yet.</EmptyState>;
-  return (
-    <ul className="divide-y text-sm">
-      {tests.items.map((test) => (
-        <li
-          key={test.id}
-          className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 py-2 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_5.5rem_6rem]"
-        >
-          <Link
-            to="/tests/$testId"
-            params={{ testId: test.id }}
-            className={cn(itemLink, "font-mono text-xs font-medium")}
-          >
-            #{test.id}
-          </Link>
-          <Link
-            to="/tests/$testId"
-            params={{ testId: test.id }}
-            className="flex min-w-0 items-baseline gap-2"
-          >
-            <span className="text-muted-foreground max-w-[40%] shrink-0 truncate text-xs">
-              {test.engine}
-            </span>
-            <ComparisonCell test={test} inline />
-          </Link>
-          <span className="justify-self-end">
-            <StateBadge test={test} />
-          </span>
-          <span className="max-sm:hidden">
-            <EloCell test={test} />
-          </span>
-          <span className="text-right text-xs whitespace-nowrap tabular-nums max-sm:hidden">
-            {count(test.results.games)} games
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
+  return <RecentTestList tests={tests.items} showEngine />;
 }
 
 function Engines({ user }: { user: UserProfile }) {

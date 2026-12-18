@@ -38,7 +38,11 @@ test("visitors and pending accounts browse the Public view without member contro
     await visitor.getByRole("link", { name: "Engines" }).click();
     await visitor.getByRole("link", { name: "Stub" }).click();
     await expect(visitor).toHaveURL(/\/engines\/stub$/);
-    await expect(visitor.getByRole("heading", { name: "Networks" })).toBeVisible();
+    await expect(visitor.getByRole("heading", { name: "Repository" })).toBeVisible();
+    await visitor.getByRole("link", { name: "Build profiles & Networks" }).click();
+    await expect(visitor).toHaveURL(/\/engines\/stub\?tab=builds$/);
+    await expect(visitor.getByRole("heading", { name: /^Networks · / })).toBeVisible();
+    await visitor.getByRole("link", { name: "Default settings" }).click();
     const throughput = visitor.getByTestId("layer-setting-throughput");
     await expect(throughput.getByTestId("source-tag")).toHaveText("Instance");
     await expect(throughput.getByText("100", { exact: true })).toBeVisible();

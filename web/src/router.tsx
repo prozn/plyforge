@@ -21,6 +21,7 @@ import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
+import { type EngineTab, engineTabParam } from "@/pages/engineTabs";
 import { githubErrorParam } from "@/pages/githubSignIn";
 import { Leaderboard } from "@/pages/Leaderboard";
 import { NewTest } from "@/pages/NewTest";
@@ -127,6 +128,11 @@ const settingsRoute = createRoute({
 
 const ENGINES = SETTINGS_SECTIONS.engines;
 
+/** An Engine page's open tab, in members' Settings and in the Public view alike. */
+function engineSearch(search: Record<string, unknown>): { tab?: EngineTab } {
+  return { tab: engineTabParam(search.tab) };
+}
+
 const settingsIndexRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/",
@@ -156,7 +162,10 @@ const enginesRoute = settingsSection(ENGINES, Engines);
 const engineRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: `${ENGINES.path}/$slug`,
-  component: () => <EnginePage slug={engineRoute.useParams().slug} />,
+  validateSearch: engineSearch,
+  component: () => (
+    <EnginePage slug={engineRoute.useParams().slug} tab={engineRoute.useSearch().tab} />
+  ),
 });
 
 const publicEnginesRoute = createRoute({
@@ -168,7 +177,10 @@ const publicEnginesRoute = createRoute({
 const publicEngineRoute = createRoute({
   getParentRoute: () => appRoute,
   path: `${PUBLIC_ENGINES_PATH}/$slug`,
-  component: () => <EnginePage slug={publicEngineRoute.useParams().slug} />,
+  validateSearch: engineSearch,
+  component: () => (
+    <EnginePage slug={publicEngineRoute.useParams().slug} tab={publicEngineRoute.useSearch().tab} />
+  ),
 });
 
 const publicBooksRoute = createRoute({
