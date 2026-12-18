@@ -172,13 +172,12 @@ function EngineDetails({ engine, tab }: { engine: Engine; tab: EngineTab }) {
       )}
       <Tabs engine={engine} current={tab} />
       {tab === "overview" && (
-        // On a phone: Repository, Recent tests, Owners. Wide, Owners sits under Repository.
-        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
-          <div className="contents lg:flex lg:flex-col lg:gap-4">
-            <Repository engine={engine} editable={editable} />
-            <Owners engine={engine} editable={editable} className="order-last lg:order-none" />
-          </div>
+        // Read in this order, as a phone stacks it; wide, Owners sits under Repository and
+        // the last row takes what Recent tests needs beyond Repository's height.
+        <div className="grid gap-4 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:items-start">
+          <Repository engine={engine} editable={editable} />
           <RecentTests engine={engine} />
+          <Owners engine={engine} editable={editable} className="lg:col-start-1 lg:row-start-2" />
         </div>
       )}
       {tab === "builds" && (
@@ -380,7 +379,11 @@ function RecentTests({ engine }: { engine: Engine }) {
     { query: { refetchInterval: 60_000 } },
   ).data;
   return (
-    <Panel title="Recent tests" hint={`The newest ${RECENT_TESTS} with ${engine.name} on Dev`}>
+    <Panel
+      title="Recent tests"
+      hint={`The newest ${RECENT_TESTS} with ${engine.name} on Dev`}
+      className="lg:col-start-2 lg:row-span-2 lg:row-start-1"
+    >
       {tests && <RecentTestList tests={tests.items} showEngine={false} />}
     </Panel>
   );

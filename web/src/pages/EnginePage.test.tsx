@@ -68,6 +68,9 @@ function serve(me: User, engine: Engine = ENGINE): Sent[] {
         return Response.json(shown);
       }
       if (url.pathname === "/api/v1/engines/stub") return Response.json(shown);
+      if (url.pathname === "/api/v1/engines/stub/networks") {
+        return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+      }
       if (url.pathname === "/api/v1/tests") {
         return Response.json({ items: [], total: 0, limit: 10, offset: 0 });
       }
@@ -118,7 +121,8 @@ describe("the Engine page's tabs", () => {
 
     await openPage("/settings/engines/stub");
 
-    expect(headings()).toEqual(["Repository", "Owners · 1", "Recent tests"]);
+    // In reading order, as a phone stacks them.
+    expect(headings()).toEqual(["Repository", "Recent tests", "Owners · 1"]);
     expect(tabLinks()).toEqual([
       { href: "/settings/engines/stub", current: "page" },
       { href: "/settings/engines/stub?tab=builds", current: null },

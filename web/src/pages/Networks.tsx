@@ -67,7 +67,13 @@ export function Networks({
 
   return (
     <Panel
-      title={<CountedTitle label="Networks" count={count(networks.data?.total ?? 0)} />}
+      title={
+        networks.data ? (
+          <CountedTitle label="Networks" count={count(networks.data.total)} />
+        ) : (
+          "Networks"
+        )
+      }
       action={
         editable &&
         !uploading && (

@@ -125,9 +125,6 @@ function serve(
       const chosen = listed.find((n) => n.sha256 === body?.sha256);
       return Response.json({ network: chosen ? { ...chosen, is_default: true } : null });
     }
-    if (url.pathname === "/api/v1/tests") {
-      return Response.json({ items: [], total: 0, limit: 8, offset: 0 });
-    }
     return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -192,7 +189,7 @@ async function openPage() {
 }
 
 const panel = () =>
-  [...container.querySelectorAll("section, [data-slot='card']")].find((element) =>
+  [...container.querySelectorAll("section")].find((element) =>
     element.querySelector("h2")?.textContent?.startsWith("Networks ·"),
   );
 const rowOf = (name: string) =>
