@@ -33,13 +33,15 @@ async def new_token(browser: httpx2.AsyncClient, label: str) -> str:
     return response.json()["token"]
 
 
-async def play(instance: Instance, token: str, pairs: str, count: int) -> int:
-    """A worker with `token` plays `count` pairs of the test for three minutes on two
-    slots and reports them; returns the slots it played on."""
+async def play(instance: Instance, token: str, count: int) -> int:
+    """A worker with `token` plays the first `count` pairs of a Batch of the test for
+    three minutes on two slots and reports them; returns the slots it played on."""
     async with raw_worker(instance, token, 2, hello_body=hello(2)) as worker:
         batch = await worker.request_batch()
         assert batch is not None
         instance.clock.advance(timedelta(minutes=3))
+        first = batch["pair_start"]
+        pairs = f"{first}-{first + count - 1}" if count > 1 else str(first)
         response = await worker.report(batch["id"], **drawn_pairs(pairs, count))
         assert response.status_code == HTTPStatus.OK, response.text
         return batch["concurrency"]
@@ -50,7 +52,7 @@ async def test_the_leaderboard_ranks_members_by_games_over_30_days(
 ) -> None:
     await instance.create_stub_test(stub_engine, 2000)
     bob = await instance.join("bob")
-    slots = await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    slots = await play(instance, await new_token(bob, "home lab"), 3)
 
     today = await leaderboard(instance)
     instance.clock.advance(timedelta(days=8))
@@ -100,12 +102,12 @@ async def test_games_over_30_days_outrank_games_all_time(
     bob = await instance.join("bob")
     carol = await instance.join("carol")
     carols = await new_token(carol, "laptop")
-    await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    await play(instance, await new_token(bob, "home lab"), 3)
     # In two steps, using the admin's session between them so it renews.
     instance.clock.advance(timedelta(days=20))
     await leaderboard(instance)
     instance.clock.advance(timedelta(days=11))
-    await play(instance, carols, "3", 1)
+    await play(instance, carols, 1)
 
     board = await leaderboard(instance)
 
@@ -153,7 +155,7 @@ async def test_a_user_page_shows_contribution_per_token_workers_and_owned_engine
 ) -> None:
     await instance.create_stub_test(stub_engine, 2000)
     bob = await instance.join("bob")
-    slots = await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    slots = await play(instance, await new_token(bob, "home lab"), 3)
     await new_token(bob, "laptop")
     unused = (await bob.post("/api/v1/worker-tokens", json={"label": "old"})).json()
     await bob.delete(f"/api/v1/worker-tokens/{unused['id']}")
@@ -189,17 +191,21 @@ async def test_a_user_page_charts_games_per_day_over_all_their_workers(
     await instance.create_stub_test(stub_engine, 2000)
     bob = await instance.join("bob")
     laptop = await new_token(bob, "laptop")
-    await play(instance, await new_token(bob, "home lab"), "0-2", 3)
+    await play(instance, await new_token(bob, "home lab"), 3)
     instance.clock.advance(timedelta(days=2))
-    await play(instance, laptop, "3", 1)
+    await play(instance, laptop, 1)
+    await play(instance, laptop, 1)
 
     today = await user_page(instance, "bob")
+    adas = await user_page(instance, "ada")
     instance.clock.advance(timedelta(days=28))
     month_later = await user_page(instance, "bob")
 
-    assert today["games_per_day"] == [0] * 27 + [6, 0, 2]
+    # Both of the last day's Batches count, and only bob's.
+    assert today["games_per_day"] == [0] * 27 + [6, 0, 4]
+    assert adas["games_per_day"] == [0] * 30
     # The first day has left the 30-day window.
-    assert month_later["games_per_day"] == [0, 2] + [0] * 28
+    assert month_later["games_per_day"] == [0, 4] + [0] * 28
 
 
 async def test_unknown_and_pending_accounts_have_no_user_page(instance: Instance) -> None:

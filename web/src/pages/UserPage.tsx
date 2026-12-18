@@ -138,16 +138,21 @@ function GamesPerDay({ values }: { values: number[] }) {
         const daysAgo = values.length - 1 - i;
         const day = new Date(today - daysAgo * DAY_MS).toISOString().slice(0, 10);
         return (
+          // The full-height column carries the tooltip, so a day without games has one.
           <div
             key={day}
-            className={cn(
-              "flex-1 rounded-t-sm",
-              daysAgo < LAST_WEEK ? "bg-progress" : "bg-progress/45",
-            )}
-            // A day with any games keeps a sliver of a bar.
-            style={{ height: `${Math.max((value / max) * 100, value > 0 ? 2 : 0)}%` }}
+            className="flex h-full flex-1 items-end"
             title={`${day}: ${count(value)} games`}
-          />
+          >
+            <div
+              className={cn(
+                "w-full rounded-t-sm",
+                daysAgo < LAST_WEEK ? "bg-progress" : "bg-progress/45",
+              )}
+              // A day with any games keeps a sliver of a bar.
+              style={{ height: `${Math.max((value / max) * 100, value > 0 ? 2 : 0)}%` }}
+            />
+          </div>
         );
       })}
     </div>
@@ -278,7 +283,7 @@ function RecentTests({ username }: { username: string }) {
             <EloCell test={test} />
           </span>
           <span className="text-right text-xs whitespace-nowrap tabular-nums max-sm:hidden">
-            {test.games === null ? "—" : `${count(test.games)} games`}
+            {count(test.results.games)} games
           </span>
         </li>
       ))}
