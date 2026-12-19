@@ -6,6 +6,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from plyforge_protocol import (
     MAX_SYZYGY_PIECES,
@@ -15,6 +16,9 @@ from plyforge_protocol import (
     operating_system,
 )
 from plyforge_worker.toolchain import Runner, Toolchain, probe_toolchain, run_tool
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def _linux_cpu(cpuinfo: Path) -> str | None:
@@ -85,13 +89,18 @@ def _is_wdl_table(path: Path) -> bool:
         return False
 
 
-def syzygy_pieces(paths: str) -> int | None:
+def syzygy_dirs(text: str) -> tuple[Path, ...]:
+    """Syzygy table directories, separated in `text` as in PATH."""
+    return tuple(Path(directory) for directory in text.split(os.pathsep) if directory)
+
+
+def syzygy_pieces(dirs: Sequence[Path]) -> int | None:
     """The most pieces of any WDL table (`*.rtbw`, starting with the WDL magic bytes) in
-    the directories `paths` lists, separated as in PATH; None when there are none."""
+    the directories `dirs`; None when there are none."""
     most = 0
-    for directory in filter(None, paths.split(os.pathsep)):
+    for directory in dirs:
         try:
-            entries = list(Path(directory).iterdir())
+            entries = list(directory.iterdir())
         except OSError:
             continue
         tables = [
@@ -117,8 +126,8 @@ class ProbeOptions:
     cxx: str | None = None
     # Tools to leave out, such as `clang`.
     hidden: frozenset[str] = frozenset()
-    # Syzygy table directories, separated as in PATH.
-    syzygy: str | None = None
+    # Syzygy table directories.
+    syzygy: tuple[Path, ...] = ()
     # The Core classes and the cores it plays on.
     layout: CoreLayout | None = None
 
@@ -130,7 +139,8 @@ class Machine:
 
     capabilities: Capabilities
     toolchain: Toolchain
-    syzygy_path: str | None = None
+    # The Syzygy table directories, absolute, when they hold any tables.
+    syzygy: tuple[Path, ...] = ()
 
 
 def machine_of(
@@ -139,7 +149,7 @@ def machine_of(
     os_name = operating_system(platform_name)
     if os_name is None:
         raise RuntimeError(f"Workers don't run on {platform_name}.")
-    pieces = None if options.syzygy is None else syzygy_pieces(options.syzygy)
+    pieces = syzygy_pieces(options.syzygy)
     return Machine(
         capabilities=Capabilities(
             os=os_name,
@@ -155,16 +165,10 @@ def machine_of(
             topology=options.layout,
         ),
         toolchain=toolchain,
-        syzygy_path=_absolute_dirs(options.syzygy) if pieces is not None else None,
+        # Absolute: fastchess runs in a directory of its own, not where the worker was
+        # started.
+        syzygy=() if pieces is None else tuple(d.absolute() for d in options.syzygy),
     )
-
-
-def _absolute_dirs(dirs: str | None) -> str | None:
-    """`dirs`, separated as in PATH, each made absolute: fastchess runs in a directory
-    of its own, not where the worker was started."""
-    if dirs is None:
-        return None
-    return os.pathsep.join(str(Path(d).absolute()) for d in dirs.split(os.pathsep) if d)
 
 
 async def probe_machine(options: ProbeOptions, run: Runner = run_tool) -> Machine:

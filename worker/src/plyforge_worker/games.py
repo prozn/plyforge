@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -307,7 +308,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     batch: Batch,
     engines: tuple[Path, Path],
     tc: str,
-    syzygy: str | None = None,
+    syzygy: Sequence[Path] = (),
     *,
     book: Path | None = None,
     affinity: Sequence[int] | None = None,
@@ -353,8 +354,9 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             base_options.append(f"option.{parameter.name}={_option_value(parameter.base)}")
     dev, base = engines
     tablebases = []
-    if batch.syzygy is not None and syzygy is not None:
-        tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
+    if batch.syzygy is not None and syzygy:
+        tables = os.pathsep.join(str(directory) for directory in syzygy)
+        tablebases = ["-tb", tables, "-tbpieces", str(batch.syzygy)]
     adjudication: list[str] = []
     if batch.resign is not None:
         adjudication.extend(

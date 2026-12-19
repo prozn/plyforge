@@ -34,11 +34,17 @@ PGN_SHA = hashlib.sha256(PGN).hexdigest()
 
 
 async def book_test(
-    instance: Instance, stub_engine: StubEngineRepo, sha256: str | None, games: int
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    sha256: str | None,
+    games: int,
+    *,
+    save_pgns: bool = False,
 ) -> int:
     """A Fixed-games test of the stub engine that plays from the Book `sha256`, by the
-    instance's default, or from no Book; returns its ID. Both Books are uploaded: an
-    EPD and an FRC PGN that plays 8 plies of each game."""
+    instance's default, or from no Book, saving its games' PGN with `save_pgns`; returns
+    its ID. Both Books are uploaded: an EPD and an FRC PGN that plays 8 plies of each
+    game."""
     await instance.register_stub_engine(stub_engine)
     for response in (
         await upload(instance.client, EPD, name="Three moves"),
@@ -49,7 +55,9 @@ async def book_test(
         assert response.status_code == HTTPStatus.CREATED, response.text
     saved = await set_instance_book(instance.client, sha256)
     assert saved.status_code == HTTPStatus.OK, saved.text
-    test = await instance.create_test("stub", dev_ref="patch", base_ref="main", games=games)
+    test = await instance.create_test(
+        "stub", dev_ref="patch", base_ref="main", games=games, save_pgns=save_pgns
+    )
     return test["id"]
 
 

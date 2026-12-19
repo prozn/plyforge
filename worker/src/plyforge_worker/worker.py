@@ -91,9 +91,15 @@ def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
     return gzip.compress(text.encode()) if text else None
 
 
-def _warn_unremoved(_function: object, path: str, error: BaseException) -> None:
-    """A file of fastchess's left behind only takes space, never a reason to stop."""
-    logger.warning("Can't remove %s: %s", path, error)
+def _clear_fastchess_dirs(games: Path) -> None:
+    """Remove the directories fastchess played in under `games`, if any. One left behind
+    only takes space, never a reason to stop."""
+
+    def warn(_function: object, path: str, error: BaseException) -> None:
+        if not isinstance(error, FileNotFoundError):
+            logger.warning("Can't remove %s: %s", path, error)
+
+    shutil.rmtree(games, onexc=warn)
 
 
 def _log_disabled(disabled: Disabled, wait: float | None = None) -> None:
@@ -508,8 +514,10 @@ class Worker:
         )
 
         # fastchess autosaves its tournament state where it runs: here, not wherever the
-        # worker was started.
-        games_dir = self._home / "games" / str(batch.id)
+        # worker was started. A worker plays one Batch at a time, so any other directory
+        # under `games` was left by a worker killed mid-Batch, and goes too.
+        games = self._home / "games"
+        games_dir = games / str(batch.id)
 
         async def run(part: Part, pairs: PairTally) -> None:
             """Play the part's pairs into `pairs`."""
@@ -522,7 +530,7 @@ class Worker:
                 batch,
                 (dev, base),
                 reply.tc,
-                machine.syzygy_path,
+                machine.syzygy,
                 book=None if batch.book is None else files[batch.book.sha256],
                 affinity=cpus,
                 part=part,
@@ -530,11 +538,12 @@ class Worker:
             )
             await play(command, part.pair_count, pairs, stop, cpus=cpus, cwd=games_dir)
 
+        _clear_fastchess_dirs(games)
         games_dir.mkdir(parents=True, exist_ok=True)
         try:
             await playing.play_parts(run)
         finally:
-            shutil.rmtree(games_dir, onexc=_warn_unremoved)
+            _clear_fastchess_dirs(games)
         return True
 
     async def _build_both(
