@@ -3,6 +3,7 @@
 import contextlib
 import gzip
 import logging
+import shutil
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -88,6 +89,11 @@ def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
         if path.is_file()
     )
     return gzip.compress(text.encode()) if text else None
+
+
+def _warn_unremoved(_function: object, path: str, error: BaseException) -> None:
+    """A file of fastchess's left behind only takes space, never a reason to stop."""
+    logger.warning("Can't remove %s: %s", path, error)
 
 
 def _log_disabled(disabled: Disabled, wait: float | None = None) -> None:
@@ -192,7 +198,9 @@ class Worker:
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
-        self._home = home
+        # Absolute, since fastchess runs in a directory of its own and is given paths
+        # under it.
+        self._home = home.absolute()
         self._probe = probe
         self._machine: Machine | None = None
         self._probed_at = 0.0
@@ -200,10 +208,10 @@ class Worker:
         self.reprobe_seconds = REPROBE_SECONDS
         # Seconds between progress reports while a Batch plays.
         self.report_interval = REPORT_INTERVAL
-        self._fastchess = fastchess
-        self._files = FileCache(file_cache_dir(home), file_cache_bytes)
+        self._fastchess = None if fastchess is None else fastchess.absolute()
+        self._files = FileCache(file_cache_dir(self._home), file_cache_bytes)
         self._retry_after = _RETRY_SECONDS
-        self._pgn_dir = home / "pgns"
+        self._pgn_dir = self._home / "pgns"
         self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
         self._draining = False
@@ -516,9 +524,16 @@ class Worker:
                 part=part,
                 pgnout=pgnout,
             )
-            await play(command, part.pair_count, pairs, stop, cpus=cpus)
+            await play(command, part.pair_count, pairs, stop, cpus=cpus, cwd=games_dir)
 
-        await playing.play_parts(run)
+        # fastchess autosaves its tournament state where it runs: here, not wherever the
+        # worker was started.
+        games_dir = self._home / "games" / str(batch.id)
+        games_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            await playing.play_parts(run)
+        finally:
+            shutil.rmtree(games_dir, onexc=_warn_unremoved)
         return True
 
     async def _build_both(

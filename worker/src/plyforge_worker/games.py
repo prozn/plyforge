@@ -416,22 +416,24 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(
+async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs and directory
     command: list[str],
     pairs: int,
     tally: PairTally,
     stop: anyio.Event,
     *,
     cpus: Sequence[int] | None = None,
+    cwd: Path | None = None,
 ) -> None:
     """Play `pairs` pairs with a `fastchess_command`, feeding `tally` as games finish.
     fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
-    given.
+    given, and in the directory `cwd`, where it autosaves its `config.json`; the
+    command's paths must not be relative to anywhere else.
 
     Setting `stop` ends fastchess.
     """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
-    async with await open_process(command, cpus=cpus) as process:
+    async with await open_process(command, cpus=cpus, cwd=cwd) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
         lines = BufferedByteReceiveStream(process.stdout)

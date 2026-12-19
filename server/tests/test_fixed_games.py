@@ -14,6 +14,8 @@ from report_hook import ReportHook
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -56,6 +58,30 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
         },
         "sprt": None,
     }
+
+
+async def test_fastchess_leaves_nothing_where_the_worker_was_started(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    start_worker: StartWorker,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fastchess autosaves its `config.json` into its working directory, so it plays in
+    one of the worker's own. The worker's home is relative, as `--home` can be, so the
+    engines' paths must still find them from there."""
+    started_from = tmp_path / "started-from"
+    started_from.mkdir()
+    monkeypatch.chdir(started_from)
+    test_id = await instance.create_stub_test(stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=2, relative_home=True) as worker:
+        assert await worker.work_once() is None  # played a Batch
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"  # its one Batch played in full
+    assert list(started_from.iterdir()) == []
 
 
 async def test_a_new_test_is_pending_with_no_results(

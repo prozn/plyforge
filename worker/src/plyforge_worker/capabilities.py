@@ -155,8 +155,16 @@ def machine_of(
             topology=options.layout,
         ),
         toolchain=toolchain,
-        syzygy_path=options.syzygy if pieces is not None else None,
+        syzygy_path=_absolute_dirs(options.syzygy) if pieces is not None else None,
     )
+
+
+def _absolute_dirs(dirs: str | None) -> str | None:
+    """`dirs`, separated as in PATH, each made absolute: fastchess runs in a directory
+    of its own, not where the worker was started."""
+    if dirs is None:
+        return None
+    return os.pathsep.join(str(Path(d).absolute()) for d in dirs.split(os.pathsep) if d)
 
 
 async def probe_machine(options: ProbeOptions, run: Runner = run_tool) -> Machine:

@@ -150,6 +150,23 @@ async def test_capabilities_report_the_cpu_list_in_use() -> None:
     assert machine.capabilities.cpu_list == cpus
 
 
+@pytest.mark.anyio
+async def test_relative_syzygy_directories_reach_fastchess_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """fastchess runs in a directory of its own, so it couldn't find them relative to
+    wherever the worker was started."""
+    table(tmp_path / "345", "KQvK.rtbw")
+    table(tmp_path / "6", "KQRvKQR.rtbw")
+    monkeypatch.chdir(tmp_path)
+
+    machine = await probe_machine(
+        ProbeOptions(threads=1, syzygy=os.pathsep.join(["345", "6"])), FakeTools(BASICS)
+    )
+
+    assert machine.syzygy_path == os.pathsep.join([str(tmp_path / "345"), str(tmp_path / "6")])
+
+
 @pytest.mark.parametrize(
     ("threads", "cpu_list"),
     [(3, [0, 2]), (2, [0, 0])],
