@@ -22,6 +22,8 @@
     { groupName: "Python dependencies", matchManagers: ["pep621"] },
     { groupName: "web dependencies", matchManagers: ["npm"] },
     { groupName: "web dependencies", matchDepNames: ["pnpm"] },
+    // An Orval update changes the generated client, which needs its own review (#252).
+    { groupName: "Orval", matchDepNames: ["orval"] },
     { groupName: "GitHub Actions", matchManagers: ["github-actions"] },
     { groupName: "Docker images", matchManagers: ["dockerfile", "docker-compose"] },
     { groupName: "uv", matchDepNames: ["ghcr.io/astral-sh/uv", "uv_build"] },
