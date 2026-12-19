@@ -76,13 +76,7 @@ export type Editor =
   | StructuredEditorSpec;
 
 export type OverrideValue =
-  | string
-  | number
-  | boolean
-  | null
-  | SpsaParameter[]
-  | ResignAdjudication
-  | DrawAdjudication;
+  string | number | boolean | null | SpsaParameter[] | ResignAdjudication | DrawAdjudication;
 
 /** What the form shows of a Book or Network a setting names. */
 export interface FileName {
