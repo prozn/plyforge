@@ -7,7 +7,7 @@ name: plyforge
 
 services:
   app:
-    image: ghcr.io/prozn/plyforge:${PLYFORGE_VERSION:-0}
+    image: ghcr.io/prozn/plyforge:${PLYFORGE_VERSION:-1}
     restart: unless-stopped
     ports:
       - "${PLYFORGE_PORT:-8000}:8000"

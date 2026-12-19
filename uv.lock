@@ -743,7 +743,7 @@ wheels = [
 
 [[package]]
 name = "plyforge"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "server" }
 dependencies = [
     { name = "alembic" },
@@ -778,7 +778,7 @@ requires-dist = [
 
 [[package]]
 name = "plyforge-protocol"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "protocol" }
 dependencies = [
     { name = "pydantic" },
@@ -789,7 +789,7 @@ requires-dist = [{ name = "pydantic", specifier = "==2.14.4" }]
 
 [[package]]
 name = "plyforge-worker"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "worker" }
 dependencies = [
     { name = "anyio" },
