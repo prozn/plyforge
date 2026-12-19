@@ -3,7 +3,7 @@
 # Node builds the SPA and goes no further: the runtime image is Python only. The SPA is
 # the same on every architecture, so a multi-arch build makes it once, natively.
 FROM --platform=$BUILDPLATFORM node:26-slim AS web
-RUN npm install --global pnpm@12.23.0
+RUN npm install --global pnpm@12.29.0
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile

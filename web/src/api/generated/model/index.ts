@@ -44,8 +44,7 @@ export interface ApiToken {
 }
 
 export type ApiTokenCreateExpiresInDays =
-  | (typeof ApiTokenCreateExpiresInDays)[keyof typeof ApiTokenCreateExpiresInDays]
-  | null;
+  (typeof ApiTokenCreateExpiresInDays)[keyof typeof ApiTokenCreateExpiresInDays] | null;
 
 export const ApiTokenCreateExpiresInDays = {
   NUMBER_30: 30,
