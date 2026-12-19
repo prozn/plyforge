@@ -507,6 +507,10 @@ class Worker:
             "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
         )
 
+        # fastchess autosaves its tournament state where it runs: here, not wherever the
+        # worker was started.
+        games_dir = self._home / "games" / str(batch.id)
+
         async def run(part: Part, pairs: PairTally) -> None:
             """Play the part's pairs into `pairs`."""
             pgn_runs = playing.pgn_runs
@@ -526,9 +530,6 @@ class Worker:
             )
             await play(command, part.pair_count, pairs, stop, cpus=cpus, cwd=games_dir)
 
-        # fastchess autosaves its tournament state where it runs: here, not wherever the
-        # worker was started.
-        games_dir = self._home / "games" / str(batch.id)
         games_dir.mkdir(parents=True, exist_ok=True)
         try:
             await playing.play_parts(run)
