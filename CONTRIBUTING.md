@@ -252,8 +252,8 @@ The instance, the worker and the protocol share one version, in each package's
 `pyproject.toml` and the protocol pins. `compose.yml` names its major version, the image
 tag a deployment follows unless `.env` sets `PLYFORGE_VERSION`. To release `X.Y.Z`:
 
-1. On a branch, `uv run just bump X.Y.Z` sets all of them and updates `uv.lock`.
-   Merge it.
+1. On a branch, `uv run just bump X.Y.Z` sets all of them, updates `uv.lock` and
+   regenerates the API schema and client, which carry the version. Merge it.
 2. Tag the merge commit `vX.Y.Z` and push the tag.
 
 `.github/workflows/release.yml` then runs the whole CI matrix and checks the versions
