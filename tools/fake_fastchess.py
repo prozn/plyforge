@@ -42,6 +42,12 @@ moves, such as small python-chess movers, capturing stdout:
 its PGN too. Drop the `move` events past the first
 few, and add the stream to the list above with fastchess's own summary of it.
 
+Like the real thing, a run that finishes leaves fastchess's autosaved tournament state,
+`config.json`, in its working directory. The fake writes `two-pairs-config.json`
+there: the file a real fastchess 1.8.3 left after `-rounds 2 -games 2 -repeat
+-concurrency 2 -recover` at 10+0.1 between two python-chess movers, with the engines'
+`cmd` paths replaced by `/path/to/engine`.
+
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
 binary. `recorded_args(dir)` is what the last run was given, and `recorded_runs(dir)`
 what each run was given, in order. To stage what a worker must survive, `pause_after`
@@ -67,6 +73,9 @@ SIX_PAIRS_DEV_AHEAD = STREAMS / "six-pairs-dev-ahead.txt"
 SIX_PAIRS_TIME_FORFEITS = STREAMS / "six-pairs-time-forfeits.txt"
 SIX_PAIRS_CRASHES = STREAMS / "six-pairs-crashes.txt"
 SIX_PAIRS_PGN = STREAMS / "six-pairs-pgn.txt"
+# What real fastchess autosaves into its working directory.
+AUTOSAVED_CONFIG = STREAMS / "two-pairs-config.json"
+AUTOSAVE_FILE = "config.json"
 # Where the launcher writes the arguments it was run with, one per line.
 ARGS_FILE = "fastchess.args"
 # Where it appends them on every run, each run's ending with a blank line.
@@ -257,6 +266,7 @@ def main(argv: list[str]) -> None:
     rounds_text = _single_value(args, "-rounds")
     rounds = int(rounds_text) if rounds_text else 1
     _replay(lines, events, rounds, staging, pgnout)
+    Path(AUTOSAVE_FILE).write_text(AUTOSAVED_CONFIG.read_text())
 
 
 def _renumber(event: dict, offset: int, round_: int) -> None:

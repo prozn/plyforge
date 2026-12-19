@@ -779,11 +779,13 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         tools: FakeTools | None = None,
         auto_update: bool = True,
         relaunch: Relaunch = _no_relaunch,
+        relative_home: bool = False,
     ) -> AsyncGenerator[Worker]:
         """The worker probes `tools`, which answer the probe's commands from recorded
         output, as it would the real ones. By default they find the host's `cc` and `c++`
         as gcc 15.2, pinned with `--cc` and `--cxx`. It relaunches as another version
-        with `relaunch`, which by default fails the test."""
+        with `relaunch`, which by default fails the test. With `relative_home`, it is
+        given its home relative to the current directory, as `--home` can be."""
         config = WorkerConfig(
             url=instance.url,
             token=token,
@@ -801,7 +803,7 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
             worker = Worker(
                 config,
                 http=http,
-                home=home,
+                home=home.relative_to(home.cwd(), walk_up=True) if relative_home else home,
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
                 relaunch=relaunch,

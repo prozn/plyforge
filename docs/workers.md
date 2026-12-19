@@ -15,7 +15,10 @@ arguments. To build engines the worker needs git, `make` and a C/C++ compiler.
 `PLYFORGE_*` environment variable.
 
 The worker keeps its config, caches and pending uploads in its home directory,
-`~/.plyforge-worker`. `--home` or `PLYFORGE_WORKER_HOME` puts it elsewhere.
+`~/.plyforge-worker`. `--home` or `PLYFORGE_WORKER_HOME` puts it elsewhere. fastchess
+plays each Batch in a directory under `games/` there, so the worker writes nothing where
+it was started. The directory goes when the Batch ends, and the next Batch clears any
+that a worker killed mid-Batch left.
 
 ## Installing
 
