@@ -13,5 +13,5 @@ Documentation = "https://github.com/prozn/plyforge/blob/main/docs/workers.md"
 Issues = "https://github.com/prozn/plyforge/issues"
 
 [build-system]
-requires = ["uv_build>=0.13,<0.14"]
+requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"

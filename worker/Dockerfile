@@ -21,7 +21,7 @@
 ARG UBUNTU=ubuntu:26.04
 
 FROM ${UBUNTU} AS python
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/python
 RUN uv python install 3.14
 WORKDIR /app
@@ -50,7 +50,7 @@ RUN apt-get update \
 RUN useradd --create-home --uid 1001 plyforge \
     && mkdir /data /opt/rustup /opt/cargo \
     && chown plyforge /data /opt/rustup /opt/cargo
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
 COPY --from=python /opt/python /opt/python
 COPY --from=python /app/.venv /app/.venv
 ENV RUSTUP_HOME=/opt/rustup \
