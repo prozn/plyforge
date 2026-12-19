@@ -101,10 +101,13 @@ dist:
 version-check *tag:
     uv run python tools/release_version.py check {{ tag }}
 
-# Set the shared version to `version` (X.Y.Z) for a release.
+# Set the shared version to `version` (X.Y.Z) for a release. The API schema and
+# client carry it, so they are regenerated too.
 bump version:
     uv run python tools/release_version.py bump {{ version }}
     uv lock
+    uv sync --quiet
+    just generate
 
 # The tests of the release tooling in tools/.
 test-tools:

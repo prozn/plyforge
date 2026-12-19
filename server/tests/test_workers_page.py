@@ -17,6 +17,7 @@ from stub_engine import DEFAULT_BENCH
 from test_spsa_perturbations import PARAMETERS, start_spsa_test
 
 from conftest import PATCH_BENCH, drawn_pairs, hello, raw_worker, setup_test, worker_client
+from plyforge.workers import SERVER_VERSION
 from plyforge_protocol import PROTOCOL_VERSION, WORKER_ID_HEADER
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ async def test_a_worker_playing_a_batch_shows_its_test_and_counts_in_the_totals(
         "blocked": 0,
         "out_of_date": 0,
         "needs_upgrade": 0,
-        "server_version": "0.1.0",
+        "server_version": SERVER_VERSION,
     }
 
 

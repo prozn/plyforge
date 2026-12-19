@@ -52,6 +52,7 @@ from plyforge.security import Passwords
 from plyforge.services import Services
 from plyforge.settings import Settings
 from plyforge.webhooks import TIMEOUT_SECONDS as WEBHOOK_TIMEOUT_SECONDS
+from plyforge.workers import SERVER_VERSION
 from plyforge_protocol import PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WORKER_ID_HEADER
 from plyforge_worker.builds import binary_cache_dir
 from plyforge_worker.capabilities import ProbeOptions, probe_machine
@@ -93,7 +94,7 @@ def hello(
     body.setdefault(
         "cpu_flags", {name: CPU_FLAGS for name in tools if name in {"gcc", "clang", "rust"}}
     )
-    return {"name": name, "version": "0.1.0", "capabilities": body}
+    return {"name": name, "version": SERVER_VERSION, "capabilities": body}
 
 
 HELLO = hello()
