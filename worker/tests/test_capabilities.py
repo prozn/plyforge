@@ -10,7 +10,7 @@ from fake_toolchain import BASICS, FakeTools
 from pydantic import ValidationError
 
 from plyforge_protocol import Capabilities, DrawAdjudication, OperatingSystem, ResignAdjudication
-from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_pieces
+from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_dirs, syzygy_pieces
 from plyforge_worker.games import fastchess_command
 
 # The first bytes of every Syzygy WDL table, and of a DTZ table.
@@ -33,9 +33,15 @@ def test_syzygy_pieces_come_from_the_largest_wdl_table(tmp_path: Path) -> None:
     table(three, "README.txt", b"tables")
     table(six, "KQRvKQR.rtbz", DTZ_MAGIC + bytes(60))  # DTZ only: no WDL, so no count
 
-    assert syzygy_pieces(os.pathsep.join([str(three), str(six)])) == FIVE_PIECES
-    assert syzygy_pieces(str(six)) is None
-    assert syzygy_pieces(str(tmp_path / "missing")) is None
+    assert syzygy_pieces([three, six]) == FIVE_PIECES
+    assert syzygy_pieces([six]) is None
+    assert syzygy_pieces([tmp_path / "missing"]) is None
+
+
+def test_syzygy_directories_are_separated_as_in_path() -> None:
+    text = os.pathsep.join(["/tables/345", "", "/tables/6"])
+
+    assert syzygy_dirs(text) == (Path("/tables/345"), Path("/tables/6"))
 
 
 def test_a_file_named_like_a_table_is_not_one(tmp_path: Path) -> None:
@@ -43,7 +49,7 @@ def test_a_file_named_like_a_table_is_not_one(tmp_path: Path) -> None:
     table(tmp_path, "KQRvKQR.rtbw", b"")
     (tmp_path / "KQRvKRB.rtbw").mkdir()
 
-    assert syzygy_pieces(str(tmp_path)) == THREE_PIECES  # KQvK, the only real table
+    assert syzygy_pieces([tmp_path]) == THREE_PIECES  # KQvK, the only real table
 
 
 def test_engines_get_their_sides_threads_beyond_one() -> None:
@@ -58,11 +64,18 @@ def test_engines_get_their_sides_threads_beyond_one() -> None:
 
 
 def test_a_test_needing_syzygy_adjudicates_with_the_workers_tables() -> None:
-    plain = fastchess_command(Path("fc"), batch(), (Path("d"), Path("b")), "1+0", "/tb")
-    needed = fastchess_command(Path("fc"), batch(syzygy=6), (Path("d"), Path("b")), "1+0", "/tb")
+    tables = (Path("/tb/345"), Path("/tb/6"))
+    plain = fastchess_command(Path("fc"), batch(), (Path("d"), Path("b")), "1+0", tables)
+    needed = fastchess_command(Path("fc"), batch(syzygy=6), (Path("d"), Path("b")), "1+0", tables)
 
     assert "-tb" not in plain
-    assert needed[needed.index("-tb") : needed.index("-tb") + 4] == ["-tb", "/tb", "-tbpieces", "6"]
+    joined = os.pathsep.join(str(directory) for directory in tables)  # as fastchess reads them
+    assert needed[needed.index("-tb") : needed.index("-tb") + 4] == [
+        "-tb",
+        joined,
+        "-tbpieces",
+        "6",
+    ]
 
 
 def _flag_args(command: list[str], flag: str, count: int) -> list[str]:
@@ -103,7 +116,7 @@ def test_resign_and_draw_adjudication_flags_are_passed_only_when_enabled() -> No
         batch(resign=resign_two_sided, draw=draw, syzygy=5),
         (Path("d"), Path("b")),
         "1+0",
-        "/tb",
+        (Path("/tb"),),
     )
     assert _flag_args(both_with_syzygy, "-resign", 4) == [
         "-resign",
@@ -117,7 +130,7 @@ def test_resign_and_draw_adjudication_flags_are_passed_only_when_enabled() -> No
         "movecount=8",
         "score=20",
     ]
-    assert _flag_args(both_with_syzygy, "-tb", 4) == ["-tb", "/tb", "-tbpieces", "5"]
+    assert _flag_args(both_with_syzygy, "-tb", 4) == ["-tb", str(Path("/tb")), "-tbpieces", "5"]
 
 
 def test_single_threaded_games_are_pinned_to_the_cpu_list() -> None:
@@ -148,6 +161,23 @@ async def test_capabilities_report_the_cpu_list_in_use() -> None:
 
     assert machine.capabilities.threads == len(cpus)
     assert machine.capabilities.cpu_list == cpus
+
+
+@pytest.mark.anyio
+async def test_relative_syzygy_directories_reach_fastchess_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """fastchess runs in a directory of its own, so it couldn't find them relative to
+    wherever the worker was started."""
+    table(tmp_path / "345", "KQvK.rtbw")
+    table(tmp_path / "6", "KQRvKQR.rtbw")
+    monkeypatch.chdir(tmp_path)
+
+    machine = await probe_machine(
+        ProbeOptions(threads=1, syzygy=(Path("345"), Path("6"))), FakeTools(BASICS)
+    )
+
+    assert machine.syzygy == (tmp_path / "345", tmp_path / "6")
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -307,7 +308,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     batch: Batch,
     engines: tuple[Path, Path],
     tc: str,
-    syzygy: str | None = None,
+    syzygy: Sequence[Path] = (),
     *,
     book: Path | None = None,
     affinity: Sequence[int] | None = None,
@@ -353,8 +354,9 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
             base_options.append(f"option.{parameter.name}={_option_value(parameter.base)}")
     dev, base = engines
     tablebases = []
-    if batch.syzygy is not None and syzygy is not None:
-        tablebases = ["-tb", syzygy, "-tbpieces", str(batch.syzygy)]
+    if batch.syzygy is not None and syzygy:
+        tables = os.pathsep.join(str(directory) for directory in syzygy)
+        tablebases = ["-tb", tables, "-tbpieces", str(batch.syzygy)]
     adjudication: list[str] = []
     if batch.resign is not None:
         adjudication.extend(
@@ -416,22 +418,24 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(
+async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs and directory
     command: list[str],
     pairs: int,
     tally: PairTally,
     stop: anyio.Event,
     *,
     cpus: Sequence[int] | None = None,
+    cwd: Path | None = None,
 ) -> None:
     """Play `pairs` pairs with a `fastchess_command`, feeding `tally` as games finish.
     fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
-    given.
+    given, and in the directory `cwd`, where it autosaves its `config.json`; the
+    command's paths must not be relative to anywhere else.
 
     Setting `stop` ends fastchess.
     """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
-    async with await open_process(command, cpus=cpus) as process:
+    async with await open_process(command, cpus=cpus, cwd=cwd) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
         lines = BufferedByteReceiveStream(process.stdout)

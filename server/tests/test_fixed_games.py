@@ -8,12 +8,15 @@ recorded `-events` stream.
 from typing import TYPE_CHECKING
 
 import pytest
-from fake_fastchess import Staging
+from fake_fastchess import SIX_PAIRS_PGN, Staging
 from report_hook import ReportHook
+from test_openings import EPD_SHA, book_test
 
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -56,6 +59,62 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
         },
         "sprt": None,
     }
+
+
+async def test_fastchess_leaves_nothing_where_the_worker_was_started(
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    start_worker: StartWorker,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fastchess autosaves its `config.json` into its working directory, so it plays in
+    one of the worker's own. The worker's home is relative, as `--home` can be, so the
+    paths fastchess is given, to the engines, the Book and the PGN it writes, must
+    still find them from there."""
+    started_from = tmp_path / "started-from"
+    started_from.mkdir()
+    monkeypatch.chdir(started_from)
+    test_id = await book_test(instance, stub_engine, EPD_SHA, games=12, save_pgns=True)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=2, stream=SIX_PAIRS_PGN, relative_home=True) as worker:
+        assert await worker.work_once() is None  # played a Batch
+
+    test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
+    assert test["state"] == "finished"  # its one Batch played in full
+    assert test["pgns"]["games"] == test["results"]["games"]
+    assert list(started_from.iterdir()) == []
+
+
+async def test_a_batch_clears_what_fastchess_left_from_a_killed_worker(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    """A worker killed mid-Batch never removes fastchess's directory, so the next Batch
+    clears every one it finds: a worker plays one Batch at a time."""
+    left = tmp_path / "worker" / "games" / "7"
+    left.mkdir(parents=True)
+    (left / "config.json").write_text("{}")
+    await instance.create_stub_test(stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=2) as worker:
+        assert await worker.work_once() is None  # played a Batch
+
+    assert not (tmp_path / "worker" / "games").exists()
+
+
+async def test_fastchess_failing_leaves_none_of_its_files(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    await instance.create_stub_test(stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=2, staging=Staging(exit_after=3)) as worker:
+        with pytest.raises(GamesError):
+            await worker.work_once()
+
+    assert not (tmp_path / "worker" / "games").exists()
 
 
 async def test_a_new_test_is_pending_with_no_results(

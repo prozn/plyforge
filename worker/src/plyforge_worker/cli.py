@@ -32,7 +32,7 @@ import httpx2
 
 from plyforge_protocol import Compiler
 from plyforge_worker.builds import binary_cache_dir
-from plyforge_worker.capabilities import ProbeOptions, probe_machine
+from plyforge_worker.capabilities import ProbeOptions, probe_machine, syzygy_dirs
 from plyforge_worker.config import ConfigError, default_home, load_or_create
 from plyforge_worker.cpus import (
     Cores,
@@ -131,6 +131,7 @@ def parser(environ: Mapping[str, str] = os.environ) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--syzygy",
+        type=syzygy_dirs,
         default=env("PLYFORGE_SYZYGY"),
         help="Syzygy table directories, separated as in PATH",
     )
@@ -234,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
         cc=args.cc,
         cxx=args.cxx,
         hidden=frozenset(args.hide),
-        syzygy=args.syzygy,
+        syzygy=args.syzygy or (),
         layout=layout,
     )
 
