@@ -104,6 +104,19 @@ async def test_a_batch_clears_what_fastchess_left_from_a_killed_worker(
     assert not (tmp_path / "worker" / "games").exists()
 
 
+async def test_fastchess_failing_leaves_none_of_its_files(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
+) -> None:
+    await instance.create_stub_test(stub_engine, games=12)
+    token = (await instance.new_worker_token())["token"]
+
+    async with start_worker(token, threads=2, staging=Staging(exit_after=3)) as worker:
+        with pytest.raises(GamesError):
+            await worker.work_once()
+
+    assert not (tmp_path / "worker" / "games").exists()
+
+
 async def test_a_new_test_is_pending_with_no_results(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
