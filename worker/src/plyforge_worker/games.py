@@ -460,7 +460,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs and directory
+async def play(  # noqa: PLR0913  # what to play, where it runs (its CPUs and directory) and its clock
     command: list[str],
     pairs: int,
     tally: PairTally,

@@ -815,7 +815,7 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
                 relaunch=relaunch,
-                clock=itertools.count().__next__,
+                run_clock=itertools.count().__next__,
             )
             await worker.hello()
             # Its PGN uploads run beside the test, and are in by the end of the block:

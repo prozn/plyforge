@@ -213,13 +213,13 @@ class Worker:
         fastchess: Path | None = None,
         file_cache_bytes: int = DEFAULT_FILE_CACHE_BYTES,
         relaunch: Relaunch = relaunch,
-        clock: Callable[[], float] = time.monotonic,
+        run_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
         of the pinned release. The file cache holds at most `file_cache_bytes`. With
         auto-update on in `config`, the worker uses `relaunch` to become the
         instance's version whenever that differs from its own, between Batches. It
-        times each fastchess run by `clock`, in seconds."""
+        times each fastchess run by `run_clock`, in seconds."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
@@ -241,7 +241,7 @@ class Worker:
         self._uploads: TaskGroup | None = None
         self._draining = False
         self._relaunch = relaunch
-        self._clock = clock
+        self._run_clock = run_clock
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
         self._said_behind: str | None = None
@@ -557,7 +557,13 @@ class Worker:
                 pgnout=pgnout,
             )
             timing = await play(
-                command, part.pair_count, pairs, stop, cpus=cpus, cwd=games_dir, clock=self._clock
+                command,
+                part.pair_count,
+                pairs,
+                stop,
+                cpus=cpus,
+                cwd=games_dir,
+                clock=self._run_clock,
             )
             _log_idle(batch, part, timing)
 
