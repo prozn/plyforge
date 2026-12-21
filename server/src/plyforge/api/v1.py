@@ -238,10 +238,7 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
     )
     by_id = {test.id: test for test in tests.all()}
     playing = [(batch, by_id[batch.test_id]) for batch in batches if batch.test_id in by_id]
-    pairs_per_second = sum(
-        pace.worker_pace(test, batch.worker_id, batch.concurrency).rate(batch.concurrency)
-        for batch, test in playing
-    )
+    pairs_per_second = sum(pace.batch_rate(test, batch) for batch, test in playing)
     return InstanceTotals(
         workers_connected=len(connected),
         workers_playing=len({batch.worker_id for batch, _ in playing}),

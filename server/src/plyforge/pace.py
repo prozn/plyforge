@@ -96,10 +96,6 @@ class Pace:
         """Pairs a second on one slot."""
         return self.pairs / self.slot_seconds
 
-    def rate(self, slots: int) -> float:
-        """Pairs a second on `slots` slots."""
-        return slots * self.per_slot
-
 
 def worker_pace(test: models.Test, worker_id: uuid.UUID, slots: int) -> Pace:
     """The worker's pace on the test, to play on `slots` slots: the pairs it finished
@@ -114,13 +110,15 @@ def worker_pace(test: models.Test, worker_id: uuid.UUID, slots: int) -> Pace:
     return Pace(pairs=finished + slots, slot_seconds=slot_seconds + slots * nominal)
 
 
+def batch_rate(test: models.Test, batch: models.Batch) -> float:
+    """The pairs a second a Batch of the test being played adds: its worker at its pace
+    on the Batch's slots."""
+    return batch.concurrency * worker_pace(test, batch.worker_id, batch.concurrency).per_slot
+
+
 def pool_rate(test: models.Test, playing: Iterable[models.Batch]) -> float:
-    """The pairs a second the test's Batches being played add up to: each one's worker
-    at its pace on the Batch's slots."""
-    return sum(
-        worker_pace(test, batch.worker_id, batch.concurrency).rate(batch.concurrency)
-        for batch in playing
-    )
+    """The pairs a second the test's Batches being played add up to."""
+    return sum(batch_rate(test, batch) for batch in playing)
 
 
 def eta_seconds(
