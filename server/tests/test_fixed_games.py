@@ -13,6 +13,7 @@ from fake_fastchess import SIX_PAIRS_PGN, Staging
 from report_hook import ReportHook
 from test_openings import EPD_SHA, book_test
 
+from conftest import idle_lines
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
@@ -41,7 +42,7 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
     assert retry_after > 0
     # The worker's clock ticks a second at each read: fastchess starting, then the
     # recording's 24 game events, then its end. Its games take 34 seconds in all.
-    (played,) = [r.getMessage() for r in caplog.records if r.getMessage().endswith("idle")]
+    (played,) = idle_lines(caplog)
     assert played.endswith(": played the Batch in 25.0s on 2 slots, 34.0s of games: 32.0% idle")
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"

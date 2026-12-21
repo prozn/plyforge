@@ -119,9 +119,9 @@ def _log_idle(batch: Batch, part: Part, timing: RunTime) -> None:
         "Batch %d: played %s in %.1fs on %d slots, %.1fs of games: %.1f%% idle",
         batch.id,
         part.name,
-        timing.wall,
+        timing.wall_seconds,
         batch.concurrency,
-        timing.games,
+        timing.game_seconds,
         idle * 100,
     )
 

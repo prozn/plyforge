@@ -756,6 +756,11 @@ def host_cc_as_gcc() -> FakeTools:
     return FakeTools({**BASICS, **c_compiler("cc", "c++", GCC_DUMP)})
 
 
+def idle_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The worker's log lines on how much of each fastchess run's slot time was idle."""
+    return [r.getMessage() for r in caplog.records if r.getMessage().endswith("idle")]
+
+
 def _no_relaunch(version: str) -> NoReturn:
     pytest.fail(f"the worker relaunched as {version}")
 

@@ -24,7 +24,7 @@ from test_books import EPD, upload
 from test_openings import EPD_SHA, flag_values
 from test_spsa_perturbations import PARAMETERS, create_spsa_test, progress
 
-from conftest import edit_instance_defaults
+from conftest import edit_instance_defaults, idle_lines
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
@@ -129,11 +129,6 @@ def issued(perturbation: dict) -> dict[str, object]:
 def listed(report: dict) -> list[dict[str, object]]:
     """The Perturbations a report lists, by ID and signs."""
     return [{"id": r["id"], "signs": r["signs"]} for r in report["perturbations"]]
-
-
-def idle_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The worker's log lines on how much of each fastchess run's slot time was idle."""
-    return [r.getMessage() for r in caplog.records if r.getMessage().endswith("idle")]
 
 
 async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(

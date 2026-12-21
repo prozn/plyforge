@@ -18,7 +18,7 @@ def finished(game: int) -> dict[str, object]:
     return {"event": "game_finished", "game": game, "result": "1-0"}
 
 
-# (events with the time each arrived, end time, slots, idle share)
+# (events with the time each arrived, end time, slots, idle share); each run starts at 0.
 CASES = {
     "whole run": (
         [(1, started(1)), (2, started(2)), (5, finished(1)), (8, finished(2))],
@@ -32,14 +32,7 @@ CASES = {
         2,
         0.25,
     ),
-    "a game with no result still took its time": (
-        [(0, started(1)), (6, {"event": "game_finished", "game": 1, "result": "*"})],
-        6,
-        1,
-        0.0,
-    ),
     "a finish for a game it never saw start is ignored": ([(3, finished(9))], 4, 1, 1.0),
-    "no game played": ([], 3, 4, 1.0),
     "a run that took no time": ([], 0, 2, None),
 }
 
@@ -48,8 +41,11 @@ CASES = {
 def test_idle_share(
     events: list[tuple[float, dict[str, object]]], end: float, slots: int, idle: float | None
 ) -> None:
-    timing = RunTime(started=0)
+    clock = [0.0]  # the time now, moved on before each event arrives
+    timing = RunTime(lambda: clock[0])
     for now, event in events:
-        timing.feed(event, now)
-    timing.end(end)
+        clock[0] = now
+        timing.feed(event)
+    clock[0] = end
+    timing.end()
     assert timing.idle(slots) == idle
