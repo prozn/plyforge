@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from plyforge_protocol import Batch, BuildSpec, Disabled, ReportReply, Side
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
-    from plyforge_worker.games import BatchTally, Part
+    from plyforge_worker.games import BatchTally, Part, RunTime
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,23 @@ def _log_disabled(disabled: Disabled, wait: float | None = None) -> None:
     re-enabling it there undoes."""
     then = f"; asking again in {wait / 60:.0f} min" if wait is not None else ""
     logger.warning("This worker is disabled by %s: %s%s", disabled.by, disabled.reason, then)
+
+
+def _log_idle(batch: Batch, part: Part, timing: RunTime) -> None:
+    """Log how much of a fastchess run's slot time went unplayed: nothing for a run
+    that took no time."""
+    idle = timing.idle(batch.concurrency)
+    if idle is None:
+        return
+    logger.info(
+        "Batch %d: played %s in %.1fs on %d slots, %.1fs of games: %.1f%% idle",
+        batch.id,
+        part.name,
+        timing.wall_seconds,
+        batch.concurrency,
+        timing.game_seconds,
+        idle * 100,
+    )
 
 
 def _retryable(problem: InstanceProblem) -> bool:
@@ -196,11 +213,13 @@ class Worker:
         fastchess: Path | None = None,
         file_cache_bytes: int = DEFAULT_FILE_CACHE_BYTES,
         relaunch: Relaunch = relaunch,
+        run_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
         of the pinned release. The file cache holds at most `file_cache_bytes`. With
         auto-update on in `config`, the worker uses `relaunch` to become the
-        instance's version whenever that differs from its own, between Batches."""
+        instance's version whenever that differs from its own, between Batches. It
+        times each fastchess run by `run_clock`, in seconds."""
         self._config = config
         self._http = http
         self._instance = InstanceClient(http, config)
@@ -222,6 +241,7 @@ class Worker:
         self._uploads: TaskGroup | None = None
         self._draining = False
         self._relaunch = relaunch
+        self._run_clock = run_clock
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
         self._said_behind: str | None = None
@@ -536,7 +556,16 @@ class Worker:
                 part=part,
                 pgnout=pgnout,
             )
-            await play(command, part.pair_count, pairs, stop, cpus=cpus, cwd=games_dir)
+            timing = await play(
+                command,
+                part.pair_count,
+                pairs,
+                stop,
+                cpus=cpus,
+                cwd=games_dir,
+                clock=self._run_clock,
+            )
+            _log_idle(batch, part, timing)
 
         _clear_fastchess_dirs(games)
         games_dir.mkdir(parents=True, exist_ok=True)
