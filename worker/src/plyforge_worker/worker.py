@@ -623,7 +623,6 @@ class Worker:
         instance's version whenever that differs from its own, between Batches. It
         times each fastchess run by `run_clock`, in seconds."""
         self._config = config
-        self._http = http
         self._instance = InstanceClient(http, config)
         # Absolute, since fastchess runs in a directory of its own and is given paths
         # under it.

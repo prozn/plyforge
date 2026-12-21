@@ -71,6 +71,23 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
+    """Clone the Engine's repo as a bare mirror at `mirror`. It is cloned beside it and
+    moved there only once whole, so a clone that fails or is cut short leaves no mirror
+    for later builds to fetch into."""
+    await anyio.Path(mirror.parent).mkdir(parents=True, exist_ok=True)
+    partial = Path(tempfile.mkdtemp(prefix=f"{mirror.name}.partial-", dir=mirror.parent))
+    try:
+        await _run(
+            ["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(partial)],
+            credential=spec.credential,
+        )
+        await anyio.Path(partial).replace(mirror)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(partial, ignore_errors=True))
+
+
 @dataclass(frozen=True)
 class _Plan:
     """Where one build's binary goes, and the make variables it is built with."""
@@ -190,11 +207,7 @@ class EngineBuilds:
         mirror = self._home / "repos" / f"{_digest(spec.repo_url)}.git"
         async with self._mirrors.setdefault(mirror, anyio.Lock()):
             if not mirror.exists():
-                await anyio.Path(mirror.parent).mkdir(parents=True, exist_ok=True)
-                await _run(
-                    ["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(mirror)],
-                    credential=spec.credential,
-                )
+                await _clone_mirror(spec, mirror)
             else:
                 try:
                     await _run(

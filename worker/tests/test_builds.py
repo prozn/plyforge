@@ -1,5 +1,6 @@
 """Building an engine with this machine's real git and make."""
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -158,25 +159,40 @@ async def test_a_build_that_fails_while_another_waits_for_it_fails_both(tmp_path
     assert errors == ["make -j exited with 2"] * 2
 
 
-# Writes the binary once the file `GO` names exists.
+# Says it started into the pipe `STARTED` names, then writes the binary once the file
+# `GO` names exists.
 WAITING_MAKEFILE = (
     OUT_PREAMBLE
     + """
 default:
+\tprintf 'make\\n' > '$(STARTED)'
 \twhile [ ! -e '$(GO)' ]; do sleep 0.01; done
 \tprintf 'engine\\n' > $(OUT)
 """
 )
 
 
+async def _started(pipe: Path) -> None:
+    """Wait until a make writes to `pipe` that it started."""
+    await anyio.to_thread.run_sync(pipe.read_text, abandon_on_cancel=True)
+
+
+def _release(pipe: Path) -> None:
+    """Let a wait on `pipe` that a failed test left behind end, so the test run can."""
+    with contextlib.suppress(OSError):  # no one waits
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes for make to write")
 async def test_a_build_cancelled_while_another_waits_for_it_is_built_by_the_other(
     tmp_path: Path,
 ) -> None:
     """As when the worker stops one Lane mid-build: the waiting Lane builds it itself."""
     repo, sha = _engine_repo(tmp_path / "engine", WAITING_MAKEFILE)
     spec = _plain_spec(repo, sha)
-    go = tmp_path / "go"
-    make_vars = {"GO": str(go)}
+    started, go = tmp_path / "started", tmp_path / "go"
+    os.mkfifo(started)
+    make_vars = {"STARTED": str(started), "GO": str(go)}
     builds = EngineBuilds(tmp_path / "worker")
     first = anyio.CancelScope()
     binaries: list[Path] = []
@@ -188,13 +204,18 @@ async def test_a_build_cancelled_while_another_waits_for_it_is_built_by_the_othe
     async def build_second() -> None:
         binaries.append(await builds.build(spec, "gcc 15.2.0", make_vars, {}))
 
-    with anyio.fail_after(30):
-        async with anyio.create_task_group() as tasks:
-            tasks.start_soon(build_first)
-            tasks.start_soon(build_second)
-            await anyio.wait_all_tasks_blocked()  # the second waits for the first
-            first.cancel()
-            go.touch()
+    try:
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(build_first)
+                await _started(started)
+                tasks.start_soon(build_second)
+                await anyio.wait_all_tasks_blocked()  # the second waits for the first's make
+                first.cancel()
+                go.touch()
+                await _started(started)
+    finally:
+        _release(started)
 
     assert first.cancelled_caught
     (binary,) = binaries
@@ -395,3 +416,43 @@ async def test_make_gets_its_flags_then_the_targets_then_the_variables(
         "CC=gcc",
         f"EVALFILE={network.resolve()}",
     ]
+
+
+# Stands in for git: a mirror clone makes its directory and dies, as a clone killed
+# part way does; anything else goes to the real git.
+FAKE_GIT_DYING_MIRROR = """\
+#!/bin/sh
+case " $* " in *" --mirror "*)
+    for argument in "$@"; do target="$argument"; done
+    mkdir -p "$target/objects"
+    exit 1 ;;
+esac
+exec '{git}' "$@"
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows runs only a git.exe as `git`, and the fake git is a shell script",
+)
+async def test_a_mirror_clone_that_dies_part_way_leaves_no_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise every later build would fetch into the broken mirror and fail."""
+    repo, sha = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)
+    git = shutil.which("git")
+    assert git is not None, "git is not on PATH"
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "git").write_text(FAKE_GIT_DYING_MIRROR.format(git=git))
+    (tools / "git").chmod(0o755)
+    real_path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{real_path}")
+    builds = EngineBuilds(tmp_path / "worker")
+
+    with pytest.raises(BuildError, match="git clone exited with 1"):
+        await builds.build(_plain_spec(repo, sha), "gcc 15.2.0", {}, {})
+    monkeypatch.setenv("PATH", real_path)
+    binary = await builds.build(_plain_spec(repo, sha), "gcc 15.2.0", {}, {})
+
+    assert binary.read_text() == "engine\n"
