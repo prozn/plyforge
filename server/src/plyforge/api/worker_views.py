@@ -170,22 +170,18 @@ async def _worker_tests(
 async def _activity(
     db: AsyncSession, ids: list[uuid.UUID], now: datetime, *, public: bool
 ) -> _Activity:
-    leased = (
-        await db.execute(
-            select(
-                models.Batch, models.Test.state, models.Test.dev_threads, models.Test.base_threads
-            )
-            .join(models.Test, models.Test.id == models.Batch.test_id)
-            .where(models.Batch.worker_id.in_(ids), models.Batch.lease_expires_at > now)
-        )
-    ).all()
-    tests = {batch.id: (state, max(dev, base)) for batch, state, dev, base in leased}
-    # Each worker's newest leased Batch, unless the instance told it to stop or its test
-    # has closed since.
+    batches = await pace.batches_playing(db, now, workers=ids)
+    rows = await db.execute(
+        select(
+            models.Test.id, models.Test.state, models.Test.dev_threads, models.Test.base_threads
+        ).where(models.Test.id.in_({batch.test_id for batch in batches}))
+    )
+    tests = {test_id: (state, max(dev, base)) for test_id, state, dev, base in rows}
+    # Unless the instance told it to stop or its test has closed since.
     playing = {
         batch.worker_id: batch
-        for batch in pace.playing((batch for batch, *_ in leased), now)
-        if batch.ended is None and tests[batch.id][0] not in models.CLOSED_STATES
+        for batch in batches
+        if batch.ended is None and tests[batch.test_id][0] not in models.CLOSED_STATES
     }
     blocks = await db.execute(
         select(models.TestBlock.worker_id, func.count())
@@ -210,7 +206,7 @@ async def _activity(
     return _Activity(
         playing=playing,
         threads_busy={
-            worker_id: batch.concurrency * tests[batch.id][1]
+            worker_id: batch.concurrency * tests[batch.test_id][1]
             for worker_id, batch in playing.items()
         },
         tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}, public=public),

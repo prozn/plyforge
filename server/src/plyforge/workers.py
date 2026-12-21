@@ -10,7 +10,6 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import audit, fairness, models, pace, stats, tuning
 from plyforge.books import BookSnapshot
@@ -241,11 +240,11 @@ def slot_bench(worker: models.Worker) -> SlotBench | None:
 
 def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_minutes: int) -> int:
     """The whole pairs one of the worker's `slots` game slots plays of the test in about
-    `batch_minutes`, at its pace there (`pace.worker_pace`); at least one. Before the
-    worker reports any pairs of the test, that is the nominal pace."""
+    `batch_minutes`, at its pace per slot there (`pace.worker_pace`); at least one.
+    Before the worker reports any pairs of the test, that is the nominal pace."""
     played = pace.worker_pace(test, worker_id, slots)
     # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
-    return max(1, math.floor(batch_minutes * 60 * played.pairs / (played.seconds * slots)))
+    return max(1, math.floor(batch_minutes * 60 * played.pairs / played.slot_seconds))
 
 
 async def note_refused_protocol(
@@ -417,22 +416,21 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 async def _threads_playing(
     db: AsyncSession, worker: models.Worker, now: datetime
 ) -> dict[int, int]:
-    """The threads of the workers other than `worker` playing each test now, by test ID.
-    A worker plays only its newest Batch, on any test, while its lease is live and it
-    has pairs to finish: an older Batch it left for a newer one doesn't count."""
-    # A worker holding a live lease has been seen within a lease period.
+    """The threads of the workers other than `worker` playing each test now, by test ID:
+    each Batch being played counts as its worker's whole thread count."""
+    playing = [b for b in await pace.batches_playing(db, now) if b.worker_id != worker.id]
     rows = await db.execute(
-        select(models.Batch, models.Worker)
-        .join(models.Worker, models.Worker.id == models.Batch.worker_id)
-        .where(models.Worker.id != worker.id, models.Worker.last_seen_at > now - LEASE)
-        .order_by(models.Batch.worker_id, models.Batch.id.desc())
-        .ext(distinct_on(models.Batch.worker_id))
+        select(models.Worker.id, models.Worker.capabilities).where(
+            models.Worker.id.in_({batch.worker_id for batch in playing})
+        )
     )
+    threads_of = {
+        worker_id: Capabilities.model_validate(capabilities).threads
+        for worker_id, capabilities in rows
+    }
     threads: dict[int, int] = {}
-    for batch, other in rows:
-        if now < batch.lease_expires_at and pace.finished_pairs(batch) < batch.pair_count:
-            capabilities = Capabilities.model_validate(other.capabilities)
-            threads[batch.test_id] = threads.get(batch.test_id, 0) + capabilities.threads
+    for batch in playing:
+        threads[batch.test_id] = threads.get(batch.test_id, 0) + threads_of[batch.worker_id]
     return threads
 
 
@@ -482,12 +480,7 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
     }
     tests = [test for test, _ in playable.values()]
     threads = await _threads_playing(db, worker, now)
-    current = await db.scalar(
-        select(models.Batch.test_id)
-        .where(models.Batch.worker_id == worker.id)
-        .order_by(models.Batch.id.desc())
-        .limit(1)
-    )
+    current = await pace.current_test(db, worker.id)
     order = fairness.offer_order(
         (
             fairness.Candidate(test.id, test.priority, test.throughput, threads.get(test.id, 0))
