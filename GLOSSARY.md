@@ -43,7 +43,7 @@ An Engine an admin restricts a worker to; a pinned worker plays only tests of th
 _Avoid_: Focus, only list
 
 **Blocked**:
-Of a worker, shut out of one test (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit on a test played on time, too many Time forfeits on one, or a file such as a Book whose hash doesn't match or that the instance lacks) until it restarts or someone retries it; other tests are unaffected.
+Of a worker, shut out of one Test or Datagen run (after a failed build, a failed or mismatched Bench, an NPS factor over the instance's limit on a test played on time, too many Time forfeits on one, a Chunk that fails the instance's checks, or a file such as a Book whose hash doesn't match or that the instance lacks) until it restarts or someone retries it; other work is unaffected.
 _Avoid_: Disabled (which applies to the whole instance)
 
 ### People
@@ -68,7 +68,7 @@ A member allowed to edit a given engine; whoever registers an engine owns it and
 _Avoid_: Maintainer, author
 
 **Leaderboard**:
-The page ranking every member by the games their workers finished over the last 30 days, beside their CPU-hours, tests and Engines; each member's row opens their user page.
+The page ranking every member by the Test games their workers finished over the last 30 days, beside their CPU-hours (Datagen runs included), tests and Engines; each member's row opens their user page.
 _Avoid_: Users list, contributors page
 
 **Invite**:
@@ -116,7 +116,7 @@ _Avoid_: Signature, bench signature
 ### Testing
 
 **Test**:
-Any unit of work an instance schedules across workers; one of SPRT, Fixed-games, or SPSA.
+Engine-vs-engine games an instance schedules across workers to measure or tune an Engine; one of SPRT, Fixed-games, or SPSA.
 _Avoid_: Job, run, tune
 
 **Hash**:
@@ -135,19 +135,19 @@ How an SPRT ended: passed when its log-likelihood ratio crossed the upper bound,
 _Avoid_: Result, outcome (which mean the games)
 
 **Queued**:
-Of a test, waiting for a worker to take a Batch of it: newly created, or resumed after a pause. Stored as the `pending` state.
+Of a Test or Datagen run, waiting for a worker to take a Batch of it: newly created, or resumed after a pause. Stored as the `pending` state.
 _Avoid_: Waiting, pending (in the UI)
 
 **Paused**:
-Of a test, held by someone until resumed: its workers stop at their next report, keeping the pairs they reported, and it is offered no Batches. Resuming makes it Queued again.
+Of a Test or Datagen run, held by someone until resumed: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
-Of a test, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing a test by hand, it marks the test as stopped short.
+Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing it by hand, it marks it as stopped short.
 _Avoid_: Aborted, killed
 
 **Ended**:
-Of a test, no longer playing: finished (with or without a Verdict) or Cancelled.
+Of a Test or Datagen run, no longer playing: finished (with or without a Verdict) or Cancelled.
 _Avoid_: Completed, done
 
 **SPSA**:
@@ -163,15 +163,15 @@ A game an engine lost by running out of time on its clock or movetime. It counts
 _Avoid_: Time loss (for one game), flag
 
 **Priority**:
-A test's scheduling level; a worker is offered only tests of the highest priority it can play, and a higher priority waits for running Batches to end rather than interrupting them.
+The scheduling level of a Test or Datagen run; a worker is offered only work of the highest priority it can play, and a higher priority waits for running Batches to end rather than interrupting them.
 _Avoid_: Urgency
 
 **Throughput**:
-A test's relative weight within its priority level: the tests of one level share their workers' threads in proportion to it, 100 by default.
+The relative weight of a Test or Datagen run within its priority level: the Tests and Datagen runs of one level share their workers' threads in proportion to it, 100 by default.
 _Avoid_: Share, weight (in formal text)
 
 **Batch**:
-A run of game pairs from one test, leased to one worker until a deadline; pairs it doesn't finish go back to the test.
+Game pairs from one Test, or Chunks from one Datagen run, leased to one worker until a deadline; pairs or Chunks it doesn't finish go back to be played again.
 _Avoid_: Job, task, workload
 
 **Iteration**:
@@ -238,3 +238,21 @@ _Avoid_: Pruning policy, cleanup
 Of a test, having lost its Saved PGNs while keeping its results: to PGN retention, or
 to a restore from a backup that left them out.
 _Avoid_: Pruned, expired
+
+### Datagen
+
+**Datagen run**:
+Work that has workers play an Engine's own self-play games with one Network and keep the positions they search as Training data, until a target number of positions is reached. It is scheduled alongside Tests but is not one.
+_Avoid_: Datagen test, data job
+
+**Training data**:
+The positions, with their search scores and game results, that a Datagen run produces, kept on the instance for its author to train the next Network on.
+_Avoid_: Dataset, FENs
+
+**Chunk**:
+A set number of games of a Datagen run, played by one engine thread from one seed. It counts only once it is complete; an unfinished Chunk is played again from the same seed, which gives the same games.
+_Avoid_: Shard, part
+
+**Training data retention**:
+The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data that, once reached, pauses Datagen runs instead of deleting anything. A Datagen run that is still going never loses its data.
+_Avoid_: Data quota, cleanup
