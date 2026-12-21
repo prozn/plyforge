@@ -296,6 +296,22 @@ def _sampled(ids: list[int], *where: ColumnElement[bool]) -> Select[int, models.
     )
 
 
+async def playing_of(
+    db: AsyncSession, tests: Iterable[models.Test], now: datetime
+) -> dict[int, list[models.Batch]]:
+    """The tests' Batches being played now, by test ID."""
+    return pace.by_test(await pace.batches_playing(db, now, test_ids={test.id for test in tests}))
+
+
+async def load_view(
+    db: AsyncSession, test: models.Test, author: str, now: datetime, *, public: bool = False
+) -> Test:
+    """`view_of` one test, reading the Batches being played and its trend lines."""
+    playing = await playing_of(db, [test], now)
+    trends = await trends_of(db, [test])
+    return view_of(test, author, playing.get(test.id, []), trends, public=public)
+
+
 async def trends_of(db: AsyncSession, tests: Iterable[models.Test]) -> Trends:
     """The tests' trend lines, read from the stored history points, so no maths (ADR 0003).
     An SPRT's is empty before its first point; a Fixed-games test's is left out until then,
@@ -338,7 +354,7 @@ def endings_of(test: models.Test) -> GameEndings:
 def view_of(
     test: models.Test,
     author: str,
-    now: datetime,
+    playing: Sequence[models.Batch],
     trends: Trends,
     *,
     public: bool = False,
@@ -410,9 +426,9 @@ def view_of(
         stats=test_stats,
         llr_trend=trends.llr.get(test.id),
         elo_trend=trends.elo.get(test.id),
-        workers=len({batch.worker_id for batch in pace.playing(test.batches, now)}),
+        workers=len({batch.worker_id for batch in playing}),
         build_failing=test.build_failing,
-        eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, now),
+        eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, playing),
         sources={
             SettingPath(path): Source(source) for path, source in test.setting_sources.items()
         },
@@ -482,7 +498,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         return
     test, author = row
     latest = test.latest_point
-    view = view_of(test, author, services.clock.now(), await trends_of(db, [test]))
+    view = await load_view(db, test, author, services.clock.now())
     event = TestUpdated(
         test=view,
         point=None if latest is None else point_of(latest),
@@ -962,7 +978,7 @@ async def create_test(
     await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, test=test)
     await db.commit()
     await publish_test(db, services, test.id)
-    return view_of(test, user.username, services.clock.now(), await trends_of(db, [test]))
+    return await load_view(db, test, user.username, services.clock.now())
 
 
 async def _kept_bench(
@@ -1118,8 +1134,13 @@ async def list_tests(
     now = services.clock.now()
 
     async def _to_items(found: Sequence[Row[models.Test, str]]) -> list[Test]:
-        trends = await trends_of(db, [test for test, _ in found])
-        return [view_of(test, author, now, trends, public=viewer is None) for test, author in found]
+        tests = [test for test, _ in found]
+        playing = await playing_of(db, tests, now)
+        trends = await trends_of(db, tests)
+        return [
+            view_of(test, author, playing.get(test.id, []), trends, public=viewer is None)
+            for test, author in found
+        ]
 
     return await paged_tuples(
         db,
@@ -1139,7 +1160,7 @@ async def find_test_view(
     if row is None:
         return None
     test, author = row
-    return view_of(test, author, now, await trends_of(db, [test]), public=public)
+    return await load_view(db, test, author, now, public=public)
 
 
 async def _test_view(
@@ -1480,7 +1501,7 @@ async def workers_of_test(
             .where(models.Worker.id.in_(ids))
         )
     )
-    playing = {batch.worker_id for batch in pace.playing(test.batches, now)}
+    playing = {batch.worker_id for batch in await pace.batches_playing(db, now, test_ids={test.id})}
     workers: list[TestWorker] = []
     for worker, owner, disabled_by in rows:
         batches = [batch for batch in test.batches if batch.worker_id == worker.id]
