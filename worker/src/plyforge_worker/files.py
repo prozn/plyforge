@@ -11,9 +11,11 @@ is busy, failing or out of reach, is retried with backoff for as long as it take
 resuming each time; the caller cancels the fetch if the Batch stops meanwhile.
 """
 
+import contextlib
 import hashlib
 import logging
 import os
+from collections import Counter
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -24,7 +26,7 @@ from plyforge_protocol import FILE_SIZE_HEADER, ProblemType
 from plyforge_worker.instance import InstanceProblem
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Generator, Sequence
     from pathlib import Path
 
     from plyforge_worker.instance import InstanceClient
@@ -121,15 +123,36 @@ class FileCache:
         self.limit = limit
         # Downloads in progress, by SHA-256, resumed from where they stopped.
         self._partial = root / ".partial"
+        # One fetch at a time, so the worker's Lanes never write one partial file at
+        # once, and eviction never runs beside a download.
+        self._lock = anyio.Lock()
+        # Files a Lane plays with, by SHA-256, and how many Lanes do: never evicted.
+        self._in_use: Counter[str] = Counter()
+
+    @contextlib.contextmanager
+    def in_use(self, files: Collection[str]) -> Generator[None]:
+        """Keep `files` from eviction until the block ends, as a Lane does while it
+        plays a Batch with them, whatever other Lanes fetch meanwhile."""
+        self._in_use.update(files)
+        try:
+            yield
+        finally:
+            self._in_use.subtract(files)
+            self._in_use += Counter()  # drops the counts at zero
 
     async def fetch(self, files: Sequence[str], instance: InstanceClient) -> dict[str, Path]:
         """Each of `files`, from the cache or downloaded from `instance`. Afterwards the
-        cache is trimmed to its limit, keeping these files whatever their size.
+        cache is trimmed to its limit, keeping these files and those `in_use`, whatever
+        their size.
 
         Raises FileError for the first file whose SHA-256 didn't match, or that the
         instance doesn't hold, after one retry; no copy of it is left in the cache.
         Raises InstanceProblem when the instance refuses the worker itself, such as
-        `upgrade-required`."""
+        `upgrade-required`. A fetch waits for one already under way."""
+        async with self._lock:
+            return await self._fetch(files, instance)
+
+    async def _fetch(self, files: Sequence[str], instance: InstanceClient) -> dict[str, Path]:
         paths: dict[str, Path] = {}
         try:
             for sha256 in files:
@@ -141,7 +164,7 @@ class FileCache:
                 paths[sha256] = path
         finally:
             # Also after a failed or cancelled fetch, whose partial file counts.
-            self._evict(keep=set(files))
+            self._evict(keep={*files, *self._in_use})
         return paths
 
     async def _download(self, sha256: str, instance: InstanceClient) -> None:
@@ -211,7 +234,7 @@ class FileCache:
             total -= stats[path].st_size
         if total > self.limit:
             logger.warning(
-                "The file cache holds %d bytes, over its %d-byte limit, for one Batch's files",
+                "The file cache holds %d bytes, over its %d-byte limit, for the Batches' files",
                 total,
                 self.limit,
             )

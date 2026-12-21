@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -70,43 +71,41 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-async def _mirror(spec: BuildSpec, repos: Path) -> Path:
-    """A bare mirror of the Engine's repo holding `spec.sha`, fetched only when needed."""
-    mirror = repos / f"{_digest(spec.repo_url)}.git"
-    if not mirror.exists():
-        await anyio.Path(repos).mkdir(parents=True, exist_ok=True)
+async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
+    """Clone the Engine's repo as a bare mirror at `mirror`. It is cloned beside it and
+    moved there only once whole, so a clone that fails or is cut short leaves no mirror
+    for later builds to fetch into."""
+    await anyio.Path(mirror.parent).mkdir(parents=True, exist_ok=True)
+    partial = Path(tempfile.mkdtemp(prefix=f"{mirror.name}.partial-", dir=mirror.parent))
+    try:
         await _run(
-            ["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(mirror)],
+            ["git", "clone", "--mirror", "--quiet", "--", spec.repo_url, str(partial)],
             credential=spec.credential,
         )
-    else:
-        try:
-            await _run(
-                ["git", "--git-dir", str(mirror), "cat-file", "-e", f"{spec.sha}^{{commit}}"]
-            )
-        except BuildError:
-            await _run(
-                ["git", "--git-dir", str(mirror), "fetch", "--prune", "--quiet", "origin"],
-                credential=spec.credential,
-            )
-    return mirror
+        await anyio.Path(partial).replace(mirror)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(partial, ignore_errors=True))
 
 
-async def build_engine(
+@dataclass(frozen=True)
+class _Plan:
+    """Where one build's binary goes, and the make variables it is built with."""
+
+    exe: str
+    compiler: str
+    target: Path
+    binary: Path
+    variables: tuple[str, ...]
+
+
+def _plan(
     spec: BuildSpec,
     home: Path,
     compiler: str,
     make_vars: Mapping[str, str],
     files: Mapping[str, Path],
-) -> Path:
-    """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
-    make builds the Build profile's make targets, or its default target when there are
-    none, and must still write the binary named by `EXE`. `make_vars` go to make, such as
-    `CC` and `CXX`, after the Build profile's own make variables. `files` are the Batch's
-    files in the file cache, by SHA-256: when `spec` names a Network, make gets its
-    variable set to the Network's absolute path, last, so it wins over a make variable
-    that sets it too. A binary built before by the same compiler, with the same targets,
-    variables and Network, is reused."""
+) -> _Plan:
     exe = f"{spec.engine}-{spec.sha[:12]}"
     variables = [*spec.make_variables, *(f"{name}={value}" for name, value in make_vars.items())]
     # Targets are ended by a mark only when there are any, so a build with none keeps
@@ -118,25 +117,112 @@ async def build_engine(
         key_parts += [network.make_variable, network.sha256]
     key = "\0".join(key_parts)
     target = binary_cache_dir(home) / f"{exe}-{_digest(key)}"
-    binary = target / spec.build_dir / _binary_name(exe)
-    if binary.is_file():
-        return binary
-    mirror = await _mirror(spec, home / "repos")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix=f"{exe}-", dir=target.parent))
-    try:
-        await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
-        await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
-        logger.info("Building %s at %s with %s", spec.engine, spec.sha[:12], compiler)
-        output = await _run(
-            ["make", "-j", *spec.make_targets, f"EXE={exe}", *variables],
-            cwd=scratch / spec.build_dir,
-        )
-        if not (scratch / spec.build_dir / binary.name).is_file():
-            raise BuildError(
-                f"make did not produce {binary.name} in {spec.build_dir}", log_tail(output)
+    return _Plan(
+        exe, compiler, target, target / spec.build_dir / _binary_name(exe), tuple(variables)
+    )
+
+
+@dataclass
+class _UnderWay:
+    """A build in progress, which others asking for the same build wait for."""
+
+    done: anyio.Event = field(default_factory=anyio.Event)
+    # Its binary, or why it failed; None if it ended any other way, such as cancelled.
+    outcome: Path | BuildError | None = None
+
+
+class EngineBuilds:
+    """Engine builds under a worker's `home`, shared by its Lanes.
+
+    A binary built before by the same compiler, with the same targets, variables and
+    Network, is reused. A build asked for while the same one is under way waits for it,
+    and gets its binary or its BuildError. Builds from one repo take turns at its mirror.
+    """
+
+    def __init__(self, home: Path) -> None:
+        self._home = home
+        self._under_way: dict[Path, _UnderWay] = {}
+        self._mirrors: dict[Path, anyio.Lock] = {}
+
+    async def build(
+        self,
+        spec: BuildSpec,
+        compiler: str,
+        make_vars: Mapping[str, str],
+        files: Mapping[str, Path],
+    ) -> Path:
+        """Build `spec` with `compiler`, such as `gcc 15.2.0`, and return the binary.
+        make builds the Build profile's make targets, or its default target when there
+        are none, and must still write the binary named by `EXE`. `make_vars` go to
+        make, such as `CC` and `CXX`, after the Build profile's own make variables.
+        `files` are the Batch's files in the file cache, by SHA-256: when `spec` names a
+        Network, make gets its variable set to the Network's absolute path, last, so it
+        wins over a make variable that sets it too."""
+        plan = _plan(spec, self._home, compiler, make_vars, files)
+        while (other := self._under_way.get(plan.target)) is not None:
+            await other.done.wait()
+            if isinstance(other.outcome, BuildError):
+                raise BuildError(str(other.outcome), other.outcome.log)
+            if other.outcome is not None:
+                return other.outcome
+            # It ended without an outcome: build it here, unless another took it up first.
+        if plan.binary.is_file():
+            return plan.binary
+        mine = self._under_way[plan.target] = _UnderWay()
+        try:
+            mine.outcome = await self._make(spec, plan)
+        except BuildError as error:
+            mine.outcome = error
+            raise
+        finally:
+            del self._under_way[plan.target]
+            mine.done.set()
+        return mine.outcome
+
+    async def _make(self, spec: BuildSpec, plan: _Plan) -> Path:
+        plan.target.parent.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix=f"{plan.exe}-", dir=plan.target.parent))
+        try:
+            await self._clone(spec, scratch)
+            await _run(["git", "-C", str(scratch), "checkout", "--quiet", "--detach", spec.sha])
+            logger.info("Building %s at %s with %s", spec.engine, spec.sha[:12], plan.compiler)
+            output = await _run(
+                ["make", "-j", *spec.make_targets, f"EXE={plan.exe}", *plan.variables],
+                cwd=scratch / spec.build_dir,
             )
-        await anyio.Path(scratch).replace(target)
-    finally:
-        await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
-    return binary
+            if not (scratch / spec.build_dir / plan.binary.name).is_file():
+                raise BuildError(
+                    f"make did not produce {plan.binary.name} in {spec.build_dir}",
+                    log_tail(output),
+                )
+            await anyio.Path(scratch).replace(plan.target)
+        finally:
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
+        return plan.binary
+
+    async def _clone(self, spec: BuildSpec, scratch: Path) -> None:
+        """Clone the Engine's repo into `scratch`, with no checkout, from a bare mirror
+        of it that holds `spec.sha`, fetched only when needed. Builds from one repo take
+        turns at its mirror."""
+        mirror = self._home / "repos" / f"{_digest(spec.repo_url)}.git"
+        async with self._mirrors.setdefault(mirror, anyio.Lock()):
+            if not mirror.exists():
+                await _clone_mirror(spec, mirror)
+            else:
+                try:
+                    await _run(
+                        [
+                            "git",
+                            "--git-dir",
+                            str(mirror),
+                            "cat-file",
+                            "-e",
+                            f"{spec.sha}^{{commit}}",
+                        ]
+                    )
+                except BuildError:
+                    await _run(
+                        ["git", "--git-dir", str(mirror), "fetch", "--prune", "--quiet", "origin"],
+                        credential=spec.credential,
+                    )
+            await _run(["git", "clone", "--quiet", "--no-checkout", str(mirror), str(scratch)])
