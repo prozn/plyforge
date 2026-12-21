@@ -1,4 +1,8 @@
-"""The worker loop: say hello, then ask for a Batch, build, play and report, forever."""
+"""The worker loop: say hello, then ask for a Batch, build, play and report, forever.
+
+A Lane of the worker's game slots leases and plays each Batch. What the worker's Lanes
+share, such as engine builds, the fastchess binary and the file cache, lives outside them.
+"""
 
 import contextlib
 import gzip
@@ -25,8 +29,8 @@ from plyforge_protocol import (
     choose_compiler,
 )
 from plyforge_worker.bench import bench_engines
-from plyforge_worker.builds import BuildError, build_engine
-from plyforge_worker.fastchess import ensure_fastchess, release_for_this_machine
+from plyforge_worker.builds import BuildError, EngineBuilds
+from plyforge_worker.fastchess import FastchessBinary
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, fastchess_command, play, tally_for
 from plyforge_worker.instance import InstanceClient, InstanceProblem
@@ -35,7 +39,7 @@ from plyforge_worker.pgns import kept_games
 from plyforge_worker.update import RelaunchError, relaunch
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
     from pathlib import Path
 
     from anyio.abc import TaskGroup
@@ -153,6 +157,35 @@ def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
     )
 
 
+def _games_root(home: Path) -> Path:
+    """Where fastchess plays, one directory per Batch, in the worker's home."""
+    return home / "games"
+
+
+async def _deliver[T](batch_id: int, what: str, send: Callable[[], Awaitable[T]]) -> T | None:
+    """`send()`'s answer, retrying with backoff for as long as the instance can't
+    take the call: it can't be reached, or it is busy or failing.
+
+    Returns None when the Batch is no longer this worker's, such as after its lease
+    ran out. Raises any other problem.
+    """
+    backoff = _FIRST_REPORT_RETRY_SECONDS
+    while True:
+        try:
+            return await send()
+        except InstanceProblem as problem:
+            if problem.type in BATCH_GONE:
+                logger.warning("Batch %d: dropped, %s", batch_id, problem.detail)
+                return None
+            if not _retryable(problem):
+                raise
+            logger.warning("Batch %d: %s failed (%s); retrying", batch_id, what, problem)
+        except httpx2.TransportError as error:
+            logger.warning("Batch %d: can't reach the instance (%s); retrying", batch_id, error)
+        await anyio.sleep(backoff)
+        backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
+
+
 @dataclass
 class _BatchInPlay:
     """A Batch while the worker plays it: its tally, the event that stops play when a
@@ -202,6 +235,375 @@ class _BatchInPlay:
             self.report_now()
 
 
+class Shared:
+    """What the Lanes of one worker share, safe for several to use at once: the instance,
+    the worker's home, its file cache and engine builds, the fastchess binary, and where
+    a Lane hands the PGN of the pairs it reported."""
+
+    def __init__(  # noqa: PLR0913  # all keyword-only
+        self,
+        *,
+        instance: InstanceClient,
+        http: httpx2.AsyncClient,
+        home: Path,
+        files: FileCache,
+        fastchess: Path | None,
+        keep_pgn: Callable[[int, bytes], Awaitable[None]],
+        run_clock: Callable[[], float],
+    ) -> None:
+        """`home` is absolute. `fastchess` is a binary to use in place of the pinned
+        release. `keep_pgn(batch_id, body)` takes a Batch's reported games to upload.
+        Each fastchess run is timed by `run_clock`, in seconds."""
+        self.instance = instance
+        self.home = home
+        self.files = files
+        self.builds = EngineBuilds(home)
+        self.pgn_dir = home / "pgns"
+        self.keep_pgn = keep_pgn
+        self.run_clock = run_clock
+        # Seconds between progress reports while a Batch plays.
+        self.report_interval = REPORT_INTERVAL
+        # How long to wait before asking again for work when the instance says none.
+        self.retry_after = _RETRY_SECONDS
+        self._fastchess = fastchess
+        self._release = FastchessBinary(home / "cache", http)
+
+    async def fastchess(self) -> Path:
+        """The fastchess binary, the pinned release downloaded once for all Lanes."""
+        return self._fastchess or await self._release.path()
+
+
+class Lane:
+    """A set of the worker's game slots that plays one Batch at a time: it leases a
+    Batch, fetches its files, builds and benches both engines, plays its games and
+    reports them. Its slots are `threads` CPU threads, its games and benches pinned to
+    `cpus` when given. What the worker's Lanes share is in `shared`."""
+
+    def __init__(self, shared: Shared, threads: int, cpus: Sequence[int] | None) -> None:
+        self._shared = shared
+        self.threads = threads
+        self.cpus = cpus
+
+    async def work_once(self, machine: Machine) -> float | None:
+        """Lease and play one Batch on `machine`, as last probed. With no work, returns
+        how long to wait before asking again."""
+        offer = await self._shared.instance.request_batch()
+        if offer.batch is None:
+            wait = offer.retry_after or self._shared.retry_after
+            if offer.disabled is not None:
+                _log_disabled(offer.disabled, wait)
+            return wait
+        await self._play(offer.batch, machine)
+        return None
+
+    async def _play(self, batch: Batch, machine: Machine) -> None:
+        logger.info(
+            "Batch %d: test %d, pairs %d-%d",
+            batch.id,
+            batch.test_id,
+            batch.pair_start,
+            batch.pair_start + batch.pair_count - 1,
+        )
+        playing = _BatchInPlay.of(batch)
+        played = anyio.Event()
+        dropped = False
+        refused: InstanceProblem | None = None
+        # The pairs the instance last accepted as finished: their games are uploaded,
+        # even when a later report is refused, as after a pause. `_report` keeps it.
+        reported: set[int] = set()
+
+        async def report_regularly() -> None:
+            nonlocal dropped, refused
+            while True:
+                await playing.until_report_due(self._shared.report_interval)
+                if played.is_set():
+                    return
+                try:
+                    reply = await self._report(batch, playing.tally, reported)
+                except InstanceProblem as problem:
+                    refused = problem
+                    playing.stop.set()
+                    return
+                if reply is None or reply.action != "continue":
+                    dropped = reply is None
+                    playing.stop.set()
+                    return
+
+        # Reports run beside the downloads, builds and games from the start, so the
+        # lease stays alive however long a build or a pair takes, and a slow retry
+        # never holds up fastchess. A report in flight is never cancelled: it finishes
+        # before the final one. Errors are kept and raised once reporting stopped.
+        failure: Exception | None = None
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(report_regularly)
+            try:
+                if not await self._build_and_play(playing, machine):
+                    dropped = True
+            except Exception as error:  # raised below, outside the task group
+                failure = error
+            played.set()
+            playing.report_now()
+        tally = playing.tally
+        reply = None
+        try:
+            if refused is not None:
+                raise refused
+            # The pairs finished before a failure count too.
+            if not dropped and (failure is None or tally.finished):
+                reply = await self._report(batch, tally, reported)
+                if reply is not None and failure is None:
+                    logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
+        finally:
+            await self._send_pgn(batch, playing.pgn_runs, reported)
+        if failure is not None:
+            raise failure
+
+    async def _send_pgn(self, batch: Batch, runs: list[PgnRun], reported: set[int]) -> None:
+        """Upload the games of the `reported` pairs in the background, and remove the
+        Batch's PGN files. A file that can't be read or removed only leaves a gap in
+        the test's PGNs, never a reason to stop."""
+        body = None
+        try:
+            if reported:
+                body = await anyio.to_thread.run_sync(_reported_pgn, runs, reported)
+        except OSError as error:
+            logger.warning("Batch %d: can't read its PGN: %s", batch.id, error)
+        finally:
+            for _, path in runs:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
+        if body is None:
+            return
+        await self._shared.keep_pgn(batch.id, body)
+
+    def _pgnout(self, batch: Batch, run: int) -> Path | None:
+        """A fresh PGN file for one fastchess run of the Batch, or None, to play without
+        one, when it can't be made."""
+        path = self._shared.pgn_dir / f"{batch.id}-{run}.pgn"
+        try:
+            self._shared.pgn_dir.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)  # fastchess appends
+        except OSError as error:
+            logger.warning("Batch %d: playing without a PGN: %s", batch.id, error)
+            return None
+        return path
+
+    async def _build_and_play(self, playing: _BatchInPlay, machine: Machine) -> bool:
+        """Fetch the Batch's files, build both engines, bench them and play the Batch at
+        the time control the instance scales to the bench. Returns False when the Batch
+        is no longer this worker's: it is Blocked from the test, or the lease ran out.
+        Other Lanes never evict the Batch's files from the cache meanwhile."""
+        batch, stop = playing.batch, playing.stop
+        with self._shared.files.in_use(batch.files):
+            files: dict[str, Path] = {}
+            if batch.files:
+                fetched = await self._fetch_files(batch, stop)
+                if isinstance(fetched, FileFailure):
+                    await self._send_failure(batch, "file failure", fetched)
+                    return False
+                if stop.is_set():  # a report during the download said stop
+                    return True
+                files = fetched
+            return await self._build_bench_and_play(playing, machine, files)
+
+    async def _build_bench_and_play(
+        self, playing: _BatchInPlay, machine: Machine, files: Mapping[str, Path]
+    ) -> bool:
+        """`_build_and_play` once the Batch's files are in the cache, at `files` by
+        SHA-256."""
+        batch, stop = playing.batch, playing.stop
+        fastchess = await self._shared.fastchess()
+        compilers: dict[Side, UsedCompiler] = {}
+        engines = await self._build_both(batch, machine, compilers, files)
+        if engines is None:
+            return False
+        dev, base = engines
+        if stop.is_set():
+            return True
+        cpus = self.cpus
+        if cpus is not None and batch.concurrency > len(cpus):
+            logger.warning(
+                "Batch %d: %d game slots on %d CPUs; slots will share CPUs",
+                batch.id,
+                batch.concurrency,
+                len(cpus),
+            )
+        report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
+            update=_compiled(compilers)
+        )
+        try:
+            reply = await self._shared.instance.bench(batch.id, report)
+        except InstanceProblem as problem:
+            self._drop(batch, problem)
+            return False
+        if not isinstance(reply, PlayBatch):
+            if reply.disabled is not None:
+                _log_disabled(reply.disabled)
+            logger.warning("Batch %d: not played; the instance said stop", batch.id)
+            return False
+        if stop.is_set():  # a report during the bench said the test is done
+            return True
+        logger.info(
+            "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
+        )
+
+        # fastchess autosaves its tournament state where it runs: here, not wherever the
+        # worker was started.
+        games_dir = _games_root(self._shared.home) / str(batch.id)
+
+        async def run(part: Part, pairs: PairTally) -> None:
+            """Play the part's pairs into `pairs`."""
+            pgn_runs = playing.pgn_runs
+            pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
+            if pgnout is not None:
+                pgn_runs.append((pairs, pgnout))
+            command = fastchess_command(
+                fastchess,
+                batch,
+                (dev, base),
+                reply.tc,
+                machine.syzygy,
+                book=None if batch.book is None else files[batch.book.sha256],
+                affinity=cpus,
+                part=part,
+                pgnout=pgnout,
+            )
+            timing = await play(
+                command,
+                part.pair_count,
+                pairs,
+                stop,
+                cpus=cpus,
+                cwd=games_dir,
+                clock=self._shared.run_clock,
+            )
+            _log_idle(batch, part, timing)
+
+        _clear_fastchess_dirs(games_dir)
+        games_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            await playing.play_parts(run)
+        finally:
+            _clear_fastchess_dirs(games_dir)
+            # The last Lane to finish leaves no `games` behind.
+            with contextlib.suppress(OSError):
+                games_dir.parent.rmdir()
+        return True
+
+    async def _build_both(
+        self,
+        batch: Batch,
+        machine: Machine,
+        compilers: dict[Side, UsedCompiler],
+        files: Mapping[str, Path],
+    ) -> tuple[Path, Path] | None:
+        """Dev's and Base's engines, each with its Network from `files`, or None if either
+        failed to build. `compilers` gets the compiler each side was built, or tried to
+        be built, with."""
+        dev = await self._build(batch, "dev", machine, compilers, files)
+        if dev is None:
+            return None
+        base = await self._build(batch, "base", machine, compilers, files)
+        return None if base is None else (dev, base)
+
+    async def _build(
+        self,
+        batch: Batch,
+        side: Side,
+        machine: Machine,
+        compilers: dict[Side, UsedCompiler],
+        files: Mapping[str, Path],
+    ) -> Path | None:
+        """Build one side's engine with the first compiler its Build profile accepts that
+        this worker has. When the build fails, tell the instance, which Blocks this worker
+        from the test, and return None: the build is never retried here."""
+        spec = batch.dev if side == "dev" else batch.base
+        compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
+        try:
+            if compiler is None:
+                raise BuildError(_no_compiler(spec, machine), "")
+            compilers[side] = compiler
+            tool = machine.toolchain.tools[compiler.compiler]
+            return await self._shared.builds.build(spec, str(compiler), tool.make_vars, files)
+        except BuildError as error:
+            logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
+            failure = BuildFailure(
+                failed=side, error=str(error)[:500], log=error.log, **_compiled(compilers)
+            )
+        await self._send_failure(batch, "build failure", failure)
+        return None
+
+    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> dict[str, Path] | FileFailure:
+        """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
+        set: the test stopped or the lease ran out. A part-downloaded file is resumed
+        next time. Returns where each file is in the cache, empty when `stop` cut the
+        fetch short, or what went wrong if a file's hash didn't match or the instance
+        doesn't hold it; a transfer that breaks off is retried until it is done.
+        Raises InstanceProblem when the instance refuses the worker itself."""
+        paths: dict[str, Path] = {}
+        failure: FileFailure | None = None
+        refused: InstanceProblem | None = None
+        async with anyio.create_task_group() as tasks:
+
+            async def give_up_on_stop() -> None:
+                await stop.wait()
+                tasks.cancel_scope.cancel()
+
+            tasks.start_soon(give_up_on_stop)
+            try:
+                paths = await self._shared.files.fetch(batch.files, self._shared.instance)
+            except FileError as error:
+                logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
+                detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
+                failure = FileFailure(file=error.sha256, error=detail)
+            except InstanceProblem as problem:  # raised below, outside the task group
+                refused = problem
+            tasks.cancel_scope.cancel()
+        if refused is not None:
+            raise refused
+        if failure is not None:
+            return failure
+        return paths
+
+    async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
+        """Tell the instance, which Blocks this worker from the test. The failure is sent
+        until the instance takes it, before the worker asks for any other work:
+        otherwise it could be handed the same Batch again."""
+        if await _deliver(batch.id, what, lambda: self._shared.instance.failure(batch.id, failure)):
+            logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
+
+    @staticmethod
+    def _drop(batch: Batch, problem: InstanceProblem) -> None:
+        """Drop the Batch if the instance says it is no longer this worker's; otherwise
+        raise the problem."""
+        if problem.type not in BATCH_GONE:
+            raise problem
+        logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
+
+    async def _report(
+        self, batch: Batch, tally: BatchTally, reported: set[int]
+    ) -> ReportReply | None:
+        """Send the cumulative report, retrying for as long as the instance can't take it,
+        and once it is accepted make `reported` the pairs it finished.
+
+        Returns None when the Batch is no longer this worker's, such as after its lease
+        ran out: its unfinished pairs are someone else's now.
+        """
+        report = tally.report()
+        finished = set(tally.finished)
+        reply = await _deliver(
+            batch.id, "report", lambda: self._shared.instance.report(batch.id, report)
+        )
+        if reply is not None:
+            reported.clear()
+            reported.update(finished)
+            if reply.disabled is not None:
+                _log_disabled(reply.disabled)
+        return reply
+
+
 class Worker:
     def __init__(  # noqa: PLR0913  # all keyword-only, the last three with defaults
         self,
@@ -231,17 +633,19 @@ class Worker:
         self._probed_at = 0.0
         # How often to probe the machine again between Batches.
         self.reprobe_seconds = REPROBE_SECONDS
-        # Seconds between progress reports while a Batch plays.
-        self.report_interval = REPORT_INTERVAL
-        self._fastchess = None if fastchess is None else fastchess.absolute()
-        self._files = FileCache(file_cache_dir(self._home), file_cache_bytes)
-        self._retry_after = _RETRY_SECONDS
-        self._pgn_dir = self._home / "pgns"
-        self._pending = PendingPgns(self._pgn_dir / "pending", config.url)
+        self._shared = Shared(
+            instance=self._instance,
+            http=http,
+            home=self._home,
+            files=FileCache(file_cache_dir(self._home), file_cache_bytes),
+            fastchess=None if fastchess is None else fastchess.absolute(),
+            keep_pgn=self._keep_pgn,
+            run_clock=run_clock,
+        )
+        self._pending = PendingPgns(self._shared.pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
         self._draining = False
         self._relaunch = relaunch
-        self._run_clock = run_clock
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
         self._said_behind: str | None = None
@@ -250,6 +654,15 @@ class Worker:
         self._next_update = 0.0
         # How long to wait before asking again when refused for the protocol version.
         self.upgrade_retry_seconds = UPGRADE_RETRY_SECONDS
+
+    @property
+    def report_interval(self) -> float:
+        """Seconds between progress reports while a Batch plays."""
+        return self._shared.report_interval
+
+    @report_interval.setter
+    def report_interval(self, seconds: float) -> None:
+        self._shared.report_interval = seconds
 
     @contextlib.asynccontextmanager
     async def uploading(self) -> AsyncGenerator[None]:
@@ -263,6 +676,14 @@ class Worker:
                 yield
             finally:
                 self._uploads = None
+
+    async def _keep_pgn(self, batch_id: int, body: bytes) -> None:
+        """Keep a Batch's reported games on disk until they are uploaded."""
+        await self._pending.add(batch_id, body)
+        if self._uploads is None:
+            await self._drain_pgns()
+        else:
+            self._start_uploads()
 
     def _start_uploads(self) -> None:
         """After hello or a new Batch, wake the uploader if it isn't already busy."""
@@ -282,7 +703,10 @@ class Worker:
         )
         self._machine = machine
         self._start_uploads()
-        self._retry_after = welcome.retry_after
+        self._shared.retry_after = welcome.retry_after
+        # A hello is a restart, with no Batch in play: any directory fastchess played
+        # in was left by a worker killed mid-Batch.
+        _clear_fastchess_dirs(_games_root(self._home))
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
@@ -337,114 +761,11 @@ class Worker:
         """Play one Batch. With no work, returns how long to wait before asking again.
         Between Batches, the worker relaunches as the instance's version when that
         differs from its own and auto-update is on."""
-        await self._current_machine()
+        machine = await self._current_machine()
         self._update_if_due()
-        offer = await self._instance.request_batch()
-        if offer.batch is None:
-            wait = offer.retry_after or self._retry_after
-            if offer.disabled is not None:
-                _log_disabled(offer.disabled, wait)
-            return wait
-        await self._play(offer.batch)
-        return None
-
-    async def _play(self, batch: Batch) -> None:
-        logger.info(
-            "Batch %d: test %d, pairs %d-%d",
-            batch.id,
-            batch.test_id,
-            batch.pair_start,
-            batch.pair_start + batch.pair_count - 1,
-        )
-        playing = _BatchInPlay.of(batch)
-        played = anyio.Event()
-        dropped = False
-        refused: InstanceProblem | None = None
-        # The pairs the instance last accepted as finished: their games are uploaded,
-        # even when a later report is refused, as after a pause. `_report` keeps it.
-        reported: set[int] = set()
-
-        async def report_regularly() -> None:
-            nonlocal dropped, refused
-            while True:
-                await playing.until_report_due(self.report_interval)
-                if played.is_set():
-                    return
-                try:
-                    reply = await self._report(batch, playing.tally, reported)
-                except InstanceProblem as problem:
-                    refused = problem
-                    playing.stop.set()
-                    return
-                if reply is None or reply.action != "continue":
-                    dropped = reply is None
-                    playing.stop.set()
-                    return
-
-        # Reports run beside the downloads, builds and games from the start, so the
-        # lease stays alive however long a build or a pair takes, and a slow retry
-        # never holds up fastchess. A report in flight is never cancelled: it finishes
-        # before the final one. Errors are kept and raised once reporting stopped.
-        failure: Exception | None = None
-        async with anyio.create_task_group() as tasks:
-            tasks.start_soon(report_regularly)
-            try:
-                if not await self._build_and_play(playing):
-                    dropped = True
-            except Exception as error:  # raised below, outside the task group
-                failure = error
-            played.set()
-            playing.report_now()
-        tally = playing.tally
-        reply = None
-        try:
-            if refused is not None:
-                raise refused
-            # The pairs finished before a failure count too.
-            if not dropped and (failure is None or tally.finished):
-                reply = await self._report(batch, tally, reported)
-                if reply is not None and failure is None:
-                    logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
-        finally:
-            await self._send_pgn(batch, playing.pgn_runs, reported)
-        if failure is not None:
-            raise failure
-
-    async def _send_pgn(self, batch: Batch, runs: list[PgnRun], reported: set[int]) -> None:
-        """Upload the games of the `reported` pairs in the background, and remove the
-        Batch's PGN files. A file that can't be read or removed only leaves a gap in
-        the test's PGNs, never a reason to stop."""
-        body = None
-        try:
-            if reported:
-                body = await anyio.to_thread.run_sync(_reported_pgn, runs, reported)
-        except OSError as error:
-            logger.warning("Batch %d: can't read its PGN: %s", batch.id, error)
-        finally:
-            for _, path in runs:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as error:
-                    logger.warning("Batch %d: can't remove %s: %s", batch.id, path, error)
-        if body is None:
-            return
-        await self._pending.add(batch.id, body)
-        if self._uploads is None:
-            await self._drain_pgns()
-        else:
-            self._start_uploads()
-
-    def _pgnout(self, batch: Batch, run: int) -> Path | None:
-        """A fresh PGN file for one fastchess run of the Batch, or None, to play without
-        one, when it can't be made."""
-        path = self._pgn_dir / f"{batch.id}-{run}.pgn"
-        try:
-            self._pgn_dir.mkdir(parents=True, exist_ok=True)
-            path.unlink(missing_ok=True)  # fastchess appends
-        except OSError as error:
-            logger.warning("Batch %d: playing without a PGN: %s", batch.id, error)
-            return None
-        return path
+        # One Lane covers every slot.
+        lane = Lane(self._shared, machine.capabilities.threads, machine.capabilities.cpu_list)
+        return await lane.work_once(machine)
 
     async def _drain_pgns(self) -> None:
         try:
@@ -465,251 +786,12 @@ class Worker:
             return True
 
         try:
-            if await self._deliver(batch_id, "PGN upload", send):
+            if await _deliver(batch_id, "PGN upload", send):
                 logger.info("Batch %d: uploaded its PGN", batch_id)
         except InstanceProblem as problem:
             if problem.type == ProblemType.UPGRADE_REQUIRED:
                 raise
             logger.warning("Batch %d: PGN not uploaded: %s", batch_id, problem)
-
-    async def _build_and_play(self, playing: _BatchInPlay) -> bool:
-        """Fetch the Batch's files, build both engines, bench them and play the Batch at
-        the time control the instance scales to the bench. Returns False when the Batch
-        is no longer this worker's: it is Blocked from the test, or the lease ran out."""
-        batch, stop = playing.batch, playing.stop
-        files: dict[str, Path] = {}
-        if batch.files:
-            fetched = await self._fetch_files(batch, stop)
-            if isinstance(fetched, FileFailure):
-                await self._send_failure(batch, "file failure", fetched)
-                return False
-            if stop.is_set():  # a report during the download said stop
-                return True
-            files = fetched
-        return await self._build_bench_and_play(playing, files)
-
-    async def _build_bench_and_play(self, playing: _BatchInPlay, files: Mapping[str, Path]) -> bool:
-        """`_build_and_play` once the Batch's files are in the cache, at `files` by
-        SHA-256."""
-        batch, stop = playing.batch, playing.stop
-        fastchess = self._fastchess or await ensure_fastchess(
-            self._home / "cache", self._http, release_for_this_machine()
-        )
-        # As probed before asking for the Batch: never a hello while holding one.
-        machine = self._machine
-        if machine is None:
-            raise RuntimeError("a Batch before hello")
-        compilers: dict[Side, UsedCompiler] = {}
-        engines = await self._build_both(batch, machine, compilers, files)
-        if engines is None:
-            return False
-        dev, base = engines
-        if stop.is_set():
-            return True
-        cpus = machine.capabilities.cpu_list
-        if cpus is not None and batch.concurrency > len(cpus):
-            logger.warning(
-                "Batch %d: %d game slots on %d CPUs; slots will share CPUs",
-                batch.id,
-                batch.concurrency,
-                len(cpus),
-            )
-        report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
-            update=_compiled(compilers)
-        )
-        try:
-            reply = await self._instance.bench(batch.id, report)
-        except InstanceProblem as problem:
-            self._drop(batch, problem)
-            return False
-        if not isinstance(reply, PlayBatch):
-            if reply.disabled is not None:
-                _log_disabled(reply.disabled)
-            logger.warning("Batch %d: not played; the instance said stop", batch.id)
-            return False
-        if stop.is_set():  # a report during the bench said the test is done
-            return True
-        logger.info(
-            "Batch %d: NPS factor %.3f, playing at %s", batch.id, reply.nps_factor, reply.tc
-        )
-
-        # fastchess autosaves its tournament state where it runs: here, not wherever the
-        # worker was started. A worker plays one Batch at a time, so any other directory
-        # under `games` was left by a worker killed mid-Batch, and goes too.
-        games = self._home / "games"
-        games_dir = games / str(batch.id)
-
-        async def run(part: Part, pairs: PairTally) -> None:
-            """Play the part's pairs into `pairs`."""
-            pgn_runs = playing.pgn_runs
-            pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
-            if pgnout is not None:
-                pgn_runs.append((pairs, pgnout))
-            command = fastchess_command(
-                fastchess,
-                batch,
-                (dev, base),
-                reply.tc,
-                machine.syzygy,
-                book=None if batch.book is None else files[batch.book.sha256],
-                affinity=cpus,
-                part=part,
-                pgnout=pgnout,
-            )
-            timing = await play(
-                command,
-                part.pair_count,
-                pairs,
-                stop,
-                cpus=cpus,
-                cwd=games_dir,
-                clock=self._run_clock,
-            )
-            _log_idle(batch, part, timing)
-
-        _clear_fastchess_dirs(games)
-        games_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            await playing.play_parts(run)
-        finally:
-            _clear_fastchess_dirs(games)
-        return True
-
-    async def _build_both(
-        self,
-        batch: Batch,
-        machine: Machine,
-        compilers: dict[Side, UsedCompiler],
-        files: Mapping[str, Path],
-    ) -> tuple[Path, Path] | None:
-        """Dev's and Base's engines, each with its Network from `files`, or None if either
-        failed to build. `compilers` gets the compiler each side was built, or tried to
-        be built, with."""
-        dev = await self._build(batch, "dev", machine, compilers, files)
-        if dev is None:
-            return None
-        base = await self._build(batch, "base", machine, compilers, files)
-        return None if base is None else (dev, base)
-
-    async def _build(
-        self,
-        batch: Batch,
-        side: Side,
-        machine: Machine,
-        compilers: dict[Side, UsedCompiler],
-        files: Mapping[str, Path],
-    ) -> Path | None:
-        """Build one side's engine with the first compiler its Build profile accepts that
-        this worker has. When the build fails, tell the instance, which Blocks this worker
-        from the test, and return None: the build is never retried here."""
-        spec = batch.dev if side == "dev" else batch.base
-        compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
-        try:
-            if compiler is None:
-                raise BuildError(_no_compiler(spec, machine), "")
-            compilers[side] = compiler
-            tool = machine.toolchain.tools[compiler.compiler]
-            return await build_engine(spec, self._home, str(compiler), tool.make_vars, files)
-        except BuildError as error:
-            logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
-            failure = BuildFailure(
-                failed=side, error=str(error)[:500], log=error.log, **_compiled(compilers)
-            )
-        await self._send_failure(batch, "build failure", failure)
-        return None
-
-    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> dict[str, Path] | FileFailure:
-        """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
-        set: the test stopped or the lease ran out. A part-downloaded file is resumed
-        next time. Returns where each file is in the cache, empty when `stop` cut the
-        fetch short, or what went wrong if a file's hash didn't match or the instance
-        doesn't hold it; a transfer that breaks off is retried until it is done.
-        Raises InstanceProblem when the instance refuses the worker itself."""
-        paths: dict[str, Path] = {}
-        failure: FileFailure | None = None
-        refused: InstanceProblem | None = None
-        async with anyio.create_task_group() as tasks:
-
-            async def give_up_on_stop() -> None:
-                await stop.wait()
-                tasks.cancel_scope.cancel()
-
-            tasks.start_soon(give_up_on_stop)
-            try:
-                paths = await self._files.fetch(batch.files, self._instance)
-            except FileError as error:
-                logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
-                detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
-                failure = FileFailure(file=error.sha256, error=detail)
-            except InstanceProblem as problem:  # raised below, outside the task group
-                refused = problem
-            tasks.cancel_scope.cancel()
-        if refused is not None:
-            raise refused
-        if failure is not None:
-            return failure
-        return paths
-
-    async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
-        """Tell the instance, which Blocks this worker from the test. The failure is sent
-        until the instance takes it, before the worker asks for any other work:
-        otherwise it could be handed the same Batch again."""
-        if await self._deliver(batch.id, what, lambda: self._instance.failure(batch.id, failure)):
-            logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
-
-    @staticmethod
-    def _drop(batch: Batch, problem: InstanceProblem) -> None:
-        """Drop the Batch if the instance says it is no longer this worker's; otherwise
-        raise the problem."""
-        if problem.type not in BATCH_GONE:
-            raise problem
-        logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
-
-    async def _report(
-        self, batch: Batch, tally: BatchTally, reported: set[int]
-    ) -> ReportReply | None:
-        """Send the cumulative report, retrying for as long as the instance can't take it,
-        and once it is accepted make `reported` the pairs it finished.
-
-        Returns None when the Batch is no longer this worker's, such as after its lease
-        ran out: its unfinished pairs are someone else's now.
-        """
-        report = tally.report()
-        finished = set(tally.finished)
-        reply = await self._deliver(
-            batch.id, "report", lambda: self._instance.report(batch.id, report)
-        )
-        if reply is not None:
-            reported.clear()
-            reported.update(finished)
-            if reply.disabled is not None:
-                _log_disabled(reply.disabled)
-        return reply
-
-    async def _deliver[T](
-        self, batch_id: int, what: str, send: Callable[[], Awaitable[T]]
-    ) -> T | None:
-        """`send()`'s answer, retrying with backoff for as long as the instance can't
-        take the call: it can't be reached, or it is busy or failing.
-
-        Returns None when the Batch is no longer this worker's, such as after its lease
-        ran out. Raises any other problem.
-        """
-        backoff = _FIRST_REPORT_RETRY_SECONDS
-        while True:
-            try:
-                return await send()
-            except InstanceProblem as problem:
-                if problem.type in BATCH_GONE:
-                    logger.warning("Batch %d: dropped, %s", batch_id, problem.detail)
-                    return None
-                if not _retryable(problem):
-                    raise
-                logger.warning("Batch %d: %s failed (%s); retrying", batch_id, what, problem)
-            except httpx2.TransportError as error:
-                logger.warning("Batch %d: can't reach the instance (%s); retrying", batch_id, error)
-            await anyio.sleep(backoff)
-            backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 
     async def run(self) -> None:
         """Work until the instance refuses the worker's token, or it relaunches as the
@@ -749,12 +831,12 @@ class Worker:
                 else:
                     logger.warning("The instance refused a call: %s", problem)
                     greeted = problem.type != ProblemType.HELLO_REQUIRED
-                    wait = self._retry_after
+                    wait = self._shared.retry_after
             except httpx2.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
             except GamesError as error:
                 logger.error("%s\n%s", error, error.log)  # the log is the detail
-                wait = self._retry_after
+                wait = self._shared.retry_after
             if wait:
                 await anyio.sleep(wait)

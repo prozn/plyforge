@@ -141,6 +141,24 @@ async def test_a_file_is_fetched_verified_and_then_served_from_the_cache(
     assert host.requests[0].headers["Accept-Encoding"].startswith("gzip")
 
 
+async def test_a_file_fetched_twice_at_once_is_downloaded_once(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    """As two Lanes starting the same test do: the second waits and finds it cached."""
+    cache = FileCache(tmp_path / "files")
+    fetched: list[dict[str, Path]] = []
+
+    async def fetch() -> None:
+        fetched.append(await cache.fetch([BOOK_SHA], instance))
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(fetch)
+        tasks.start_soon(fetch)
+
+    assert [paths[BOOK_SHA].read_bytes() for paths in fetched] == [BOOK, BOOK]
+    assert len(host.requests) == 1
+
+
 async def test_an_interrupted_transfer_resumes_from_the_bytes_written(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
@@ -382,6 +400,25 @@ async def test_a_batchs_own_files_are_kept_even_past_the_limit(
 
     assert cached(root) == {BOOK_SHA, other_sha}
     assert {path.read_bytes() for path in fetched.values()} == {BOOK, other}
+
+
+async def test_files_one_lane_uses_are_kept_while_another_lane_fetches(
+    tmp_path: Path, host: FakeInstance, instance: InstanceClient
+) -> None:
+    other = BOOK.replace(b"0 ", b"9 ")
+    other_sha = hashlib.sha256(other).hexdigest()
+    host.files[other_sha] = other
+    root = tmp_path / "files"
+    cache = FileCache(root, limit=len(BOOK))
+
+    with cache.in_use([BOOK_SHA]):
+        await cache.fetch([BOOK_SHA], instance)
+        await cache.fetch([other_sha], instance)
+
+        assert cached(root) == {BOOK_SHA, other_sha}
+
+    await cache.fetch([other_sha], instance)
+    assert cached(root) == {other_sha}
 
 
 async def test_a_complete_leftover_partial_file_is_fetched_again_in_one_attempt(

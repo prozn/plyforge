@@ -13,6 +13,7 @@ import httpx2
 import pytest
 
 from plyforge_worker.fastchess import (
+    FastchessBinary,
     FastchessError,
     Release,
     ensure_fastchess,
@@ -76,6 +77,29 @@ def test_the_release_is_downloaded_once_and_cached(tmp_path: Path) -> None:
     assert first == second
     assert first.read_bytes() == BINARY
     assert os.access(first, os.X_OK)
+    assert host.downloads == 1
+
+
+def test_the_release_asked_for_twice_at_once_is_downloaded_once(tmp_path: Path) -> None:
+    """As two Lanes starting their first Batches do."""
+    host = ReleaseHost(ARCHIVE)
+    paths: list[Path] = []
+
+    async def go() -> None:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(host)) as http:
+            fastchess = FastchessBinary(tmp_path, http, RELEASE)
+
+            async def ask() -> None:
+                paths.append(await fastchess.path())
+
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(ask)
+                tasks.start_soon(ask)
+
+    anyio.run(go)
+
+    first, second = paths
+    assert first == second
     assert host.downloads == 1
 
 
