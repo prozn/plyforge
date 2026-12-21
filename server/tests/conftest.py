@@ -7,6 +7,7 @@ through a fake clock.
 """
 
 import inspect
+import itertools
 import logging
 import re
 import secrets
@@ -762,7 +763,8 @@ def _no_relaunch(version: str) -> NoReturn:
 @pytest.fixture
 def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> StartWorker:
     """Start a real worker loop against the instance, with the fake fastchess replaying
-    `stream`. Its home keeps engine builds in `shared_builds`."""
+    `stream`. Its home keeps engine builds in `shared_builds`. Its clock for timing
+    fastchess runs ticks one second at each read, from 0."""
     home = tmp_path / "worker"
     builds = binary_cache_dir(home)
     builds.parent.mkdir(parents=True)
@@ -808,6 +810,7 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
                 probe=lambda: probe_machine(options, tools),
                 fastchess=fake_fastchess(tmp_path, stream, staging),
                 relaunch=relaunch,
+                clock=itertools.count().__next__,
             )
             await worker.hello()
             # Its PGN uploads run beside the test, and are in by the end of the block:

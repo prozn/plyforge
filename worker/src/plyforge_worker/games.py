@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -25,7 +26,7 @@ from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
 
     from plyforge_protocol import Batch, OptionValue, Perturbation
@@ -36,6 +37,8 @@ DEV, BASE = "dev", "base"
 EVENT_PREFIX = b'{"event":'
 _MAX_LINE = 1 << 20
 _TAIL_LINES = 50
+# The events a run's `RunTime` is timed by.
+_TIMED_EVENTS = frozenset({"game_started", "game_finished"})
 # Dev's points for a result, keyed by (result, Dev's colour).
 _DEV_POINTS = {
     ("1-0", "white"): 1.0,
@@ -151,6 +154,44 @@ class PairTally:
             endings=dict(self.endings),
             **self.results.model_dump(),
         )
+
+
+@dataclass
+class RunTime:
+    """How a fastchess run spent its game slots' time, timed by the worker as events
+    arrive, since fastchess's events carry no times.
+
+    A game counts from its `game_started` to its `game_finished`. One still playing
+    when the run ends, as when it is stopped, counts up to the end: its slot was busy
+    until then.
+    """
+
+    started: float
+    wall: float = 0.0
+    games: float = 0.0
+    _playing: dict[int, float] = field(default_factory=dict)
+
+    def feed(self, event: dict[str, object], now: float) -> None:
+        """Take one fastchess event, arrived at `now`."""
+        match event:
+            case {"event": "game_started", "game": int(game)}:
+                self._playing[game] = now
+            case {"event": "game_finished", "game": int(game)} if game in self._playing:
+                self.games += now - self._playing.pop(game)
+
+    def end(self, now: float) -> None:
+        """The run ended at `now`."""
+        for started in self._playing.values():
+            self.games += now - started
+        self._playing.clear()
+        self.wall = now - self.started
+
+    def idle(self, slots: int) -> float | None:
+        """The share of `slots` times the wall time not spent in games, or None for a
+        run that took no time."""
+        if self.wall <= 0 or slots < 1:
+            return None
+        return 1 - self.games / (slots * self.wall)
 
 
 class Part(NamedTuple):
@@ -426,18 +467,21 @@ async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs a
     *,
     cpus: Sequence[int] | None = None,
     cwd: Path | None = None,
-) -> None:
+    clock: Callable[[], float] = time.monotonic,
+) -> RunTime:
     """Play `pairs` pairs with a `fastchess_command`, feeding `tally` as games finish.
     fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
     given, and in the directory `cwd`, where it autosaves its `config.json`; the
     command's paths must not be relative to anywhere else.
 
-    Setting `stop` ends fastchess.
+    Setting `stop` ends fastchess. Returns how the run spent its time by `clock`, read
+    when fastchess starts, at each game's start and finish, and when its output ends.
     """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
     async with await open_process(command, cpus=cpus, cwd=cwd) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
+        timing = RunTime(started=clock())
         lines = BufferedByteReceiveStream(process.stdout)
 
         async def terminate_on_stop() -> None:
@@ -453,10 +497,15 @@ async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs a
                 except anyio.IncompleteRead, anyio.EndOfStream:
                     break
                 if line.startswith(EVENT_PREFIX):
-                    tally.feed(json.loads(line))
+                    event = json.loads(line)
+                    tally.feed(event)
+                    if event.get("event") in _TIMED_EVENTS:
+                        timing.feed(event, clock())
                 else:
                     tail.append(line.decode(errors="replace"))
             tasks.cancel_scope.cancel()
+        timing.end(clock())
         returncode = await process.wait()
     if returncode != 0 and not stop.is_set() and len(tally.finished) < pairs:
         raise GamesError(f"fastchess exited with {returncode}", "\n".join(tail))
+    return timing

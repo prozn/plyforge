@@ -10,6 +10,7 @@ Each test is created as a member creates one, through the API.
 """
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -130,6 +131,11 @@ def listed(report: dict) -> list[dict[str, object]]:
     return [{"id": r["id"], "signs": r["signs"]} for r in report["perturbations"]]
 
 
+def idle_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The worker's log lines on how much of each fastchess run's slot time was idle."""
+    return [r.getMessage() for r in caplog.records if r.getMessage().endswith("idle")]
+
+
 async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     instance: Instance, spsa_test: SpsaTest, start_worker: StartWorker, tmp_path: Path
 ) -> None:
@@ -177,6 +183,33 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     assert test["results"]["pentanomial"] == [0, 0, 2, 0, 2]
 
 
+async def test_each_perturbation_logs_how_much_of_its_slot_time_was_idle(
+    instance: Instance,
+    spsa_test: SpsaTest,
+    start_worker: StartWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The worker's clock ticks one second at each read: when fastchess starts, at each
+    game's start and finish, and when it ends. The recording's first two rounds start
+    games 1, 2, finish 2, start 3, finish 3, start 4, finish 1, finish 4: reads 1 to 8,
+    and 9 at the end. Its games take 6, 1, 1 and 2 seconds."""
+    await spsa_test.start(iterations=4, pairs_per_perturbation=2)
+    spy, _ = spy_on(instance)
+    caplog.set_level(logging.INFO, logger="plyforge_worker.worker")
+
+    async with start_worker(spsa_test.token, threads=2, transport=spy) as worker:
+        assert await worker.work_once() is None
+
+    (batch,) = spy.batches
+    first, second = (p["id"] for p in batch["perturbations"])
+    assert idle_lines(caplog) == [
+        f"Batch {batch['id']}: played Perturbation {first} in 9.0s on 2 slots, "
+        "10.0s of games: 44.4% idle",
+        f"Batch {batch['id']}: played Perturbation {second} in 9.0s on 2 slots, "
+        "10.0s of games: 44.4% idle",
+    ]
+
+
 async def test_automatic_perturbations_cover_twice_the_workers_concurrency(
     spsa_test: SpsaTest, start_worker: StartWorker
 ) -> None:
@@ -221,9 +254,11 @@ async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
     spsa_test: SpsaTest,
     start_worker: StartWorker,
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     instance = spsa_test.instance
     await spsa_test.start(iterations=3, pairs_per_perturbation=1)
+    caplog.set_level(logging.INFO, logger="plyforge_worker.worker")
     # Long enough to cancel the test between two reports. A cancelled test keeps the
     # lease, so the worker's last report reaches the instance too.
     report_interval = 1.0
@@ -240,7 +275,13 @@ async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
                 cancelled = await instance.client.post(f"/api/v1/tests/{spsa_test.id}/cancel")
                 assert cancelled.is_success, cancelled.text
 
-    first, *_ = spy.batches[0]["perturbations"]
+    first, second, *_ = spy.batches[0]["perturbations"]
+    # The stopped run still logs its time. How far it got before the stop is up to the
+    # report interval, so the line is checked only for whose it is.
+    assert [line.split(" in ")[0] for line in idle_lines(caplog)] == [
+        f"Batch {spy.batches[0]['id']}: played Perturbation {first['id']}",
+        f"Batch {spy.batches[0]['id']}: played Perturbation {second['id']}",
+    ]
     assert len(recorded_runs(tmp_path)) == 2  # noqa: PLR2004  # the third never started
     assert len(hook.delivered) >= 2  # noqa: PLR2004  # the prompt one and the last
     for report in hook.delivered:
@@ -258,10 +299,14 @@ async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
 
 
 async def test_fastchess_failing_mid_perturbation_still_reports_the_whole_ones(
-    instance: Instance, spsa_test: SpsaTest, start_worker: StartWorker
+    instance: Instance,
+    spsa_test: SpsaTest,
+    start_worker: StartWorker,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     await spsa_test.start(iterations=4, pairs_per_perturbation=2)
     spy, hook = spy_on(instance)
+    caplog.set_level(logging.INFO, logger="plyforge_worker.worker")
     # The second Perturbation's fastchess fails after one game.
     staging = Staging(exit_after=1, run=2)
 
@@ -270,6 +315,10 @@ async def test_fastchess_failing_mid_perturbation_still_reports_the_whole_ones(
             await worker.work_once()
 
     first, _ = spy.batches[0]["perturbations"]
+    # The failed run logs no time: only the first Perturbation's run does.
+    assert [line.split(" in ")[0] for line in idle_lines(caplog)] == [
+        f"Batch {spy.batches[0]['id']}: played Perturbation {first['id']}"
+    ]
     assert hook.delivered
     assert {report["finished"] for report in hook.delivered} == {"0-1"}
     assert listed(hook.delivered[-1]) == [issued(first)]
