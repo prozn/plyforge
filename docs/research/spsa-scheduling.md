@@ -302,8 +302,8 @@ What separates the designs then is start-up cost, which the per-slot design pays
 
 - What is the real spread of game lengths (the CV) at 8+0.08 on the worker after NPS scaling? §4's figures span CV 0.25-0.6.
 - How long do fastchess start-up and the engines' start-up (network load, `isready`) take per run? §7.1 pays it once per Perturbation.
-- ~~Do a worker's Lanes all play the same test?~~ Settled by #278: yes, a worker plays one test at a time ([ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md)).
-- ~~Should plain tests use Lanes too?~~ Settled by #278: they share the code path as one Lane covering every slot, with no one-slot Lanes.
+- Do a worker's Lanes all play the same test? Settled by #278: yes, a worker plays one test at a time ([ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md)).
+- Should plain tests use Lanes too? Settled by #278: they share the code path as one Lane covering every slot, with no one-slot Lanes.
 - Should θ freeze when a member finishes or cancels an SPSA test (Finding 1)?
 - What `r_end` and worker counts do Plyforge's users actually run? §5.2's drift estimate scales with `r_end · √(pairs applied meanwhile)`.
 - Whether the 0.602 and 0.101 defaults come from Spall's 1998 IEEE TAES paper is still unverified (`spsa.md` §1.5). The PDF fetched for this note is a scan with no text layer, and it doesn't bear on scheduling.
