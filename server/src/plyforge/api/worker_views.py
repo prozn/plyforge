@@ -170,7 +170,7 @@ async def _worker_tests(
 async def _activity(
     db: AsyncSession, ids: list[uuid.UUID], now: datetime, *, public: bool
 ) -> _Activity:
-    batches = await pace.batches_playing(db, now, workers=ids)
+    batches = await pace.batches_playing(db, now, worker_ids=ids)
     rows = await db.execute(
         select(
             models.Test.id, models.Test.state, models.Test.dev_threads, models.Test.base_threads

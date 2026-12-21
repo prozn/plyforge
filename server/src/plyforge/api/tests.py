@@ -300,7 +300,7 @@ async def playing_of(
     db: AsyncSession, tests: Iterable[models.Test], now: datetime
 ) -> dict[int, list[models.Batch]]:
     """The tests' Batches being played now, by test ID."""
-    return pace.by_test(await pace.batches_playing(db, now, tests={test.id for test in tests}))
+    return pace.by_test(await pace.batches_playing(db, now, test_ids={test.id for test in tests}))
 
 
 async def trends_of(db: AsyncSession, tests: Iterable[models.Test]) -> Trends:
@@ -1497,7 +1497,7 @@ async def workers_of_test(
             .where(models.Worker.id.in_(ids))
         )
     )
-    playing = {batch.worker_id for batch in await pace.batches_playing(db, now, tests={test.id})}
+    playing = {batch.worker_id for batch in await pace.batches_playing(db, now, test_ids={test.id})}
     workers: list[TestWorker] = []
     for worker, owner, disabled_by in rows:
         batches = [batch for batch in test.batches if batch.worker_id == worker.id]

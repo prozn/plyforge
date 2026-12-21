@@ -41,24 +41,24 @@ async def batches_playing(
     db: AsyncSession,
     now: datetime,
     *,
-    tests: Collection[int] | None = None,
-    workers: Collection[uuid.UUID] | None = None,
+    test_ids: Collection[int] | None = None,
+    worker_ids: Collection[uuid.UUID] | None = None,
 ) -> list[models.Batch]:
-    """The Batches being played now, of `tests` and by `workers` when given: each
+    """The Batches being played now, of `test_ids` and by `worker_ids` when given: each
     worker's newest Batch, on any test, while its lease is live and it has pairs to
     finish. A worker that restarts or moves on leaves its older Batch for a newer one,
     so the older one no longer counts even while its lease is live."""
     # Only workers holding a live lease can be playing.
     live = select(models.Batch.worker_id).where(models.Batch.lease_expires_at > now)
-    if tests is not None:
-        live = live.where(models.Batch.test_id.in_(tests))
-    if workers is not None:
-        live = live.where(models.Batch.worker_id.in_(workers))
+    if test_ids is not None:
+        live = live.where(models.Batch.test_id.in_(test_ids))
+    if worker_ids is not None:
+        live = live.where(models.Batch.worker_id.in_(worker_ids))
     newest = await db.scalars(_newest().where(models.Batch.worker_id.in_(live)))
     return [
         batch
         for batch in newest
-        if _being_played(batch, now) and (tests is None or batch.test_id in tests)
+        if _being_played(batch, now) and (test_ids is None or batch.test_id in test_ids)
     ]
 
 
