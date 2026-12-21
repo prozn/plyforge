@@ -263,8 +263,6 @@ class Shared:
         self.run_clock = run_clock
         # Seconds between progress reports while a Batch plays.
         self.report_interval = REPORT_INTERVAL
-        # How long to wait before asking again for work when the instance says none.
-        self.retry_after = _RETRY_SECONDS
         self._fastchess = fastchess
         self._release = FastchessBinary(home / "cache", http)
 
@@ -284,12 +282,13 @@ class Lane:
         self.threads = threads
         self.cpus = cpus
 
-    async def work_once(self, machine: Machine) -> float | None:
+    async def work_once(self, machine: Machine, retry_after: float) -> float | None:
         """Lease and play one Batch on `machine`, as last probed. With no work, returns
-        how long to wait before asking again."""
+        how long to wait before asking again: as long as the instance says, or else
+        `retry_after`."""
         offer = await self._shared.instance.request_batch()
         if offer.batch is None:
-            wait = offer.retry_after or self._shared.retry_after
+            wait = offer.retry_after or retry_after
             if offer.disabled is not None:
                 _log_disabled(offer.disabled, wait)
             return wait
@@ -641,6 +640,8 @@ class Worker:
             keep_pgn=self._keep_pgn,
             run_clock=run_clock,
         )
+        # How long to wait before asking again for work when the instance says none.
+        self._retry_after = _RETRY_SECONDS
         self._pending = PendingPgns(self._shared.pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
         self._draining = False
@@ -702,7 +703,7 @@ class Worker:
         )
         self._machine = machine
         self._start_uploads()
-        self._shared.retry_after = welcome.retry_after
+        self._retry_after = welcome.retry_after
         # A hello is a restart, with no Batch in play: any directory fastchess played
         # in was left by a worker killed mid-Batch.
         _clear_fastchess_dirs(_games_root(self._home))
@@ -764,7 +765,7 @@ class Worker:
         self._update_if_due()
         # One Lane covers every slot.
         lane = Lane(self._shared, machine.capabilities.threads, machine.capabilities.cpu_list)
-        return await lane.work_once(machine)
+        return await lane.work_once(machine, self._retry_after)
 
     async def _drain_pgns(self) -> None:
         try:
@@ -830,12 +831,12 @@ class Worker:
                 else:
                     logger.warning("The instance refused a call: %s", problem)
                     greeted = problem.type != ProblemType.HELLO_REQUIRED
-                    wait = self._shared.retry_after
+                    wait = self._retry_after
             except httpx2.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
                 wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
             except GamesError as error:
                 logger.error("%s\n%s", error, error.log)  # the log is the detail
-                wait = self._shared.retry_after
+                wait = self._retry_after
             if wait:
                 await anyio.sleep(wait)
