@@ -14,7 +14,7 @@ The idle-time figures in §4 come from a small Monte Carlo model of list schedul
 1. **Core utilisation: confirmed.** The worker plays an SPSA Batch as one fastchess process per Perturbation, one after the other. It starts the next process only when the last one has exited (P `worker/src/plyforge_worker/worker.py` [L168-185](../../worker/src/plyforge_worker/worker.py#L168-L185)). By default a Perturbation is twice the Batch's slots in pairs, which is 4 games a slot (P `server/src/plyforge/tuning.py` [L141-143](../../server/src/plyforge/tuning.py#L141-L143)). So each run ends with a tail where slots finish one by one and stay idle until the slowest game ends. That happens once per Perturbation. At the default the model puts the loss at **about 12-19% of slot time on 8 slots and 9-14% on 4 slots**. The observed test set Pairs per Perturbation to 8 on 8 slots, which is only 2 games a slot per run: 17 runs in its 136-pair Batch and **about 20-31% of slot time lost** (§4.2). Fishtest runs about 16 games a slot per fastchess process at 8+0.08, so it loses about 3-6%. OpenBench SINGLE runs 32 games a slot per process, so it loses about 2-3%. At 2 games a slot the model puts the first idle slot at about 1.5 mean game lengths; the user saw it at about 28 s, which fits a mean game of about 19 s, and that agrees independently with the Batch size (§4.2).
 2. **Stale Perturbations: confirmed, but the statistical cost looks small.** Every Perturbation of a Batch is drawn when the Batch is leased: from the same θ, at the same k (P `tuning.py` [L153-177](../../server/src/plyforge/tuning.py#L153-L177)). The j-th one is played and applied about j runs later. So it never sees its own Batch's earlier results, or any results from other workers after the lease. At 8+0.08 on 8 slots its θ is on average about 1.4 times as old as Fishtest's, and at worst about 2.5 times (§5). OpenBench SINGLE also keeps one Perturbation for a whole 32-game-a-slot workload. The delayed-gradient literature finds that bounded delays are asymptotically negligible when the gradient noise dominates, and SPSA on chess games is very noisy. A rough bound for this case puts θ's drift during a Perturbation's life at under about 0.14·c_k. Staleness is real, but the idle time is probably the larger cost.
 3. **Statistical correctness: checks out.** The update rule, the k accounting, c_k and R_k, the integer floor and stochastic rounding, clipping, and the handling of partial, expired and duplicate reports all match the design and its upstream sources. I found no double-counting, no lost applied result and no wrong ordering. Four minor points (§6): θ can still move after a manual finish or cancel; a dropped partial Perturbation can bias results if failures depend on the parameters; clipping near a bound biases the step; and a Batch's later Perturbations use a slightly old k. Fishtest and OpenBench share the last three.
-4. **Recommendation (§7.1).** Give each slot one Perturbation at a time, as a one-slot fastchess run. Let each slot lease its own Batch of about 15 minutes of whole Perturbations, so no slot waits for another. Draw each Perturbation's values when its slot is about to play it, not when the Batch is leased. Expected idle falls from 20-31% to the start-up cost of one fastchess run per Perturbation. Staleness ends up about equal to Fishtest's.
+4. **Recommendation (§7.1), adopted in [ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md).** Make each slot its own Lane, playing one Perturbation at a time as a one-slot fastchess run. Let each Lane lease its own Batch of about 15 minutes of whole Perturbations, so no Lane waits for another. Draw each Perturbation's values when its Lane is about to play it, not when the Batch is leased. Expected idle falls from 20-31% to the start-up cost of one fastchess run per Perturbation. Staleness ends up about equal to Fishtest's.
 
 ## 1. Terms
 
@@ -137,7 +137,7 @@ Freshness follows from the same choices:
 | 4 | **4 (Plyforge default)** | **9.4%** | **11.1%** | **13.5%** | 4.5 | 3.6 |
 | 4 | 16 | 2.6% | 3.1% | 3.9% | | |
 | 12 | 4 | 13.3% | 16.8% | 21.7% | | |
-| 2 | 4 (one lane of a split slot pool, §7) | 5.6% | 6.5% | 7.4% | | |
+| 2 | 4 (one Lane of a split slot pool, §7) | 5.6% | 6.5% | 7.4% | | |
 | 2 | 8 | 3.1% | 3.4% | 3.9% | | |
 | 8 (OpenBench MULTIPLE: 4 runners of 2 slots, 32 games each, all must finish) | 16 | 6.0% | 8.6% | 11.8% | | |
 
@@ -183,8 +183,8 @@ Here "updates" means applied Perturbations (Plyforge) or applied batches (Fishte
 | Plyforge, mean over a 9-Perturbation Batch (j̄ = 5) | ≈ 23 T_g | ≈ 5W − 1 | ≈ (5W − 1) · 16; with W = 10: ≈ 780 |
 | Plyforge, last of 9 | ≈ 42 T_g | ≈ 9W − 1 | ≈ (9W − 1) · 16; with W = 10: ≈ 1420 |
 | Plyforge as observed: 8 slots, 17 Perturbations of 8 pairs (run ≈ 2.7 T_g), mean / last | ≈ 24 / 46 T_g | ≈ 9W − 1 / 17W − 1 | ≈ (9W − 1)·8 / (17W − 1)·8; with W = 10: ≈ 710 / 1350 |
-| One Perturbation per slot (§7.1), drawn when the lane starts it (run ≈ 16 T_g) | ≈ 16 T_g | ≈ 8W − 1 | ≈ (8W − 1) · 8; with W = 10: ≈ 630 |
-| One Perturbation per slot, all x = 3 of a lane's Batch drawn at lease, mean / last | ≈ 32 / 48 T_g | ≈ 16W − 1 / 24W − 1 | with W = 10: ≈ 1270 / 1900 |
+| One Perturbation per slot (§7.1), drawn when the Lane starts it (run ≈ 16 T_g) | ≈ 16 T_g | ≈ 8W − 1 | ≈ (8W − 1) · 8; with W = 10: ≈ 630 |
+| One Perturbation per slot, all x = 3 of a Lane's Batch drawn at lease, mean / last | ≈ 32 / 48 T_g | ≈ 16W − 1 / 24W − 1 | with W = 10: ≈ 1270 / 1900 |
 | Fishtest (one Perturbation per 16-games-a-slot run = 64 pairs) | ≈ 16.7 T_g | ≈ W − 1 | ≈ (W − 1) · 64; with W = 10: ≈ 580 |
 | OpenBench SINGLE (one per 32-games-a-slot workload) | 0 to 32.7 T_g, mean ≈ 16 T_g | own: one per 30 s report; others: theirs | ≈ W · N/2 pairs per T_g of age |
 
@@ -245,9 +245,11 @@ This section was revised once the observed setup was known: 8 slots and 8 pairs 
 
 ### 7.1 Recommended: one Perturbation per slot, slots independent, Perturbations drawn when started
 
-1. **A slot plays one Perturbation at a time on its own.** Each slot is a lane: a one-slot fastchess run (`-concurrency 1`), pinned to the slot's CPUs with `-use-affinity` ([ADR 0005](../adr/0005-fastchess-pins-games-on-every-architecture.md)), at the Perturbation's openings (P `games.py` [L383-398](../../worker/src/plyforge_worker/games.py#L383-L398)). When it ends, the lane starts its next Perturbation. A worker with N slots has N Perturbations in play.
-2. **Each lane leases its own Batch.** The Batch is about `batch_minutes` of whole Perturbations for one slot. A lane that finishes its Batch asks for the next at once, so no lane waits for another. Today the instance counts only a worker's newest Batch (P `workers.py` [L417-431](../../server/src/plyforge/workers.py#L417-L431)), so this needs server work. Pace and Batch sizing are already per slot (§2.1).
-3. **Each Perturbation is drawn when its lane is about to play it.** The pair ranges are still tiled at lease. The signs, rounding draws, k and option values are drawn from the current θ when the lane needs them: the first in the lease reply, each later one in the reply to the report that finishes the one before. The worker already reports straight after each Perturbation (§2.4), so this adds no requests.
+[#278](https://github.com/prozn/plyforge/issues/278) adopted this design and [ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md) records it. The spec settled the details below: a Lane is one game's slots, so one slot for single-threaded engines; a worker plays its newest Batch on each Lane and one test at a time; SPRT, Fixed-games and Datagen Batches take one Lane covering every slot; and the automatic Pairs per Perturbation becomes a fixed 8.
+
+1. **A slot plays one Perturbation at a time on its own.** Each slot is a [Lane](../../GLOSSARY.md), the set of a worker's slots that plays one Batch at a time: here a one-slot fastchess run (`-concurrency 1`), pinned to the slot's CPUs with `-use-affinity` ([ADR 0005](../adr/0005-fastchess-pins-games-on-every-architecture.md)), at the Perturbation's openings (P `games.py` [L383-398](../../worker/src/plyforge_worker/games.py#L383-L398)). When it ends, the Lane starts its next Perturbation. A worker with N slots has N Perturbations in play.
+2. **Each Lane leases its own Batch.** The Batch is about `batch_minutes` of whole Perturbations for one slot. A Lane that finishes its Batch asks for the next at once, so no Lane waits for another. Today the instance counts only a worker's newest Batch (P `workers.py` [L417-431](../../server/src/plyforge/workers.py#L417-L431)), so this needs server work. Pace and Batch sizing are already per slot (§2.1).
+3. **Each Perturbation is drawn when its Lane is about to play it.** The pair ranges are still tiled at lease. The signs, rounding draws, k and option values are drawn from the current θ when the Lane needs them: the first in the lease reply, each later one in the reply to the report that finishes the one before. The worker already reports straight after each Perturbation (§2.4), so this adds no requests.
 
 **What to expect:**
 
@@ -255,12 +257,12 @@ This section was revised once the observed setup was known: 8 slots and 8 pairs 
 - **Staleness:** about Fishtest's (§5.1). A Perturbation lives about 16 T_g, the time one slot takes for 16 games.
 - **Pairs per Perturbation:** it no longer affects idle time, only the tuning.
 
-**Why step 3 belongs with steps 1 and 2.** A lane's Perturbation takes about 16 T_g, against 2.7 T_g today. If a lane's three Perturbations are all drawn at lease, the third is applied about 48 T_g after its draw. With W = 10 that is about 1,900 pairs, staler than today's worst (§5.1). Drawing on demand brings it to about 630.
+**Why step 3 belongs with steps 1 and 2.** A Lane's Perturbation takes about 16 T_g, against 2.7 T_g today. If a Lane's three Perturbations are all drawn at lease, the third is applied about 48 T_g after its draw. With W = 10 that is about 1,900 pairs, staler than today's worst (§5.1). Drawing on demand brings it to about 630.
 
 **What it costs:**
 
-- **The worker:** one Batch loop per slot instead of one per worker. Builds are shared between lanes, and more PGN files and processes are in play.
-- **Benching:** each lane benches its engines at the start of its Batch. A lane benches on one slot while the others play, so the machine is still at full load. The bench time per 15 minutes per slot stays about the same.
+- **The worker:** one Batch loop per slot instead of one per worker. Builds are shared between Lanes, and more PGN files and processes are in play.
+- **Benching:** each Lane benches its engines at the start of its Batch. A Lane benches on one slot while the others play, so the machine is still at full load. The bench time per 15 minutes per slot stays about the same.
 - **The instance:**
   - a worker holds one live Batch per slot;
   - thread accounting, scheduling and the workers page have to allow that;
@@ -272,21 +274,21 @@ This section was revised once the observed setup was known: 8 slots and 8 pairs 
 | Option | Verdict |
 |---|---|
 | **A. Bigger Perturbations by default** | Interim workaround only. Doubling g halves the idle time (§4.1), but it changes the tuning to cover a scheduling flaw |
-| **B. Lanes of N/K slots, each taking the next Perturbation** | Adopted with K = N and independent lanes (§7.1). With lanes sharing Batches, the end-of-Batch wait stays at 5-11% (§4.3) |
+| **B. Lanes of N/K slots, each taking the next Perturbation** | Adopted with K = N and independent Lanes (§7.1). With Lanes sharing Batches, the end-of-Batch wait stays at 5-11% (§4.3) |
 | **C. Overlap runs by oversubscribing cores** | Rejected: engines slow down against their bench, so time controls stop being fair |
 | **D. On-demand Perturbations** | Adopted as §7.1 step 3 |
-| **E. Bounded outstanding Perturbations** | Covered by §7.1: a lane holds one at a time |
+| **E. Bounded outstanding Perturbations** | Covered by §7.1: a Lane holds one at a time |
 | **F. Apply in issue order** | Rejected: no statistical gain (§5.2, §6), and early finishers would wait |
 | **G. Shorter Batches for SPSA** | Not needed: on-demand draws decouple staleness from Batch length, and shorter Batches add benches without touching the drain. It is a cheap stopgap for staleness only |
-| **H. Pair pool: each free slot takes the next pair** | Not chosen. It is freshest and has the least end-of-Batch idle when slots share a Batch (§4.3). But it starts fastchess and the engines once per pair (unmeasured), and its worker is the most complex. Once lanes are independent, its idle advantage is mostly gone |
-| **I. One Batch per worker, fetched when the first slot runs dry** | Alternative to §7.1 step 2. The worker holds two overlapping Batches instead of one per slot. It needs the same server change to allow more than one live Batch, with less symmetry |
+| **H. Pair pool: each free slot takes the next pair** | Not chosen. It is freshest and has the least end-of-Batch idle when slots share a Batch (§4.3). But it starts fastchess and the engines once per pair (unmeasured), and its worker is the most complex. Once Lanes are independent, its idle advantage is mostly gone |
+| **I. One Batch per worker, fetched when the first slot runs dry** | Not chosen ([ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md)). Alternative to §7.1 step 2. The worker holds two overlapping Batches instead of one per slot. It needs the same server change to allow more than one live Batch, with less symmetry |
 
 ### 7.3 Why the recommendation changed
 
-The first draft compared these options against today's 4 games a slot per run, and it assumed lanes share a Batch's end. Under that assumption, whole-Perturbation lanes look poor: 17 Perturbations on 8 lanes leave 7 lanes waiting for the 17th. A pair pool looked better because it levels the slots to within one pair. Two changes undo that:
+The first draft compared these options against today's 4 games a slot per run, and it assumed Lanes share a Batch's end. Under that assumption, whole-Perturbation Lanes look poor: 17 Perturbations on 8 Lanes leave 7 Lanes waiting for the 17th. A pair pool looked better because it levels the slots to within one pair. Two changes undo that:
 
 - a Batch sized as a multiple of the slots removes the 17th Perturbation;
-- independent lanes remove the end-of-Batch wait entirely.
+- independent Lanes remove the end-of-Batch wait entirely.
 
 What separates the designs then is start-up cost, which the per-slot design pays 8 times less often, and worker complexity, which also favours it. Freshness favours the pair pool, but §5.2 found staleness at this level to be minor.
 
@@ -300,8 +302,8 @@ What separates the designs then is start-up cost, which the per-slot design pays
 
 - What is the real spread of game lengths (the CV) at 8+0.08 on the worker after NPS scaling? §4's figures span CV 0.25-0.6.
 - How long do fastchess start-up and the engines' start-up (network load, `isready`) take per run? §7.1 pays it once per Perturbation.
-- Do a worker's lanes all play the same test? Keeping them on one test matches today's one-test-per-worker model; mixing tests is the per-Core-class split #160 calls out of scope.
-- Should plain tests use lanes too? Their only drain is at Batch end (about 2%), but one code path is simpler.
+- ~~Do a worker's Lanes all play the same test?~~ Settled by #278: yes, a worker plays one test at a time ([ADR 0008](../adr/0008-spsa-plays-one-perturbation-per-game-slot.md)).
+- ~~Should plain tests use Lanes too?~~ Settled by #278: they share the code path as one Lane covering every slot, with no one-slot Lanes.
 - Should θ freeze when a member finishes or cancels an SPSA test (Finding 1)?
 - What `r_end` and worker counts do Plyforge's users actually run? §5.2's drift estimate scales with `r_end · √(pairs applied meanwhile)`.
 - Whether the 0.602 and 0.101 defaults come from Spall's 1998 IEEE TAES paper is still unverified (`spsa.md` §1.5). The PDF fetched for this note is a scan with no text layer, and it doesn't bear on scheduling.

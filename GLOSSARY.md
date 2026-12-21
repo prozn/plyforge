@@ -171,15 +171,19 @@ The relative weight of a Test or Datagen run within its priority level: the Test
 _Avoid_: Share, weight (in formal text)
 
 **Batch**:
-Game pairs from one Test, or Chunks from one Datagen run, leased to one worker until a deadline; pairs or Chunks it doesn't finish go back to be played again.
+Game pairs from one Test, or Chunks from one Datagen run, leased to one Lane of a worker until a deadline; pairs or Chunks it doesn't finish go back to be played again. A worker plays its newest Batch on each Lane.
 _Avoid_: Job, task, workload
+
+**Lane**:
+The set of a worker's game slots that plays one Batch at a time. An SPSA Batch takes a Lane of one game's slots, so a worker plays several SPSA Batches of the same test at once; any other Batch takes one Lane covering all the worker's slots.
+_Avoid_: Slot group, sub-worker
 
 **Iteration**:
 One game pair in an SPSA test; the unit its schedule, run length and history are counted in.
 _Avoid_: Step
 
 **Perturbation**:
-One set of signs nudging each SPSA parameter up or down, shared by a fixed number of game pairs and applied as one update.
+One set of signs nudging each SPSA parameter up or down, shared by a fixed number of game pairs and applied as one update. It is drawn from the latest parameter values when its Lane is about to play it, not when its Batch is leased.
 _Avoid_: Flip set
 
 **Tuned configuration**:
