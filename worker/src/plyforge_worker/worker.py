@@ -367,7 +367,8 @@ class Lane:
 
         # Reports run beside the downloads, builds and games from the start, so the
         # lease stays alive however long a build or a pair takes, and a slow retry
-        # never holds up fastchess. A report in flight is never cancelled: it finishes
+        # never holds up a running fastchess: only an SPSA Batch's next Perturbation
+        # waits for its reply. A report in flight is never cancelled: it finishes
         # before the final one. Errors are kept and raised once reporting stopped.
         failure: Exception | None = None
         async with anyio.create_task_group() as tasks:

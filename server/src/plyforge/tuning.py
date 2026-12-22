@@ -230,7 +230,7 @@ class ResultsError(ValueError):
 
 
 @dataclass(frozen=True)
-class Finished:
+class FinishedPerturbation:
     """A Perturbation a report finishes for the first time, as it was drawn, and its
     result."""
 
@@ -243,7 +243,7 @@ def _pairs(perturbation: models.Perturbation) -> range:
     return range(perturbation.pair_start, perturbation.pair_start + perturbation.pair_count)
 
 
-def _drawn_and_whole(
+def _checked_draw(
     perturbation: models.Perturbation, result: PerturbationResult, names: list[str]
 ) -> models.Draw:
     """What the Perturbation was drawn with, once the result fits it: all its pairs, played
@@ -262,7 +262,7 @@ def _drawn_and_whole(
 
 def finished_perturbations(
     state: models.SpsaState | None, batch: models.Batch, report: Report, finished: set[int]
-) -> list[Finished]:
+) -> list[FinishedPerturbation]:
     """The Perturbations the report finishes for the first time, with their results.
 
     A Batch of an SPSA test counts whole Perturbations only: the report's `finished`
@@ -286,9 +286,9 @@ def finished_perturbations(
         if result.id in seen:
             raise ResultsError(f"The report lists Perturbation {result.id} twice.")
         seen.add(result.id)
-        drawn = _drawn_and_whole(perturbation, result, names)
+        drawn = _checked_draw(perturbation, result, names)
         if perturbation.accepted_at is None:
-            new.append(Finished(perturbation, drawn, result))
+            new.append(FinishedPerturbation(perturbation, drawn, result))
         elif perturbation.results != result.results:
             raise ResultsError(f"The report counts Perturbation {result.id} differently.")
         covered.update(_pairs(perturbation))
@@ -303,7 +303,7 @@ def finished_perturbations(
 def apply(
     db: AsyncSession,
     test: models.Test,
-    finished: Sequence[Finished],
+    finished: Sequence[FinishedPerturbation],
     now: datetime,
 ) -> None:
     """Apply each newly finished Perturbation once, in the order they were stored: θ

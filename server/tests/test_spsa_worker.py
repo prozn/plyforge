@@ -134,8 +134,8 @@ def engine_options(args: list[str]) -> list[list[str]]:
     return groups
 
 
-def issued(perturbation: dict) -> dict[str, object]:
-    """A Perturbation as a report must name it: its ID and the signs it was issued."""
+def as_drawn(perturbation: dict) -> dict[str, object]:
+    """A Perturbation as a report must name it: its ID and the signs it was drawn with."""
     signs = {p["name"]: p["sign"] for p in perturbation["parameters"]}
     return {"id": perturbation["id"], "signs": signs}
 
@@ -159,7 +159,7 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
     (batch,) = spy.batches
     first, second = spy.perturbations
     assert [(p["pair_start"], p["pair_count"]) for p in (first, second)] == [(0, 2), (2, 2)]
-    assert [issued(p)["signs"] for p in (first, second)] == [
+    assert [as_drawn(p)["signs"] for p in (first, second)] == [
         {"Aggression": 1, "Scale": 1},
         {"Aggression": -1, "Scale": -1},
     ]
@@ -251,12 +251,12 @@ async def test_each_perturbation_is_reported_with_its_signs_as_soon_as_it_is_who
 
     first, second = spy.perturbations
     assert [listed(report) for report in hook.delivered] == [
-        [issued(first)],
-        [issued(first), issued(second)],
+        [as_drawn(first)],
+        [as_drawn(first), as_drawn(second)],
     ]
     prompt = hook.delivered[0]
     assert {k: prompt[k] for k in ("finished", *TWO_ROUNDS)} == {"finished": "0-1", **TWO_ROUNDS}
-    assert prompt["perturbations"] == [{**issued(first), **TWO_ROUNDS}]
+    assert prompt["perturbations"] == [{**as_drawn(first), **TWO_ROUNDS}]
 
 
 async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
@@ -295,7 +295,7 @@ async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
     assert len(hook.delivered) >= 2  # noqa: PLR2004  # the prompt one and the last
     for report in hook.delivered:
         assert report["finished"] == "0"
-        assert listed(report) == [issued(first)]
+        assert listed(report) == [as_drawn(first)]
         # The first pair is the recording's WW; the second Perturbation's lone game is
         # in no field.
         assert (report["pentanomial"], report["wins"], report["draws"]) == ([0, 0, 0, 0, 1], 2, 0)
@@ -330,7 +330,7 @@ async def test_fastchess_failing_mid_perturbation_still_reports_the_whole_ones(
     ]
     assert hook.delivered
     assert {report["finished"] for report in hook.delivered} == {"0-1"}
-    assert listed(hook.delivered[-1]) == [issued(first)]
+    assert listed(hook.delivered[-1]) == [as_drawn(first)]
     state = await spsa_test.progress()
     assert state.iterations == 2  # noqa: PLR2004  # the first Perturbation's pairs
     test = await spsa_test.from_api()
@@ -359,8 +359,8 @@ async def test_lost_reports_are_retried_before_the_next_perturbation_is_played(
     assert runs_when_reported == [1, 1, 1, 2]
     first, second = spy.perturbations
     assert [listed(report) for report in flaky.delivered] == [
-        [issued(first)],
-        [issued(first), issued(second)],
+        [as_drawn(first)],
+        [as_drawn(first), as_drawn(second)],
     ]
     state = await spsa_test.progress()
     assert [sample.iteration for sample in state.samples] == [2, 4]  # each applied once
@@ -381,9 +381,9 @@ async def test_a_lost_reply_is_asked_for_again_and_brings_the_same_next_perturba
     # Drawn once, though two replies carried it, and played once with its values.
     first, second = spy.perturbations
     assert [listed(report) for report in hook.delivered] == [
-        [issued(first)],
-        [issued(first)],
-        [issued(first), issued(second)],
+        [as_drawn(first)],
+        [as_drawn(first)],
+        [as_drawn(first), as_drawn(second)],
     ]
     _, played = recorded_runs(tmp_path)
     aggression, _ = second["parameters"]
@@ -444,7 +444,7 @@ async def test_a_report_in_flight_as_a_perturbation_ends_doesnt_have_it_played_a
     first, second = spy.perturbations
     assert [report["perturbations"] for report in held] == [[]]
     assert len(recorded_runs(tmp_path)) == 2  # noqa: PLR2004  # each played once
-    assert listed(hook.delivered[-1]) == [issued(first), issued(second)]
+    assert listed(hook.delivered[-1]) == [as_drawn(first), as_drawn(second)]
     assert (await spsa_test.from_api())["state"] == "finished"
 
 
@@ -467,12 +467,12 @@ async def test_a_late_report_drops_the_batch_and_its_pairs_return_with_new_pertu
     assert dropped.iterations == 0
     lost, *reissued = spy.perturbations
     # The lost Batch's second Perturbation was never drawn or played.
-    assert len(recorded_runs(tmp_path)) == 3  # noqa: PLR2004
+    assert len(recorded_runs(tmp_path)) == 3  # noqa: PLR2004  # the lost one and two reissued
     # The same pairs, under new Perturbations: drawn afresh.
     assert [(p["pair_start"], p["pair_count"]) for p in reissued] == [(0, 2), (2, 2)]
     # Only the reissued Perturbations ever reached the instance, and counted once.
     assert lost["id"] not in {r["id"] for report in hook.delivered for r in report["perturbations"]}
-    assert listed(hook.delivered[-1]) == [issued(p) for p in reissued]
+    assert listed(hook.delivered[-1]) == [as_drawn(p) for p in reissued]
     state = await spsa_test.progress()
     assert [sample.iteration for sample in state.samples] == [2, 4]
     test = await spsa_test.from_api()

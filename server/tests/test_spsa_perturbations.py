@@ -120,7 +120,7 @@ def signs_of(
 
 
 def played(perturbation: dict, won_pairs: int = 0, lost_pairs: int = 0) -> Result:
-    """The result of a whole Perturbation as issued: each pair won, lost or drawn by
+    """The result of a whole Perturbation as drawn: each pair won, lost or drawn by
     Dev outright, `won_pairs` won and `lost_pairs` lost and the rest drawn."""
     drawn_pairs = perturbation["pair_count"] - won_pairs - lost_pairs
     return {
@@ -451,6 +451,8 @@ async def test_a_report_of_a_perturbation_not_yet_drawn_is_refused(
 async def test_a_report_told_to_stop_carries_no_next_perturbation(
     instance: Instance, stub_engine: StubEngineRepo, action: str
 ) -> None:
+    """A pause ends the lease with the report; a cancel, as any closed test does, leaves
+    it running for the worker's last report."""
     test_id, token = await start_spsa_test(instance, stub_engine, iterations=1000)
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
