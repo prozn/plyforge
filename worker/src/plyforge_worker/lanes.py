@@ -48,10 +48,11 @@ class Lanes:
         *,
         request: Callable[[CpuSet], Awaitable[BatchOffer]],
         play: Callable[[Batch], Awaitable[None]],
-        step_due: Callable[[], bool],
+        step_due: Callable[[], Awaitable[bool]],
         rest_seconds: float,
     ) -> None:
         """`request` asks the instance for a Batch on the CPUs given and `play` plays one.
+        `step_due` is asked before each lease beside a playing Lane, and may take a while.
         `rest_seconds` is how long to wait after a failure, or after an offer with no
         Batch that doesn't say."""
         self._cpus = cpus
@@ -85,8 +86,12 @@ class Lanes:
             if played and not self._lanes:
                 return None
             wait = None
-            free = self._free()
-            if free is not None and self._may_lease():
+            if (
+                self._free() is not None
+                and await self._may_lease()
+                # Again: more Lanes may be done by now.
+                and (free := self._free()) is not None
+            ):
                 offer = await self._ask(free)
                 if offer.batch is not None:
                     played = True
@@ -110,10 +115,13 @@ class Lanes:
         free = [cpu for cpu in self._cpus.cpu_list if cpu not in taken]
         return CpuSet(threads=len(free), cpu_list=free)
 
-    def _may_lease(self) -> bool:
-        if self._failure is not None:
-            return False
-        return not self._lanes or not self._step_due()
+    async def _may_lease(self) -> bool:
+        if self._failure is None and self._lanes:
+            try:
+                return not await self._step_due()
+            except Exception as error:  # raised by `work` once every Lane is done
+                self._fail(error)
+        return self._failure is None
 
     async def _ask(self, free: CpuSet) -> BatchOffer:
         try:

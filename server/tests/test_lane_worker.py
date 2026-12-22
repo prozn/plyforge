@@ -153,9 +153,11 @@ async def test_lanes_play_at_once_each_on_its_own_cpus(
     assert all("-use-affinity" not in args for args in runs if threads > 1)
 
 
+@pytest.mark.parametrize("reprobe_due", [False, True])
 async def test_a_lane_leases_again_without_waiting_for_the_others(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, reprobe_due: bool
 ) -> None:
+    """Even when a reprobe is due, as it finds the same Capabilities."""
     await instance.register_stub_engine(stub_engine)
     test_id, token = await start(instance, batches=4)
 
@@ -172,9 +174,12 @@ async def test_a_lane_leases_again_without_waiting_for_the_others(
     traffic = Traffic(instance, hold)
 
     async with start_worker(token, threads=LANES, transport=traffic) as worker:
+        if reprobe_due:
+            worker.reprobe_seconds = 0
         with anyio.fail_after(30):
             assert await worker.work_once() is None
 
+    assert traffic.calls.count("hello") == 1
     test = await fetch_test(instance, test_id)
     assert (test["state"], test["results"]["games"]) == ("finished", 2 * PAIRS * 4)
 
@@ -253,7 +258,8 @@ async def test_a_worker_wide_step_waits_until_every_lane_is_done(
     tmp_path: Path,
     step: str,
 ) -> None:
-    """The step falls due once both Lanes play. The first to finish leases no more while
+    """The step falls due once both Lanes play: the reprobe finds new Capabilities, or the
+    instance has a new version. The first to finish leases no more while
     the other plays on, its fastchess directory left alone."""
     await instance.register_stub_engine(stub_engine)
     _, token = await start(instance, batches=2 * LANES, tc=TWO_EACH)

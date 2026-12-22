@@ -64,8 +64,8 @@ WORKER_VERSION = version("plyforge-worker")
 # Seconds between progress reports while fastchess plays. A Perturbation of an SPSA
 # Batch is reported as soon as it is whole, as the reply gives the next one.
 REPORT_INTERVAL = 30.0
-# How often the worker probes its machine again, once no Lane plays, saying hello again
-# when its Capabilities changed.
+# How often the worker probes its machine again, before its next lease, saying hello
+# again once no Lane plays when its Capabilities changed.
 REPROBE_SECONDS = 600.0
 # Waits after a failure, before asking for work again.
 _RETRY_SECONDS = 30.0
@@ -289,7 +289,7 @@ class Lane:
     """The CPUs one Batch is leased to: it fetches the Batch's files, builds and benches
     both engines, plays its games and reports them. Its games and benches are pinned to
     `cpus`, or only counted by them where the worker can't pin. It runs on `machine`, as
-    probed when every Lane was last free. What the worker's Lanes share is in `shared`."""
+    last probed when it was leased. What the worker's Lanes share is in `shared`."""
 
     def __init__(self, shared: Shared, machine: Machine, cpus: CpuSet) -> None:
         self._shared = shared
@@ -624,7 +624,9 @@ class Worker:
         self._probe = probe
         self._machine: Machine | None = None
         self._probed_at = 0.0
-        # How often to probe the machine again, once no Lane plays.
+        # The machine as probed with new Capabilities, until the worker says hello with them.
+        self._changed_machine: Machine | None = None
+        # How often to probe the machine again, before the next lease.
         self.reprobe_seconds = REPROBE_SECONDS
         pgn_dir = self._home / "pgns"
         self._uploader = PgnUploader(self._instance, pgn_dir / "pending", config.url)
@@ -678,6 +680,7 @@ class Worker:
             Hello(name=self._config.name, version=WORKER_VERSION, capabilities=machine.capabilities)
         )
         self._machine = machine
+        self._changed_machine = None
         self._uploader.wake()
         self._retry_after = welcome.retry_after
         # A hello is a restart, with no Lane playing: any directory fastchess played
@@ -686,8 +689,18 @@ class Worker:
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
-    def _reprobe_due(self) -> bool:
-        return time.monotonic() - self._probed_at >= self.reprobe_seconds
+    async def _capabilities_changed(self) -> bool:
+        """Whether the machine has other Capabilities than the worker said hello with,
+        probing it again when that is due. Lanes may play meanwhile."""
+        due = time.monotonic() - self._probed_at >= self.reprobe_seconds
+        if due and self._machine is not None and self._changed_machine is None:
+            machine = await self._probe_machine()
+            if machine.capabilities == self._machine.capabilities:
+                self._machine = machine
+            else:
+                logger.info("The machine's Capabilities changed; saying hello again when free")
+                self._changed_machine = machine
+        return self._changed_machine is not None
 
     async def _current_machine(self) -> Machine:
         """The machine as last probed, probing again when that is due and saying hello
@@ -695,13 +708,8 @@ class Worker:
         which clears the worker's Blocks and the directories fastchess plays in."""
         if self._machine is None:
             await self.hello()
-        elif self._reprobe_due():
-            machine = await self._probe_machine()
-            if machine.capabilities != self._machine.capabilities:
-                logger.info("The machine's Capabilities changed; saying hello again")
-                await self.hello(machine)
-            else:
-                self._machine = machine
+        elif await self._capabilities_changed():
+            await self.hello(self._changed_machine)
         if self._machine is None:  # hello sets it
             raise RuntimeError("no Capabilities after hello")
         return self._machine
@@ -751,21 +759,26 @@ class Worker:
         on an SPSA test as many as its Lanes go on being leased. With no work, returns how
         long to wait before asking again.
 
-        First, while no Lane plays, the worker probes its machine again if that is due,
-        and relaunches as the instance's version when that differs from its own and
-        auto-update is on. Once either is due, its Lanes lease no more, so that they are
-        all free at once."""
+        First, while no Lane plays, the worker says hello again if its Capabilities
+        changed, and relaunches as the instance's version when that differs from its own
+        and auto-update is on. Once either is due, its Lanes lease no more, so that they
+        are all free at once. Probing the machine again only holds up the next lease, not
+        the Lanes that play."""
         machine = await self._current_machine()
         self._update_if_due()
 
         async def play(batch: Batch) -> None:
-            await Lane(self._shared, machine, batch.lane).play(batch)
+            # As last probed, which may be since the first Lane was leased.
+            await Lane(self._shared, self._machine or machine, batch.lane).play(batch)
+
+        async def step_due() -> bool:
+            return self._update_due() is not None or await self._capabilities_changed()
 
         lanes = Lanes(
             machine.capabilities.all_cpus,
             request=self._request_batch,
             play=play,
-            step_due=lambda: self._reprobe_due() or self._update_due() is not None,
+            step_due=step_due,
             rest_seconds=self._retry_after,
         )
         return await lanes.work()

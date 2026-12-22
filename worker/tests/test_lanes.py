@@ -76,12 +76,16 @@ class Script:
             await self._changed.wait()
 
 
+async def nothing_due() -> bool:
+    return False
+
+
 async def run(
     script: Script,
     during: Callable[[], Awaitable[None]],
     worker: CpuSet,
     *,
-    step_due: Callable[[], bool] = lambda: False,
+    step_due: Callable[[], Awaitable[bool]] = nothing_due,
     rest_seconds: float = LONG,
 ) -> float | None:
     """`Lanes.work` on the `worker`'s CPUs, with `during` running beside it."""
@@ -158,8 +162,55 @@ async def test_while_a_step_is_due_finished_lanes_wait_for_the_others() -> None:
         await anyio.wait_all_tasks_blocked()
         script.end(2)
 
-    assert await run(script, during, cpus(0, 1), step_due=lambda: due) is None
+    async def step_due() -> bool:
+        return due
+
+    assert await run(script, during, cpus(0, 1), step_due=step_due) is None
     assert len(script.asked) == 2  # noqa: PLR2004
+
+
+async def test_a_failed_check_for_steps_is_raised_once_every_lane_is_done() -> None:
+    script = Script(cpus(0), cpus(1))
+    finished = False
+
+    async def during() -> None:
+        nonlocal finished
+        await script.requests(1)
+        await anyio.wait_all_tasks_blocked()
+        finished = True
+        script.end(1)
+
+    async def step_due() -> bool:
+        raise OSError("can't run the compiler")
+
+    with pytest.raises(OSError, match="can't run the compiler"):
+        await run(script, during, cpus(0, 1), step_due=step_due)
+    assert finished
+
+
+async def test_cpus_freed_during_the_check_for_steps_are_asked_for_too() -> None:
+    script = Script(cpus(0), cpus(1), cpus(2), cpus(0, 1))
+    checking, checked = anyio.Event(), anyio.Event()
+
+    async def step_due() -> bool:
+        if len(script.asked) == 3:  # noqa: PLR2004  # the first Lane is done
+            checking.set()
+            await checked.wait()
+        return False
+
+    async def during() -> None:
+        await script.requests(3)
+        script.end(1)
+        await checking.wait()
+        script.end(2)
+        await anyio.wait_all_tasks_blocked()
+        checked.set()
+        await script.requests(4)
+        script.end(3)
+        script.end(4)
+
+    await run(script, during, cpus(0, 1, 2), step_due=step_due)
+    assert script.asked[3] == cpus(0, 1)
 
 
 async def test_a_lane_whose_games_fail_rests_while_the_others_play_on() -> None:

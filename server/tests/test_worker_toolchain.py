@@ -2,7 +2,7 @@
 
 The worker builds each side with the first compiler the Build profile accepts that it
 has, passing it to make as `CC=` and `CXX=`, and records it with the Batch. It probes
-its machine again once no Lane plays and says hello again when its Capabilities change.
+its machine again before a lease and says hello again when its Capabilities change.
 
 The probe's commands are answered from recorded output (`fake_toolchain`); the
 compilers make runs are small scripts on PATH that note each call and run the host's
