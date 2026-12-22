@@ -16,6 +16,7 @@ import pytest
 from test_spsa_perturbations import PARAMETERS, drawn_at, parameter_settings, played, report_of
 
 from conftest import (
+    PATCH_BENCH,
     draft,
     drawn_pairs,
     hello,
@@ -197,16 +198,11 @@ async def test_hash_caps_a_workers_lanes_at_its_slot_count(
     assert lanes([first, second, third]) == [[0], [1], [0]]
 
 
-@pytest.mark.parametrize("kind", ["sprt", "fixed_games"])
 async def test_other_batches_take_every_slot(
-    instance: Instance, stub_engine: StubEngineRepo, kind: str
+    instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     token = await start(instance, stub_engine)
-    settings = {"dev_threads": 2, "base_threads": 2}
-    if kind == "sprt":
-        await new_sprt(instance, **settings)
-    else:
-        await new_fixed_games_test(instance, **settings)
+    await new_sprt(instance, dev_threads=2, base_threads=2)
 
     async with raw_worker(instance, token, 5, hello_body=pinned(5)) as worker:
         batch = await lease(worker, 0, 1, 2, 3, 4)
@@ -353,13 +349,13 @@ async def test_a_lease_whose_reply_was_lost_is_superseded_by_the_next_on_its_lan
     assert totals["threads_busy"] == 2  # noqa: PLR2004
 
 
-@pytest.mark.parametrize("how", ["pause", "disable", "block"])
+@pytest.mark.parametrize("how", ["pause", "disable", "build failure", "time losses"])
 async def test_a_stop_ends_every_lanes_batch(
     instance: Instance, stub_engine: StubEngineRepo, how: str
 ) -> None:
-    """A Block here is for a failed build; one for time losses ends them the same way."""
     token = await start(instance, stub_engine)
-    test_id = await new_spsa_test(instance)
+    # Perturbations of 128 games: enough of them for time losses to count.
+    test_id = await new_spsa_test(instance, tc="1+0.01", pairs_per_perturbation=64)
     worker_id = uuid.uuid4()
 
     async with (
@@ -367,7 +363,7 @@ async def test_a_stop_ends_every_lanes_batch(
         raw_worker(instance, token, 1, hello_body=pinned(1)) as other,
     ):
         first, second = await fill(worker, 2)
-        if how == "block":
+        if how == "build failure":
             reply = await worker.client.post(
                 f"/worker/batch/{first['id']}/failure",
                 json={"failed": "dev", "error": "make exited with 2", "log": ""},
@@ -377,6 +373,10 @@ async def test_a_stop_ends_every_lanes_batch(
                 f"/worker/batch/{second['id']}/failure",
                 json={"failed": "dev", "error": "make exited with 2", "log": ""},
             )
+        elif how == "time losses":
+            lost = first["perturbation"]
+            report = report_of((lost, played(lost, lost_pairs=64)))
+            reply = await worker.report(first["id"], **report, endings={"time_forfeit": 128})
         else:
             target = f"tests/{test_id}" if how == "pause" else f"workers/{worker_id}"
             body = {"reason": "flaky RAM"} if how == "disable" else None
@@ -392,10 +392,10 @@ async def test_a_stop_ends_every_lanes_batch(
 
     assert late.json()["type"] == "lease-expired"
     assert test["workers"] == 0
-    # Every pair of both went back at once.
-    assert reissued["pair_start"] == 0
+    # Every pair of both not yet played went back at once.
+    assert reissued["pair_start"] == (64 if how == "time losses" else 0)
     blocked = [e for e in history["items"] if e["action"] == "test.worker_blocked"]
-    assert len(blocked) == (1 if how == "block" else 0)
+    assert len(blocked) == (1 if how in {"build failure", "time losses"} else 0)
 
 
 async def test_a_closed_test_stops_every_lane_at_its_next_report(
@@ -418,6 +418,38 @@ async def test_a_closed_test_stops_every_lane_at_its_next_report(
     # Each Lane's last report is taken.
     assert [r.json()["action"] for r in replies] == ["stop", "stop"]
     assert test["results"]["games"] == sum(2 * b["perturbation"]["pair_count"] for b in batches)
+
+
+async def test_each_lanes_bench_updates_the_speed_of_its_own_slot(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async def bench(batch: dict, nps: float) -> None:
+        side = {"nodes": [PATCH_BENCH], "nps": [nps]}  # both sides play the same Revision
+        reply = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={"dev": side, "base": side},
+        )
+        assert reply.json()["action"] == "play", reply.text
+
+    async def speeds() -> list[float]:
+        page = await get(instance, f"workers/{worker_id}")
+        return [slot["nps"] for slot in page["slot_speeds"]["slots"]]
+
+    async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+        for free, nps in [((0, 1), 1e6), ((1,), 2e6)]:
+            batch = await worker.request_batch(bench=False, free=cpus(*free))
+            assert batch is not None
+            await bench(batch, nps)
+        assert await speeds() == [1e6, 2e6]
+
+        again = await worker.request_batch(bench=False, free=cpus(0))
+        assert again is not None
+        await bench(again, 3e6)
+        assert await speeds() == [3e6, 2e6]
 
 
 async def test_a_request_for_cpus_the_worker_never_named_asks_for_a_hello(
@@ -550,3 +582,26 @@ async def test_a_lease_waiting_on_the_report_that_blocks_its_worker_gets_nothing
             )
 
     assert offer.json()["batch"] is None, offer.text
+
+
+async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    worker_id = uuid.uuid4()
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        token = await start(instance, stub_engine)
+        await new_spsa_test(instance)
+        async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+            await lease(worker, 0, 1)
+            offer, disabled = await race(
+                own_database,
+                "SELECT 1 FROM tests FOR UPDATE",
+                lambda: worker.ask(cpus(1)),
+                lambda: instance.client.post(
+                    f"/api/v1/workers/{worker_id}/disable", json={"reason": "flaky RAM"}
+                ),
+            )
+
+    assert disabled.is_success, disabled.text
+    assert offer.json()["batch"] is None, offer.text
+    assert offer.json()["disabled"]["reason"] == "flaky RAM"

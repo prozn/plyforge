@@ -895,9 +895,9 @@ class Worker(Base):
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
-    # Its latest bench's nodes per second on each game slot, in slot order: the mean of
-    # Dev's and Base's. None until it benches, and again when a restart changes its
-    # slots.
+    # The nodes per second of the latest bench on each game slot, in slot order: the mean
+    # of Dev's and Base's. Each Lane benches its own slots. None until it benches, and
+    # again when a restart changes its slots.
     slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
     # Whether webhooks were told it went offline since it was last seen. Every call it
     # makes clears it.

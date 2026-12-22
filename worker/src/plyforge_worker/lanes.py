@@ -25,7 +25,7 @@ _OF_THE_WORKER = frozenset(
 )
 
 
-def _passes(error: Exception) -> bool:
+def _others_may_play_on(error: Exception) -> bool:
     """Whether the worker's other Lanes may play on after `error`: its fastchess failed,
     the instance couldn't be reached, or it refused that one call."""
     if isinstance(error, InstanceProblem):
@@ -119,7 +119,7 @@ class Lanes:
         try:
             return await self._request(free)
         except Exception as error:  # raised by `work` once every Lane is done
-            if self._lanes and _passes(error):
+            if self._lanes and _others_may_play_on(error):
                 logger.warning("Can't ask for a Batch (%s); asking again later", error)
             else:
                 self._fail(error)
@@ -129,7 +129,7 @@ class Lanes:
         try:
             await self._play(batch)
         except Exception as error:  # raised by `work` once every Lane is done
-            if len(self._lanes) > 1 and _passes(error):
+            if len(self._lanes) > 1 and _others_may_play_on(error):
                 detail = f"\n{error.log}" if isinstance(error, GamesError) else ""
                 logger.error("Batch %d: %s%s", batch.id, error, detail)
                 await anyio.sleep(self._rest_seconds)

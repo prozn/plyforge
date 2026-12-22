@@ -535,6 +535,21 @@ async def _lock_open_test(
     return test
 
 
+async def _disabled_offer(
+    db: AsyncSession, worker: models.Worker, now: datetime
+) -> BatchOffer | None:
+    """What a disabled worker is offered: no Batch, and to ask again in about 5 minutes.
+    None while it is enabled, as read again here."""
+    await db.refresh(worker)
+    if (disabled := await disabled_notice(db, worker)) is None:
+        return None
+    _seen(worker, now)
+    await db.commit()
+    return BatchOffer(
+        retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
+    )
+
+
 async def offer_batch(
     db: AsyncSession, services: Services, worker: models.Worker, free: CpuSet
 ) -> BatchOffer:
@@ -555,15 +570,10 @@ async def offer_batch(
 
     A disabled worker gets no Batch, and is told to ask again in about 5 minutes."""
     await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
-    # Read again once offers take turns: it may have been disabled while this waited.
-    await db.refresh(worker)
     now = services.clock.now()
-    if (disabled := await disabled_notice(db, worker)) is not None:
-        _seen(worker, now)
-        await db.commit()
-        return BatchOffer(
-            retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
-        )
+    # Checked once offers take turns: it may have been disabled while this waited.
+    if (disabled := await _disabled_offer(db, worker, now)) is not None:
+        return disabled
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
     free = _free_cpus(capabilities, free)
@@ -599,6 +609,9 @@ async def offer_batch(
         test = await _lock_open_test(db, test_id, worker.id)
         if test is None:
             continue
+        # Again, now that another Lane's report can't be ending the worker's leases here.
+        if (disabled := await _disabled_offer(db, worker, now)) is not None:
+            return disabled
         lane = _lane_for(test, capabilities, free, len(playing))
         if lane is None:
             continue
@@ -812,6 +825,12 @@ def _record_end(
     audit.record_test_event(db, now, action, test, details)
 
 
+def _no_such_batch() -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND, ProblemType.BATCH_NOT_FOUND, "This worker has no such Batch."
+    )
+
+
 async def workers_batch(
     db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
 ) -> tuple[models.Batch, models.Test, datetime]:
@@ -826,14 +845,14 @@ async def workers_batch(
             models.Batch.id == batch_id, models.Batch.worker_id == worker.id
         )
     )
+    if test_id is None:
+        raise _no_such_batch()
     # Offers hold the test's lock while they decide which leases ran out, so read the
     # clock only once holding it: a lease an offer already reissued stays expired.
-    test = await db.get(models.Test, test_id or 0, with_for_update=True, populate_existing=True)
+    test = await db.get(models.Test, test_id, with_for_update=True, populate_existing=True)
     batch = await db.get(models.Batch, batch_id, with_for_update=True, populate_existing=True)
     if test is None or batch is None:  # deleted, perhaps while this waited
-        raise Problem(
-            HTTPStatus.NOT_FOUND, ProblemType.BATCH_NOT_FOUND, "This worker has no such Batch."
-        )
+        raise _no_such_batch()
     await db.refresh(worker)
     now = services.clock.now()
     _seen(worker, now)

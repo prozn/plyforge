@@ -194,11 +194,12 @@ async def test_a_stop_reaches_every_lane(
     staging = Staging(pause_after=1, pause_seconds=60.0)
 
     async with start_worker(token, threads=LANES, transport=traffic, staging=staging) as worker:
+        # Only how soon a Lane hears of the stop: any interval well below the limit does.
         worker.report_interval = 0.2
         with anyio.fail_after(30):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(worker.work_once)
-                while True:
+                while True:  # nothing but its record tells that a fastchess started
                     if len(recorded_runs(tmp_path)) == LANES:
                         break
                     await anyio.sleep(0.02)

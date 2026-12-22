@@ -192,7 +192,11 @@ def _handshake(cmd: str) -> list[int]:
             [cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         ) as engine:
             cpus = _cpus_of(engine.pid)
-            output, _ = engine.communicate("uci\nquit\n", timeout=10)
+            try:
+                output, _ = engine.communicate("uci\nquit\n", timeout=10)
+            except subprocess.TimeoutExpired:
+                engine.kill()  # or leaving the block waits for it for ever
+                raise
     except OSError as error:
         _fail(f"cannot start engine {cmd}: {error}")
         return []
