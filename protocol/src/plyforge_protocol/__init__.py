@@ -56,11 +56,17 @@ and why: a report or bench says `stop`, and the Batch's lease ends as for a paus
 reported pairs kept and the rest back to the test. A `BatchOffer` holds no Batch and a
 `retry_after` of about 5 minutes: keep asking at that pace.
 
-A Batch of an SPSA test carries `perturbations` that tile its pairs in order. Play
-each one's pairs with its option values, and report it, with the signs it was issued
-with and its results, once all its pairs are played: a report counts the pairs of
-whole Perturbations only. Once the lease runs out, the pairs of every Perturbation
-not yet reported go back to the test, to be played again with fresh signs.
+A Batch of an SPSA test is played one Perturbation at a time, each drawn only when the
+worker is about to play it. The Batch carries its first `perturbation`, which starts at
+its first pair. Play its pairs with its option values, and once all of them are played,
+report it with its signs and results: a report counts the pairs of whole Perturbations
+only. The reply that says `continue` carries the `perturbation` to play next, the first
+the Batch has left, or none once the Batch has no more. It is drawn when the report that
+finishes the one before is applied, and stays the same until it is finished, so a
+retried report, or one sent while it is played, gets the same one back. A report that
+lists a Perturbation not yet drawn gets `report-invalid`. Once the lease runs out, the
+pairs of every Perturbation not yet reported go back to the test, to be played again
+with fresh signs.
 
 Every call carries `Authorization: Bearer <worker token>` plus the `WORKER_ID_HEADER`
 and `PROTOCOL_VERSION_HEADER` headers. Every reply, refused or not, carries the
@@ -98,7 +104,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 18
+PROTOCOL_VERSION = 19
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -517,9 +523,9 @@ class Batch(Message):
     # SHA-256: fetch them from `GET /worker/files/{sha256}` before building.
     files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
     book: BookSpec | None = None
-    # An SPSA test's Perturbations, which tile the Batch's pairs in order; empty for
-    # other tests.
-    perturbations: list[Perturbation] = Field(default_factory=list)
+    # An SPSA test's first Perturbation to play, from the Batch's first pair; the reply to
+    # the report that finishes it carries the next. None for other tests.
+    perturbation: Perturbation | None = None
     # Whether the test saves PGNs: if so, upload the games of the pairs reported
     # finished once the final report is in, with `PUT /worker/batch/{id}/pgn`.
     save_pgns: bool = False
@@ -538,16 +544,12 @@ class Batch(Message):
         return self
 
     @model_validator(mode="after")
-    def _perturbations_tile_the_pairs(self) -> Batch:
-        if not self.perturbations:
-            return self
-        start = self.pair_start
-        for perturbation in self.perturbations:
-            if perturbation.pair_start != start:
-                raise ValueError("perturbations must tile the Batch's pairs in order")
-            start += perturbation.pair_count
-        if start != self.pair_start + self.pair_count:
-            raise ValueError("perturbations must tile the Batch's pairs in order")
+    def _perturbation_starts_the_batch(self) -> Batch:
+        first = self.perturbation
+        if first is not None and (
+            first.pair_start != self.pair_start or first.pair_count > self.pair_count
+        ):
+            raise ValueError("perturbation must cover the Batch's first pairs")
         return self
 
 
@@ -811,10 +813,10 @@ class PairResults(Message):
 
 class PerturbationResult(PairResults):
     """A Perturbation whose pairs were all played, from Dev's point of view, with the
-    signs it was issued with."""
+    signs it was drawn with."""
 
     id: int
-    # Each parameter's sign, by name, as the Perturbation was issued.
+    # Each parameter's sign, by name, as the Perturbation was drawn.
     signs: Annotated[dict[OptionName, Sign], Field(min_length=1)]
 
 
@@ -839,6 +841,9 @@ class ReportReply(Message):
     lease_seconds: float
     # Set, with `stop`, when the worker is disabled.
     disabled: Disabled | None = None
+    # With `continue`, the Perturbation of an SPSA Batch to play now or next: the first
+    # not yet reported finished. None when the Batch has no more, and for other tests.
+    perturbation: Perturbation | None = None
 
 
 __all__ = [

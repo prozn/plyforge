@@ -13,7 +13,7 @@ type Batch = {
   test_id: number;
   pair_start: number;
   concurrency: number;
-  perturbations: Perturbation[];
+  perturbation: Perturbation | null;
 };
 // The stub engine's bench on `main`, which both sides of the test play.
 const STUB_BENCH = 1234567;
@@ -29,7 +29,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
       // PROTOCOL_VERSION in protocol/src/plyforge_protocol/__init__.py.
-      "X-Plyforge-Protocol-Version": "18",
+      "X-Plyforge-Protocol-Version": "19",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -239,11 +239,14 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
   await expect(table.getByRole("row", { name: /Aggression/ })).toContainText("100");
   await page.evaluate(() => document.body.setAttribute("data-loaded-once", "yes"));
 
-  const [first, second] = batch.perturbations;
-  if (!first || !second) throw new Error("the Batch has fewer than two Perturbations");
+  const first = batch.perturbation;
+  if (!first) throw new Error("the Batch has no Perturbation");
   const reportOf = (perturbations: Perturbation[]) =>
     worker.post(`/worker/batch/${batch.id}/report`, { data: perturbationsReport(perturbations) });
-  expect((await reportOf([first])).ok()).toBe(true);
+  const reply = await reportOf([first]);
+  expect(reply.ok()).toBe(true);
+  const second: Perturbation | null = (await reply.json()).perturbation;
+  if (!second) throw new Error("the Batch has no second Perturbation");
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 2 of 100");
   // The first sample draws Aggression's line from Iteration 0.
   await expect.poll(() => pixelsOf(page, "spsa-chart", FIRST_PARAMETER)).toBeGreaterThan(0);

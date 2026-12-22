@@ -32,7 +32,7 @@ from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, EngineBuilds
 from plyforge_worker.fastchess import FastchessBinary
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
-from plyforge_worker.games import GamesError, PairTally, fastchess_command, play, tally_for
+from plyforge_worker.games import GamesError, PairTally, Part, fastchess_command, play, tally_for
 from plyforge_worker.instance import InstanceClient, InstanceProblem
 from plyforge_worker.pending import PendingPgns
 from plyforge_worker.pgns import kept_games
@@ -44,16 +44,16 @@ if TYPE_CHECKING:
 
     from anyio.abc import TaskGroup
 
-    from plyforge_protocol import Batch, BuildSpec, Disabled, ReportReply, Side
+    from plyforge_protocol import Batch, BuildSpec, Disabled, Perturbation, ReportReply, Side
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
-    from plyforge_worker.games import BatchTally, Part, RunTime
+    from plyforge_worker.games import BatchTally, RunTime
 
 logger = logging.getLogger(__name__)
 
 WORKER_VERSION = version("plyforge-worker")
 # Seconds between progress reports while fastchess plays. A Perturbation of an SPSA
-# Batch is reported as soon as it is whole.
+# Batch is reported as soon as it is whole, as the reply gives the next one.
 REPORT_INTERVAL = 30.0
 # How often the worker probes its machine again between Batches, saying hello again
 # when its Capabilities changed.
@@ -189,15 +189,23 @@ async def _deliver[T](batch_id: int, what: str, send: Callable[[], Awaitable[T]]
 @dataclass
 class _BatchInPlay:
     """A Batch while the worker plays it: its tally, the event that stops play when a
-    report reply or a lost lease says so, and the PGN files of its fastchess runs."""
+    report reply or a lost lease says so, what the instance last answered, and the PGN
+    files of its fastchess runs."""
 
     batch: Batch
     tally: BatchTally
     stop: anyio.Event = field(default_factory=anyio.Event)
+    # The pairs the instance last accepted as finished: their games are uploaded, even
+    # when a later report is refused, as after a pause.
+    reported: set[int] = field(default_factory=set)
     # A test that saves PGNs adds each fastchess run's PGN file.
     pgn_runs: list[PgnRun] = field(default_factory=list)
     # Set to report before the interval is up, and when play is over.
     _wake: anyio.Event = field(default_factory=anyio.Event)
+    # The Perturbation the last reply gave to play, for an SPSA Batch.
+    _upcoming: Perturbation | None = None
+    # Set, and replaced, at each reply, and when play is to stop.
+    _answered: anyio.Event = field(default_factory=anyio.Event)
 
     @classmethod
     def of(cls, batch: Batch) -> _BatchInPlay:
@@ -215,12 +223,42 @@ class _BatchInPlay:
             await self._wake.wait()
         self._wake = anyio.Event()
 
+    def accepted(self, finished: set[int], reply: ReportReply) -> None:
+        """The instance answered a report that finished the pairs `finished`."""
+        self.reported = finished
+        self._upcoming = reply.perturbation
+        self._answer()
+
+    def stop_playing(self) -> None:
+        """Stop fastchess, and play nothing more."""
+        self.stop.set()
+        self._answer()
+
+    def _answer(self) -> None:
+        self._answered.set()
+        self._answered = anyio.Event()
+
+    async def _next_part(self) -> Part | None:
+        """Report what is played so far and wait for the reply that takes it in, however
+        long the instance can't be reached. Returns the Perturbation it gives to play
+        next, or None when it gives none or play is to stop.
+
+        A report already on its way when the last Perturbation ended doesn't count it, so
+        the reply to that one is passed over: it may name the Perturbation just played."""
+        self.report_now()
+        while not self.stop.is_set() and self.reported != self.tally.finished:
+            await self._answered.wait()
+        if self.stop.is_set() or self._upcoming is None:
+            return None
+        return Part.of(self._upcoming)
+
     async def play_parts(self, run: Callable[[Part, PairTally], Awaitable[None]]) -> None:
-        """Play each part of the Batch with `run`, in order, until `stop` is set or one
-        is cut short, reporting promptly as each one counts."""
-        for part, pairs in self.tally.parts():
-            if self.stop.is_set():
-                return
+        """Play the Batch with `run`, part by part, until all its pairs are played, `stop`
+        is set or a part is cut short. An SPSA Batch's parts are its Perturbations, each
+        given by the reply to the report of the one before; a plain Batch has one."""
+        part: Part | None = Part.first_of(self.batch)
+        while part is not None and not self.stop.is_set():
+            pairs = self.tally.start(part)
             await run(part, pairs)
             if not self.tally.add(part, pairs):
                 if not self.stop.is_set():
@@ -232,7 +270,9 @@ class _BatchInPlay:
                         part.pair_count,
                     )
                 return
-            self.report_now()
+            if part.pair_start + part.pair_count == self.batch.pair_start + self.batch.pair_count:
+                return  # the Batch's last pairs: its final report counts them
+            part = await self._next_part()
 
 
 class Shared:
@@ -307,9 +347,6 @@ class Lane:
         played = anyio.Event()
         dropped = False
         refused: InstanceProblem | None = None
-        # The pairs the instance last accepted as finished: their games are uploaded,
-        # even when a later report is refused, as after a pause. `_report` keeps it.
-        reported: set[int] = set()
 
         async def report_regularly() -> None:
             nonlocal dropped, refused
@@ -318,14 +355,14 @@ class Lane:
                 if played.is_set():
                     return
                 try:
-                    reply = await self._report(batch, playing.tally, reported)
+                    reply = await self._report(playing)
                 except InstanceProblem as problem:
                     refused = problem
-                    playing.stop.set()
+                    playing.stop_playing()
                     return
                 if reply is None or reply.action != "continue":
                     dropped = reply is None
-                    playing.stop.set()
+                    playing.stop_playing()
                     return
 
         # Reports run beside the downloads, builds and games from the start, so the
@@ -349,11 +386,11 @@ class Lane:
                 raise refused
             # The pairs finished before a failure count too.
             if not dropped and (failure is None or tally.finished):
-                reply = await self._report(batch, tally, reported)
+                reply = await self._report(playing)
                 if reply is not None and failure is None:
                     logger.info("Batch %d: done, %d pairs", batch.id, len(tally.finished))
         finally:
-            await self._send_pgn(batch, playing.pgn_runs, reported)
+            await self._send_pgn(batch, playing.pgn_runs, playing.reported)
         if failure is not None:
             raise failure
 
@@ -581,23 +618,21 @@ class Lane:
             raise problem
         logger.warning("Batch %d: dropped, %s", batch.id, problem.detail)
 
-    async def _report(
-        self, batch: Batch, tally: BatchTally, reported: set[int]
-    ) -> ReportReply | None:
+    async def _report(self, playing: _BatchInPlay) -> ReportReply | None:
         """Send the cumulative report, retrying for as long as the instance can't take it,
-        and once it is accepted make `reported` the pairs it finished.
+        and once it is accepted tell `playing` which pairs it finished and the reply.
 
         Returns None when the Batch is no longer this worker's, such as after its lease
         ran out: its unfinished pairs are someone else's now.
         """
-        report = tally.report()
-        finished = set(tally.finished)
+        batch = playing.batch
+        report = playing.tally.report()
+        finished = set(playing.tally.finished)
         reply = await _deliver(
             batch.id, "report", lambda: self._shared.instance.report(batch.id, report)
         )
         if reply is not None:
-            reported.clear()
-            reported.update(finished)
+            playing.accepted(finished, reply)
             if reply.disabled is not None:
                 _log_disabled(reply.disabled)
         return reply

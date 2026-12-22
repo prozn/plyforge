@@ -10,7 +10,7 @@ _SIGNS: tuple[Sign, Sign] = (1, -1)
 
 
 class Draws(Protocol):
-    """Random draws for issuing Perturbations."""
+    """Random draws for Perturbations."""
 
     def sign(self) -> Sign:
         """Which way a Perturbation nudges one parameter for Dev: 1 or -1, evenly."""

@@ -41,6 +41,7 @@ from plyforge_protocol import (
     Hello,
     NetworkSpec,
     PairResults,
+    Perturbation,
     PlayBatch,
     ProblemType,
     Report,
@@ -525,15 +526,14 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
 async def _lease(
     db: AsyncSession, services: Services, test: models.Test, batch: models.Batch
 ) -> BatchOffer:
-    """Store the Batch, with fresh Perturbations for an SPSA test, and offer it."""
+    """Store the Batch and offer it. An SPSA test's is split into Perturbations, with only
+    the first drawn."""
     if test.spsa is not None:
-        batch.perturbations = tuning.issue(
-            test.spsa, _batch_pairs(batch), batch.concurrency, services.draws
-        )
+        batch.perturbations = tuning.split(test.spsa, _batch_pairs(batch), batch.concurrency)
     db.add(batch)
     if test.state == models.TestState.PENDING:
         test.state = models.TestState.RUNNING
-    await db.flush()
+    await db.flush()  # the Batch and its Perturbations get their IDs
     book = _book_spec(test)
     offer = Batch(
         id=batch.id,
@@ -558,12 +558,23 @@ async def _lease(
         files=batch_files(test),
         book=book,
         save_pgns=test.save_pgns,
-        perturbations=[]
-        if test.spsa is None
-        else tuning.protocol_perturbations(test.spsa, batch.perturbations),
+        perturbation=_next_perturbation(services, test, batch),
     )
     await db.commit()
     return BatchOffer(batch=offer)
+
+
+def _next_perturbation(
+    services: Services, test: models.Test, batch: models.Batch
+) -> Perturbation | None:
+    """The Perturbation the Batch's worker plays next, drawn if it wasn't yet, which the
+    caller commits; None when the Batch has no more, or its test isn't SPSA."""
+    if test.spsa is None:
+        return None
+    perturbation = tuning.next_to_play(test.spsa, batch, services.draws)
+    if perturbation is None:
+        return None
+    return tuning.protocol_perturbation(test.spsa, perturbation)
 
 
 def _invalid(detail: str) -> Problem:
@@ -981,7 +992,9 @@ async def record_report(
 
     In an SPSA test, each Perturbation the report finishes for the first time is applied
     once, in the same transaction that stores the report, and only whole Perturbations
-    count: the report's finished pairs and totals must be exactly theirs.
+    count: the report's finished pairs and totals must be exactly theirs. Unless the
+    worker is told to stop, the reply carries the Batch's next Perturbation, drawn once
+    this report is applied, or as an earlier report already drew it.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     finished = _finished_pairs(batch, report)
@@ -1020,6 +1033,7 @@ async def record_report(
                 await services.webhooks.emit(db, models.WebhookEventType.TEST_FINISHED, test=test)
     disabled = await disabled_notice(db, worker)
     stop = test.state not in models.OPEN_STATES or disabled is not None
+    perturbation = None
     # Blocked even once the test has finished, so the workers table shows the machine.
     if (block := _time_loss_block(test, worker.id)) is not None:
         await _block(db, services, worker, batch, block, now=now)
@@ -1032,9 +1046,12 @@ async def record_report(
         if stop:
             # Closed: the worker stops, though its lease runs on for its last report.
             _mark_ended(batch, now, models.BatchEnd.STOPPED)
+        else:
+            perturbation = _next_perturbation(services, test, batch)
         await db.commit()
     return ReportReply(
         action="stop" if stop else "continue",
         lease_seconds=LEASE.total_seconds(),
         disabled=disabled,
+        perturbation=perturbation,
     )

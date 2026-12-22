@@ -1,11 +1,12 @@
-"""An SPSA test's stored state: issuing its Perturbations and applying their results.
+"""An SPSA test's stored state: drawing its Perturbations and applying their results.
 
 The maths is in `plyforge.spsa`; this module keeps it in the database. Each Batch of
-an SPSA test gets Perturbations that tile its pairs. Each is drawn here, with its signs,
-the schedule index k it is issued at and both sides' exact option values, and stored
-before the worker sees it. A report then applies each Perturbation whose pairs it
-finished, once, at its stored k and with its stored signs, so neither the k nor the
-signs ever come from the worker.
+an SPSA test gets Perturbations that tile its pairs, stored undrawn. Each is drawn here
+when its worker is about to play it, the first with the lease and each later one with
+the report that finishes the one before: its signs, the schedule index k and both sides'
+exact option values, stored before the worker sees them. A report then applies each
+Perturbation whose pairs it finished, once, at its stored k and with its stored signs,
+so neither the k nor the signs ever come from the worker.
 """
 
 from dataclasses import dataclass
@@ -118,7 +119,7 @@ def _schedule(state: models.SpsaState) -> spsa.Schedule:
 @dataclass(frozen=True)
 class CurrentParameter:
     """One parameter as an SPSA test has it now: θ and the magnitude c_k its next
-    Perturbation is issued with."""
+    Perturbation is drawn with."""
 
     name: str
     value: float
@@ -127,7 +128,7 @@ class CurrentParameter:
 
 def current_parameters(state: models.SpsaState, last_iteration: int) -> list[CurrentParameter]:
     """Each parameter's θ and c_k, in order. k is the Iteration the next Perturbation
-    is issued at, or `last_iteration`, the test's budget, once it has played them all."""
+    is drawn at, or `last_iteration`, the test's budget, once it has played them all."""
     schedule = _schedule(state)
     k = min(state.iterations + 1, last_iteration)
     return [
@@ -150,57 +151,64 @@ def batch_pairs(state: models.SpsaState, concurrency: int, target: int) -> int:
     return max(1, target // size) * size
 
 
-def issue(
-    state: models.SpsaState, pairs: range, concurrency: int, draws: Draws
-) -> list[models.Perturbation]:
-    """Fresh Perturbations tiling `pairs`, each covering the state's pairs per
-    Perturbation, the last shortened to fit, and all issued at the next Iteration. Each
-    Perturbation's signs and rounding come from `draws`, parameter by parameter."""
+def split(state: models.SpsaState, pairs: range, concurrency: int) -> list[models.Perturbation]:
+    """Undrawn Perturbations tiling `pairs`, each covering the state's pairs per
+    Perturbation, the last shortened to fit."""
+    size = perturbation_pairs(state, concurrency)
+    return [
+        models.Perturbation(pair_start=start, pair_count=min(size, pairs.stop - start))
+        for start in range(pairs.start, pairs.stop, size)
+    ]
+
+
+def next_to_play(
+    state: models.SpsaState, batch: models.Batch, draws: Draws
+) -> models.Perturbation | None:
+    """The Batch's first Perturbation not yet applied, drawn now unless it already was, so
+    asking again gives the same one; None when all are applied.
+
+    It is drawn from the current θ, at the next Iteration. Its signs and rounding come
+    from `draws`, parameter by parameter. The caller holds the test's lock, so no other
+    result is applied meanwhile."""
+    perturbation = next((p for p in batch.perturbations if p.accepted_at is None), None)
+    if perturbation is not None and perturbation.drawn is None:
+        perturbation.drawn = _draw(state, draws)
+    return perturbation
+
+
+def _draw(state: models.SpsaState, draws: Draws) -> models.Draw:
     schedule = _schedule(state)
     k = state.iterations + 1
-    size = perturbation_pairs(state, concurrency)
-    issued = []
-    for start in range(pairs.start, pairs.stop, size):
-        signs = [draws.sign() for _ in schedule.parameters]
-        fractions = [draws.fraction() for _ in schedule.parameters]
-        options = schedule.perturb(state.theta, k=k, signs=signs, draws=fractions)
-        issued.append(
-            models.Perturbation(
-                k=k,
-                signs=[int(sign) for sign in signs],
-                dev_options=list(options.dev),
-                base_options=list(options.base),
-                pair_start=start,
-                pair_count=min(size, pairs.stop - start),
+    signs = [draws.sign() for _ in schedule.parameters]
+    fractions = [draws.fraction() for _ in schedule.parameters]
+    options = schedule.perturb(state.theta, k=k, signs=signs, draws=fractions)
+    return models.Draw(k, [int(sign) for sign in signs], list(options.dev), list(options.base))
+
+
+def protocol_perturbation(
+    state: models.SpsaState, perturbation: models.Perturbation
+) -> Perturbation:
+    """A stored Perturbation, once drawn, as it is sent to the worker: each parameter by
+    name, with its sign and values. Raises ValueError for an undrawn one."""
+    drawn = perturbation.drawn
+    if drawn is None:
+        msg = f"Perturbation {perturbation.id} is not drawn"
+        raise ValueError(msg)
+    return Perturbation(
+        id=perturbation.id,
+        pair_start=perturbation.pair_start,
+        pair_count=perturbation.pair_count,
+        parameters=[
+            PerturbedParameter(name=p.name, sign=sign, dev=dev, base=base)
+            for p, sign, dev, base in zip(
+                stored_parameters(state),
+                _signs(drawn.signs),
+                drawn.dev_options,
+                drawn.base_options,
+                strict=True,
             )
-        )
-    return issued
-
-
-def protocol_perturbations(
-    state: models.SpsaState, perturbations: Iterable[models.Perturbation]
-) -> list[Perturbation]:
-    """Stored Perturbations as their Batch carries them to the worker: each parameter
-    by name, with its sign and values."""
-    names = [p.name for p in stored_parameters(state)]
-    return [
-        Perturbation(
-            id=perturbation.id,
-            pair_start=perturbation.pair_start,
-            pair_count=perturbation.pair_count,
-            parameters=[
-                PerturbedParameter(name=name, sign=sign, dev=dev, base=base)
-                for name, sign, dev, base in zip(
-                    names,
-                    _signs(perturbation.signs),
-                    perturbation.dev_options,
-                    perturbation.base_options,
-                    strict=True,
-                )
-            ],
-        )
-        for perturbation in perturbations
-    ]
+        ],
+    )
 
 
 def _signs(values: Iterable[int]) -> tuple[Sign, ...]:
@@ -217,22 +225,49 @@ def _signs(values: Iterable[int]) -> tuple[Sign, ...]:
 
 
 class ResultsError(ValueError):
-    """A report's Perturbations don't fit the Batch, the signs it was issued with or the
+    """A report's Perturbations don't fit the Batch, the signs they were drawn with or the
     report's own totals."""
+
+
+@dataclass(frozen=True)
+class Finished:
+    """A Perturbation a report finishes for the first time, as it was drawn, and its
+    result."""
+
+    perturbation: models.Perturbation
+    drawn: models.Draw
+    result: PerturbationResult
 
 
 def _pairs(perturbation: models.Perturbation) -> range:
     return range(perturbation.pair_start, perturbation.pair_start + perturbation.pair_count)
 
 
+def _drawn_and_whole(
+    perturbation: models.Perturbation, result: PerturbationResult, names: list[str]
+) -> models.Draw:
+    """What the Perturbation was drawn with, once the result fits it: all its pairs, played
+    with its signs for the parameters `names`. Raises ResultsError otherwise."""
+    drawn = perturbation.drawn
+    if drawn is None:
+        raise ResultsError(f"Perturbation {result.id} is not drawn yet.")
+    if result.signs != dict(zip(names, _signs(drawn.signs), strict=True)):
+        raise ResultsError(f"Perturbation {result.id} has other signs than it was drawn with.")
+    if result.pairs != perturbation.pair_count:
+        raise ResultsError(f"Perturbation {result.id} counts other pairs than its own.")
+    if not result.counts_agree():
+        raise ResultsError(f"Perturbation {result.id}'s game counts don't match its pairs.")
+    return drawn
+
+
 def finished_perturbations(
     state: models.SpsaState | None, batch: models.Batch, report: Report, finished: set[int]
-) -> list[tuple[models.Perturbation, PerturbationResult]]:
+) -> list[Finished]:
     """The Perturbations the report finishes for the first time, with their results.
 
     A Batch of an SPSA test counts whole Perturbations only: the report's `finished`
-    pairs must be exactly those of the Perturbations it lists, each played with the
-    signs it was issued with, and its totals theirs. A Perturbation already applied
+    pairs must be exactly those of the Perturbations it lists, each drawn and played
+    with the signs it was drawn with, and its totals theirs. A Perturbation already applied
     must have the same result as before. Raises ResultsError for a report that breaks
     any of these, and for one that lists Perturbations in another test's Batch."""
     if state is None or not batch.perturbations:
@@ -240,25 +275,20 @@ def finished_perturbations(
             raise ResultsError("The Batch has no Perturbations to report.")
         return []
     names = [p.name for p in stored_parameters(state)]
-    issued = {perturbation.id: perturbation for perturbation in batch.perturbations}
+    stored = {perturbation.id: perturbation for perturbation in batch.perturbations}
     seen: set[int] = set()
     covered: set[int] = set()
     new = []
     for result in report.perturbations:
-        perturbation = issued.get(result.id)
+        perturbation = stored.get(result.id)
         if perturbation is None:
             raise ResultsError(f"Perturbation {result.id} is not one of the Batch's.")
         if result.id in seen:
             raise ResultsError(f"The report lists Perturbation {result.id} twice.")
         seen.add(result.id)
-        if result.signs != dict(zip(names, _signs(perturbation.signs), strict=True)):
-            raise ResultsError(f"Perturbation {result.id} has other signs than it was issued.")
-        if result.pairs != perturbation.pair_count:
-            raise ResultsError(f"Perturbation {result.id} counts other pairs than its own.")
-        if not result.counts_agree():
-            raise ResultsError(f"Perturbation {result.id}'s game counts don't match its pairs.")
+        drawn = _drawn_and_whole(perturbation, result, names)
         if perturbation.accepted_at is None:
-            new.append((perturbation, result))
+            new.append(Finished(perturbation, drawn, result))
         elif perturbation.results != result.results:
             raise ResultsError(f"The report counts Perturbation {result.id} differently.")
         covered.update(_pairs(perturbation))
@@ -267,17 +297,17 @@ def finished_perturbations(
     total = sum((result.results for result in report.perturbations), start=PairResults.empty())
     if total != report.results:
         raise ResultsError("The report's totals are not those of its Perturbations.")
-    return sorted(new, key=lambda pair: pair[0].id)
+    return sorted(new, key=lambda finished: finished.perturbation.id)
 
 
 def apply(
     db: AsyncSession,
     test: models.Test,
-    finished: Sequence[tuple[models.Perturbation, PerturbationResult]],
+    finished: Sequence[Finished],
     now: datetime,
 ) -> None:
-    """Apply each newly finished Perturbation once, in the order they were issued: θ
-    moves by its result at the k it was issued with, the Iterations advance by its
+    """Apply each newly finished Perturbation once, in the order they were stored: θ
+    moves by its result at the k it was drawn at, the Iterations advance by its
     pairs, and a sample of θ is kept."""
     state = test.spsa
     if state is None or not finished:
@@ -285,11 +315,12 @@ def apply(
     schedule = _schedule(state)
     theta = tuple(state.theta)
     iterations = state.iterations
-    for perturbation, result in finished:
+    for done in finished:
+        perturbation, drawn, result = done.perturbation, done.drawn, done.result
         theta = schedule.update(
             theta,
-            k=perturbation.k,
-            signs=_signs(perturbation.signs),
+            k=drawn.k,
+            signs=_signs(drawn.signs),
             wins=result.wins,
             losses=result.losses,
         )
