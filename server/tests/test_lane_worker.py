@@ -42,7 +42,7 @@ TWO_EACH = "35+0.35"
 
 
 class Traffic(httpx2.AsyncBaseTransport):
-    """A worker's calls to the instance, in order. `hold(batch, last)` is awaited before
+    """A worker's calls to the instance, in order. `hold(batch)` is awaited before
     a report with whole Perturbations of `batch` goes out."""
 
     def __init__(
@@ -166,7 +166,7 @@ async def test_a_lane_leases_again_without_waiting_for_the_others(
             # The first Batch lasts until the other Lane has played all the rest.
             await traffic.until(
                 lambda: (
-                    len(traffic.batches) == 4  # noqa: PLR2004
+                    len(traffic.batches) == 4  # noqa: PLR2004  # all of them
                     and all(traffic.done(b) for b in list(traffic.batches.values())[1:])
                 )
             )
@@ -184,7 +184,7 @@ async def test_a_lane_leases_again_without_waiting_for_the_others(
     assert (test["state"], test["results"]["games"]) == ("finished", 2 * PAIRS * 4)
 
 
-@pytest.mark.parametrize("how", ["pause", "cancel"])
+@pytest.mark.parametrize("how", ["pause", "cancel", "shutdown"])
 async def test_a_stop_reaches_every_lane(
     instance: Instance,
     stub_engine: StubEngineRepo,
@@ -208,8 +208,11 @@ async def test_a_stop_reaches_every_lane(
                     if len(recorded_runs(tmp_path)) == LANES:
                         break
                     await anyio.sleep(0.02)
-                stopped = await instance.client.post(f"/api/v1/tests/{test_id}/{how}")
-                assert stopped.is_success, stopped.text
+                if how == "shutdown":
+                    tasks.cancel_scope.cancel()
+                else:
+                    stopped = await instance.client.post(f"/api/v1/tests/{test_id}/{how}")
+                    assert stopped.is_success, stopped.text
 
     assert len(traffic.batches) == LANES
     assert len(recorded_runs(tmp_path)) == LANES
@@ -266,6 +269,7 @@ async def test_a_worker_wide_step_waits_until_every_lane_is_done(
     tools = host_cc_as_gcc()
     games = tmp_path / "worker" / "games"
     kept: list[bool] = []
+    halfway = anyio.Event()
 
     async def hold(batch: dict) -> None:
         await traffic.leased(LANES)
@@ -275,8 +279,11 @@ async def test_a_worker_wide_step_waits_until_every_lane_is_done(
         else:
             tools.outputs.update(RUST)  # Rust is installed
             worker.reprobe_seconds = 0
-        if batch is second and not traffic.done(first):
+        if batch is first:
+            await halfway.wait()
+        elif not halfway.is_set():
             # Halfway through its Batch, until the first Lane has nothing left to do.
+            halfway.set()
             await traffic.until(lambda: traffic.done(first))
             await anyio.wait_all_tasks_blocked()
             kept.append((games / str(second["id"])).is_dir())

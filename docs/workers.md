@@ -220,7 +220,7 @@ background or low-priority process can be moved to the slow cores.
 ## Versions
 
 A worker keeps to its instance's version by itself. When the instance is on another
-version, the worker finishes its Batch and relaunches as
+version, the worker finishes the Batches it is playing and relaunches as
 `uvx plyforge-worker@<instance version>` with the same arguments.
 `plyforge-worker --no-auto-update` turns this off, and the worker saves the setting;
 `--auto-update` turns it back on. A worker that stays behind keeps getting work for as

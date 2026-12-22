@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING
 
 import anyio
 import pytest
-from test_spsa_perturbations import PARAMETERS, drawn_at, parameter_settings, played, report_of
+from test_spsa_perturbations import (
+    LEASE,
+    PARAMETERS,
+    drawn_at,
+    parameter_settings,
+    played,
+    report_of,
+)
 
 from conftest import (
     PATCH_BENCH,
@@ -198,6 +205,26 @@ async def test_hash_caps_a_workers_lanes_at_its_slot_count(
     assert lanes([first, second, third]) == [[0], [1], [0]]
 
 
+async def test_hash_caps_the_lanes_the_worker_says_it_plays(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """One Lane's lease runs out while it plays on, as when its reports don't get through.
+    The instance counts one Lane, but the worker's memory still holds two."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance, hash=192)  # two games' Hash fits, as above
+
+    async with raw_worker(instance, token, 4, hello_body=pinned(4, ram_mb=1024)) as worker:
+        await lease(worker, 0, 1, 2, 3)
+        second = await lease(worker, 1, 2, 3)
+        instance.clock.advance(LEASE / 2)
+        await worker.report(second["id"], **report_of())
+        instance.clock.advance(LEASE / 2)
+        totals = await get(instance, "instance/totals")
+        await refusal(worker, 2, 3)
+
+    assert totals["threads_busy"] == 1
+
+
 async def test_other_batches_take_every_slot(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
@@ -211,7 +238,7 @@ async def test_other_batches_take_every_slot(
     # The odd CPU stays idle, but is the Lane's.
     assert lanes([batch]) == [[0, 1, 2, 3, 4]]
     assert batch["concurrency"] == 2  # noqa: PLR2004  # two games of two threads
-    assert totals["threads_busy"] == 4  # noqa: PLR2004
+    assert totals["threads_busy"] == 4  # noqa: PLR2004  # two games of two
 
 
 async def test_a_free_lane_waits_for_the_others_before_another_test(
@@ -278,16 +305,16 @@ async def test_overlapping_lanes_are_sized_from_their_pace_per_slot(
     assert [b["pair_count"] for b in batches] == [3, 3]
     # 3 pairs in 120 s on each of two slots, and a nominal round of one: 7 in 480
     # slot-seconds, 13.1 in 15 minutes. The Lanes' time overlaps, but isn't one slot's.
-    assert again["pair_count"] == 13  # noqa: PLR2004
+    assert again["pair_count"] == 13  # noqa: PLR2004  # worked out above
 
 
 async def test_fairness_counts_an_spsa_lane_at_its_games_threads(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """The SPSA test's worker has 8 threads but plays one Lane of 2, so a second worker
+    """The SPSA test's worker has 8 threads but plays one Lane of 4, so another worker
     joins that test, where 8 threads would send it to the other one."""
     token = await start(instance, stub_engine)
-    spsa_id = await new_spsa_test(instance, threads=2)
+    spsa_id = await new_spsa_test(instance, threads=4)
     async with (
         raw_worker(instance, token, 8, hello_body=pinned(8)) as lanes_worker,
         raw_worker(instance, token, 4, hello_body=pinned(4)) as whole,
@@ -295,12 +322,12 @@ async def test_fairness_counts_an_spsa_lane_at_its_games_threads(
         raw_worker(instance, token, 4, hello_body=pinned(4)) as last,
     ):
         await lease(lanes_worker, *range(8))
-        fixed_id = await new_fixed_games_test(instance)
-        # A full-worker Lane counts all 4 threads: more than the 2 of the SPSA Lane.
+        fixed_id = await new_fixed_games_test(instance, dev_threads=3, base_threads=3)
+        # A full-worker Lane counts all 4 threads, not the 3 its game uses: as many as the
+        # SPSA Lane, and a tie goes to the older test.
         assert (await lease(whole, *range(4)))["test_id"] == fixed_id
         assert (await lease(joining, *range(4)))["test_id"] == spsa_id
-        await lease(joining, 2, 3)
-        # Now 6 threads, as two games of two and one more play the SPSA test.
+        # Now 8 threads play the SPSA test, on a Lane each of two workers.
         assert (await lease(last, *range(4)))["test_id"] == fixed_id
 
 
@@ -328,7 +355,7 @@ async def test_a_restart_supersedes_every_lanes_batch(
 
     assert first["test_id"] == test_id
     assert one["threads_busy"] == 1
-    assert every["threads_busy"] == 3  # noqa: PLR2004
+    assert every["threads_busy"] == 3  # noqa: PLR2004  # a CPU each
     assert moved["test_id"] == fixed_id
     assert (left["workers"], left["eta_seconds"]) == (0, None)
 
@@ -346,7 +373,28 @@ async def test_a_lease_whose_reply_was_lost_is_superseded_by_the_next_on_its_lan
         totals = await get(instance, "instance/totals")
 
     assert lanes([again]) == [[1]]
-    assert totals["threads_busy"] == 2  # noqa: PLR2004
+    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
+
+
+async def test_a_lost_lease_of_a_worker_that_cant_pin_leaves_its_playing_batch_counted(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Its requests only count its free CPUs, so nothing says which Batch it never got."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+
+    async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
+        # It never heard of the second, so it asks for the same three CPUs again.
+        playing, _, _ = [
+            await worker.request_batch(free={"threads": free, "cpu_list": None})
+            for free in (4, 3, 3)
+        ]
+        both = await get(instance, "instance/totals")
+        assert playing is not None
+        await finish(worker, playing)
+        one = await get(instance, "instance/totals")
+
+    assert (both["threads_busy"], one["threads_busy"]) == (2, 1)
 
 
 @pytest.mark.parametrize("how", ["pause", "disable", "build failure", "time losses"])
@@ -514,25 +562,26 @@ async def test_a_worker_alternating_between_sprt_and_spsa_plays_the_sprt_as_befo
 async def test_two_lanes_asking_at_once_never_over_lease(
     start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
 ) -> None:
-    """A third Lane plays, and memory allows one more: of two requests held up at the
-    test's lock and the offers' turn, one gets a Batch."""
+    """One Lane plays, and memory allows one more. Two requests for it, held up at the
+    test's lock and the offers' turn, leave one Batch counted: the later supersedes the
+    earlier's, and takes the pairs after it."""
     async with start_instance(database=Database.connect(own_database)) as instance:
         token = await start(instance, stub_engine)
         await new_spsa_test(instance, hash=192)
         async with raw_worker(instance, token, 3, hello_body=pinned(3, ram_mb=1024)) as worker:
-            playing = await lease(worker, 0, 1, 2)
+            await lease(worker, 0, 1, 2)
             replies = await race(
                 own_database,
                 "SELECT 1 FROM tests FOR UPDATE",
-                lambda: worker.ask(cpus(1)),
-                lambda: worker.ask(cpus(2)),
+                lambda: worker.ask(cpus(1, 2)),
+                lambda: worker.ask(cpus(1, 2)),
             )
             totals = await get(instance, "instance/totals")
 
     offers = [reply.json()["batch"] for reply in replies]
-    [leased] = [batch for batch in offers if batch is not None]
-    assert leased["pair_start"] == playing["pair_count"]
-    assert totals["threads_busy"] == 2  # noqa: PLR2004
+    assert lanes(offers) == [[1], [1]]
+    assert {batch["pair_start"] for batch in offers} == {PAIRS_A_SLOT, 2 * PAIRS_A_SLOT}
+    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
 
 
 async def test_a_report_and_a_lease_of_one_worker_at_once_draw_in_order(

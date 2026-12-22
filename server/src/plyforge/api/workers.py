@@ -268,7 +268,7 @@ async def disable_worker(
     auditor: CurrentAuditor,
 ) -> WorkerDetail:
     """Disable the worker instance-wide, with a reason: it gets no more work until it is
-    re-enabled, and stops its Batch at its next report, keeping the pairs it reported.
+    re-enabled, and stops its Batches at its next report, keeping the pairs it reported.
     Its results are untouched. Approvers disable any worker, at their level, even one its
     owner disabled; its owner, their own. Returns the worker page."""
     worker = await _find_worker(db, worker_id, lock=True)

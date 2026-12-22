@@ -25,6 +25,9 @@ pytestmark = pytest.mark.anyio
 
 # Never waited for in full: a test that would wait this long has failed.
 LONG = 60.0
+# A rest that tests do wait for. Only ever checked as the least time taken, so a slow
+# machine can't fail them.
+REST = 0.05
 
 
 def cpus(*numbers: int) -> CpuSet:
@@ -166,7 +169,7 @@ async def test_while_a_step_is_due_finished_lanes_wait_for_the_others() -> None:
         return due
 
     assert await run(script, during, cpus(0, 1), step_due=step_due) is None
-    assert len(script.asked) == 2  # noqa: PLR2004
+    assert len(script.asked) == 2  # noqa: PLR2004  # one a Lane
 
 
 async def test_a_failed_check_for_steps_is_raised_once_every_lane_is_done() -> None:
@@ -218,13 +221,15 @@ async def test_a_lane_whose_games_fail_rests_while_the_others_play_on() -> None:
 
     async def during() -> None:
         await script.requests(2)
+        failed = anyio.current_time()
         script.end(1, GamesError("fastchess exited with 1", "log"))
         await script.requests(3)
+        assert anyio.current_time() - failed >= REST * 0.9  # less the clock's rounding
         script.end(3)
         await script.requests(4)
         script.end(2)
 
-    assert await run(script, during, cpus(0, 1), rest_seconds=0.01) is None
+    assert await run(script, during, cpus(0, 1), rest_seconds=REST) is None
     assert script.asked[2] == cpus(0)
 
 
@@ -248,7 +253,7 @@ async def test_a_refused_request_beside_a_playing_lane_is_tried_again() -> None:
         script.end(1)
         script.end(2)
 
-    assert await run(script, during, cpus(0, 1), rest_seconds=0.01) is None
+    assert await run(script, during, cpus(0, 1), rest_seconds=REST) is None
 
 
 @pytest.mark.parametrize("where", ["request", "lane"])

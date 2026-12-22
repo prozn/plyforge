@@ -478,8 +478,8 @@ def _still_playing(
 ) -> list[models.Batch]:
     """Which of a worker's `batches`, the ones being played as far as the instance knows,
     oldest first, it still plays when only the CPUs `free` are free. It has left the
-    others, as by a restart. Where it can't name its CPUs, those are the oldest that
-    don't fit on the threads that aren't free."""
+    others, as by a restart. Where it can't name its CPUs, it plays the oldest that fit
+    on the threads that aren't free: it never got the newest if a lease was lost."""
     busy = capabilities.threads - free.threads
     if busy == 0:
         return []
@@ -487,7 +487,7 @@ def _still_playing(
         named = set(free.cpu_list)
         return [b for b in batches if b.lane_cpus is not None and named.isdisjoint(b.lane_cpus)]
     playing: list[models.Batch] = []
-    for batch in reversed(batches):
+    for batch in batches:
         if batch.lane_threads > busy:
             break
         busy -= batch.lane_threads
@@ -503,17 +503,19 @@ class _Lane:
     concurrency: int
 
 
-def _lane_for(
-    test: models.Test, capabilities: Capabilities, free: CpuSet, playing: int
-) -> _Lane | None:
-    """The Lane a Batch of the test takes of a worker's `free` CPUs, while the worker plays
-    the test on `playing` other Lanes. An SPSA test's is one game's CPUs, never more
-    Lanes than the games its CPUs and memory for Hash allow; any other's is every CPU
-    the worker has. None when there is no such Lane now."""
+def _lane_for(test: models.Test, capabilities: Capabilities, free: CpuSet) -> _Lane | None:
+    """The Lane a Batch of the test takes of a worker's `free` CPUs, the worker playing
+    the test on all the others. An SPSA test's is one game's CPUs, never more Lanes than
+    the games its CPUs and memory for Hash allow; any other's is every CPU the worker
+    has. None when there is no such Lane now.
+
+    The Lanes it plays are counted by what it says is free, not by its live Batches: a
+    Lane whose lease ran out may play on, and its Hash is still in memory."""
     requirements = Requirements.of_test(test)
     slots = concurrency(capabilities, requirements)
     if test.spsa is None:
         return _Lane(free, slots) if free.threads == capabilities.threads else None
+    playing = (capabilities.threads - free.threads) // requirements.threads
     if playing >= slots or free.threads < requirements.threads:
         return None
     return _Lane(free.first(requirements.threads), 1)
@@ -612,7 +614,7 @@ async def offer_batch(
         # Again, now that another Lane's report can't be ending the worker's leases here.
         if (disabled := await _disabled_offer(db, worker, now)) is not None:
             return disabled
-        lane = _lane_for(test, capabilities, free, len(playing))
+        lane = _lane_for(test, capabilities, free)
         if lane is None:
             continue
         slots = lane.concurrency
@@ -970,13 +972,18 @@ def _mark_ended(batch: models.Batch, now: datetime, why: models.BatchEnd) -> Non
         batch.ended = why
 
 
+def _end(batch: models.Batch, now: datetime, why: models.BatchEnd) -> None:
+    """End the Batch's lease now, if it hasn't ended already, noting why, so its
+    unfinished pairs go back to the test."""
+    _mark_ended(batch, now, why)
+    batch.lease_expires_at = min(batch.lease_expires_at, now)
+
+
 async def _end_lease(
     db: AsyncSession, batch: models.Batch, now: datetime, why: models.BatchEnd
 ) -> None:
-    """End the Batch's lease now, if it hasn't ended already, noting why, so its
-    unfinished pairs go back to the test, and commit."""
-    _mark_ended(batch, now, why)
-    batch.lease_expires_at = min(batch.lease_expires_at, now)
+    """End the Batch's lease and commit."""
+    _end(batch, now, why)
     await db.commit()
 
 
@@ -991,8 +998,7 @@ async def _end_leases(
     does. The caller holds the test's lock."""
     for batch in test.batches:
         if batch.worker_id == worker.id:
-            _mark_ended(batch, now, why)
-            batch.lease_expires_at = min(batch.lease_expires_at, now)
+            _end(batch, now, why)
     await db.commit()
 
 
@@ -1018,9 +1024,9 @@ async def record_bench(
     """Scale the Batch's time control to the worker's speed, or Block the worker.
 
     A failed bench, one that doesn't match a side's expected bench, or a speed too slow
-    for the instance's NPS factor limit Blocks the worker from this test only. The
-    Batch's lease then ends at once, so its pairs go back to the test for other workers.
-    A disabled worker is told to stop, and its leases on the test end too.
+    for the instance's NPS factor limit Blocks the worker from this test only. Its
+    leases on the test then end at once, one per Lane, so their pairs go back to the test
+    for other workers. A disabled worker is told to stop, and its leases on the test end too.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     # Whatever the bench says, the worker built both engines to run it.

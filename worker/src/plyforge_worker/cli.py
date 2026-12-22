@@ -5,7 +5,7 @@
 The first run saves the URL, the token and a new worker UUID, so later runs need
 no arguments. Every option has a matching `PLYFORGE_*` environment variable.
 
-Between Batches, a worker on another version than its instance's relaunches as
+Once no Batch is playing, a worker on another version than its instance's relaunches as
 `uvx plyforge-worker@<instance version>`. `--no-auto-update` turns that off, and is saved
 like the URL: the worker keeps working while the instance accepts its protocol version,
 and `--auto-update` turns it back on.
