@@ -14,7 +14,7 @@ import secrets
 import uuid
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -788,12 +788,14 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         auto_update: bool = True,
         relaunch: Relaunch = _no_relaunch,
         relative_home: bool = False,
+        uploading: bool = True,
     ) -> AsyncGenerator[Worker]:
         """The worker probes `tools`, which answer the probe's commands from recorded
         output, as it would the real ones. By default they find the host's `cc` and `c++`
         as gcc 15.2, pinned with `--cc` and `--cxx`. It relaunches as another version
         with `relaunch`, which by default fails the test. With `relative_home`, it is
-        given its home relative to the current directory, as `--home` can be."""
+        given its home relative to the current directory, as `--home` can be. Without
+        `uploading`, a Lane uploads PGNs itself rather than in the background."""
         config = WorkerConfig(
             url=instance.url,
             token=token,
@@ -821,7 +823,7 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
             # Its PGN uploads run beside the test, and are in by the end of the block:
             # one the instance keeps refusing would retry for ever.
             with anyio.CancelScope() as uploads:
-                async with worker.uploading():
+                async with worker.uploading() if uploading else nullcontext():
                     try:
                         yield worker
                     finally:

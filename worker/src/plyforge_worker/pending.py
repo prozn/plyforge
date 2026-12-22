@@ -20,7 +20,7 @@ DEFAULT_PENDING_BYTES = 512 * 1024**2
 
 
 class PendingPgns:
-    """One producer adds files while one uploader reads and removes them.
+    """The worker's Lanes add files while one uploader reads and removes them.
 
     Disk operations run one at a time off the event loop. The queue stays available
     during HTTP and backoff, so an upload can be evicted between attempts.

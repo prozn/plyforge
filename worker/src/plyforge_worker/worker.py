@@ -10,7 +10,6 @@ import logging
 import shutil
 import time
 from dataclasses import dataclass, field
-from http import HTTPStatus
 from importlib.metadata import version
 from typing import TYPE_CHECKING, NoReturn
 
@@ -30,19 +29,18 @@ from plyforge_protocol import (
 )
 from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, EngineBuilds
+from plyforge_worker.delivery import BATCH_GONE, MAX_BACKOFF_SECONDS, deliver
 from plyforge_worker.fastchess import FastchessBinary
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, Part, fastchess_command, play, tally_for
 from plyforge_worker.instance import InstanceClient, InstanceProblem
-from plyforge_worker.pending import PendingPgns
 from plyforge_worker.pgns import kept_games
 from plyforge_worker.update import RelaunchError, relaunch
+from plyforge_worker.uploads import PgnUploader
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
     from pathlib import Path
-
-    from anyio.abc import TaskGroup
 
     from plyforge_protocol import Batch, BuildSpec, Disabled, Perturbation, ReportReply, Side
     from plyforge_worker.capabilities import Machine
@@ -60,9 +58,6 @@ REPORT_INTERVAL = 30.0
 REPROBE_SECONDS = 600.0
 # Waits after a failure, before asking for work again.
 _RETRY_SECONDS = 30.0
-_MAX_BACKOFF_SECONDS = 300.0
-# A report is retried soon at first: a lost answer or a restart is usually brief.
-_FIRST_REPORT_RETRY_SECONDS = 0.1
 # How long a worker whose protocol version the instance refuses waits before asking
 # again, when it doesn't relaunch as the instance's version: well within the default
 # 5 minutes after which an instance counts a worker offline, so it shows as needing an
@@ -72,8 +67,6 @@ UPGRADE_RETRY_SECONDS = 120.0
 UPDATE_RETRY_SECONDS = 3600.0
 # Problems that no retry can fix: the worker stops.
 FATAL_PROBLEMS = frozenset({ProblemType.TOKEN_REVOKED})
-# Problems that mean the Batch is no longer this worker's: it drops the Batch.
-BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
 
 
 # Replaces the worker with `plyforge-worker` at the version given, or raises
@@ -130,14 +123,6 @@ def _log_idle(batch: Batch, part: Part, timing: RunTime) -> None:
     )
 
 
-def _retryable(problem: InstanceProblem) -> bool:
-    """Whether the instance may take the same call later: it is busy or failing."""
-    return (
-        problem.status == HTTPStatus.TOO_MANY_REQUESTS
-        or problem.status >= HTTPStatus.INTERNAL_SERVER_ERROR
-    )
-
-
 def _compiled(compilers: Mapping[Side, UsedCompiler]) -> dict[str, UsedCompiler | None]:
     """The `Compiled` fields of a message about a Batch's builds."""
     return {"dev_compiler": compilers.get("dev"), "base_compiler": compilers.get("base")}
@@ -160,30 +145,6 @@ def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
 def _games_root(home: Path) -> Path:
     """Where fastchess plays, one directory per Batch, in the worker's home."""
     return home / "games"
-
-
-async def _deliver[T](batch_id: int, what: str, send: Callable[[], Awaitable[T]]) -> T | None:
-    """`send()`'s answer, retrying with backoff for as long as the instance can't
-    take the call: it can't be reached, or it is busy or failing.
-
-    Returns None when the Batch is no longer this worker's, such as after its lease
-    ran out. Raises any other problem.
-    """
-    backoff = _FIRST_REPORT_RETRY_SECONDS
-    while True:
-        try:
-            return await send()
-        except InstanceProblem as problem:
-            if problem.type in BATCH_GONE:
-                logger.warning("Batch %d: dropped, %s", batch_id, problem.detail)
-                return None
-            if not _retryable(problem):
-                raise
-            logger.warning("Batch %d: %s failed (%s); retrying", batch_id, what, problem)
-        except httpx2.TransportError as error:
-            logger.warning("Batch %d: can't reach the instance (%s); retrying", batch_id, error)
-        await anyio.sleep(backoff)
-        backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 
 
 @dataclass
@@ -288,17 +249,19 @@ class Shared:
         home: Path,
         files: FileCache,
         fastchess: Path | None,
+        pgn_dir: Path,
         keep_pgn: Callable[[int, bytes], Awaitable[None]],
         run_clock: Callable[[], float],
     ) -> None:
         """`home` is absolute. `fastchess` is a binary to use in place of the pinned
-        release. `keep_pgn(batch_id, body)` takes a Batch's reported games to upload.
-        Each fastchess run is timed by `run_clock`, in seconds."""
+        release, and writes its PGN files in `pgn_dir`. `keep_pgn(batch_id, body)` takes
+        a Batch's reported games to upload. Each fastchess run is timed by `run_clock`,
+        in seconds."""
         self.instance = instance
         self.home = home
         self.files = files
         self.builds = EngineBuilds(home)
-        self.pgn_dir = home / "pgns"
+        self.pgn_dir = pgn_dir
         self.keep_pgn = keep_pgn
         self.run_clock = run_clock
         # Seconds between progress reports while a Batch plays.
@@ -608,7 +571,7 @@ class Lane:
         """Tell the instance, which Blocks this worker from the test. The failure is sent
         until the instance takes it, before the worker asks for any other work:
         otherwise it could be handed the same Batch again."""
-        if await _deliver(batch.id, what, lambda: self._shared.instance.failure(batch.id, failure)):
+        if await deliver(batch.id, what, lambda: self._shared.instance.failure(batch.id, failure)):
             logger.warning("Batch %d: not played; Blocked from test %d", batch.id, batch.test_id)
 
     @staticmethod
@@ -629,7 +592,7 @@ class Lane:
         batch = playing.batch
         report = playing.tally.report()
         finished = set(playing.tally.finished)
-        reply = await _deliver(
+        reply = await deliver(
             batch.id, "report", lambda: self._shared.instance.report(batch.id, report)
         )
         if reply is not None:
@@ -667,20 +630,20 @@ class Worker:
         self._probed_at = 0.0
         # How often to probe the machine again between Batches.
         self.reprobe_seconds = REPROBE_SECONDS
+        pgn_dir = self._home / "pgns"
+        self._uploader = PgnUploader(self._instance, pgn_dir / "pending", config.url)
         self._shared = Shared(
             instance=self._instance,
             http=http,
             home=self._home,
             files=FileCache(file_cache_dir(self._home), file_cache_bytes),
             fastchess=None if fastchess is None else fastchess.absolute(),
-            keep_pgn=self._keep_pgn,
+            pgn_dir=pgn_dir,
+            keep_pgn=self._uploader.keep,
             run_clock=run_clock,
         )
         # How long to wait before asking again for work when the instance says none.
         self._retry_after = _RETRY_SECONDS
-        self._pending = PendingPgns(self._shared.pgn_dir / "pending", config.url)
-        self._uploads: TaskGroup | None = None
-        self._draining = False
         self._relaunch = relaunch
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
@@ -703,29 +666,10 @@ class Worker:
     @contextlib.asynccontextmanager
     async def uploading(self) -> AsyncGenerator[None]:
         """Drain pending PGNs in the background. Cancellation leaves them on disk."""
-        await self._pending.rescan()
-        async with anyio.create_task_group() as uploads:
-            self._uploads = uploads
+        async with self._uploader.running():
             if self._machine is not None:
-                self._start_uploads()
-            try:
-                yield
-            finally:
-                self._uploads = None
-
-    async def _keep_pgn(self, batch_id: int, body: bytes) -> None:
-        """Keep a Batch's reported games on disk until they are uploaded."""
-        await self._pending.add(batch_id, body)
-        if self._uploads is None:
-            await self._drain_pgns()
-        else:
-            self._start_uploads()
-
-    def _start_uploads(self) -> None:
-        """After hello or a new Batch, wake the uploader if it isn't already busy."""
-        if self._uploads is not None and not self._draining:
-            self._draining = True
-            self._uploads.start_soon(self._drain_pgns)
+                self._uploader.wake()
+            yield
 
     async def _probe_machine(self) -> Machine:
         self._probed_at = time.monotonic()
@@ -738,7 +682,7 @@ class Worker:
             Hello(name=self._config.name, version=WORKER_VERSION, capabilities=machine.capabilities)
         )
         self._machine = machine
-        self._start_uploads()
+        self._uploader.wake()
         self._retry_after = welcome.retry_after
         # A hello is a restart, with no Batch in play: any directory fastchess played
         # in was left by a worker killed mid-Batch.
@@ -803,32 +747,6 @@ class Worker:
         lane = Lane(self._shared, machine.capabilities.threads, machine.capabilities.cpu_list)
         return await lane.work_once(machine, self._retry_after)
 
-    async def _drain_pgns(self) -> None:
-        try:
-            while (batch_id := await self._pending.oldest()) is not None:
-                await self._upload_pgn(batch_id)
-                await self._pending.remove(batch_id)
-        except InstanceProblem as problem:  # upgrade-required: kept for after the upgrade
-            logger.warning("PGN uploads wait until the worker is upgraded: %s", problem.detail)
-        finally:
-            self._draining = False
-
-    async def _upload_pgn(self, batch_id: int) -> None:
-        async def send() -> bool:
-            body = await self._pending.read(batch_id)
-            if body is None:  # evicted while backing off, or unreadable
-                return False
-            await self._instance.upload_pgn(batch_id, body)
-            return True
-
-        try:
-            if await _deliver(batch_id, "PGN upload", send):
-                logger.info("Batch %d: uploaded its PGN", batch_id)
-        except InstanceProblem as problem:
-            if problem.type == ProblemType.UPGRADE_REQUIRED:
-                raise
-            logger.warning("Batch %d: PGN not uploaded: %s", batch_id, problem)
-
     async def run(self) -> None:
         """Work until the instance refuses the worker's token, or it relaunches as the
         instance's version."""
@@ -870,7 +788,7 @@ class Worker:
                     wait = self._retry_after
             except httpx2.TransportError as error:
                 logger.warning("Can't reach the instance (%s); retrying in %.0fs", error, backoff)
-                wait, backoff = backoff, min(backoff * 2, _MAX_BACKOFF_SECONDS)
+                wait, backoff = backoff, min(backoff * 2, MAX_BACKOFF_SECONDS)
             except GamesError as error:
                 logger.error("%s\n%s", error, error.log)  # the log is the detail
                 wait = self._retry_after
