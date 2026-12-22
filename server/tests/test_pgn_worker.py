@@ -231,3 +231,87 @@ async def test_an_upload_refused_for_the_protocol_waits_for_the_upgraded_worker(
     [upload] = let_through.bodies
     download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
     assert download.content == upload
+
+
+class HeldUpload(httpx2.AsyncBaseTransport):
+    """Holds the first PGN upload on its way until `let_go` is set, then answers it with
+    `answer`, or passes it on without one. Keeps every upload's path."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport, answer: httpx2.Response | None) -> None:
+        self._inner = inner
+        self._answer = answer
+        self.held = anyio.Event()
+        self.let_go = anyio.Event()
+        self.uploads: list[str] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/pgn"):
+            self.uploads.append(request.url.path)
+            if not self.held.is_set():
+                self.held.set()
+                await self.let_go.wait()
+                if self._answer is not None:
+                    return self._answer
+        return await self._inner.handle_async_request(request)
+
+
+async def _two_tests_saving_pgns(instance: Instance, stub_engine: StubEngineRepo) -> list[int]:
+    """The IDs of two tests of one Batch each."""
+    first = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    second = await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True)
+    return [first, second["id"]]
+
+
+async def _saved_games(instance: Instance, test_ids: list[int]) -> list[int]:
+    """How many games the instance holds PGNs of, for each test."""
+    tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in test_ids]
+    return [test["pgns"]["games"] for test in tests]
+
+
+async def test_a_pgn_handed_over_as_the_uploader_gives_up_is_uploaded_without_another_batch(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The uploader stops at an upload refused for the protocol. A PGN handed over during
+    that upload still wakes it, and it sends both."""
+    test_ids = await _two_tests_saving_pgns(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    transport = HeldUpload(instance.transport, upgrade_required())
+
+    async with start_worker(token, threads=2, transport=transport, stream=SIX_PAIRS_PGN) as worker:
+        with anyio.fail_after(30):
+            assert await worker.work_once() is None
+            await transport.held.wait()
+            assert await worker.work_once() is None
+        transport.let_go.set()
+
+    refused, *sent = transport.uploads
+    assert len(sent) == 2  # noqa: PLR2004  # one per Batch
+    assert sent[0] == refused != sent[1]
+    assert await _saved_games(instance, test_ids) == [12, 12]
+
+
+async def test_two_lanes_handing_over_pgns_at_once_upload_each_once(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """Even with no background uploader, when each Lane would upload for itself."""
+    test_ids = await _two_tests_saving_pgns(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    transport = HeldUpload(instance.transport, None)
+
+    async with start_worker(
+        token, threads=2, transport=transport, stream=SIX_PAIRS_PGN, uploading=False
+    ) as worker:
+
+        async def play_on_a_lane() -> None:
+            assert await worker.work_once() is None
+            # The other Lane, uploading, is held until this one has handed its PGN over.
+            transport.let_go.set()
+
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as lanes:
+                lanes.start_soon(play_on_a_lane)
+                lanes.start_soon(play_on_a_lane)
+
+    assert len(transport.uploads) == 2  # noqa: PLR2004  # one per Batch
+    assert len(set(transport.uploads)) == 2  # noqa: PLR2004
+    assert await _saved_games(instance, test_ids) == [12, 12]

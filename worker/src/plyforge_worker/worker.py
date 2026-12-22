@@ -680,7 +680,9 @@ class Worker:
         self._retry_after = _RETRY_SECONDS
         self._pending = PendingPgns(self._shared.pgn_dir / "pending", config.url)
         self._uploads: TaskGroup | None = None
+        # Whether a drain is running, and whether one was asked for since it last looked.
         self._draining = False
+        self._drain_again = False
         self._relaunch = relaunch
         # The instance's version that the worker last said it stays behind, with
         # auto-update off, so it says so once per version.
@@ -722,9 +724,8 @@ class Worker:
             self._start_uploads()
 
     def _start_uploads(self) -> None:
-        """After hello or a new Batch, wake the uploader if it isn't already busy."""
-        if self._uploads is not None and not self._draining:
-            self._draining = True
+        """After hello or a new Batch, wake the uploader."""
+        if self._uploads is not None:
             self._uploads.start_soon(self._drain_pgns)
 
     async def _probe_machine(self) -> Machine:
@@ -804,14 +805,30 @@ class Worker:
         return await lane.work_once(machine, self._retry_after)
 
     async def _drain_pgns(self) -> None:
+        """Upload the pending PGNs, one at a time. Only one drain runs at once: called
+        during another, this has that one look again before it ends, and returns."""
+        self._drain_again = True
+        if self._draining:
+            return
+        self._draining = True
+        try:
+            # Nothing may await between finding this unset and clearing `_draining`, or
+            # a call in between would be lost.
+            while self._drain_again:
+                self._drain_again = False
+                await self._upload_pending()
+        finally:
+            self._draining = False
+
+    async def _upload_pending(self) -> None:
+        """Upload the oldest pending PGN until none is left, or the instance refuses the
+        worker's protocol version."""
         try:
             while (batch_id := await self._pending.oldest()) is not None:
                 await self._upload_pgn(batch_id)
                 await self._pending.remove(batch_id)
         except InstanceProblem as problem:  # upgrade-required: kept for after the upgrade
             logger.warning("PGN uploads wait until the worker is upgraded: %s", problem.detail)
-        finally:
-            self._draining = False
 
     async def _upload_pgn(self, batch_id: int) -> None:
         async def send() -> bool:
