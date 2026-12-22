@@ -6,7 +6,7 @@ constant and the run length are both counted in pairs.
 
 Every function is pure. Creation derives the constants once (`Schedule.derive`).
 Assigning a Perturbation and applying its result both go through the same schedule,
-at the index k the Perturbation was issued with.
+at the index k the Perturbation was drawn at.
 """
 
 import enum
@@ -160,7 +160,7 @@ class Schedule:
     def update(
         self, theta: Sequence[float], *, k: int, signs: Sequence[Sign], wins: int, losses: int
     ) -> tuple[float, ...]:
-        """θ after one finished Perturbation issued at k, from Dev's wins and losses.
+        """θ after one finished Perturbation drawn at k, from Dev's wins and losses.
 
         θ ← clip(θ + R_k · c_k · (W - L) · flip), kept as floats for every parameter.
         """
@@ -176,7 +176,7 @@ class Schedule:
     def perturb(
         self, theta: Sequence[float], *, k: int, signs: Sequence[Sign], draws: Sequence[float]
     ) -> PerturbedOptions:
-        """Dev's and Base's values for a Perturbation issued at k: θ ± c_k, Dev taking the sign.
+        """Dev's and Base's values for a Perturbation drawn at k: θ ± c_k, Dev taking the sign.
 
         An integer parameter is rounded stochastically with its one uniform draw in
         [0, 1), shared by Dev and Base so they stay 2·c_k apart on average: each value

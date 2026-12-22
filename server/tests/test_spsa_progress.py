@@ -89,7 +89,7 @@ async def test_an_accepted_perturbation_moves_the_iterations_values_and_magnitud
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        first = batch["perturbations"][0]
+        first = batch["perturbation"]
         await worker.report(batch["id"], **report_of((first, played(first, won_pairs=3))))
 
     test = await get_test(instance, test_id)
@@ -113,7 +113,9 @@ async def test_with_gamma_0_each_magnitude_stays_at_c_end_or_the_integer_floor(
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        first, second = batch["perturbations"][:2]
+        first = batch["perturbation"]
+        reply = await worker.report(batch["id"], **report_of((first, played(first))))
+        second = reply.json()["perturbation"]
         await worker.report(
             batch["id"], **report_of((first, played(first)), (second, played(second)))
         )
@@ -137,7 +139,7 @@ async def test_a_finished_test_shows_the_magnitudes_of_its_last_iteration(
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        (only,) = batch["perturbations"]
+        only = batch["perturbation"]
         await worker.report(batch["id"], **report_of((only, played(only))))
 
     test = await get_test(instance, test_id)
@@ -162,9 +164,11 @@ async def test_the_history_holds_a_sample_of_theta_for_each_accepted_perturbatio
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
         assert batch is not None
-        first, second = batch["perturbations"][:2]
-        won, lost = played(first, won_pairs=1), played(second, lost_pairs=2)
-        await worker.report(batch["id"], **report_of((first, won)))
+        first = batch["perturbation"]
+        won = played(first, won_pairs=1)
+        reply = await worker.report(batch["id"], **report_of((first, won)))
+        second = reply.json()["perturbation"]
+        lost = played(second, lost_pairs=2)
         instance.clock.advance(timedelta(minutes=1))
         await worker.report(batch["id"], **report_of((first, won), (second, lost)))
 
@@ -175,7 +179,7 @@ async def test_the_history_holds_a_sample_of_theta_for_each_accepted_perturbatio
     )
     after_first = schedule.update(STARTS, k=1, signs=signs_of(first, PARAMETERS), wins=2, losses=0)
     after_second = schedule.update(
-        after_first, k=1, signs=signs_of(second, PARAMETERS), wins=0, losses=4
+        after_first, k=5, signs=signs_of(second, PARAMETERS), wins=0, losses=4
     )
     assert history["samples"] == [
         {
@@ -216,24 +220,25 @@ async def test_each_event_carries_the_samples_of_the_latest_accepted_report(
         assert batch is not None
         leased = await stream.next_event()
         await stream.next_event()  # the bench
-        first, second, third = batch["perturbations"][:3]
-        results = [(p, played(p)) for p in (first, second, third)]
-        await worker.report(batch["id"], **report_of(results[0]))
+        first = batch["perturbation"]
+        results = [(first, played(first))]
+        reply = await worker.report(batch["id"], **report_of(*results))
         one = await stream.next_event()
-        await worker.report(batch["id"], **report_of(results[0]))  # a replay
+        await worker.report(batch["id"], **report_of(*results))  # a replay
         replayed = await stream.next_event()
-        # Two Perturbations in one report, as after a lost one.
+        second = reply.json()["perturbation"]
+        results.append((second, played(second)))
         instance.clock.advance(timedelta(minutes=1))
         await worker.report(batch["id"], **report_of(*results))
         two = await stream.next_event()
 
     samples = (await instance.client.get(f"/api/v1/tests/{test_id}/history")).json()["samples"]
-    assert [s["iteration"] for s in samples] == [4, 8, 12]
+    assert [s["iteration"] for s in samples] == [4, 8]
     assert leased["samples"] == []
     assert one["samples"] == replayed["samples"] == samples[:1]
     assert two["samples"] == samples[1:]
     test = await get_test(instance, test_id)
-    assert (two["test"], test["spsa_progress"]["iterations"]) == (test, 12)
+    assert (two["test"], test["spsa_progress"]["iterations"]) == (test, 8)
 
 
 async def test_an_spsa_tests_eta_is_its_iterations_left_at_the_pace_of_its_workers(
@@ -247,7 +252,7 @@ async def test_an_spsa_tests_eta_is_its_iterations_left_at_the_pace_of_its_worke
         batch = await worker.request_batch()
         assert batch is not None
         leased = await get_test(instance, test_id)
-        first = batch["perturbations"][0]
+        first = batch["perturbation"]
         instance.clock.advance(timedelta(seconds=160))
         await worker.report(batch["id"], **report_of((first, played(first))))
         reported = await get_test(instance, test_id)

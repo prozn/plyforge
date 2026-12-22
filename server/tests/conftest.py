@@ -217,7 +217,7 @@ class FakeDraws:
 
     def queue_signs(self, *signs: Sign) -> None:
         """Draw `signs` next: one per parameter, in parameter order, for each
-        Perturbation issued in turn."""
+        Perturbation drawn in turn."""
         self._signs.extend(signs)
 
     def sign(self) -> Sign:

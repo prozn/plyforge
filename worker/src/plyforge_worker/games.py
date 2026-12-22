@@ -26,7 +26,7 @@ from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from plyforge_protocol import Batch, OptionValue, Perturbation
@@ -213,6 +213,11 @@ class Part(NamedTuple):
         """The Perturbation's pairs, played with its values."""
         return cls(perturbation.pair_start, perturbation.pair_count, perturbation)
 
+    @classmethod
+    def first_of(cls, batch: Batch) -> Part:
+        """What to play first: an SPSA Batch's first Perturbation, or all of a plain one."""
+        return cls.all_of(batch) if batch.perturbation is None else cls.of(batch.perturbation)
+
     @property
     def name(self) -> str:
         """`Perturbation 7`, or `the Batch`."""
@@ -220,14 +225,14 @@ class Part(NamedTuple):
 
 
 class BatchTally(Protocol):
-    """A Batch's tally, plain or SPSA: the parts to play, each into its own pairs'
-    tally, and the report of what counts so far."""
+    """A Batch's tally, plain or SPSA: the pairs' tally each part is played into, and the
+    report of what counts so far."""
 
     @property
     def finished(self) -> set[int]: ...
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        """Each part to play, in order, with the tally fastchess feeds as it plays it."""
+    def start(self, part: Part) -> PairTally:
+        """The tally fastchess feeds as it plays `part`."""
         ...
 
     def add(self, part: Part, pairs: PairTally) -> bool:
@@ -240,25 +245,23 @@ class BatchTally(Protocol):
 
 def tally_for(batch: Batch) -> BatchTally:
     """A fresh tally for the Batch: per Perturbation for an SPSA Batch."""
-    if batch.perturbations:
-        return PerturbationTally(batch.perturbations)
-    part = Part.all_of(batch)
-    return PlainTally(part, PairTally(pair_start=part.pair_start))
+    if batch.perturbation is not None:
+        return PerturbationTally()
+    return PlainTally(PairTally(pair_start=batch.pair_start))
 
 
 @dataclass
 class PlainTally:
     """A plain Batch's tally: one part, every pair counting as soon as it finishes."""
 
-    part: Part
     pairs: PairTally
 
     @property
     def finished(self) -> set[int]:
         return self.pairs.finished
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        yield self.part, self.pairs
+    def start(self, part: Part) -> PairTally:
+        return self.pairs
 
     def add(self, part: Part, pairs: PairTally) -> bool:
         """Always counts: each pair already counted as it finished."""
@@ -276,12 +279,10 @@ class PerturbationTally:
     part-played goes back to the test and is played again with fresh signs.
     """
 
-    perturbations: Sequence[Perturbation]
     whole: list[tuple[Perturbation, PairTally]] = field(default_factory=list)
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        for perturbation in self.perturbations:
-            yield Part.of(perturbation), PairTally(pair_start=perturbation.pair_start)
+    def start(self, part: Part) -> PairTally:
+        return PairTally(pair_start=part.pair_start)
 
     def add(self, part: Part, pairs: PairTally) -> bool:
         """Count the part's Perturbation if all its pairs finished. Returns whether they
