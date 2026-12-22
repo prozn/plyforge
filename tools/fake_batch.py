@@ -21,6 +21,7 @@ def batch(**settings: object) -> Batch:
             "pair_start": 0,
             "pair_count": 4,
             "opening_seed": 7,
+            "lane": {"threads": 2},
             "concurrency": 2,
             "dev_threads": 1,
             "base_threads": 1,

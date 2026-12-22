@@ -27,6 +27,10 @@ SERVER_VERSION = version("plyforge")
 MIN_TOKEN_LENGTH = 40
 
 
+# HELLO's CPUs, all free.
+FREE = {"free": {"threads": 4}}
+
+
 async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Instance) -> None:
     await instance.create_first_admin()
 
@@ -140,7 +144,7 @@ async def test_every_worker_reply_carries_the_server_version(instance: Instance)
 
     async with worker_client(instance, token) as worker:
         hello = await worker.post("/worker/hello", json=HELLO)
-        offer = await worker.post("/worker/batch")
+        offer = await worker.post("/worker/batch", json=FREE)
         missing = await worker.post("/worker/batch/1/report", json={})
 
     assert hello.json()["server_version"] == SERVER_VERSION
@@ -153,7 +157,7 @@ async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> No
     token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token) as worker:
-        response = await worker.post("/worker/batch")
+        response = await worker.post("/worker/batch", json=FREE)
 
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json()["type"] == "hello-required"
@@ -165,7 +169,7 @@ async def test_with_no_work_the_worker_is_told_when_to_ask_again(instance: Insta
 
     async with worker_client(instance, token) as worker:
         await worker.post("/worker/hello", json=HELLO)
-        response = await worker.post("/worker/batch")
+        response = await worker.post("/worker/batch", json=FREE)
 
     assert response.status_code == HTTPStatus.OK
     assert response.json()["batch"] is None

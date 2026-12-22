@@ -46,6 +46,7 @@ from plyforge_protocol import (
     SERVER_VERSION_HEADER,
     SHA256_PATTERN,
     BatchOffer,
+    BatchRequest,
     BenchFailure,
     BenchReply,
     BenchReport,
@@ -108,8 +109,10 @@ async def hello(
 
 
 @router.post("/batch")
-async def request_batch(worker: CurrentWorker, db: Db, services: ServicesDep) -> BatchOffer:
-    offer = await offer_batch(db, services, worker)
+async def request_batch(
+    body: BatchRequest, worker: CurrentWorker, db: Db, services: ServicesDep
+) -> BatchOffer:
+    offer = await offer_batch(db, services, worker, body.free)
     if offer.batch is not None:
         await publish_test(db, services, offer.batch.test_id)
     return offer

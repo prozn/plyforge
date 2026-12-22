@@ -3,6 +3,7 @@
 import math
 import secrets
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -35,6 +36,7 @@ from plyforge_protocol import (
     BuildSpec,
     Capabilities,
     Compiled,
+    CpuSet,
     Disabled,
     Failure,
     FileFailure,
@@ -55,7 +57,7 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
     from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -239,6 +241,23 @@ def slot_bench(worker: models.Worker) -> SlotBench | None:
     return SlotBench.of(worker.slot_nps) if worker.slot_nps else None
 
 
+def _slot_speeds(
+    worker: models.Worker, test: models.Test, batch: models.Batch, speeds: list[float]
+) -> list[float]:
+    """The worker's latest bench speed on each game slot, once the Batch benched its own
+    at `speeds`. A Lane of one slot replaces that slot's. Until every slot has benched, or
+    where the Lane's CPUs aren't known, it goes after the latest others."""
+    capabilities = Capabilities.model_validate(worker.capabilities)
+    slots = concurrency(capabilities, Requirements.of_test(test))
+    known = list(worker.slot_nps or [])
+    cpus, lane = capabilities.cpu_list or [], batch.lane_cpus or []
+    if len(known) == slots and lane and lane[0] in cpus:
+        first = cpus.index(lane[0]) // len(lane)
+        if first + len(speeds) <= slots:
+            return known[:first] + speeds + known[first + len(speeds) :]
+    return (known + speeds)[-slots:]
+
+
 def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_minutes: int) -> int:
     """The whole pairs one of the worker's `slots` game slots plays of the test in about
     `batch_minutes`, at its pace per slot there (`pace.worker_pace`); at least one.
@@ -418,20 +437,11 @@ async def _threads_playing(
     db: AsyncSession, worker: models.Worker, now: datetime
 ) -> dict[int, int]:
     """The threads of the workers other than `worker` playing each test now, by test ID:
-    each Batch being played counts as its worker's whole thread count."""
-    playing = [b for b in await pace.batches_playing(db, now) if b.worker_id != worker.id]
-    rows = await db.execute(
-        select(models.Worker.id, models.Worker.capabilities).where(
-            models.Worker.id.in_({batch.worker_id for batch in playing})
-        )
-    )
-    threads_of = {
-        worker_id: Capabilities.model_validate(capabilities).threads
-        for worker_id, capabilities in rows
-    }
-    threads: dict[int, int] = {}
-    for batch in playing:
-        threads[batch.test_id] = threads.get(batch.test_id, 0) + threads_of[batch.worker_id]
+    each Batch being played counts as its Lane's threads, idle ones included."""
+    threads: Counter[int] = Counter()
+    for batch in await pace.batches_playing(db, now):
+        if batch.worker_id != worker.id:
+            threads[batch.test_id] += batch.lane_threads
     return threads
 
 
@@ -443,29 +453,120 @@ async def disabled_notice(db: AsyncSession, worker: models.Worker) -> Disabled |
     return Disabled(by=by.username, reason=worker.disabled_reason)
 
 
-async def offer_batch(db: AsyncSession, services: Services, worker: models.Worker) -> BatchOffer:
-    """Lease the worker the lowest free pairs of the test the fairness rule picks among
-    those with free pairs, leaving out the tests it is Blocked from and those it can't
-    play. Should a report finish that test first, the next test in the rule's order is
-    leased instead.
+def _free_cpus(capabilities: Capabilities, free: CpuSet) -> CpuSet:
+    """The CPUs a worker says are free, in the order it plays on them. Refuses ones its
+    latest hello didn't give: it must say hello again."""
+    mine = capabilities.cpu_list
+    named = set(free.cpu_list or ())
+    if (
+        free.threads > capabilities.threads
+        or (mine is None) != (free.cpu_list is None)
+        or not named <= set(mine or ())
+    ):
+        raise Problem(
+            HTTPStatus.CONFLICT,
+            ProblemType.HELLO_REQUIRED,
+            "The free CPUs aren't among those the worker's latest hello gave; say hello again.",
+        )
+    if mine is None:
+        return free
+    return CpuSet(threads=free.threads, cpu_list=[cpu for cpu in mine if cpu in named])
+
+
+def _still_playing(
+    batches: Sequence[models.Batch], capabilities: Capabilities, free: CpuSet
+) -> list[models.Batch]:
+    """Which of a worker's `batches`, the ones being played as far as the instance knows,
+    oldest first, it still plays when only the CPUs `free` are free. It has left the
+    others, as by a restart. Where it can't name its CPUs, those are the oldest that
+    don't fit on the threads that aren't free."""
+    busy = capabilities.threads - free.threads
+    if busy == 0:
+        return []
+    if free.cpu_list is not None:
+        named = set(free.cpu_list)
+        return [b for b in batches if b.lane_cpus is not None and named.isdisjoint(b.lane_cpus)]
+    playing: list[models.Batch] = []
+    for batch in reversed(batches):
+        if batch.lane_threads > busy:
+            break
+        busy -= batch.lane_threads
+        playing.append(batch)
+    return playing
+
+
+@dataclass(frozen=True)
+class _Lane:
+    """The CPUs a Batch takes, and the games it plays on them at once."""
+
+    cpus: CpuSet
+    concurrency: int
+
+
+def _lane_for(
+    test: models.Test, capabilities: Capabilities, free: CpuSet, playing: int
+) -> _Lane | None:
+    """The Lane a Batch of the test takes of a worker's `free` CPUs, while the worker plays
+    the test on `playing` other Lanes. An SPSA test's is one game's CPUs, never more
+    Lanes than the games its CPUs and memory for Hash allow; any other's is every CPU
+    the worker has. None when there is no such Lane now."""
+    requirements = Requirements.of_test(test)
+    slots = concurrency(capabilities, requirements)
+    if test.spsa is None:
+        return _Lane(free, slots) if free.threads == capabilities.threads else None
+    if playing >= slots or free.threads < requirements.threads:
+        return None
+    return _Lane(free.first(requirements.threads), 1)
+
+
+async def _lock_open_test(
+    db: AsyncSession, test_id: int, worker_id: uuid.UUID
+) -> models.Test | None:
+    """The test, locked and read again: a report may have finished it, or Blocked the
+    worker from it, since it was read. None if so."""
+    test = await db.scalar(
+        select(models.Test)
+        .where(models.Test.id == test_id, models.Test.state.in_(models.OPEN_STATES))
+        .with_for_update(of=models.Test)
+        .execution_options(populate_existing=True)
+    )
+    if test is None or any(block.worker_id == worker_id for block in test.blocks):
+        return None
+    return test
+
+
+async def offer_batch(
+    db: AsyncSession, services: Services, worker: models.Worker, free: CpuSet
+) -> BatchOffer:
+    """Lease the worker, on a Lane of its `free` CPUs, the lowest free pairs of the test
+    the fairness rule picks among those with free pairs, leaving out the tests it is
+    Blocked from and those it can't play. Should a report finish that test first, the
+    next test in the rule's order is leased instead.
+
+    A worker plays one test at a time: until all its CPUs are free, it is leased only
+    more of the test its other Lanes play, and only while the rule still picks that one.
+    The lease supersedes the Batches it left on its free CPUs.
 
     Offers take turns, so each ranks the tests with every earlier offer's lease in
     place. Reports don't wait for offers; an offer waits for a report's lock on a test
     rather than skip it, so a busy test never loses a worker to a lower priority.
+    Another Lane of the worker may be reporting, so like a report this writes the
+    worker's row only once it holds the test's lock.
 
     A disabled worker gets no Batch, and is told to ask again in about 5 minutes."""
     await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
     # Read again once offers take turns: it may have been disabled while this waited.
     await db.refresh(worker)
     now = services.clock.now()
-    _seen(worker, now)
     if (disabled := await disabled_notice(db, worker)) is not None:
+        _seen(worker, now)
         await db.commit()
         return BatchOffer(
             retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
         )
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
+    free = _free_cpus(capabilities, free)
     pins = pins_of(worker)
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
     candidates = await db.scalars(
@@ -473,13 +574,12 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
             models.Test.state.in_(models.OPEN_STATES), models.Test.id.not_in(blocked)
         )
     )
-    playable = {
-        test.id: (test, requirements)
+    tests = [
+        test
         for test in candidates.all()
-        if not unmet(capabilities, requirements := Requirements.of_test(test), pins)
+        if not unmet(capabilities, Requirements.of_test(test), pins)
         and first_free_pairs(test, now, 1) is not None
-    }
-    tests = [test for test, _ in playable.values()]
+    ]
     threads = await _threads_playing(db, worker, now)
     current = await pace.current_test(db, worker.id)
     order = fairness.offer_order(
@@ -490,44 +590,58 @@ async def offer_batch(db: AsyncSession, services: Services, worker: models.Worke
         capabilities.threads,
         current,
     )
+    live = await pace.batches_playing(db, now, worker_ids=[worker.id])
+    playing = _still_playing(live, capabilities, free)
+    if free.threads < capabilities.threads:
+        # Other Lanes play, even if the instance no longer counts their Batches.
+        order = [test_id for test_id in order[:1] if any(b.test_id == test_id for b in playing)]
     for test_id in order:
-        _, requirements = playable[test_id]
-        # Read again under the lock: a report may have finished the test since it was read.
-        test = await db.scalar(
-            select(models.Test)
-            .where(models.Test.id == test_id, models.Test.state.in_(models.OPEN_STATES))
-            .with_for_update(of=models.Test)
-            .execution_options(populate_existing=True)
-        )
+        test = await _lock_open_test(db, test_id, worker.id)
         if test is None:
             continue
-        slots = concurrency(capabilities, requirements)
+        lane = _lane_for(test, capabilities, free, len(playing))
+        if lane is None:
+            continue
+        slots = lane.concurrency
         limit = slots * pairs_per_slot(test, worker.id, slots, settings.batch_minutes)
         if test.spsa is not None:
             limit = tuning.batch_pairs(test.spsa, slots, limit)
         pairs = first_free_pairs(test, now, limit)
         if pairs is not None:
+            await _supersede(db, [batch for batch in live if batch not in playing])
             batch = models.Batch(
                 test_id=test.id,
                 worker_id=worker.id,
                 pair_start=pairs.start,
                 pair_count=len(pairs),
                 concurrency=slots,
+                lane_threads=lane.cpus.threads,
+                lane_cpus=lane.cpus.cpu_list,
                 created_at=now,
                 lease_expires_at=now + LEASE,
                 results=PairResults.empty(),
                 endings={},
             )
-            return await _lease(db, services, test, batch)
+            _seen(worker, now)
+            return await _lease(db, services, test, batch, lane.cpus)
+    _seen(worker, now)
     await db.commit()
     return BatchOffer(retry_after=IDLE_RETRY_SECONDS * _random.uniform(0.8, 1.2))
 
 
+async def _supersede(db: AsyncSession, batches: Iterable[models.Batch]) -> None:
+    """Note that their worker left the Batches for a newer one."""
+    if ids := [batch.id for batch in batches]:
+        await db.execute(
+            update(models.Batch).where(models.Batch.id.in_(ids)).values(superseded=True)
+        )
+
+
 async def _lease(
-    db: AsyncSession, services: Services, test: models.Test, batch: models.Batch
+    db: AsyncSession, services: Services, test: models.Test, batch: models.Batch, lane: CpuSet
 ) -> BatchOffer:
-    """Store the Batch and offer it. An SPSA test's is split into Perturbations, with only
-    the first drawn."""
+    """Store the Batch and offer it, to play on `lane`. An SPSA test's is split into
+    Perturbations, with only the first drawn."""
     if test.spsa is not None:
         batch.perturbations = tuning.split(test.spsa, _batch_pairs(batch), batch.concurrency)
     db.add(batch)
@@ -541,6 +655,7 @@ async def _lease(
         pair_start=batch.pair_start,
         pair_count=batch.pair_count,
         opening_seed=test.opening_seed,
+        lane=lane,
         concurrency=batch.concurrency,
         dev_threads=test.dev_threads,
         base_threads=test.base_threads,
@@ -702,15 +817,23 @@ async def workers_batch(
 ) -> tuple[models.Batch, models.Test, datetime]:
     """The worker's Batch and its test, both locked, and now, whether or not its lease
     is live. The worker is read again once they are locked, so a disable that committed
-    while this waited is seen."""
-    batch = await db.get(models.Batch, batch_id, with_for_update=True)
-    if batch is None or batch.worker_id != worker.id:
+    while this waited is seen.
+
+    The test is locked first: whoever holds its lock may end any of its Batches, so a
+    worker's Lanes reporting at once never wait for each other's Batch in a circle."""
+    test_id = await db.scalar(
+        select(models.Batch.test_id).where(
+            models.Batch.id == batch_id, models.Batch.worker_id == worker.id
+        )
+    )
+    # Offers hold the test's lock while they decide which leases ran out, so read the
+    # clock only once holding it: a lease an offer already reissued stays expired.
+    test = await db.get(models.Test, test_id or 0, with_for_update=True, populate_existing=True)
+    batch = await db.get(models.Batch, batch_id, with_for_update=True, populate_existing=True)
+    if test is None or batch is None:  # deleted, perhaps while this waited
         raise Problem(
             HTTPStatus.NOT_FOUND, ProblemType.BATCH_NOT_FOUND, "This worker has no such Batch."
         )
-    # Offers hold the test's lock while they decide which leases ran out, so read the
-    # clock only once holding it: a lease an offer already reissued stays expired.
-    test = await db.get_one(models.Test, batch.test_id, with_for_update=True)
     await db.refresh(worker)
     now = services.clock.now()
     _seen(worker, now)
@@ -792,11 +915,15 @@ async def _block(  # noqa: PLR0913  # the services, then what the Block is of
     now: datetime,
 ) -> None:
     """Block the Batch's worker from its test, noting it in the test's History, and end
-    its lease, if it hasn't ended already, so its pairs go back."""
-    block.test_id, block.worker_id, block.created_at = batch.test_id, batch.worker_id, now
-    await db.merge(block)
+    its leases on the test that haven't ended already, so their pairs go back. A worker
+    already Blocked, by another of its Lanes, stays Blocked for that one's reason."""
     # Already locked and loaded by the caller, so this reads no row.
     test = await db.get_one(models.Test, batch.test_id)
+    if any(known.worker_id == worker.id for known in test.blocks):
+        await _end_leases(db, test, worker, now, models.BatchEnd.BLOCKED)
+        return
+    block.test_id, block.worker_id, block.created_at = batch.test_id, batch.worker_id, now
+    await db.merge(block)
     audit.record_test_event(
         db,
         now,
@@ -815,7 +942,7 @@ async def _block(  # noqa: PLR0913  # the services, then what the Block is of
         worker=worker,
         details={"reason": block.reason},
     )
-    await _end_lease(db, batch, now, models.BatchEnd.BLOCKED)
+    await _end_leases(db, test, worker, now, models.BatchEnd.BLOCKED)
 
 
 def _mark_ended(batch: models.Batch, now: datetime, why: models.BatchEnd) -> None:
@@ -834,6 +961,34 @@ async def _end_lease(
     await db.commit()
 
 
+async def _end_leases(
+    db: AsyncSession,
+    test: models.Test,
+    worker: models.Worker,
+    now: datetime,
+    why: models.BatchEnd,
+) -> None:
+    """End every live lease the worker has on the test, one per Lane, as `_end_lease`
+    does. The caller holds the test's lock."""
+    for batch in test.batches:
+        if batch.worker_id == worker.id:
+            _mark_ended(batch, now, why)
+            batch.lease_expires_at = min(batch.lease_expires_at, now)
+    await db.commit()
+
+
+async def _stop_batch(
+    db: AsyncSession, test: models.Test, worker: models.Worker, batch: models.Batch, now: datetime
+) -> None:
+    """End the lease of a Batch whose test is no longer open: with every other the worker
+    has there if it is paused, but if it is closed the others still get their last
+    report in."""
+    if test.state == models.TestState.PAUSED:
+        await _end_leases(db, test, worker, now, models.BatchEnd.STOPPED)
+    else:
+        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
+
+
 async def record_bench(
     db: AsyncSession,
     services: Services,
@@ -846,7 +1001,7 @@ async def record_bench(
     A failed bench, one that doesn't match a side's expected bench, or a speed too slow
     for the instance's NPS factor limit Blocks the worker from this test only. The
     Batch's lease then ends at once, so its pairs go back to the test for other workers.
-    A disabled worker is told to stop, and its Batch's lease ends too.
+    A disabled worker is told to stop, and its leases on the test end too.
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     # Whatever the bench says, the worker built both engines to run it.
@@ -854,11 +1009,11 @@ async def record_bench(
     if test.state not in models.OPEN_STATES:
         # Paused or ended while the worker built or benched: nothing to play, nothing to
         # Block.
-        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
+        await _stop_batch(db, test, worker, batch, now)
         return StopBatch()
     _record_compilers(batch, report)
     if (disabled := await disabled_notice(db, worker)) is not None:
-        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
+        await _end_leases(db, test, worker, now, models.BatchEnd.STOPPED)
         return StopBatch(disabled=disabled)
     if isinstance(report, BenchFailure):
         failed = models.TestBlock(
@@ -872,11 +1027,10 @@ async def record_bench(
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
             ProblemType.BENCH_INVALID,
-            f"Bench each engine on all {batch.concurrency} game slots at once.",
+            f"Bench each engine on all {batch.concurrency} of the Batch's game slots at once.",
         )
-    worker.slot_nps = [
-        (dev + base) / 2 for dev, base in zip(report.dev.nps, report.base.nps, strict=True)
-    ]
+    speeds = [(dev + base) / 2 for dev, base in zip(report.dev.nps, report.base.nps, strict=True)]
+    worker.slot_nps = _slot_speeds(worker, test, batch, speeds)
     settings = await db.get_one(models.InstanceSettings, 1)
     factor = nps_factor(test, report)
     batch.nps_factor = factor
@@ -983,12 +1137,12 @@ async def record_report(
     pairs must count at least as much of everything as the Batch has. A finished or cancelled
     test still stores its Batches' reports, and the worker is told to stop. They count
     in its results unless an SPRT verdict froze them. A paused test also tells the
-    worker to stop, and ends the Batch's lease so its unfinished pairs go back to the
+    worker to stop, and ends its Lanes' leases so their unfinished pairs go back to the
     test for when it resumes. A worker whose time forfeits now pass
     MAX_TIME_FORFEIT_SHARE of at least MIN_TIME_FORFEIT_GAMES games on the test is told
-    to stop too: its results count, but it is Blocked from the test and the Batch's
+    to stop too: its results count, but it is Blocked from the test and its Lanes'
     unfinished pairs go back to it at once. A disabled worker is told to stop as for a
-    pause: the report counts, and the Batch's lease ends.
+    pause: the report counts, and its leases on the test end.
 
     In an SPSA test, each Perturbation the report finishes for the first time is applied
     once, in the same transaction that stores the report, and only whole Perturbations
@@ -1041,7 +1195,7 @@ async def record_report(
     elif test.state == models.TestState.PAUSED or disabled is not None:
         # The unfinished pairs go back at once: for when the test resumes, or to other
         # workers.
-        await _end_lease(db, batch, now, models.BatchEnd.STOPPED)
+        await _end_leases(db, test, worker, now, models.BatchEnd.STOPPED)
     else:
         if stop:
             # Closed: the worker stops, though its lease runs on for its last report.

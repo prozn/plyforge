@@ -201,25 +201,26 @@ async def test_each_perturbation_logs_how_much_of_its_slot_time_was_idle(
     """The worker's clock ticks one second at each read: when fastchess starts, at each
     game's start and finish, and when it ends. The recording's first two rounds start
     games 1, 2, finish 2, start 3, finish 3, start 4, finish 1, finish 4: reads 1 to 8,
-    and 9 at the end. Its games take 6, 1, 1 and 2 seconds."""
+    and 9 at the end. Its games take 6, 1, 1 and 2 seconds: more than one slot's time, as
+    the recording played two games at once."""
     await spsa_test.start(iterations=4, pairs_per_perturbation=2)
     spy, _ = spy_on(instance)
     caplog.set_level(logging.INFO, logger="plyforge_worker.worker")
 
-    async with start_worker(spsa_test.token, threads=2, transport=spy) as worker:
+    async with start_worker(spsa_test.token, threads=1, transport=spy) as worker:
         assert await worker.work_once() is None
 
     (batch,) = spy.batches
     first, second = (p["id"] for p in spy.perturbations)
     assert idle_lines(caplog) == [
-        f"Batch {batch['id']}: played Perturbation {first} in 9.0s on 2 slots, "
-        "10.0s of games: 44.4% idle",
-        f"Batch {batch['id']}: played Perturbation {second} in 9.0s on 2 slots, "
-        "10.0s of games: 44.4% idle",
+        f"Batch {batch['id']}: played Perturbation {first} in 9.0s on 1 slots, "
+        "10.0s of games: -11.1% idle",
+        f"Batch {batch['id']}: played Perturbation {second} in 9.0s on 1 slots, "
+        "10.0s of games: -11.1% idle",
     ]
 
 
-async def test_automatic_perturbations_cover_twice_the_workers_concurrency(
+async def test_automatic_perturbations_cover_twice_the_batchs_concurrency(
     spsa_test: SpsaTest, start_worker: StartWorker
 ) -> None:
     await spsa_test.start(iterations=4, pairs_per_perturbation=None)
@@ -229,10 +230,10 @@ async def test_automatic_perturbations_cover_twice_the_workers_concurrency(
         assert await worker.work_once() is None
 
     (_batch,) = spy.batches
-    # Two game slots, so each Perturbation covers four pairs: all four Iterations.
-    assert [(p["pair_start"], p["pair_count"]) for p in spy.perturbations] == [(0, 4)]
+    # One game slot, whatever the worker has, so each Perturbation covers two pairs.
+    assert [(p["pair_start"], p["pair_count"]) for p in spy.perturbations] == [(0, 2), (2, 2)]
     state = await spsa_test.progress()
-    assert [sample.iteration for sample in state.samples] == [4]
+    assert [sample.iteration for sample in state.samples] == [2, 4]
     test = await spsa_test.from_api()
     assert test["state"] == "finished"
 

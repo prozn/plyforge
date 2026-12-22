@@ -941,7 +941,7 @@ class BatchEnd(enum.StrEnum):
 
 
 class Batch(Base):
-    """Pairs leased to one worker, with the latest cumulative report it sent."""
+    """Pairs leased to one Lane of a worker, with the latest cumulative report it sent."""
 
     __tablename__ = "batches"
 
@@ -951,6 +951,13 @@ class Batch(Base):
     pair_start: Mapped[int]
     pair_count: Mapped[int]
     concurrency: Mapped[int]
+    # Its Lane: the CPU threads it takes, idle ones included, and which CPUs they are;
+    # None for a worker that can't pin.
+    lane_threads: Mapped[int]
+    lane_cpus: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    # Its worker left it for a newer Batch on its Lane, as after a restart, so it isn't
+    # being played, even while its lease is live.
+    superseded: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]
     # When its latest report arrived; None until the first.

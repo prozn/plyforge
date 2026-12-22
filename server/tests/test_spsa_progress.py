@@ -34,8 +34,10 @@ async def start_test(
     instance: Instance, stub_engine: StubEngineRepo, iterations: int, **settings: object
 ) -> tuple[int, str]:
     """An SPSA test of PARAMETERS over `iterations`, with `settings` overriding the
-    instance's SPSA defaults, and a worker token; returns the test's ID and the token."""
+    instance's SPSA defaults, and a worker token; returns the test's ID and the token.
+    Each Perturbation is four pairs unless `settings` say otherwise."""
     await instance.register_stub_engine(stub_engine)
+    settings = {"pairs_per_perturbation": 4, **settings}
     body = spsa_draft(parameters=parameter_settings(PARAMETERS), iterations=iterations, **settings)
     created = await instance.client.post("/api/v1/tests", json=body)
     assert created.status_code == HTTPStatus.CREATED, created.text
@@ -258,7 +260,7 @@ async def test_an_spsa_tests_eta_is_its_iterations_left_at_the_pace_of_its_worke
         reported = await get_test(instance, test_id)
 
     assert queued["eta_seconds"] is None
-    # Two slots at the nominal pace: 1000 Iterations at 1/32 of a pair a second.
-    assert leased["eta_seconds"] == pytest.approx(32_000)
-    # 996 Iterations left at (4 + 2) pairs over (160 + 64) seconds.
-    assert reported["eta_seconds"] == pytest.approx(37_184)
+    # One Lane at the nominal pace: 1000 Iterations at 1/64 of a pair a second.
+    assert leased["eta_seconds"] == pytest.approx(64_000)
+    # 996 Iterations left at (4 + 1) pairs over (160 + 64) seconds.
+    assert reported["eta_seconds"] == pytest.approx(44_620.8)
