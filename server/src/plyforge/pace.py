@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from plyforge import models
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.time_control import planned_pair_seconds
 from plyforge_protocol import parse_pair_ranges
 
@@ -43,15 +44,16 @@ async def batches_playing(
     return [batch for batch in batches if finished_pairs(batch) < batch.pair_count]
 
 
-async def current_test(db: AsyncSession, worker_id: uuid.UUID) -> int | None:
-    """The test of the worker's newest Batch, which it may still be playing or have just
+async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:
+    """The work of the worker's newest Batch, which it may still be playing or have just
     finished; None before its first."""
-    return await db.scalar(
+    test_id = await db.scalar(
         select(models.Batch.test_id)
         .where(models.Batch.worker_id == worker_id)
         .order_by(models.Batch.id.desc())
         .limit(1)
     )
+    return None if test_id is None else WorkId(WorkKind.TEST, test_id)
 
 
 def by_test(batches: Iterable[models.Batch]) -> dict[int, list[models.Batch]]:

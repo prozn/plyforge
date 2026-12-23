@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from plyforge import stats
+from plyforge.fairness import WorkId, WorkKind
 from plyforge_protocol import PairResults
 
 NAMING_CONVENTION = {
@@ -744,6 +745,11 @@ class Test(Base):
     spsa: Mapped[SpsaState | None] = relationship(lazy="selectin")
 
     @property
+    def work(self) -> WorkId:
+        """The test, as the fairness rule knows it."""
+        return WorkId(WorkKind.TEST, self.id)
+
+    @property
     def game_threads(self) -> int:
         """The CPU threads one of its games takes: the more of its two sides'."""
         return max(self.dev_threads, self.base_threads)
@@ -990,6 +996,11 @@ class Batch(Base):
     perturbations: Mapped[list[Perturbation]] = relationship(
         order_by="Perturbation.pair_start", lazy="selectin"
     )
+
+    @property
+    def work(self) -> WorkId:
+        """What it was leased from, as the fairness rule knows it."""
+        return WorkId(WorkKind.TEST, self.test_id)
 
     @property
     def results(self) -> PairResults:

@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.audit import Auditor
+    from plyforge.fairness import WorkId
     from plyforge.services import Services
 
 SERVER_VERSION = version("plyforge")
@@ -436,13 +437,13 @@ def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | No
 
 async def _threads_playing(
     db: AsyncSession, worker: models.Worker, now: datetime
-) -> dict[int, int]:
-    """The threads of the workers other than `worker` playing each test now, by test ID:
-    each Batch being played counts as its Lane's threads, idle ones included."""
-    threads: Counter[int] = Counter()
+) -> Counter[WorkId]:
+    """The threads of the workers other than `worker` playing each piece of work now: each
+    Batch being played counts as its Lane's threads, idle ones included."""
+    threads: Counter[WorkId] = Counter()
     for batch in await pace.batches_playing(db, now):
         if batch.worker_id != worker.id:
-            threads[batch.test_id] += batch.lane_threads
+            threads[batch.work] += batch.lane_threads
     return threads
 
 
@@ -561,34 +562,32 @@ async def offer_batch(
     free = _free_cpus(capabilities, request.free)
     pins = pins_of(worker)
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
-    candidates = await db.scalars(
+    open_tests = await db.scalars(
         select(models.Test).where(
             models.Test.state.in_(models.OPEN_STATES), models.Test.id.not_in(blocked)
         )
     )
     tests = [
         test
-        for test in candidates.all()
+        for test in open_tests.all()
         if not unmet(capabilities, Requirements.of_test(test), pins)
         and first_free_pairs(test, now, 1) is not None
     ]
     threads = await _threads_playing(db, worker, now)
-    current = await pace.current_test(db, worker.id)
-    order = fairness.offer_order(
-        (
-            fairness.Candidate(test.id, test.priority, test.throughput, threads.get(test.id, 0))
-            for test in tests
-        ),
-        capabilities.threads,
-        current,
-    )
+    current = await pace.current_work(db, worker.id)
+    candidates = [
+        fairness.Candidate(test.work, test.priority, test.throughput, threads[test.work])
+        for test in tests
+    ]
+    order = fairness.offer_order(candidates, capabilities.threads, current)
     live = await pace.batches_playing(db, now, worker_ids=[worker.id])
     playing = [batch for batch in live if batch.id in request.playing]
     if playing or free.threads < capabilities.threads:
         # Other Lanes play, even if the instance no longer counts their Batches.
-        order = [test_id for test_id in order[:1] if any(b.test_id == test_id for b in playing)]
-    for test_id in order:
-        test = await _lock_open_test(db, test_id, worker.id)
+        order = [work for work in order[:1] if any(b.work == work for b in playing)]
+    for work in order:
+        # Every kind of work so far is a test.
+        test = await _lock_open_test(db, work.id, worker.id)
         if test is None:
             continue
         # Again, now that another Lane's report can't be ending the worker's leases here.
