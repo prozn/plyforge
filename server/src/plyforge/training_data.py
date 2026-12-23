@@ -83,7 +83,7 @@ class TrainingDataStore:
         """The first `length` bytes of the run's file, or None when it doesn't hold them."""
         if await anyio.to_thread.run_sync(self._size, run_id) < length:
             return None
-        return _first(await anyio.open_file(self.path(run_id), "rb"), length)
+        return _read_up_to(await anyio.open_file(self.path(run_id), "rb"), length)
 
     def _size(self, run_id: int) -> int:
         try:
@@ -92,7 +92,7 @@ class TrainingDataStore:
             return 0
 
 
-async def _first(file: AsyncFile[bytes], length: int) -> AsyncIterator[bytes]:
+async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[bytes]:
     async with file:
         while length and (content := await file.read(min(length, _READ_BYTES))):
             length -= len(content)

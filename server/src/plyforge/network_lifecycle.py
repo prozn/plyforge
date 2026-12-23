@@ -71,8 +71,8 @@ class Usage:
         clauses: list[str] = []
         advice: list[str] = []
         users = [
-            _uses("test", [test.id for test in self.tests]),
-            _uses("Datagen run", self.datagen_runs),
+            _in_use_by("test", [test.id for test in self.tests]),
+            _in_use_by("Datagen run", self.datagen_runs),
         ]
         if named := [use for use in users if use is not None]:
             clauses.append(f"is used by {listed(named)}")
@@ -90,7 +90,7 @@ class Usage:
         return f"{name} {listed(clauses)}. {todo[0].upper()}{todo[1:]} first."
 
 
-def _uses(noun: str, ids: list[int]) -> str | None:
+def _in_use_by(noun: str, ids: list[int]) -> str | None:
     """What of one kind uses a Network, such as `tests 3 and 5`; None for nothing."""
     if not ids:
         return None
