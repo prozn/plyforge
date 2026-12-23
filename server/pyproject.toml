@@ -1,6 +1,6 @@
 [project]
 name = "plyforge"
-version = "1.0.0"
+version = "1.1.0"
 description = "The Plyforge instance: web UI, public API and worker orchestrator."
 requires-python = ">=3.14"
 license = "GPL-3.0-or-later"
@@ -12,7 +12,7 @@ dependencies = [
   "fastapi==0.168.3",
   "httpx2==2.18.1",
   "itsdangerous==2.2.0",
-  "plyforge-protocol==1.0.0",
+  "plyforge-protocol==1.1.0",
   "psycopg[binary]==3.3.10",
   "pydantic==2.14.4",
   "pydantic-settings==2.16.4",
