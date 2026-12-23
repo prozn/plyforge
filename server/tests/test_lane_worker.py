@@ -307,6 +307,6 @@ async def test_a_worker_wide_step_waits_until_every_lane_is_done(
     assert kept == [True]
     first, second = list(traffic.batches)[:LANES]
     assert traffic.calls[:3] == ["hello", f"lease {first}", f"lease {second}"]
-    assert sorted(traffic.calls[3:5]) == [f"done {first}", f"done {second}"]
+    assert sorted(traffic.calls[3:5]) == sorted([f"done {first}", f"done {second}"])
     # Only then the step: a hello with Rust, before the next lease, or the relaunch.
     assert traffic.calls[5:6] == (["hello"] if step == "reprobe" else [])
