@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import text
 from stub_engine import DATAGEN_ARGS, DATAGEN_COMMAND, DEFAULT_BENCH
 from test_networks import upload
 
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     import httpx2
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartInstance
@@ -767,3 +769,25 @@ async def test_messages_for_a_tests_batch_are_refused_on_a_datagen_one(datagen: 
     for reply in (bench, build, file):
         assert (reply.status_code, reply.json()["type"]) == (422, "report-invalid")
     assert await blocks_of(datagen, run) == []
+
+
+async def test_a_runs_history_notes_a_block_and_the_restart_that_clears_it(
+    datagen: Instance, connection: AsyncConnection
+) -> None:
+    """Read from the database until #268 shows a Datagen run's History."""
+    await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker:
+        await send_failure(worker, await lease(worker), **CRASH)
+        await worker.restart()
+
+    entries = await connection.execute(
+        text(
+            "SELECT action, details->>'reason', details->>'by', in_log FROM audit_entries "
+            "WHERE action LIKE 'datagen_run.worker%' ORDER BY id"
+        )
+    )
+    assert [tuple(entry) for entry in entries] == [
+        ("datagen_run.worker_blocked", "datagen_failed", None, False),
+        ("datagen_run.worker_unblocked", None, "restart", False),
+    ]

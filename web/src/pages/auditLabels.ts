@@ -104,21 +104,14 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   webhook: "Webhooks",
 };
 
-const DATAGEN_BLOCK_REASONS: Record<DatagenBlockReason, string> = {
-  build_failed: "build failed",
-  bench_failed: "bench failed",
-  bench_mismatch: "bench mismatch",
-  datagen_failed: "datagen failed",
-  file_failed: "file failed",
-};
-
-const BLOCK_REASONS: Record<BlockReason, string> = {
+const BLOCK_REASONS: Record<BlockReason | DatagenBlockReason, string> = {
   bench_mismatch: "bench mismatch",
   bench_failed: "bench failed",
   too_slow: "too slow",
   build_failed: "build failed",
   time_losses: "too many time losses",
   file_failed: "file failed",
+  datagen_failed: "datagen failed",
 };
 
 // As they read mid-sentence; the first in a line is capitalised.
@@ -334,12 +327,9 @@ export function entryDetail(entry: AuditEntry): string {
       return `${capitalised(text(details.verdict))} after ${text(details.pairs)} pairs`;
     case "test.finished":
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
-    case "test.worker_blocked": {
-      const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
-      return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
-    }
+    case "test.worker_blocked":
     case "datagen_run.worker_blocked": {
-      const reason = Object.entries(DATAGEN_BLOCK_REASONS).find(([key]) => key === details.reason);
+      const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
       return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
     }
     case "test.worker_unblocked":

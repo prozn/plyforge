@@ -151,7 +151,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.positions += positions
                 run.data_bytes = length
                 await _finish_if_done(db, run, now)
-            return await datagen_batches.answer(db, worker, batch, run, now)
+            return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
     except viriformat.ViriformatError as error:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,

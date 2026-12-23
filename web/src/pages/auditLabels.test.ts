@@ -210,7 +210,14 @@ describe("entryDetail", () => {
       details: { worker_id: "x", worker: "box-1", by: "retry" },
     });
 
+    const fromRun = entry({
+      action: "datagen_run.worker_blocked",
+      subject_type: "datagen_run",
+      details: { worker_id: "x", worker: "box-1", reason: "datagen_failed" },
+    });
+
     expect(entryDetail(blocked)).toBe("box-1: bench mismatch");
+    expect(entryDetail(fromRun)).toBe("box-1: datagen failed");
     expect(entryDetail(restarted)).toBe("box-1, when it restarted");
     expect(entryDetail(retried)).toBe("box-1, by a retry");
   });

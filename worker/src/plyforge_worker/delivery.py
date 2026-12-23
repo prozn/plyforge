@@ -26,7 +26,7 @@ BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
 
 
 class Undelivered(Exception):  # it says what became of the call
-    """The instance couldn't take a call in the tries it was given."""
+    """The instance couldn't take a call in the time it was given."""
 
 
 def _retryable(problem: InstanceProblem) -> bool:
@@ -45,19 +45,23 @@ def log_disabled(disabled: Disabled, wait: float | None = None) -> None:
 
 
 async def deliver[T](
-    batch_id: int, what: str, send: Callable[[], Awaitable[T]], *, tries: int | None = None
+    batch_id: int,
+    what: str,
+    send: Callable[[], Awaitable[T]],
+    *,
+    give_up_after: float | None = None,
 ) -> T | None:
     """`send()`'s answer, retrying with backoff for as long as the instance can't
-    take the call: it can't be reached, or it is busy or failing. With `tries`, raises
-    Undelivered once it couldn't take that many.
+    take the call: it can't be reached, or it is busy or failing. With
+    `give_up_after`, raises Undelivered when a try fails that many seconds or more after the
+    first began.
 
     Returns None when the Batch is no longer this worker's, such as after its lease
     ran out. Raises any other problem.
     """
     backoff = _FIRST_RETRY_SECONDS
-    attempt = 0
+    started = anyio.current_time()
     while True:
-        attempt += 1
         try:
             return await send()
         except InstanceProblem as problem:
@@ -69,8 +73,8 @@ async def deliver[T](
             failed = f"{what} failed ({problem})"
         except httpx2.TransportError as error:
             failed = f"can't reach the instance ({error})"
-        if attempt == tries:
-            raise Undelivered(f"{failed}, after {tries} tries")
+        if give_up_after is not None and anyio.current_time() - started >= give_up_after:
+            raise Undelivered(failed)
         logger.warning("Batch %d: %s; retrying", batch_id, failed)
         await anyio.sleep(backoff)
         backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)

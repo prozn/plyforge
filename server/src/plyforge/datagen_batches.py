@@ -69,7 +69,7 @@ async def refuse_expired(db: AsyncSession) -> Problem:
     )
 
 
-async def answer(
+async def commit_and_reply(
     db: AsyncSession,
     worker: models.Worker,
     batch: models.DatagenBatch,
@@ -119,7 +119,7 @@ async def renew_lease(
     if now >= batch.lease_expires_at and run.state not in models.CLOSED_STATES:
         raise await refuse_expired(db)
     batch.reported_at = now
-    return await answer(db, worker, batch, run, now)
+    return await commit_and_reply(db, worker, batch, run, now)
 
 
 async def record_bench(
@@ -155,7 +155,7 @@ async def record_bench(
             )
             await _block(db, worker, run, mismatch, now)
             await db.refresh(batch)
-    return await answer(db, worker, batch, run, now)
+    return await commit_and_reply(db, worker, batch, run, now)
 
 
 _FAILED = {

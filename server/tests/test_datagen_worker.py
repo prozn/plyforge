@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Literal
 import anyio
 import httpx2
 import pytest
-from report_hook import ReportHook, lose
+from report_hook import ReportHook, lose, too_many_requests
 from sqlalchemy import text
 from stub_engine import BUILD_ERROR, DATAGEN_ARGS, DATAGEN_COMMAND, DATAGEN_ERROR
 from test_datagen_runs import RUNS, create_run, download
@@ -103,6 +103,10 @@ async def new_token(instance: Instance) -> str:
 
 async def run_now(instance: Instance, run: dict) -> dict:
     return (await instance.client.get(f"{RUNS}/{run['id']}")).json()
+
+
+async def blocks(instance: Instance, run: dict) -> list[dict]:
+    return (await run_now(instance, run))["blocks"]
 
 
 def leftovers(tmp_path: Path) -> list[Path]:
@@ -247,7 +251,7 @@ async def test_a_bench_mismatch_blocks_the_worker_before_any_chunk_runs(
             assert await worker.work_once() is None
             assert await worker.work_once() is not None
 
-    (block,) = (await run_now(datagen, run))["blocks"]
+    (block,) = await blocks(datagen, run)
     assert (block["reason"], block["expected"]) == ("bench_mismatch", 42)
     assert block["reported"] == [9, 9]
     assert held.seeds() == set()
@@ -264,33 +268,61 @@ async def test_a_network_the_instance_lost_blocks_the_worker(
     async with start_worker(await new_token(datagen), threads=1) as worker:
         assert await worker.work_once() is None
 
-    (block,) = (await run_now(datagen, run))["blocks"]
+    (block,) = await blocks(datagen, run)
     assert (block["reason"], block["file"]) == ("file_failed", WEIGHTS_SHA)
 
 
-async def test_a_lost_upload_is_retried_briefly_then_its_chunk_dropped(
-    datagen: Instance, start_worker: StartWorker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+async def test_a_stop_during_the_network_download_ends_the_batch_quietly(
+    datagen: Instance, connection: AsyncConnection, start_worker: StartWorker
 ) -> None:
-    monkeypatch.setattr(worker_datagen, "UPLOAD_TRIES", 3)
-    run = await create_run(datagen.client, games_per_chunk=5, target_positions=1000)
+    await upload(datagen.client, WEIGHTS, name="Main")
+    run = await create_run(datagen.client, network=WEIGHTS_SHA)
+    # The instance stays too busy to send the file, so the worker keeps trying.
+    busy = ReportHook(datagen.transport, lambda _n, _request: too_many_requests(), call=WEIGHTS_SHA)
+
+    async with start_worker(await new_token(datagen), threads=1, transport=busy) as worker:
+        worker.report_interval = 0.05
+        with anyio.fail_after(TIMEOUT):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(worker.work_once)
+                while not busy.reports:  # noqa: ASYNC110  # the hook only counts the calls
+                    await anyio.sleep(0.01)
+                await pause(datagen, connection)
+
+    assert await blocks(datagen, run) == []
+
+
+async def test_a_lost_upload_is_retried(datagen: Instance, start_worker: StartWorker) -> None:
+    run = await create_run(datagen.client, games_per_chunk=5, target_positions=1)
 
     def lose_twice(n: int, request: httpx2.Request) -> None:
         if n <= 2:
             lose(request)
 
-    # Chunk 1's third try gets through; Chunk 0's never do.
-    retried = ReportHook(datagen.transport, lose_twice, call="chunks/1")
-    dropped = ReportHook(retried, lambda _n, request: lose(request), call="chunks/0")
+    hook = ReportHook(datagen.transport, lose_twice, call="chunks/0")
 
-    async with start_worker(await new_token(datagen), threads=1, transport=dropped) as worker:
+    async with start_worker(await new_token(datagen), threads=1, transport=hook) as worker:
         assert await worker.work_once() is None
 
-    assert (dropped.reports, retried.reports) == (3, 3)
+    assert hook.reports == 3
     after = await run_now(datagen, run)
-    assert after["state"] == "finished"
+    assert (after["state"], after["chunks"]) == ("finished", 1)
+
+
+async def test_a_chunk_that_cannot_be_uploaded_for_long_is_dropped(
+    datagen: Instance, start_worker: StartWorker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(worker_datagen, "UPLOAD_SECONDS", 0)
+    run = await create_run(datagen.client, games_per_chunk=5, target_positions=1)
+    hook = ReportHook(datagen.transport, lambda _n, request: lose(request), call="chunks/0")
+
+    async with start_worker(await new_token(datagen), threads=1, transport=hook) as worker:
+        assert await worker.work_once() is None
+
     # It played on after dropping Chunk 0, which someone would have to play again.
-    counts = viriformat.count(io.BytesIO((await download(datagen, run)).content))
-    assert counts.games == after["games"] == 5 * after["chunks"]
+    assert hook.reports == 1
+    after = await run_now(datagen, run)
+    assert (after["state"], after["chunks"]) == ("finished", 1)
     assert leftovers(tmp_path) == []
 
 

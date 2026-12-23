@@ -267,7 +267,7 @@ The command must:
 - **Run on one thread.** The worker starts one process per thread it plays on, each pinned
   to its CPU where the system allows it, and gives it another Chunk when it is done.
 - **Play exactly `{games}` games**, then stop by itself.
-- **Write one [viriformat](https://github.com/cosmobobak/viriformat) file at `{out}`**, of
+- **Write one [viriformat](https://github.com/cosmobobak/viriformat) 2.x file at `{out}`**, of
   those games and nothing else. The instance refuses a Chunk that isn't whole viriformat
   or holds another number of games.
 - **Exit with status 0**, and only when the file is complete. Any other status, or no file,

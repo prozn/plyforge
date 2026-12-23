@@ -37,9 +37,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# How often a finished Chunk's upload is tried before it is dropped: for about 50 seconds,
-# enough for an instance to restart.
-UPLOAD_TRIES = 10
+# How long a finished Chunk's upload is tried again before it is dropped: enough for an
+# instance to restart. A try that began within it may take the HTTP client's timeout more.
+UPLOAD_SECONDS = 60.0
 
 
 class _EngineError(Exception):
@@ -168,6 +168,8 @@ class DatagenLane:
             files = await self._shared.fetch_files(batch, stop.event) if batch.files else {}
             if isinstance(files, FileFailure):
                 raise _EngineError(files)
+            if stop.is_set():  # which cut the fetch short, so `files` may lack the Network
+                return
             engine = bench = None
             with stop.stoppable():
                 engine = await self._build(batch, files)
@@ -268,10 +270,12 @@ class DatagenLane:
         path = anyio.Path(out)
         try:
             content = await path.read_bytes()
-            await path.unlink()
-        except FileNotFoundError as error:
-            problem = f"the datagen of Chunk {chunk.index} exited with 0 but wrote no file"
+        except OSError as error:
+            why = "wrote no file" if isinstance(error, FileNotFoundError) else f"its file: {error}"
+            problem = f"the datagen of Chunk {chunk.index} exited with 0 but {why}"
             raise _failed("datagen", batch, problem, output) from error
+        with contextlib.suppress(OSError):  # it goes with the Batch's directory
+            await path.unlink()
         return content
 
     async def _upload(
@@ -285,7 +289,7 @@ class DatagenLane:
                 batch.id,
                 what,
                 lambda: self._shared.instance.upload_chunk(batch.id, chunk.index, content),
-                tries=UPLOAD_TRIES,
+                give_up_after=UPLOAD_SECONDS,
             )
         except Undelivered as error:
             logger.warning("Batch %d: dropped Chunk %d: %s", batch.id, chunk.index, error)
