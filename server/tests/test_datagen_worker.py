@@ -183,6 +183,37 @@ async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(  # 
     assert leftovers(tmp_path) == []
 
 
+async def test_chunks_being_played_when_the_target_is_reached_are_finished(
+    datagen: Instance, start_worker: StartWorker, held: Held, tmp_path: Path
+) -> None:
+    run = await create_run(
+        datagen.client, games_per_chunk=2, target_positions=1, extra_args=held.extra_args
+    )
+    first, second = (chunks.seed(run["id"], index) for index in range(2))
+    uploads = ReportHook(datagen.transport, lambda _n, _request: None, call="chunks/0")
+    reports = ReportHook(uploads, lambda _n, _request: None)
+
+    async with start_worker(await new_token(datagen), threads=2, transport=reports) as worker:
+        worker.report_interval = 0.05
+        with anyio.fail_after(TIMEOUT):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(worker.work_once)
+                await held.until_begun(2)
+                held.release(first)
+                await uploads.delivery_after(0)
+                # By the second report from here, the worker has acted on the first's reply.
+                await reports.delivery_after(len(reports.bodies) + 1)
+                reached = await run_now(datagen, run)
+                assert held.playing() == {second}
+                held.release(second)
+
+    assert (reached["state"], reached["chunks"]) == ("finished", 1)
+    assert (await run_now(datagen, run))["chunks"] == 2
+    # Neither thread began another.
+    assert held.seeds() == {first, second}
+    assert leftovers(tmp_path) == []
+
+
 async def test_a_worker_shutting_down_kills_its_chunks(
     datagen: Instance, start_worker: StartWorker, held: Held, tmp_path: Path
 ) -> None:

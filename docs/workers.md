@@ -279,8 +279,10 @@ The command must:
   Training data free of overlaps and gaps.
 
 It runs in a temporary directory that other Chunks share, so it shouldn't write any other
-file. The worker kills it, without warning, when the run is paused or ends, when the
-worker loses its lease or when it shuts down, and drops what it had written.
+file. When the run reaches its target, the worker lets the Chunks being played finish and
+uploads them, so the run ends with slightly more positions than asked for. It kills the
+command, without warning, and drops what it had written when the run is paused or
+cancelled, or the worker is disabled, loses its lease or shuts down.
 
 A worker builds the engine with the run's Build profile and Network, as for a test, and
 runs `<engine> bench` on every thread before it plays. A node count that doesn't match the

@@ -130,7 +130,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
             positions = await anyio.to_thread.run_sync(_check, upload, run.games_per_chunk)
             batch, run, now = await datagen_batches.locked_batch(db, services, worker, batch_id)
             if await db.get(models.DatagenChunk, (run.id, index)) is None:
-                if now >= batch.lease_expires_at and not _in_flight(batch, run):
+                if now >= batch.lease_expires_at and not datagen_batches.in_flight(batch, run):
                     raise await datagen_batches.refuse_expired(db)
                 committed = run.data_bytes
                 length = await anyio.to_thread.run_sync(store.append, run.id, committed, upload)
@@ -175,12 +175,6 @@ def _check(upload: Path, games: int) -> int:
             f"It holds {counts.games} {noun}, not the Chunk's {games}."
         )
     return counts.positions
-
-
-def _in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
-    """Whether the run finished while the Batch was being played: finishing ended its lease.
-    One that ended before then, as a disabled worker's does, gave its Chunks back."""
-    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
 
 
 async def _finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:

@@ -360,11 +360,11 @@ async def test_a_run_finishes_at_its_target_and_takes_the_chunks_in_flight(
     assert (partway["state"], partway["chunks"], partway["games"]) == ("running", 1, 3)
     assert (partway["positions"], partway["data_bytes"]) == (484, len(first))
     assert early.content == first
-    assert last.json()["action"] == "stop"
+    assert last.json()["action"] == "finish"
     assert (finished["state"], finished["positions"]) == ("finished", 484 + 3 * 137)
     assert finished["finished_at"] == "2026-01-01T12:00:00Z"
-    assert told.json()["action"] == "stop"
-    assert (in_flight.status_code, in_flight.json()["action"]) == (HTTPStatus.OK, "stop")
+    assert told.json()["action"] == "finish"
+    assert (in_flight.status_code, in_flight.json()["action"]) == (HTTPStatus.OK, "finish")
     assert nothing_left is None
     after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
     assert (after["chunks"], after["games"], after["positions"]) == (3, 9, 484 + 6 * 137)
@@ -492,9 +492,11 @@ async def test_chunks_a_disabled_worker_gave_back_are_not_in_flight_at_the_finis
         for chunk in again["chunks"][:2]:
             await send_chunk(other, again, chunk["index"], THREE_GAMES)
         late = await send_chunk(worker, batch, 2, THREE_GAMES)
+        told = await worker.report(batch["id"])
 
     after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
     assert (after["state"], after["chunks"]) == ("finished", 2)
+    assert told.json()["action"] == "stop"
     assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
 
 

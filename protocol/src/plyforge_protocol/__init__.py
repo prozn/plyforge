@@ -75,13 +75,15 @@ seed:
   lease alive while the engine builds and between Chunks.
 
 A bench, a Chunk and a report get a `ReportReply`, and each extends the lease. It says
-`stop` once the run is paused or has ended, or the worker is disabled: kill the Chunks
-being played, and ask for another Batch. Once the lease runs out all three get
-`lease-expired`, and the Chunks not yet accepted go back to the run, to be played again
-from the same seeds; sending one already accepted again gets `stop` instead. A run that
-reaches its target ends its leases, but still takes the Chunks of the Batches being
-played then. A datagen Batch has no PGN call: it answers `batch-not-found`. A bench,
-failure or report meant for the other kind of Batch gets `report-invalid`.
+`finish` once the run has reached its target: finish and send the Chunks being played,
+start no more, and ask for another Batch. It says `stop` once the run is paused or
+cancelled, or the worker is disabled: kill the Chunks being played, and ask for another
+Batch. Once the lease runs out all three get `lease-expired`, and the Chunks not yet
+accepted go back to the run, to be played again from the same seeds; sending one already
+accepted again gets `stop` instead. A run that reaches its target ends its leases, but
+still takes the Chunks of the Batches being played then. A datagen Batch has no PGN
+call: it answers `batch-not-found`. A bench, failure or report meant for the other kind
+of Batch gets `report-invalid`.
 
 **Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
 Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one
@@ -1004,7 +1006,8 @@ class DatagenReport(Message):
 class ReportReply(Message):
     """The reply to a report, and to a Chunk's upload and a datagen Batch's bench."""
 
-    action: Literal["continue", "stop"]
+    # `finish` is only for a datagen Batch: finish the Chunks being played, and start no more.
+    action: Literal["continue", "finish", "stop"]
     lease_seconds: float
     # Set, with `stop`, when the worker is disabled.
     disabled: Disabled | None = None

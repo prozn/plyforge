@@ -51,10 +51,14 @@ class _EngineError(Exception):
 
 
 class _Stop:
-    """Whether to stop playing a Batch, which kills what runs in a `stoppable` block."""
+    """Whether to stop playing a Batch, which kills what runs in a `stoppable` block, or
+    only to start no more Chunks."""
 
     def __init__(self) -> None:
         self.event = anyio.Event()
+        # Whether its Chunks are being played, rather than its engine still being made ready.
+        self.playing = False
+        self._last_chunks = False
         self._scopes: set[anyio.CancelScope] = set()
 
     def set(self) -> None:
@@ -64,6 +68,15 @@ class _Stop:
 
     def is_set(self) -> bool:
         return self.event.is_set()
+
+    def after_these_chunks(self) -> None:
+        """Start no more Chunks but finish those being played; with none, stop now."""
+        self._last_chunks = True
+        if not self.playing:
+            self.set()
+
+    def may_start_chunk(self) -> bool:
+        return not self._last_chunks and not self.is_set()
 
     @contextlib.contextmanager
     def stoppable(self) -> Generator[None]:
@@ -152,11 +165,13 @@ class DatagenLane:
 
     @staticmethod
     def _follow(stop: _Stop, reply: ReportReply | None) -> None:
-        """Stop if the instance's reply says so, or there is none, as the lease is lost."""
+        """Do as the instance's reply says; with none, as the lease is lost, stop."""
         if reply is not None and reply.disabled is not None:
             log_disabled(reply.disabled)
-        if reply is None or reply.action != "continue":
+        if reply is None or reply.action == "stop":
             stop.set()
+        elif reply.action == "finish":
+            stop.after_these_chunks()
 
     async def _build_and_play(
         self, batch: DatagenBatch, stop: _Stop, errors: list[Exception]
@@ -210,14 +225,15 @@ class DatagenLane:
         self, batch: DatagenBatch, engine: Path, stop: _Stop, errors: list[Exception]
     ) -> None:
         """Play the Batch's Chunks, each thread taking the next as it finishes one, until
-        none is left, play is to stop or a thread fails, which stops the others."""
+        none is left, no more are to start or a thread fails, which stops the others."""
         waiting = deque(batch.chunks)
+        stop.playing = True
 
         async def work(thread: int, directory: Path) -> None:
             cpus = self._cpus.cpu_list
             pinned = None if cpus is None else (cpus[thread],)
             try:
-                while waiting and not stop.is_set():
+                while waiting and stop.may_start_chunk():
                     chunk = waiting.popleft()
                     out = directory / f"{chunk.index}.vf"
                     content = await self._play_chunk(

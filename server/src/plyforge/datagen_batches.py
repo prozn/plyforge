@@ -4,7 +4,7 @@ failures, which Block it from the Datagen run.
 """
 
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import update
 
@@ -69,6 +69,12 @@ async def refuse_expired(db: AsyncSession) -> Problem:
     )
 
 
+def in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
+    """Whether the run finished while the Batch was being played: finishing ended its lease.
+    One that ended before then, as a disabled worker's does, gave its Chunks back."""
+    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
+
+
 async def commit_and_reply(
     db: AsyncSession,
     worker: models.Worker,
@@ -76,19 +82,23 @@ async def commit_and_reply(
     run: models.DatagenRun,
     now: datetime,
 ) -> ReportReply:
-    """Commit, and tell the worker to go on, on a renewed lease, or to stop: because the run
-    takes no more Chunks, the worker is disabled or the Batch's lease is over. A disabled
-    worker's leases on the run end, so its Chunks go back."""
+    """Commit, and tell the worker what to do: go on, on a renewed lease; finish the Chunks
+    it is playing, when the run finished meanwhile; or stop, because the run takes no more
+    Chunks, the worker is disabled or the Batch's lease is over. A disabled worker's leases
+    on the run end, so its Chunks go back."""
     disabled = await disabled_notice(db, worker)
     if disabled is not None:
         await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
-    leased = now < batch.lease_expires_at
-    going_on = leased and disabled is None and run.state in models.OPEN_STATES
-    if going_on:
-        batch.lease_expires_at = now + LEASE
+    action: Literal["continue", "finish", "stop"] = "stop"
+    if disabled is None:
+        if run.state in models.OPEN_STATES and now < batch.lease_expires_at:
+            action = "continue"
+            batch.lease_expires_at = now + LEASE
+        elif run.state == models.TestState.FINISHED and in_flight(batch, run):
+            action = "finish"
     await db.commit()
     return ReportReply(
-        action="continue" if going_on else "stop",
+        action=action,
         lease_seconds=LEASE.total_seconds(),
         disabled=disabled,
     )
