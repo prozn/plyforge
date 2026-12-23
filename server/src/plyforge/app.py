@@ -41,7 +41,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
-from plyforge.training_data import TrainingDataStore
+from plyforge.training_data import TrainingDataStore, cut_back_uncommitted
 from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
@@ -163,6 +163,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 logger.info(
                     "Extended %d Batch leases that ran out while Plyforge was down", extended
                 )
+            if cut := await cut_back_uncommitted(session, services.training_data):
+                logger.info("Cut uncommitted bytes off the Training data of %d Datagen runs", cut)
         logger.info("Plyforge is ready at %s", settings.public_url)
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(_prune_pgns_regularly, services)

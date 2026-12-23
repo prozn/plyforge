@@ -218,11 +218,12 @@ async def reset_time_loss_counts(
     await db.execute(update(models.Batch).where(*conditions).values(time_loss_count_reset=True))
 
 
-def block_not_found(worker_id: uuid.UUID, test_id: int) -> Problem:
+def block_not_found(worker_id: uuid.UUID, work: str) -> Problem:
+    """No Block of the worker's from `work`, such as `test 7`."""
     return Problem(
         HTTPStatus.NOT_FOUND,
         "block-not-found",
-        f"No worker {worker_id} is Blocked from test {test_id}.",
+        f"No worker {worker_id} is Blocked from {work}.",
     )
 
 

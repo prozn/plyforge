@@ -903,3 +903,96 @@ export function useGetDatagenLog<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export const getRetryDatagenWorkerUrl = (runId: number, workerId: string) => {
+  return `/api/v1/datagen-runs/${runId}/workers/${workerId}/retry`;
+};
+
+/**
+ * Clear a worker's Block from the Datagen run, so it may be given its Batches again.
+ * Open to the run's author, an Owner of its Engine and approvers.
+ * @summary Retry Datagen Worker
+ */
+export const retryDatagenWorker = async (
+  runId: number,
+  workerId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getRetryDatagenWorkerUrl(runId, workerId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRetryDatagenWorkerMutationKey = () => ["retryDatagenWorker"] as const;
+
+export const getRetryDatagenWorkerMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof retryDatagenWorker>>,
+    TError,
+    RetryDatagenWorkerMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof retryDatagenWorker>>,
+  TError,
+  RetryDatagenWorkerMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRetryDatagenWorkerMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof retryDatagenWorker>>,
+    RetryDatagenWorkerMutationVariables
+  > = (props) => {
+    const { runId, workerId } = props ?? {};
+
+    return retryDatagenWorker(runId, workerId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RetryDatagenWorkerMutationResult = NonNullable<
+  Awaited<ReturnType<typeof retryDatagenWorker>>
+>;
+
+export type RetryDatagenWorkerMutationError = ValidationProblemDetail | ProblemDetail;
+export type RetryDatagenWorkerMutationVariables = { runId: number; workerId: string };
+
+/**
+ * Clear a worker's Block from the Datagen run, so it may be given its Batches again.
+ * Open to the run's author, an Owner of its Engine and approvers.
+ * @summary Retry Datagen Worker
+ */
+export const useRetryDatagenWorker = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof retryDatagenWorker>>,
+      TError,
+      RetryDatagenWorkerMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof retryDatagenWorker>>,
+  TError,
+  RetryDatagenWorkerMutationVariables,
+  TContext
+> => {
+  return useMutation(getRetryDatagenWorkerMutationOptions(options), queryClient);
+};

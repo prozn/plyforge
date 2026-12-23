@@ -1,10 +1,17 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useLiveDatagenRun } from "@/api/events";
 import { ApiProblem } from "@/api/fetcher";
-import { getDownloadTrainingDataUrl, useGetDatagenRun } from "@/api/generated";
-import type { DatagenRun } from "@/api/generated/model";
-import { buttonVariants } from "@/components/ui/button";
+import {
+  getDownloadTrainingDataUrl,
+  getGetDatagenRunQueryKey,
+  retryDatagenWorker,
+  useGetDatagenRun,
+  useGetEngine,
+} from "@/api/generated";
+import type { DatagenBlock, DatagenRun } from "@/api/generated/model";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { inlineLink, itemLink } from "@/components/ui/link";
 import { CountedTitle, Panel } from "@/components/ui/panel";
 import { statLabel, statValue } from "@/components/ui/stat";
@@ -17,12 +24,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { count, dateTime } from "@/lib/format";
+import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
 import { datagenBlockLabel, positionsPerGame, progressLabel } from "./datagenLabels";
 import { shortSha } from "./Field";
 import { sizeLabel } from "./fileLabels";
 import { StateBadge } from "./TestReport";
-import { formatDuration, networkLabel } from "./testLabels";
+import { formatDuration, mayRetry, networkLabel } from "./testLabels";
 
 const route = getRouteApi("/_app/datagen/$runId");
 const appRoute = getRouteApi("/_app");
@@ -135,12 +143,15 @@ function configuration(run: DatagenRun): [term: string, value: ReactNode][] {
   ];
 }
 
-/** The workers Blocked from the run, and why. */
+/** The workers Blocked from the run, and why, with Retry for those who may retry. */
 function Blocked({ run }: { run: DatagenRun }) {
+  const { me } = appRoute.useRouteContext();
+  const owners = useGetEngine(run.engine).data?.owners ?? [];
+  const canRetry = me !== null && mayRetry(run, owners, me);
   return (
     <Panel
       title={<CountedTitle label="Blocked workers" count={run.blocks.length} />}
-      hint="They get no more of this run until they restart"
+      hint="They get no more of this run until they restart or someone retries them"
     >
       <Table data-testid="datagen-blocks">
         <TableHeader>
@@ -153,17 +164,55 @@ function Blocked({ run }: { run: DatagenRun }) {
         </TableHeader>
         <TableBody>
           {run.blocks.map((block) => (
-            <TableRow key={block.worker_id}>
-              <TableCell className="font-medium">{block.worker}</TableCell>
-              <TableCell>{block.owner}</TableCell>
-              <TableCell className="text-negative">{datagenBlockLabel(block)}</TableCell>
-              <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
-                {dateTime(block.since)}
-              </TableCell>
-            </TableRow>
+            <BlockRow key={block.worker_id} runId={run.id} block={block} canRetry={canRetry} />
           ))}
         </TableBody>
       </Table>
     </Panel>
+  );
+}
+
+function BlockRow({
+  runId,
+  block,
+  canRetry,
+}: {
+  runId: number;
+  block: DatagenBlock;
+  canRetry: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => retryDatagenWorker(runId, block.worker_id),
+    onSuccess: (run) => {
+      queryClient.setQueryData<DatagenRun>(getGetDatagenRunQueryKey(runId), run);
+    },
+  });
+  return (
+    <TableRow>
+      <TableCell className="font-medium">{block.worker}</TableCell>
+      <TableCell>{block.owner}</TableCell>
+      <TableCell>
+        <div className="flex items-center gap-2">
+          <span className="text-negative">{datagenBlockLabel(block)}</span>
+          {canRetry && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+          )}
+        </div>
+        {retry.error && (
+          <div className="text-negative text-xs">{problemMessages(retry.error).join(" ")}</div>
+        )}
+      </TableCell>
+      <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+        {dateTime(block.since)}
+      </TableCell>
+    </TableRow>
   );
 }

@@ -975,7 +975,7 @@ class DatagenRunCreate(Model):
 
 
 class DatagenBlock(Model):
-    """Why a worker is shut out of a Datagen run, until it restarts."""
+    """Why a worker is shut out of a Datagen run, until it restarts or someone retries it."""
 
     worker_id: uuid.UUID
     # The worker's name, and the member whose worker token it connects with.

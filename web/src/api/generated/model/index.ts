@@ -571,11 +571,12 @@ export const DatagenBlockReason = {
   bench_failed: "bench_failed",
   bench_mismatch: "bench_mismatch",
   datagen_failed: "datagen_failed",
+  chunk_invalid: "chunk_invalid",
   file_failed: "file_failed",
 } as const;
 
 /**
- * Why a worker is shut out of a Datagen run, until it restarts.
+ * Why a worker is shut out of a Datagen run, until it restarts or someone retries it.
  */
 export interface DatagenBlock {
   detail: string | null;

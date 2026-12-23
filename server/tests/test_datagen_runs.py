@@ -9,12 +9,21 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import httpx2
 import pytest
 from sqlalchemy import text
 from stub_engine import DATAGEN_ARGS, DATAGEN_COMMAND, DEFAULT_BENCH
 from test_networks import upload
 
-from conftest import draft, drawn_pairs, hello, race, raw_worker, worker_client
+from conftest import (
+    draft,
+    drawn_pairs,
+    hello,
+    race,
+    raw_worker,
+    refuse_commits,
+    worker_client,
+)
 from plyforge import chunks, models, training_data
 from plyforge.api.datagen_runs import check_scheduling
 from plyforge.api.schemas import DatagenRunCreate
@@ -27,7 +36,6 @@ from plyforge.workers import LEASE
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    import httpx2
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
@@ -294,15 +302,19 @@ def test_a_chunks_seed_follows_from_its_run_and_index() -> None:
     assert chunks.seed(1, 1) == 9926923469597076920
 
 
-async def test_a_lost_batchs_chunks_go_out_again_with_the_same_seeds(datagen: Instance) -> None:
-    await create_run(datagen.client)
+async def test_a_lost_batchs_unaccepted_chunks_go_out_again_with_the_same_seeds(
+    datagen: Instance,
+) -> None:
+    await create_run(datagen.client, games_per_chunk=3)
 
     async with datagen_worker(datagen) as dies, datagen_worker(datagen) as later:
         lost = await lease(dies)
+        await send_chunk(dies, lost, 1, THREE_GAMES)
         datagen.clock.advance(LEASE)
         again = await lease(later)
 
-    assert again["chunks"] == lost["chunks"]
+    unaccepted = [chunk for chunk in lost["chunks"] if chunk["index"] != 1]
+    assert again["chunks"][: len(unaccepted)] == unaccepted
     assert again["id"] != lost["id"]
 
 
@@ -421,22 +433,86 @@ async def test_a_run_finishes_at_its_target_and_takes_the_chunks_in_flight(
         (THREE_GAMES[:-4], "Game 3 has no terminator."),
     ],
 )
-async def test_a_chunk_that_is_not_its_games_whole_is_rejected(
-    datagen: Instance, content: bytes, reason: str
+async def test_a_chunk_that_is_not_its_games_whole_blocks_the_worker_until_a_retry(
+    datagen: Instance, connection: AsyncConnection, content: bytes, reason: str
 ) -> None:
+    """Its History is read from the database until #268 shows it."""
     run = await create_run(datagen.client, games_per_chunk=3)
+    approver = await datagen.join("vic", role="approver")
 
-    async with datagen_worker(datagen) as worker:
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
         batch = await lease(worker)
-        rejected = await send_chunk(worker, batch, 0, content)
-        after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
-        replayed = await send_chunk(worker, batch, 0, THREE_GAMES)
+        async with datagen.events(f"{RUNS}/{run['id']}/events") as stream:
+            rejected = await send_chunk(worker, batch, 0, content)
+            told = await stream.next_event()
+        offered = await worker.request_batch(bench=False)
+        given_back = await lease(other)
+        retried = await retry(approver, run, told["run"]["blocks"][0])
+        again = await worker.request_batch(bench=False)
 
     assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
     assert rejected.json()["type"] == "chunk-invalid"
     assert reason in rejected.json()["detail"]
+    after = told["run"]
     assert (after["chunks"], after["data_bytes"]) == (0, 0)
-    assert replayed.status_code == HTTPStatus.OK, replayed.text
+    (block,) = after["blocks"]
+    assert (block["reason"], block["detail"]) == ("chunk_invalid", f"Chunk 0: {reason}")
+    assert offered is None
+    assert given_back["chunks"] == batch["chunks"]
+    assert (retried.status_code, retried.json()["blocks"]) == (HTTPStatus.OK, [])
+    assert again is not None
+    entries = await connection.execute(
+        text(
+            "SELECT action, details->>'reason', details->>'detail', details->>'by' "
+            "FROM audit_entries WHERE action LIKE 'datagen_run.worker%' ORDER BY id"
+        )
+    )
+    assert [tuple(entry) for entry in entries] == [
+        ("datagen_run.worker_blocked", "chunk_invalid", f"Chunk 0: {reason}", None),
+        ("datagen_run.worker_unblocked", None, None, "retry"),
+    ]
+
+
+async def retry(browser: httpx2.AsyncClient, run: dict, block: dict) -> httpx2.Response:
+    return await browser.post(f"{RUNS}/{run['id']}/workers/{block['worker_id']}/retry")
+
+
+async def test_who_may_retry_a_worker_blocked_from_a_run(datagen: Instance) -> None:
+    run = await create_run(datagen.client)
+    member = await datagen.join("bob")
+
+    async with datagen_worker(datagen) as worker:
+        await send_failure(worker, await lease(worker), **CRASH)
+        (block,) = await blocks_of(datagen, run)
+        refused = await retry(member, run, block)
+        still = await blocks_of(datagen, run)
+        await datagen.client.post("/api/v1/engines/stub/owners", json={"username": "bob"})
+        as_owner = await retry(member, run, block)
+        nothing_left = await retry(member, run, block)
+
+    assert (refused.status_code, refused.json()["type"]) == (403, "retry-forbidden")
+    assert still == [block]
+    assert (as_owner.status_code, as_owner.json()["blocks"]) == (HTTPStatus.OK, [])
+    assert (nothing_left.status_code, nothing_left.json()["type"]) == (404, "block-not-found")
+
+
+async def test_a_bad_chunk_blocks_nobody_once_its_lease_ran_out_or_the_run_finished(
+    datagen: Instance,
+) -> None:
+    run = await create_run(datagen.client, games_per_chunk=3, target_positions=1)
+
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
+        lost = await lease(worker)
+        datagen.clock.advance(LEASE)
+        late = await send_chunk(worker, lost, 0, ONE_GAME)
+        batch, beside = await lease(worker), await lease(other)
+        await send_chunk(worker, batch, 0, THREE_GAMES)
+        in_flight = await send_chunk(other, beside, beside["chunks"][0]["index"], ONE_GAME)
+
+    assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
+    assert (in_flight.status_code, in_flight.json()["type"]) == (422, "chunk-invalid")
+    after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
+    assert (after["state"], after["chunks"], after["blocks"]) == ("finished", 1, [])
 
 
 async def test_a_worker_uploads_only_chunks_leased_to_it(datagen: Instance) -> None:
@@ -462,8 +538,10 @@ async def test_a_chunk_sent_again_is_counted_once(datagen: Instance) -> None:
         batch = await lease(worker)
         await send_chunk(worker, batch, 0, THREE_GAMES)
         again = await send_chunk(worker, batch, 0, THREE_GAMES)
+        torn = await send_chunk(worker, batch, 0, THREE_GAMES[:-4])
 
-    assert (again.status_code, again.json()["action"]) == (HTTPStatus.OK, "continue")
+    for reply in (again, torn):
+        assert (reply.status_code, reply.json()["action"]) == (HTTPStatus.OK, "continue")
     assert (await download(datagen, run)).content == THREE_GAMES
 
 
@@ -604,7 +682,7 @@ async def test_a_datagen_run_and_a_test_share_the_workers(
     assert again == kinds
 
 
-async def test_a_chunk_over_the_size_cap_is_refused(
+async def test_a_chunk_over_the_size_cap_blocks_the_worker(
     datagen: Instance, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(training_data, "MAX_CHUNK_BYTES", len(THREE_GAMES) - 1)
@@ -615,6 +693,9 @@ async def test_a_chunk_over_the_size_cap_is_refused(
 
     assert refused.status_code == HTTPStatus.CONTENT_TOO_LARGE
     assert refused.json()["type"] == "chunk-too-large"
+    (block,) = await blocks_of(datagen, run)
+    assert block["reason"] == "chunk_invalid"
+    assert block["detail"].startswith("Chunk 0: The file is larger than")
     assert (await download(datagen, run)).status_code == HTTPStatus.NOT_FOUND
 
 
@@ -651,6 +732,52 @@ def test_a_file_missing_committed_bytes_takes_no_more(tmp_path: Path) -> None:
         store.append(1, 5, chunk)
 
     assert not store.path(1).exists()
+
+
+async def test_a_chunk_lost_between_its_append_and_its_commit_leaves_no_bytes(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """As a crash there does: Postgres refuses the commit once the bytes are in the file."""
+    committed, lost, replayed = ONE_GAME * 3, THREE_GAMES, ONE_GAME * 3
+    assert len(lost) > len(replayed)  # so that writing over it would leave some
+    worker_id = uuid.uuid4()
+
+    async def crash(instance: Instance, token: str, batch: dict) -> None:
+        await refuse_commits(own_database, "datagen_chunks", refuse=True)
+        # A worker that sees the 500 the instance answers, as a real one would.
+        browser = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=instance.app, raise_app_exceptions=False),
+            base_url=instance.url,
+            headers=worker_client(instance, token, worker_id).headers,
+        )
+        async with browser as client:
+            reply = await client.put(f"/worker/batch/{batch['id']}/chunks/1", content=lost)
+        assert reply.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        await refuse_commits(own_database, "datagen_chunks", refuse=False)
+
+    async with start_instance(database=Database.connect(own_database)) as before:
+        await before.create_first_admin()
+        await before.register_engine(stub_engine.url)
+        await before.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+        run = await create_run(before.client, games_per_chunk=3)
+        path = TrainingDataStore(before.data_dir / "training-data").path(run["id"])
+        token = (await before.new_worker_token())["token"]
+        async with raw_worker(before, token, 2, worker_id) as worker:
+            batch = await lease(worker)
+            await send_chunk(worker, batch, 0, committed)
+        await crash(before, token, batch)
+        assert path.read_bytes() == committed + lost
+        assert (await download(before, run)).content == committed
+
+    async with start_instance(database=Database.connect(own_database)) as after:
+        at_startup = path.read_bytes()
+        await crash(after, token, batch)
+        async with worker_client(after, token, worker_id) as client:
+            again = await client.put(f"/worker/batch/{batch['id']}/chunks/1", content=replayed)
+
+    assert at_startup == committed
+    assert again.status_code == HTTPStatus.OK, again.text
+    assert path.read_bytes() == committed + replayed
 
 
 async def test_a_chunk_sent_twice_at_once_is_appended_once(

@@ -35,7 +35,7 @@ from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
-from plyforge.training_data import record_chunk
+from plyforge.training_data import ChunkRejected, record_chunk
 from plyforge.workers import (
     SERVER_VERSION,
     offer_batch,
@@ -235,15 +235,19 @@ async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
     services: ServicesDep,
 ) -> ReportReply:
     """A finished Chunk of a datagen Batch, as one viriformat file."""
-    reply = await record_chunk(
-        db,
-        services,
-        worker,
-        batch_id,
-        index,
-        body=request.stream(),
-        content_length=request.headers.get("content-length"),
-    )
+    try:
+        reply = await record_chunk(
+            db,
+            services,
+            worker,
+            batch_id,
+            index,
+            body=request.stream(),
+            content_length=request.headers.get("content-length"),
+        )
+    except ChunkRejected:  # which Blocked the worker
+        await _publish_batch_run(db, services, batch_id)
+        raise
     await _publish_batch_run(db, services, batch_id)
     return reply
 

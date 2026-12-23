@@ -1307,6 +1307,8 @@ class DatagenBlockReason(enum.StrEnum):
     BENCH_MISMATCH = "bench_mismatch"
     # Its datagen exited with another status than 0, or wrote no file.
     DATAGEN_FAILED = "datagen_failed"
+    # It uploaded a Chunk that fails the instance's checks.
+    CHUNK_INVALID = "chunk_invalid"
     FILE_FAILED = "file_failed"
 
 
@@ -1359,11 +1361,12 @@ class TestBlock(Base):
 
 
 class DatagenBlock(Base):
-    """A worker shut out of one Datagen run until it restarts.
+    """A worker shut out of one Datagen run until it restarts or someone retries it.
 
     A bench mismatch records the bench expected and the one each thread reported; a failed
-    build, bench or datagen, what went wrong and the end of its output; a file the worker
-    couldn't fetch or verify, its SHA-256 and what went wrong.
+    build, bench or datagen, what went wrong and the end of its output; a Chunk that fails
+    the instance's checks, which Chunk and why; a file the worker couldn't fetch or verify,
+    its SHA-256 and what went wrong.
     """
 
     __tablename__ = "datagen_blocks"

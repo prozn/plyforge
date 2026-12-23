@@ -1,12 +1,24 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { DatagenRun, User } from "@/api/generated/model";
+import type { DatagenBlock, DatagenRun, User } from "@/api/generated/model";
 import { makeRun } from "@/testing/datagen";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
 const MEMBER: User = { username: "bea", role: "member", status: "active" };
+
+const BLOCK: DatagenBlock = {
+  worker_id: "0b7c9a52-5d0e-4c8e-9a43-0f1d2b3c4d5e",
+  worker: "box",
+  owner: "cy",
+  reason: "chunk_invalid",
+  expected: null,
+  reported: null,
+  detail: "Chunk 0: The file is empty.",
+  file: null,
+  since: "2026-01-01T12:00:00Z",
+};
 
 /** The instance as the run's page sees it, to a visitor when `me` is null. Returns what
  * sends an event to the page. */
@@ -23,7 +35,7 @@ function serve(run: DatagenRun, me: User | null = MEMBER) {
   );
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (input) => {
+    vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), "http://plyforge.test");
       if (url.pathname === "/api/v1/me") {
         return me
@@ -34,6 +46,12 @@ function serve(run: DatagenRun, me: User | null = MEMBER) {
         return Response.json({ open_registration: false });
       }
       if (url.pathname === "/api/v1/datagen-runs/7") return Response.json(run);
+      if (
+        init?.method === "POST" &&
+        url.pathname === `/api/v1/datagen-runs/7/workers/${BLOCK.worker_id}/retry`
+      ) {
+        return Response.json({ ...run, blocks: [] });
+      }
       return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
     }),
   );
@@ -45,6 +63,7 @@ function serve(run: DatagenRun, me: User | null = MEMBER) {
 
 const stat = (name: string) =>
   container.querySelector(`[data-testid="datagen-${name}"] dd`)?.textContent;
+const blocks = () => container.querySelector('[data-testid="datagen-blocks"]');
 const download = () => container.querySelector('[data-testid="download-training-data"]');
 
 describe("a Datagen run's page", () => {
@@ -80,6 +99,26 @@ describe("a Datagen run's page", () => {
 
     expect(stat("data-size")).toBe("288 KB");
     expect(download()).toBeNull();
+  });
+
+  it("lets an approver retry a Blocked worker", async () => {
+    serve(makeRun({ blocks: [BLOCK] }), { ...MEMBER, role: "approver" });
+    await openPath("/datagen/7");
+    expect(blocks()?.textContent).toContain("Failed the checks: Chunk 0: The file is empty.");
+
+    await act(async () => blocks()?.querySelector("button")?.click());
+    await settle();
+
+    expect(blocks()).toBeNull();
+  });
+
+  it("offers no Retry to a member with no say over the run", async () => {
+    serve(makeRun({ blocks: [BLOCK] }));
+
+    await openPath("/datagen/7");
+
+    expect(blocks()).not.toBeNull();
+    expect(blocks()?.querySelector("button")).toBeNull();
   });
 
   it("says when there is no such run", async () => {

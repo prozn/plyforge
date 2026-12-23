@@ -216,6 +216,18 @@ describe("entryDetail", () => {
       details: { worker_id: "x", worker: "box-1", reason: "datagen_failed" },
     });
 
+    const badChunk = entry({
+      action: "datagen_run.worker_blocked",
+      subject_type: "datagen_run",
+      details: {
+        worker_id: "x",
+        worker: "box-1",
+        reason: "chunk_invalid",
+        detail: "Chunk 7: The file is empty.",
+      },
+    });
+
+    expect(entryDetail(badChunk)).toBe("box-1: failed the checks (Chunk 7: The file is empty.)");
     expect(entryDetail(blocked)).toBe("box-1: bench mismatch");
     expect(entryDetail(fromRun)).toBe("box-1: datagen failed");
     expect(entryDetail(restarted)).toBe("box-1, when it restarted");

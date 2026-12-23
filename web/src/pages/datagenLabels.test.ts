@@ -65,6 +65,10 @@ describe("datagenBlockLabel", () => {
   it.each<[Partial<DatagenBlock>, string]>([
     [{}, "Datagen failed: exited with 1"],
     [{ reason: "build_failed", detail: "make exited with 2" }, "Build failed: make exited with 2"],
+    [
+      { reason: "chunk_invalid", detail: "Chunk 7: The file is empty." },
+      "Failed the checks: Chunk 7: The file is empty.",
+    ],
     // The Public view leaves the detail out.
     [{ reason: "bench_failed", detail: null }, "Bench failed"],
     [

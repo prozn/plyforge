@@ -533,6 +533,30 @@ async def race(
     return responses["paused"], responses["meanwhile"]
 
 
+async def refuse_commits(url: str, table: str, *, refuse: bool) -> None:
+    """Make Postgres refuse, at COMMIT, any transaction that adds a row to `table`, through
+    a deferred constraint trigger, or stop refusing."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        if refuse:
+            await connection.execute(
+                text(
+                    "CREATE FUNCTION refuse_row() RETURNS trigger LANGUAGE plpgsql AS"
+                    " $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$"
+                )
+            )
+            await connection.execute(
+                text(
+                    f"CREATE CONSTRAINT TRIGGER refuse_row AFTER INSERT ON {table}"
+                    " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_row()"
+                )
+            )
+        else:
+            await connection.execute(text(f"DROP TRIGGER refuse_row ON {table}"))
+            await connection.execute(text("DROP FUNCTION refuse_row()"))
+    await engine.dispose()
+
+
 @pytest.fixture
 async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
     """One connection per test, inside a transaction that is always rolled back."""
