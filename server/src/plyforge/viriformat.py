@@ -6,7 +6,9 @@ position, then four zero bytes. The layout is in `docs/research/nnue-datagen.md`
 format's own specification is the README of https://github.com/cosmobobak/viriformat.
 
 `count` checks that structure, not the chess: whether the moves are legal is up to the
-engine that wrote them.
+engine that wrote them. The specification reserves records with no occupied square for
+extensions. It lists none so far, and version 3.0.0 of its author's crate doesn't skip
+them, so they are rejected as impossible headers.
 """
 
 import struct
@@ -65,7 +67,10 @@ def count(stream: IO[bytes]) -> Counts:
     while header := stream.read(_HEADER.size):
         if len(header) < _HEADER.size:
             if games:
-                raise ViriformatError(f"Game {games} is followed by {len(header)} trailing bytes.")
+                raise ViriformatError(
+                    f"Game {games} is followed by {len(header)} trailing bytes, too few for"
+                    " another game."
+                )
             raise ViriformatError("Game 1 ends partway through its header.")
         games += 1
         if problem := _header_problem(header):
@@ -92,8 +97,8 @@ def _pieces_problem(occupancy: int, pieces: int) -> str | None:
     """Why `pieces`, 4 bits each from the lowest, can't stand on the squares of
     `occupancy`, or None if they can."""
     occupied = occupancy.bit_count()
-    if occupied > _MAX_PIECES:
-        return f"{occupied} squares are occupied, more than {_MAX_PIECES}"
+    if not 1 <= occupied <= _MAX_PIECES:
+        return f"{occupied} squares are occupied, not 1 to {_MAX_PIECES}"
     # Writers leave the entries past the last piece at zero.
     if pieces >> 4 * occupied:
         return "it lists more pieces than occupied squares"

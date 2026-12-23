@@ -43,7 +43,9 @@ def test_a_recording_is_counted(name: str) -> None:
             id="bad terminator",
         ),
         pytest.param(
-            THREE_GAMES + bytes(4), "Game 3 is followed by 4 trailing bytes.", id="trailing bytes"
+            THREE_GAMES + bytes(4),
+            "Game 3 is followed by 4 trailing bytes, too few for another game.",
+            id="trailing bytes",
         ),
     ],
 )
@@ -68,12 +70,16 @@ def patched(content: bytes, offset: int, replacement: bytes) -> bytes:
 @pytest.mark.parametrize(
     ("offset", "replacement", "problem"),
     [
+        # As zeros after the last game read, and viriformat's reserved extension records.
+        pytest.param(0, bytes(8), "0 squares are occupied, not 1 to 32", id="no squares"),
+        pytest.param(0, b"\xff" * 8, "64 squares are occupied, not 1 to 32", id="too many squares"),
         pytest.param(
-            0, b"\xff" * 8, "64 squares are occupied, more than 32", id="too many squares"
+            0, b"\xbe", "it lists more pieces than occupied squares", id="more pieces than squares"
         ),
-        pytest.param(0, b"\xbe", "it lists more pieces than occupied squares", id="fewer squares"),
         # The square with no piece listed reads as a white pawn, here on h8.
-        pytest.param(0, b"\xff", "a pawn stands on its first or last rank", id="more squares"),
+        pytest.param(
+            0, b"\xff", "a pawn stands on its first or last rank", id="more squares than pieces"
+        ),
         pytest.param(8, b"\x76", "7 is no piece", id="unknown piece"),
         pytest.param(10, b"\x24", "White has 0 kings", id="no white king"),
         pytest.param(10, b"\x55", "White has 2 kings", id="two white kings"),
