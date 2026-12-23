@@ -165,6 +165,8 @@
           "test.worker_unblocked",
           "test.pgns_deleted",
           "datagen_run.created",
+          "datagen_run.worker_blocked",
+          "datagen_run.worker_unblocked",
           "engine.created",
           "engine.edited",
           "engine.archived",
@@ -1368,12 +1370,126 @@
         "title": "CredentialSet",
         "type": "object"
       },
+      "DatagenBlock": {
+        "description": "Why a worker is shut out of a Datagen run, until it restarts.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DatagenBlockReason"
+          },
+          "reported": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          },
+          "worker_id": {
+            "format": "uuid",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "worker",
+          "reason",
+          "expected",
+          "reported",
+          "detail",
+          "file",
+          "since"
+        ],
+        "title": "DatagenBlock",
+        "type": "object"
+      },
+      "DatagenBlockReason": {
+        "description": "Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no\nmigration.",
+        "enum": [
+          "build_failed",
+          "bench_failed",
+          "bench_mismatch",
+          "datagen_failed",
+          "file_failed"
+        ],
+        "title": "DatagenBlockReason",
+        "type": "string"
+      },
+      "DatagenLog": {
+        "description": "The end of what a failed build, bench or datagen printed, at most 64 KB.",
+        "properties": {
+          "log": {
+            "title": "Log",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log"
+        ],
+        "title": "DatagenLog",
+        "type": "object"
+      },
       "DatagenRun": {
         "description": "Work that has workers play an Engine's own self-play games, in Chunks, and keeps\ntheir positions as Training data. It is scheduled like a Test but is not one.",
         "properties": {
           "author": {
             "title": "Author",
             "type": "string"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
           },
           "build_profile": {
             "title": "Build Profile",
@@ -1474,6 +1590,7 @@
           "games",
           "positions",
           "data_bytes",
+          "blocks",
           "created_at",
           "finished_at"
         ],
@@ -10008,6 +10125,69 @@
           }
         },
         "summary": "Download Training Data",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/workers/{worker_id}/log": {
+      "get": {
+        "description": "What the build, bench or datagen printed that Blocked the worker from the run.",
+        "operationId": "get_datagen_log",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenLog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Datagen Log",
         "tags": [
           "datagen"
         ]

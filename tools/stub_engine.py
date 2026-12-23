@@ -26,7 +26,7 @@ NO_BINARY = "stub engine: nothing to build here"
 # expects doesn't arrive as it should.
 WRONG_NETWORK = "stub engine: not the expected Network"
 # The stub engine's datagen settings, as an Engine has them: its command template, and
-# extra arguments, which it accepts and ignores.
+# extra arguments, which it accepts and ignores (but for `--hold`, in `engine.c`).
 DATAGEN_COMMAND = "{exe} datagen 1 {games} {out} --seed {seed} {extra}"
 DATAGEN_ARGS = "--soft-nodes 5000"
 # What `datagen` prints, failing, for a commit made with `breaks="datagen"`.

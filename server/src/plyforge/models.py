@@ -81,6 +81,18 @@ def _enum(cls: type[enum.StrEnum], name: str) -> Enum:
     return Enum(cls, name=name, values_callable=lambda members: [m.value for m in members])
 
 
+def _text_enum(cls: type[enum.StrEnum]) -> Enum:
+    """A text column holding the enum's values, without a Postgres enum type, so values
+    can be added without a migration."""
+    return Enum(
+        cls,
+        native_enum=False,
+        create_constraint=False,
+        length=64,
+        values_callable=lambda members: [m.value for m in members],
+    )
+
+
 class InstanceState(Base):
     """The single row of instance-wide secrets created on first start."""
 
@@ -1227,6 +1239,9 @@ class DatagenRun(Base):
         viewonly=True,
         lazy="selectin",
     )
+    blocks: Mapped[list[DatagenBlock]] = relationship(
+        lazy="selectin", viewonly=True, order_by="DatagenBlock.created_at"
+    )
 
     @property
     def work(self) -> WorkId:
@@ -1283,6 +1298,18 @@ class DatagenChunk(Base):
     accepted_at: Mapped[datetime]
 
 
+class DatagenBlockReason(enum.StrEnum):
+    """Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no
+    migration."""
+
+    BUILD_FAILED = "build_failed"
+    BENCH_FAILED = "bench_failed"
+    BENCH_MISMATCH = "bench_mismatch"
+    # Its datagen exited with another status than 0, or wrote no file.
+    DATAGEN_FAILED = "datagen_failed"
+    FILE_FAILED = "file_failed"
+
+
 class BlockReason(enum.StrEnum):
     BENCH_MISMATCH = "bench_mismatch"
     BENCH_FAILED = "bench_failed"
@@ -1331,6 +1358,31 @@ class TestBlock(Base):
     created_at: Mapped[datetime]
 
 
+class DatagenBlock(Base):
+    """A worker shut out of one Datagen run until it restarts.
+
+    A bench mismatch records the bench expected and the one each thread reported; a failed
+    build, bench or datagen, what went wrong and the end of its output; a file the worker
+    couldn't fetch or verify, its SHA-256 and what went wrong.
+    """
+
+    __tablename__ = "datagen_blocks"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("datagen_runs.id"), primary_key=True)
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workers.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    reason: Mapped[DatagenBlockReason] = mapped_column(_text_enum(DatagenBlockReason))
+    expected: Mapped[int | None]
+    reported: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    detail: Mapped[str | None] = mapped_column(Text)
+    log: Mapped[str | None] = mapped_column(Text)
+    file: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    worker: Mapped[Worker] = relationship(lazy="joined")
+
+
 class AuditAction(enum.StrEnum):
     """What an audit entry records. Stored as text, so a new action needs no migration."""
 
@@ -1346,6 +1398,8 @@ class AuditAction(enum.StrEnum):
     TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
     TEST_PGNS_DELETED = "test.pgns_deleted"
     DATAGEN_RUN_CREATED = "datagen_run.created"
+    DATAGEN_RUN_WORKER_BLOCKED = "datagen_run.worker_blocked"
+    DATAGEN_RUN_WORKER_UNBLOCKED = "datagen_run.worker_unblocked"
     ENGINE_CREATED = "engine.created"
     ENGINE_EDITED = "engine.edited"
     ENGINE_ARCHIVED = "engine.archived"
@@ -1432,18 +1486,6 @@ class AuditSubject(enum.StrEnum):
     BOOK = "book"
     NETWORK = "network"
     WEBHOOK = "webhook"
-
-
-def _text_enum(cls: type[enum.StrEnum]) -> Enum:
-    """A text column holding the enum's values, without a Postgres enum type, so values
-    can be added without a migration."""
-    return Enum(
-        cls,
-        native_enum=False,
-        create_constraint=False,
-        length=64,
-        values_callable=lambda members: [m.value for m in members],
-    )
 
 
 class AuditEntry(Base):

@@ -55,8 +55,16 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 
 **Datagen Batches.** A `BatchOffer` may hold a `DatagenBatch` instead of a `Batch`: Chunks
 of a Datagen run, on every CPU the worker has. Fetch its `files` and make its one `build` as
-for a Test, then have each thread play the leased Chunks one at a time, each by running
-`command` (`plyforge_protocol.datagen`) for `games_per_chunk` games from the Chunk's seed:
+for a Test, bench it, then have each thread play the leased Chunks one at a time, each by
+running `command` (`plyforge_protocol.datagen`) for `games_per_chunk` games from the Chunk's
+seed:
+- `POST /worker/batch/{id}/bench` with a `DatagenBench`, the engine's bench on every thread
+  of the Lane at once, before any Chunk is played. A bench that doesn't match the run's
+  Blocks the worker from the run, and the reply says `stop`.
+- `POST /worker/batch/{id}/failure` with a `DatagenFailure`, when the engine doesn't build,
+  its bench fails, or its datagen exits with another status than 0 or writes no file; or
+  with a `FileFailure`, as for a Test. It Blocks the worker from the run, even once the
+  lease ran out, and the reply is a `StopBatch`. Retry it until it is answered.
 
 - `PUT /worker/batch/{id}/chunks/{index}`, with a raw `application/octet-stream` body, sends
   each Chunk's viriformat file as soon as it is finished. That request is what counts the
@@ -66,13 +74,14 @@ for a Test, then have each thread play the leased Chunks one at a time, each by 
 - `POST /worker/batch/{id}/report` with a `DatagenReport`, which holds no results, keeps the
   lease alive while the engine builds and between Chunks.
 
-Both reply with a `ReportReply`, and both extend the lease. It says `stop` once the run has
-finished or the worker is disabled: stop playing, and ask for another Batch. Once the lease
-runs out both get `lease-expired`, and the Chunks not yet accepted go back to the run, to be
-played again from the same seeds; sending one already accepted again gets `stop` instead. A
-run that reaches its target ends its leases, but still takes the Chunks of the Batches being
-played then. A datagen Batch has no bench, failure or PGN calls: they answer
-`batch-not-found`.
+A bench, a Chunk and a report get a `ReportReply`, and each extends the lease. It says
+`stop` once the run is paused or has ended, or the worker is disabled: kill the Chunks
+being played, and ask for another Batch. Once the lease runs out all three get
+`lease-expired`, and the Chunks not yet accepted go back to the run, to be played again
+from the same seeds; sending one already accepted again gets `stop` instead. A run that
+reaches its target ends its leases, but still takes the Chunks of the Batches being
+played then. A datagen Batch has no PGN call: it answers `batch-not-found`. A bench,
+failure or report meant for the other kind of Batch gets `report-invalid`.
 
 **Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
 Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one
@@ -122,7 +131,12 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from plyforge_protocol.datagen import MAX_GAMES_PER_CHUNK, DatagenArguments, DatagenCommand
+from plyforge_protocol.datagen import (
+    MAX_GAMES_PER_CHUNK,
+    DatagenArguments,
+    DatagenCommand,
+    chunk_command,
+)
 from plyforge_protocol.toolchain import (
     COMPANIONS,
     CPU_FLAG_MACROS,
@@ -817,8 +831,32 @@ class FileFailure(Message):
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
 
 
-# What `POST /worker/batch/{id}/failure` takes: either Blocks the worker from the test.
-Failure = BuildFailure | FileFailure
+class DatagenBench(Message):
+    """The bench of a Datagen run's engine, on every thread of the Batch's Lane at once."""
+
+    bench: BenchResult
+
+
+class DatagenFailure(Message):
+    """A Datagen run's engine failed: it didn't build, its bench failed, or its datagen
+    exited with another status than 0 or wrote no file. The worker is Blocked from the run,
+    and doesn't try again on its own."""
+
+    failed: Literal["build", "bench", "datagen"]
+    # What went wrong, such as `the datagen of Chunk 7 exited with 1`.
+    error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
+    # The end of what the build or the engine printed, as `log_tail` cuts it.
+    log: Annotated[
+        str,
+        Field(max_length=LOG_TAIL_BYTES),
+        AfterValidator(_fits_the_log_tail),
+        AfterValidator(_no_nul),
+    ]
+
+
+# What `POST /worker/batch/{id}/failure` takes: each Blocks the worker from the Batch's test
+# or Datagen run.
+Failure = BuildFailure | FileFailure | DatagenFailure
 
 
 class PlayBatch(Message):
@@ -964,7 +1002,7 @@ class DatagenReport(Message):
 
 
 class ReportReply(Message):
-    """The reply to a report, and to a Chunk's upload."""
+    """The reply to a report, and to a Chunk's upload and a datagen Batch's bench."""
 
     action: Literal["continue", "stop"]
     lease_seconds: float
@@ -1022,7 +1060,9 @@ __all__ = [
     "CpuSet",
     "DatagenArguments",
     "DatagenBatch",
+    "DatagenBench",
     "DatagenCommand",
+    "DatagenFailure",
     "DatagenReport",
     "Disabled",
     "DrawAdjudication",
@@ -1060,6 +1100,7 @@ __all__ = [
     "Welcome",
     "at_least",
     "choose_compiler",
+    "chunk_command",
     "credential_env",
     "format_pair_ranges",
     "in_list_order",

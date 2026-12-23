@@ -1,5 +1,6 @@
 """Datagen runs: creating them, following them and downloading their Training data."""
 
+import uuid
 from http import HTTPStatus
 
 from fastapi import APIRouter
@@ -21,7 +22,14 @@ from plyforge.api.engines import (
     profile_named,
     refuse_archived,
 )
-from plyforge.api.schemas import DatagenRun, DatagenRunCreate, Revision, TestNetwork
+from plyforge.api.schemas import (
+    DatagenBlock,
+    DatagenLog,
+    DatagenRun,
+    DatagenRunCreate,
+    Revision,
+    TestNetwork,
+)
 from plyforge.builds import BuildSnapshot
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
@@ -50,6 +58,19 @@ def view_of(run: models.DatagenRun) -> DatagenRun:
         data_bytes=run.data_bytes,
         created_at=run.created_at,
         finished_at=run.finished_at,
+        blocks=[
+            DatagenBlock(
+                worker_id=block.worker_id,
+                worker=block.worker.name,
+                reason=block.reason,
+                expected=block.expected,
+                reported=block.reported,
+                detail=block.detail,
+                file=block.file,
+                since=block.created_at,
+            )
+            for block in run.blocks
+        ],
     )
 
 
@@ -159,6 +180,19 @@ async def create_datagen_run(
 @router.get("/{run_id}")
 async def get_datagen_run(run_id: int, _: CurrentUser, db: Db) -> DatagenRun:
     return view_of(await _find_run(db, run_id))
+
+
+@router.get("/{run_id}/workers/{worker_id}/log")
+async def get_datagen_log(run_id: int, worker_id: uuid.UUID, _: CurrentUser, db: Db) -> DatagenLog:
+    """What the build, bench or datagen printed that Blocked the worker from the run."""
+    block = await db.get(models.DatagenBlock, (run_id, worker_id))
+    if block is None or block.log is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND,
+            "datagen-log-not-found",
+            f"Worker {worker_id} has no failure with a log on Datagen run {run_id}.",
+        )
+    return DatagenLog(log=block.log)
 
 
 @router.get(

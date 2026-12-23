@@ -91,6 +91,8 @@ export const AuditAction = {
   testworker_unblocked: "test.worker_unblocked",
   testpgns_deleted: "test.pgns_deleted",
   datagen_runcreated: "datagen_run.created",
+  datagen_runworker_blocked: "datagen_run.worker_blocked",
+  datagen_runworker_unblocked: "datagen_run.worker_unblocked",
   enginecreated: "engine.created",
   engineedited: "engine.edited",
   enginearchived: "engine.archived",
@@ -559,6 +561,41 @@ export interface CredentialSet {
 }
 
 /**
+ * Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no
+ * migration.
+ */
+export type DatagenBlockReason = (typeof DatagenBlockReason)[keyof typeof DatagenBlockReason];
+
+export const DatagenBlockReason = {
+  build_failed: "build_failed",
+  bench_failed: "bench_failed",
+  bench_mismatch: "bench_mismatch",
+  datagen_failed: "datagen_failed",
+  file_failed: "file_failed",
+} as const;
+
+/**
+ * Why a worker is shut out of a Datagen run, until it restarts.
+ */
+export interface DatagenBlock {
+  detail: string | null;
+  expected: number | null;
+  file: string | null;
+  reason: DatagenBlockReason;
+  reported: number[] | null;
+  since: string;
+  worker: string;
+  worker_id: string;
+}
+
+/**
+ * The end of what a failed build, bench or datagen printed, at most 64 KB.
+ */
+export interface DatagenLog {
+  log: string;
+}
+
+/**
  * A side's Network, or a Datagen run's, by the hash the test or run was created with.
  * Its name is the Network's own, from its Engine.
  */
@@ -583,6 +620,7 @@ export interface Revision {
  */
 export interface DatagenRun {
   author: string;
+  blocks: DatagenBlock[];
   build_profile: string;
   chunks: number;
   created_at: string;

@@ -93,6 +93,7 @@ async def test_an_approver_creates_a_datagen_run_with_the_engines_settings(
         "games": 0,
         "positions": 0,
         "data_bytes": 0,
+        "blocks": [],
         "created_at": "2026-01-01T12:00:00Z",
         "finished_at": None,
     }
@@ -635,3 +636,134 @@ async def test_a_chunk_sent_twice_at_once_is_appended_once(
     assert [reply.status_code for reply in replies] == [HTTPStatus.OK, HTTPStatus.OK]
     assert (after["chunks"], after["games"]) == (1, 3)
     assert whole.content == THREE_GAMES
+
+
+async def send_bench(worker: RawWorker, batch: dict, *nodes: int) -> httpx2.Response:
+    return await worker.client.post(
+        f"/worker/batch/{batch['id']}/bench",
+        json={"bench": {"nodes": nodes, "nps": [1e6] * len(nodes)}},
+    )
+
+
+async def send_failure(worker: RawWorker, batch: dict, **failure: object) -> httpx2.Response:
+    return await worker.client.post(f"/worker/batch/{batch['id']}/failure", json=failure)
+
+
+CRASH = {"failed": "datagen", "error": "exited with 1", "log": "out of memory"}
+
+
+async def blocks_of(instance: Instance, run: dict) -> list[dict]:
+    return (await instance.client.get(f"{RUNS}/{run['id']}")).json()["blocks"]
+
+
+async def test_a_matching_bench_renews_the_lease_however_slow_it_ran(datagen: Instance) -> None:
+    run = await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        too_few = await send_bench(worker, batch, DEFAULT_BENCH)
+        datagen.clock.advance(LEASE - timedelta(seconds=1))
+        reply = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench",
+            json={"bench": {"nodes": [DEFAULT_BENCH] * 2, "nps": [1, 1]}},
+        )
+        datagen.clock.advance(LEASE - timedelta(seconds=1))
+        renewed = await worker.report(batch["id"])
+        datagen.clock.advance(LEASE)
+        late = await send_bench(worker, batch, 1, 1)
+
+    assert (too_few.status_code, too_few.json()["type"]) == (422, "bench-invalid")
+    assert (reply.status_code, reply.json()["action"]) == (HTTPStatus.OK, "continue")
+    assert renewed.json()["action"] == "continue"
+    assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
+    assert await blocks_of(datagen, run) == []
+
+
+async def test_a_mismatched_bench_blocks_the_worker_until_it_restarts(datagen: Instance) -> None:
+    run = await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
+        batch = await lease(worker)
+        reply = await send_bench(worker, batch, DEFAULT_BENCH, 1)
+        blocked = await blocks_of(datagen, run)
+        offered = await worker.request_batch(bench=False)
+        given_back = await lease(other)
+        await worker.restart()
+        after_restart = await blocks_of(datagen, run)
+        again = await worker.request_batch(bench=False)
+
+    assert (reply.status_code, reply.json()["action"]) == (HTTPStatus.OK, "stop")
+    (block,) = blocked
+    assert (block["reason"], block["expected"]) == ("bench_mismatch", DEFAULT_BENCH)
+    assert block["reported"] == [DEFAULT_BENCH, 1]
+    assert offered is None
+    assert given_back["chunks"] == batch["chunks"]
+    assert after_restart == []
+    assert again is not None
+
+
+async def test_a_run_without_a_bench_takes_the_first_consistent_one(
+    datagen: Instance, stub_engine: StubEngineRepo
+) -> None:
+    stub_engine.commit(bench=5, message="No bench", branch="quiet", bench_line=False)
+    await datagen.client.patch("/api/v1/engines/stub/profiles/default", json={"check_bench": False})
+    run = await create_run(datagen.client, ref="quiet")
+
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
+        batch, beside = await lease(worker), await lease(other)
+        first = await send_bench(worker, batch, 5, 5)
+        different = await send_bench(other, beside, 6, 6)
+
+    assert run["revision"]["bench"] is None
+    assert (first.json()["action"], different.json()["action"]) == ("continue", "stop")
+    after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
+    assert after["revision"]["bench"] == 5
+    assert [block["expected"] for block in after["blocks"]] == [5]
+
+
+async def test_a_failure_blocks_even_once_the_lease_ran_out_and_counts_once(
+    datagen: Instance,
+) -> None:
+    run = await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        datagen.clock.advance(LEASE)
+        first = await send_failure(worker, batch, **CRASH)
+        # As after a lost answer.
+        again = await send_failure(worker, batch, **{**CRASH, "error": "exited with 2"})
+        offered = await worker.request_batch(bench=False)
+
+    assert (first.status_code, first.json()["action"]) == (HTTPStatus.OK, "stop")
+    assert again.status_code == HTTPStatus.OK, again.text
+    (block,) = await blocks_of(datagen, run)
+    assert (block["reason"], block["detail"]) == ("datagen_failed", "exited with 1")
+    assert offered is None
+
+
+async def test_a_failure_after_the_run_finished_blocks_nobody(datagen: Instance) -> None:
+    run = await create_run(datagen.client, games_per_chunk=3, target_positions=1)
+
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
+        batch, beside = await lease(worker), await lease(other)
+        await send_chunk(worker, batch, 0, THREE_GAMES)
+        reply = await send_failure(other, beside, **CRASH)
+
+    assert (reply.status_code, reply.json()["action"]) == (HTTPStatus.OK, "stop")
+    assert await blocks_of(datagen, run) == []
+
+
+async def test_messages_for_a_tests_batch_are_refused_on_a_datagen_one(datagen: Instance) -> None:
+    run = await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        bench = await worker.client.post(
+            f"/worker/batch/{batch['id']}/bench", json={"failed": "dev", "error": "crashed"}
+        )
+        build = await send_failure(worker, batch, failed="dev", error="make failed", log="")
+        file = await send_failure(worker, batch, file="0" * 64, error="not found")
+
+    for reply in (bench, build, file):
+        assert (reply.status_code, reply.json()["type"]) == (422, "report-invalid")
+    assert await blocks_of(datagen, run) == []

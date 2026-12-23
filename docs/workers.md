@@ -1,7 +1,8 @@
 # Running a worker
 
 A worker builds the two revisions of a test, plays its games through fastchess and
-reports the results to the instance. Team members run workers on their own machines.
+reports the results to the instance. It also plays Datagen runs with an engine's own
+[datagen command](#the-datagen-command). Team members run workers on their own machines.
 
 Create a worker token on the instance's Worker tokens page, then start the worker:
 
@@ -15,8 +16,8 @@ arguments. To build engines the worker needs git, `make` and a C/C++ compiler.
 `PLYFORGE_*` environment variable.
 
 The worker keeps its config, caches and pending uploads in its home directory,
-`~/.plyforge-worker`. `--home` or `PLYFORGE_WORKER_HOME` puts it elsewhere. fastchess
-plays each Batch in a directory under `games/` there, so the worker writes nothing where
+`~/.plyforge-worker`. `--home` or `PLYFORGE_WORKER_HOME` puts it elsewhere. Each
+Batch is played in a directory under `games/` there, so the worker writes nothing where
 it was started. The directory goes when the Batch ends, and the worker clears
 any that it left when killed mid-Batch as it next starts.
 
@@ -238,6 +239,54 @@ home directory. It uploads one Batch at a time while play continues and resumes 
 a restart. Each instance has its own queue. If it exceeds 512 MiB, the worker logs a
 warning and drops the oldest uploads until it fits. Missing games in the download have
 no effect on reported results.
+
+## The datagen command
+
+A Datagen run has workers play an Engine's own self-play games and upload the positions as
+Training data. For an engine to take part, it needs a datagen command that keeps to the
+contract below, and its Engine on the instance needs a command template that says how to
+call it, such as [mudskipper](https://github.com/prozn/mudskipper)'s:
+
+```text
+{exe} datagen 1 {games} {out} --seed {seed} {extra}
+```
+
+| Placeholder | What the worker puts there |
+|---|---|
+| `{exe}` | The engine it built. It must be the first word. |
+| `{games}` | How many games to play |
+| `{out}` | The absolute path of the file to write, which doesn't exist yet |
+| `{seed}` | The seed, an unsigned 64-bit number in decimal |
+| `{extra}` | The extra arguments set on the Engine or the run, such as node limits. It must be a word of its own, and becomes any number of words, or none. |
+
+Every placeholder is needed. The template is split into words as a POSIX shell would,
+quotes included, but no shell runs it: there are no variables, globs or pipes.
+
+The command must:
+
+- **Run on one thread.** The worker starts one process per thread it plays on, each pinned
+  to its CPU where the system allows it, and gives it another Chunk when it is done.
+- **Play exactly `{games}` games**, then stop by itself.
+- **Write one [viriformat](https://github.com/cosmobobak/viriformat) file at `{out}`**, of
+  those games and nothing else. The instance refuses a Chunk that isn't whole viriformat
+  or holds another number of games.
+- **Exit with status 0**, and only when the file is complete. Any other status, or no file,
+  Blocks the worker from the run. The instance keeps the end of what the
+  command printed, to say why.
+- **Give byte-identical output for the same seed, build and arguments.** Take all
+  randomness from `{seed}`, and limit searches by nodes or depth, never by time. A Chunk
+  that is lost is played again elsewhere from the same seed, so this is what keeps
+  Training data free of overlaps and gaps.
+
+It runs in a temporary directory that other Chunks share, so it shouldn't write any other
+file. The worker kills it, without warning, when the run is paused or ends, when the
+worker loses its lease or when it shuts down, and drops what it had written.
+
+A worker builds the engine with the run's Build profile and Network, as for a test, and
+runs `<engine> bench` on every thread before it plays. A node count that doesn't match the
+run's Bench Blocks the worker from the run. How fast the bench ran doesn't matter. A
+finished Chunk is uploaded at once, and tried again for about a minute if the instance is
+out of reach; then it is dropped, to be played again.
 
 ## Docker image
 

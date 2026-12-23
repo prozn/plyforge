@@ -13,6 +13,8 @@ from plyforge_worker.instance import InstanceProblem
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from plyforge_protocol import Disabled
+
 logger = logging.getLogger(__name__)
 
 # The longest wait between two tries at reaching the instance.
@@ -23,6 +25,10 @@ _FIRST_RETRY_SECONDS = 0.1
 BATCH_GONE = frozenset({ProblemType.LEASE_EXPIRED, ProblemType.BATCH_NOT_FOUND})
 
 
+class Undelivered(Exception):  # it says what became of the call
+    """The instance couldn't take a call in the tries it was given."""
+
+
 def _retryable(problem: InstanceProblem) -> bool:
     """Whether the instance may take the same call later: it is busy or failing."""
     return (
@@ -31,15 +37,27 @@ def _retryable(problem: InstanceProblem) -> bool:
     )
 
 
-async def deliver[T](batch_id: int, what: str, send: Callable[[], Awaitable[T]]) -> T | None:
+def log_disabled(disabled: Disabled, wait: float | None = None) -> None:
+    """Say that the instance disabled this worker, by whom and why, which only someone
+    re-enabling it there undoes."""
+    then = f"; asking again in {wait / 60:.0f} min" if wait is not None else ""
+    logger.warning("This worker is disabled by %s: %s%s", disabled.by, disabled.reason, then)
+
+
+async def deliver[T](
+    batch_id: int, what: str, send: Callable[[], Awaitable[T]], *, tries: int | None = None
+) -> T | None:
     """`send()`'s answer, retrying with backoff for as long as the instance can't
-    take the call: it can't be reached, or it is busy or failing.
+    take the call: it can't be reached, or it is busy or failing. With `tries`, raises
+    Undelivered once it couldn't take that many.
 
     Returns None when the Batch is no longer this worker's, such as after its lease
     ran out. Raises any other problem.
     """
     backoff = _FIRST_RETRY_SECONDS
+    attempt = 0
     while True:
+        attempt += 1
         try:
             return await send()
         except InstanceProblem as problem:
@@ -48,8 +66,11 @@ async def deliver[T](batch_id: int, what: str, send: Callable[[], Awaitable[T]])
                 return None
             if not _retryable(problem):
                 raise
-            logger.warning("Batch %d: %s failed (%s); retrying", batch_id, what, problem)
+            failed = f"{what} failed ({problem})"
         except httpx2.TransportError as error:
-            logger.warning("Batch %d: can't reach the instance (%s); retrying", batch_id, error)
+            failed = f"can't reach the instance ({error})"
+        if attempt == tries:
+            raise Undelivered(f"{failed}, after {tries} tries")
+        logger.warning("Batch %d: %s; retrying", batch_id, failed)
         await anyio.sleep(backoff)
         backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)

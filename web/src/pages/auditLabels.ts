@@ -3,6 +3,7 @@ import type {
   AuditEntry,
   AuditSubject,
   BlockReason,
+  DatagenBlockReason,
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
@@ -26,6 +27,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_unblocked": "Worker let back",
   "test.pgns_deleted": "PGNs deleted",
   "datagen_run.created": "Datagen run created",
+  "datagen_run.worker_blocked": "Worker Blocked",
+  "datagen_run.worker_unblocked": "Worker let back",
   "engine.created": "Engine registered",
   "engine.edited": "Engine edited",
   "engine.archived": "Engine archived",
@@ -99,6 +102,14 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   book: "Books",
   network: "Networks",
   webhook: "Webhooks",
+};
+
+const DATAGEN_BLOCK_REASONS: Record<DatagenBlockReason, string> = {
+  build_failed: "build failed",
+  bench_failed: "bench failed",
+  bench_mismatch: "bench mismatch",
+  datagen_failed: "datagen failed",
+  file_failed: "file failed",
 };
 
 const BLOCK_REASONS: Record<BlockReason, string> = {
@@ -327,7 +338,12 @@ export function entryDetail(entry: AuditEntry): string {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
       return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
     }
+    case "datagen_run.worker_blocked": {
+      const reason = Object.entries(DATAGEN_BLOCK_REASONS).find(([key]) => key === details.reason);
+      return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+    }
     case "test.worker_unblocked":
+    case "datagen_run.worker_unblocked":
       return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
     case "test.created":
       return typeof details.title === "string" ? `“${details.title}”` : "";
