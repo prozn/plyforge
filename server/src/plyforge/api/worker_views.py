@@ -97,8 +97,8 @@ def disabled_view(worker: models.Worker, by: str | None) -> WorkerDisabled | Non
 class _Activity:
     """What the rows of some workers need beyond the workers themselves."""
 
-    # Each playing worker's Batches, oldest first: one on each of its Lanes, of one test
-    # unless its client names Batches as playing on CPUs it calls free.
+    # Each playing worker's Batches, oldest first: one on each of its Lanes, all of one
+    # test, which `tests` has.
     playing: dict[uuid.UUID, list[models.Batch]]
     # The CPU threads each playing worker's games take, on all its Lanes.
     threads_busy: dict[uuid.UUID, int]
@@ -175,18 +175,22 @@ async def _activity(
     db: AsyncSession, ids: list[uuid.UUID], now: datetime, *, public: bool
 ) -> _Activity:
     batches = await pace.batches_playing(db, now, worker_ids=ids)
+    test_ids = {batch.test_id for batch in batches}
     rows = await db.execute(
-        select(
-            models.Test.id, models.Test.state, models.Test.dev_threads, models.Test.base_threads
-        ).where(models.Test.id.in_({batch.test_id for batch in batches}))
+        select(models.Test.id, models.Test.dev_threads, models.Test.base_threads).where(
+            models.Test.id.in_(test_ids)
+        )
     )
-    tests = {test_id: (state, max(dev, base)) for test_id, state, dev, base in rows}
+    threads = {test_id: max(dev, base) for test_id, dev, base in rows}
+    tests = await _worker_tests(db, test_ids, public=public)
     # Unless the instance told it to stop or its test has closed since.
     playing: dict[uuid.UUID, list[models.Batch]] = {}
     threads_busy: Counter[uuid.UUID] = Counter()
     for batch in batches:
-        state, game_threads = tests[batch.test_id]
-        if batch.ended is None and state not in models.CLOSED_STATES:
+        test, game_threads = tests.get(batch.test_id), threads.get(batch.test_id)
+        if test is None or game_threads is None:
+            continue  # deleted since its Batches were read
+        if batch.ended is None and test.state not in models.CLOSED_STATES:
             playing.setdefault(batch.worker_id, []).append(batch)
             threads_busy[batch.worker_id] += batch.concurrency * game_threads
     blocks = await db.execute(
@@ -212,9 +216,7 @@ async def _activity(
     return _Activity(
         playing=playing,
         threads_busy=threads_busy,
-        tests=await _worker_tests(
-            db, {b.test_id for batches in playing.values() for b in batches}, public=public
-        ),
+        tests=tests,
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
         nps_factors={worker_id: factor for worker_id, factor in factors if factor is not None},
@@ -471,8 +473,8 @@ _ENDED = {
 }
 
 
-def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
-    """What became of a Batch no longer played."""
+def _batch_status(batch: models.Batch, test: WorkerTest, now: datetime) -> WorkerBatchStatus | None:
+    """What became of the Batch; None while it is live."""
     if pace.finished_pairs(batch) >= batch.pair_count:
         return WorkerBatchStatus.FINISHED
     if batch.ended is not None:
@@ -481,8 +483,10 @@ def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
         return WorkerBatchStatus.EXPIRED
     if batch.superseded:
         return WorkerBatchStatus.SUPERSEDED
-    # Its test closed: the lease runs on only for the worker's last report.
-    return WorkerBatchStatus.STOPPED
+    if test.state in models.CLOSED_STATES:
+        # The lease runs on only for the worker's last report.
+        return WorkerBatchStatus.STOPPED
+    return None
 
 
 def _batch_progress(batch: models.Batch, test: WorkerTest) -> WorkerBatchProgress:
@@ -522,7 +526,8 @@ async def _recent_batches(
     *,
     public: bool,
 ) -> list[WorkerBatch]:
-    """The worker's newest Batches other than those `playing`."""
+    """The worker's newest Batches other than those `playing`, which were read before:
+    leaves out a Batch that went live since, and one whose test was deleted since."""
     batches = list(
         await db.scalars(
             select(models.Batch)
@@ -537,10 +542,12 @@ async def _recent_batches(
     tests = await _worker_tests(db, {batch.test_id for batch in batches}, public=public)
     return [
         WorkerBatch(
-            **_batch_progress(batch, tests[batch.test_id]).model_dump(),
-            status=_batch_status(batch, now),
+            **_batch_progress(batch, test).model_dump(),
+            status=status,
         )
         for batch in batches
+        if (test := tests.get(batch.test_id)) is not None
+        and (status := _batch_status(batch, test, now)) is not None
     ]
 
 

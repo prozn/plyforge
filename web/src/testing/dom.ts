@@ -11,11 +11,12 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-/** What {@link mount} renders into. */
-export const container = document.createElement("div");
+/** What {@link mount} renders into: a new one for each test. */
+export let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
 });

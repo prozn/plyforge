@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   LiveBatch,
@@ -15,7 +16,7 @@ import { openPath } from "@/testing/page";
 const NOW = Date.parse("2026-12-23T10:00:00Z");
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: NOW });
   localStorage.clear();
 });
 
@@ -225,6 +226,14 @@ describe("the worker page", () => {
       "42s ago",
     ]);
     expect(container.textContent).toContain("12 batches");
+  });
+
+  it("counts a quiet worker's lease down", async () => {
+    await openPage(`/workers/${ID}`, detail(playing(1), { live_batches: [liveBatch(0)] }));
+
+    act(() => vi.advanceTimersByTime(150_000));
+
+    expect(cells("worker-live-batches")[0]?.slice(-2)).toEqual(["2 min left", "3 min ago"]);
   });
 
   it("lists the live Batches an offline worker still holds", async () => {

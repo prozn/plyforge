@@ -1815,7 +1815,7 @@ class WorkerBatchStatus(enum.StrEnum):
     EXPIRED = "expired"
     # Ended early because the worker was Blocked from its test; the rest went back.
     BLOCKED = "blocked"
-    # Ended early because its test was paused or closed.
+    # Ended early because its test was paused or closed, or its worker disabled.
     STOPPED = "stopped"
     # Left for a newer Batch, as after a restart; the rest go back once its lease runs out.
     SUPERSEDED = "superseded"

@@ -28,6 +28,7 @@ import { inlineLink, itemLink } from "@/components/ui/link";
 import { CountedTitle, Panel } from "@/components/ui/panel";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
+import { useNow } from "@/lib/useNow";
 import { cn } from "@/lib/utils";
 import { ContributionTotals } from "./ContributionTotals";
 import { ComparisonText } from "./dashboardCells";
@@ -502,6 +503,8 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
 
 /** Every live Batch the worker holds, a row for each of its Lanes. */
 function LiveBatches({ batches }: { batches: LiveBatch[] }) {
+  // A worker gone quiet changes nothing on the page, but its leases still run down.
+  const now = useNow(1000);
   return (
     <div className="overflow-x-auto">
       <table
@@ -535,10 +538,10 @@ function LiveBatches({ batches }: { batches: LiveBatch[] }) {
                 className="text-right whitespace-nowrap"
                 title="Each report extends it; if it runs out, the unfinished pairs go back to the test"
               >
-                {leaseLabel(batch.lease_expires_at)}
+                {leaseLabel(batch.lease_expires_at, now)}
               </td>
               <td className="text-muted-foreground text-right whitespace-nowrap">
-                {sinceLabel(batch.created_at)}
+                {sinceLabel(batch.created_at, now)}
               </td>
             </tr>
           ))}
@@ -605,7 +608,7 @@ function winsLossesDraws(batch: Pick<WorkerBatch, "wins" | "losses" | "draws">):
 const UNFINISHED_LABELS: Record<Exclude<WorkerBatchStatus, "finished">, string> = {
   expired: "lease expired, pairs returned",
   blocked: "stopped by a Block, pairs returned",
-  stopped: "test paused or finished, pairs returned",
+  stopped: "stopped early, pairs returned",
   superseded: "left for a newer batch",
 };
 

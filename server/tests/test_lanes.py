@@ -314,7 +314,7 @@ async def test_the_workers_pages_show_every_lanes_batch(
         page = await get(instance, f"workers/{worker_id}")
 
     assert (row["current_test"]["id"], row["live_batch_count"]) == (test_id, 3)
-    assert page["live_batch_count"] == 3  # noqa: PLR2004  # a Lane each
+    assert page["live_batch_count"] == len(batches)
     playing = page["live_batches"]
     assert [b["id"] for b in playing] == [b["id"] for b in batches]
     assert {b["test"]["id"] for b in playing} == {test_id}
@@ -395,22 +395,22 @@ async def test_an_offline_worker_still_shows_the_batches_it_holds(
     assert page["batches"] == []
 
 
-async def test_a_worker_naming_a_batch_on_cpus_it_calls_free_still_has_a_page(
+async def test_a_worker_naming_a_batch_on_cpus_it_calls_free_stays_on_its_test(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """No real worker does this: it leaves live Batches of two tests."""
+    """No real worker does this, but one test at a time holds for any client."""
     token = await start(instance, stub_engine)
-    spsa_id = await new_spsa_test(instance)
-    worker_id = uuid.uuid4()
+    await new_spsa_test(instance)
 
-    async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+    async with raw_worker(instance, token, 2, hello_body=pinned(2)) as worker:
         first = await lease(worker, 0, 1)
         fixed_id = await new_fixed_games_test(instance, priority=1)
-        second = await worker.request_batch(free=cpus(0, 1), playing=[first["id"]])
-        assert second is not None
-        page = await get(instance, f"workers/{worker_id}")
+        refused = await worker.ask(cpus(0, 1), playing=[first["id"]])
+        # Once it names none, it left that Batch and may move on.
+        moved = await lease(worker, 0, 1)
 
-    assert {b["test"]["id"] for b in page["live_batches"]} == {spsa_id, fixed_id}
+    assert refused.json()["batch"] is None, refused.text
+    assert moved["test_id"] == fixed_id
 
 
 async def test_a_superseded_batch_is_history_not_playing(
@@ -799,6 +799,38 @@ async def test_a_lease_waiting_on_the_report_that_blocks_its_worker_gets_nothing
             )
 
     assert offer.json()["batch"] is None, offer.text
+
+
+@pytest.mark.parametrize("change", ["a Batch goes live", "the test is deleted"])
+async def test_the_worker_page_survives_a_change_while_it_is_read(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo, change: str
+) -> None:
+    """Each query of the page sees what was committed before it. The change commits once
+    the live Batches are read: before the history, or before their test's names."""
+    paused_at, statement = {
+        "a Batch goes live": ("test_blocks", "UPDATE batches SET superseded = false"),
+        "the test is deleted": ("spsa_states", "DELETE FROM tests"),
+    }[change]
+    worker_id = uuid.uuid4()
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        token = await start(instance, stub_engine)
+        await new_spsa_test(instance)
+        async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+            await lease(worker, 0, 1)
+            await worker.restart()
+            playing = await lease(worker, 0, 1)
+            page, _ = await race(
+                own_database,
+                f"LOCK TABLE {paused_at} IN ACCESS EXCLUSIVE MODE; {statement}",
+                lambda: instance.client.get(f"/api/v1/workers/{worker_id}"),
+                lambda: instance.client.get("/api/v1/me"),
+            )
+
+    assert page.status_code == HTTPStatus.OK, page.text
+    # A Batch that went live since is on the next page read, never in the history as over.
+    assert page.json()["batches"] == []
+    shown = [b["id"] for b in page.json()["live_batches"]]
+    assert shown == ([playing["id"]] if change == "a Batch goes live" else [])
 
 
 async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
