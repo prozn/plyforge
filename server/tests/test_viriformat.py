@@ -64,7 +64,7 @@ def patched(content: bytes, offset: int, replacement: bytes) -> bytes:
 
 
 # The recorded game starts from
-# rnbqkb1r/p2pppp1/5n2/1Pp4p/5P1P/5N2/1PPPP1P1/RNBQKB1R b KQkq - 0 5, so its 30 pieces
+# rnbqkb1r/p2pppp1/5n2/1Pp4p/5P1P/5N2/1PPPP1P1/RNBQKB1R b KQkq - 0 5, so its 31 pieces
 # open with the rook on a1 and the knight on b1 in byte 8, and bytes 10 and 22 hold the
 # kings in their low halves.
 @pytest.mark.parametrize(
@@ -76,10 +76,11 @@ def patched(content: bytes, offset: int, replacement: bytes) -> bytes:
         pytest.param(
             0, b"\xbe", "it lists more pieces than occupied squares", id="more pieces than squares"
         ),
-        # The square with no piece listed reads as a white pawn, here on h8.
+        # With g8 occupied too, h8's rook moves there and leaves h8 a zero: a white pawn.
         pytest.param(
-            0, b"\xff", "a pawn stands on its first or last rank", id="more squares than pieces"
+            7, b"\xff", "a pawn stands on its first or last rank", id="more squares than pieces"
         ),
+        pytest.param(8, b"\x10", "a pawn stands on its first or last rank", id="pawn on a1"),
         pytest.param(8, b"\x76", "7 is no piece", id="unknown piece"),
         pytest.param(10, b"\x24", "White has 0 kings", id="no white king"),
         pytest.param(10, b"\x55", "White has 2 kings", id="two white kings"),
@@ -106,6 +107,13 @@ def test_an_impossible_header_is_rejected(offset: int, replacement: bytes, probl
 @pytest.mark.parametrize("byte", [0x2C, 0x80 | 0x14], ids=["e6, White to move", "e3, Black"])
 def test_an_en_passant_square_the_side_to_move_could_capture_on_is_accepted(byte: int) -> None:
     content = patched(ONE_GAME, 24, bytes([byte]))
+
+    assert viriformat.count(io.BytesIO(content)).games == 1
+
+
+@pytest.mark.parametrize("result", [0, 1, 2], ids=["black win", "draw", "white win"])
+def test_every_game_result_is_accepted(result: int) -> None:
+    content = patched(ONE_GAME, 30, bytes([result]))
 
     assert viriformat.count(io.BytesIO(content)).games == 1
 
