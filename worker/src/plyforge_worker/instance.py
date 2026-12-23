@@ -68,9 +68,10 @@ class InstanceClient:
             await self._post("/worker/hello", hello.model_dump(mode="json"))
         )
 
-    async def request_batch(self, free: CpuSet) -> BatchOffer:
-        """Ask for a Batch on the worker's `free` CPUs."""
-        body = BatchRequest(free=free).model_dump(mode="json")
+    async def request_batch(self, free: CpuSet, playing: list[int]) -> BatchOffer:
+        """Ask for a Batch on the worker's `free` CPUs while it plays the Batches with the
+        IDs `playing` on the others."""
+        body = BatchRequest(free=free, playing=playing).model_dump(mode="json")
         return BatchOffer.model_validate(await self._post("/worker/batch", body))
 
     async def bench(self, batch_id: int, report: BenchReport | BenchFailure) -> BenchReply:

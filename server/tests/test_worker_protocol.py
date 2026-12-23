@@ -28,7 +28,7 @@ MIN_TOKEN_LENGTH = 40
 
 
 # HELLO's CPUs, all free.
-FREE = {"free": {"threads": 4}}
+FREE = {"free": {"threads": 4}, "playing": []}
 
 
 async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Instance) -> None:

@@ -4,8 +4,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
    counts as a restart: it clears every Block the worker had.
-2. `POST /worker/batch` with a `BatchRequest` naming the CPUs no Lane is playing on; the
-   reply is a `BatchOffer`, holding a `Batch` or a `retry_after`. See "Lanes" below.
+2. `POST /worker/batch` with a `BatchRequest` naming the CPUs no Lane is playing on
+   and the Batches the others play; the reply is a `BatchOffer`, holding
+   a `Batch` or a `retry_after`. See "Lanes" below.
    Before building, fetch each of the Batch's `files` the worker doesn't have from
    `GET /worker/files/{sha256}`. The instance sends the file gzip-encoded when the
    request accepts gzip, and honours one `Range` such as `bytes=1024-`. A range is
@@ -57,8 +58,8 @@ Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test tak
 game's CPUs and plays one game at a time, so while CPUs are left the worker asks again at
 once, and plays each Batch on its own Lane. When a Lane's Batch is done, its CPUs are free
 and the worker asks again without waiting for the others. Any other Batch takes every CPU.
-The worker is believed about what is free: a lease supersedes the Batches the instance
-still counted on CPUs the request says are free, as after a restart. A worker plays one
+The worker is believed about what it plays: a lease supersedes the Batches the instance
+still counted that the request doesn't name, as after a restart. A worker plays one
 test at a time, so while a Lane plays, a request gets another Batch of that test or none:
 none once another test should come next, or once the worker has as many Lanes on it as its
 memory allows for Hash. Ask again after `retry_after`, or as soon as a Lane is done; once
@@ -531,6 +532,9 @@ class BatchRequest(Message):
     """Asks for a Batch to play on the worker's free CPUs: all those no Lane plays on."""
 
     free: CpuSet
+    # The IDs of the Batches its Lanes play on the other CPUs. A new lease supersedes the
+    # rest of the worker's Batches: it never got them, or it left them.
+    playing: Annotated[list[int], Field(max_length=1024)]
 
 
 class Batch(Message):

@@ -36,18 +36,21 @@ def cpus(*numbers: int) -> CpuSet:
 
 class Script:
     """An instance that answers each request with the next of `offers`, Batch n being the
-    n-th, from 1, and then has no work. Records the CPUs of every request in `asked`."""
+    n-th, from 1, and then has no work. Records the CPUs of every request in `asked`,
+    and the Batches it said are playing in `playing`."""
 
     def __init__(self, *offers: CpuSet | Exception | None) -> None:
         self._offers = list(offers)
         self.asked: list[CpuSet] = []
+        self.playing: list[list[int]] = []
         self._changed = anyio.Event()
         self._ends: dict[int, anyio.Event] = {}
         self._errors: dict[int, Exception] = {}
         self._leased = 0
 
-    async def request(self, free: CpuSet) -> BatchOffer:
+    async def request(self, free: CpuSet, playing: list[int]) -> BatchOffer:
         self.asked.append(free)
+        self.playing.append(playing)
         self._notify()
         offer = self._offers.pop(0) if self._offers else None
         if isinstance(offer, Exception):
@@ -231,6 +234,8 @@ async def test_a_lane_whose_games_fail_rests_while_the_others_play_on() -> None:
 
     assert await run(script, during, cpus(0, 1), rest_seconds=REST) is None
     assert script.asked[2] == cpus(0)
+    # The failed Batch is no longer played, though it is older than the other.
+    assert script.playing == [[], [1], [2], [2]]
 
 
 async def test_the_only_lanes_failure_is_raised() -> None:

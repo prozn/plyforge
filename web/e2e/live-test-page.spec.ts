@@ -78,7 +78,9 @@ function report(batch: Batch, pairs: number) {
  */
 async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch> {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const offer = await worker.post("/worker/batch", { data: { free: { threads: 1 } } });
+    const offer = await worker.post("/worker/batch", {
+      data: { free: { threads: 1 }, playing: [] },
+    });
     const batch: Batch | null = (await offer.json()).batch;
     if (batch === null) break;
     if (batch.test_id === testId) return batch;

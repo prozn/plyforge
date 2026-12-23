@@ -112,7 +112,7 @@ async def hello(
 async def request_batch(
     body: BatchRequest, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> BatchOffer:
-    offer = await offer_batch(db, services, worker, body.free)
+    offer = await offer_batch(db, services, worker, body)
     if offer.batch is not None:
         await publish_test(db, services, offer.batch.test_id)
     return offer

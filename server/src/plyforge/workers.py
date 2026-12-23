@@ -26,6 +26,7 @@ from plyforge_protocol import (
     WORKER_TOKEN_PREFIX,
     Batch,
     BatchOffer,
+    BatchRequest,
     BenchFailure,
     BenchReply,
     BenchReport,
@@ -473,28 +474,6 @@ def _free_cpus(capabilities: Capabilities, free: CpuSet) -> CpuSet:
     return CpuSet(threads=free.threads, cpu_list=[cpu for cpu in mine if cpu in named])
 
 
-def _still_playing(
-    batches: Sequence[models.Batch], capabilities: Capabilities, free: CpuSet
-) -> list[models.Batch]:
-    """Which of a worker's `batches`, the ones being played as far as the instance knows,
-    oldest first, it still plays when only the CPUs `free` are free. It has left the
-    others, as by a restart. Where it can't name its CPUs, it plays the oldest that fit
-    on the threads that aren't free: it never got the newest if a lease was lost."""
-    busy = capabilities.threads - free.threads
-    if busy == 0:
-        return []
-    if free.cpu_list is not None:
-        named = set(free.cpu_list)
-        return [b for b in batches if b.lane_cpus is not None and named.isdisjoint(b.lane_cpus)]
-    playing: list[models.Batch] = []
-    for batch in batches:
-        if batch.lane_threads > busy:
-            break
-        busy -= batch.lane_threads
-        playing.append(batch)
-    return playing
-
-
 @dataclass(frozen=True)
 class _Lane:
     """The CPUs a Batch takes, and the games it plays on them at once."""
@@ -553,16 +532,16 @@ async def _disabled_offer(
 
 
 async def offer_batch(
-    db: AsyncSession, services: Services, worker: models.Worker, free: CpuSet
+    db: AsyncSession, services: Services, worker: models.Worker, request: BatchRequest
 ) -> BatchOffer:
-    """Lease the worker, on a Lane of its `free` CPUs, the lowest free pairs of the test
+    """Lease the worker, on a Lane of its free CPUs, the lowest free pairs of the test
     the fairness rule picks among those with free pairs, leaving out the tests it is
     Blocked from and those it can't play. Should a report finish that test first, the
     next test in the rule's order is leased instead.
 
     A worker plays one test at a time: until all its CPUs are free, it is leased only
     more of the test its other Lanes play, and only while the rule still picks that one.
-    The lease supersedes the Batches it left on its free CPUs.
+    The lease supersedes the Batches the request doesn't name as playing.
 
     Offers take turns, so each ranks the tests with every earlier offer's lease in
     place. Reports don't wait for offers; an offer waits for a report's lock on a test
@@ -578,7 +557,7 @@ async def offer_batch(
         return disabled
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
-    free = _free_cpus(capabilities, free)
+    free = _free_cpus(capabilities, request.free)
     pins = pins_of(worker)
     blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
     candidates = await db.scalars(
@@ -603,7 +582,7 @@ async def offer_batch(
         current,
     )
     live = await pace.batches_playing(db, now, worker_ids=[worker.id])
-    playing = _still_playing(live, capabilities, free)
+    playing = [batch for batch in live if batch.id in request.playing]
     if free.threads < capabilities.threads:
         # Other Lanes play, even if the instance no longer counts their Batches.
         order = [test_id for test_id in order[:1] if any(b.test_id == test_id for b in playing)]

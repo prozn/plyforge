@@ -46,12 +46,13 @@ class Lanes:
         self,
         cpus: CpuSet,
         *,
-        request: Callable[[CpuSet], Awaitable[BatchOffer]],
+        request: Callable[[CpuSet, list[int]], Awaitable[BatchOffer]],
         play: Callable[[Batch], Awaitable[None]],
         step_due: Callable[[], Awaitable[bool]],
         rest_seconds: float,
     ) -> None:
-        """`request` asks the instance for a Batch on the CPUs given and `play` plays one.
+        """`request(free, playing)` asks the instance for a Batch on the `free` CPUs, naming
+        the Batches `playing` on the others by ID, and `play` plays one.
         `step_due` is asked before each lease beside a playing Lane, and may take a while.
         `rest_seconds` is how long to wait after a failure, or after an offer with no
         Batch that doesn't say."""
@@ -125,7 +126,7 @@ class Lanes:
 
     async def _ask(self, free: CpuSet) -> BatchOffer:
         try:
-            return await self._request(free)
+            return await self._request(free, list(self._lanes))
         except Exception as error:  # raised by `work` once every Lane is done
             if self._lanes and _others_may_play_on(error):
                 logger.warning("Can't ask for a Batch (%s); asking again later", error)

@@ -748,8 +748,8 @@ class Worker:
                 UPDATE_RETRY_SECONDS / 60,
             )
 
-    async def _request_batch(self, free: CpuSet) -> BatchOffer:
-        offer = await self._instance.request_batch(free)
+    async def _request_batch(self, free: CpuSet, playing: list[int]) -> BatchOffer:
+        offer = await self._instance.request_batch(free, playing)
         if offer.disabled is not None:
             _log_disabled(offer.disabled, offer.retry_after)
         return offer

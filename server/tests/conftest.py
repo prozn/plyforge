@@ -15,7 +15,7 @@ import uuid
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
@@ -548,6 +548,8 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
 class RawWorker:
     client: httpx2.AsyncClient
     hello: dict[str, object]
+    # The CPUs each Batch it was leased takes, by ID.
+    leased: dict[int, list[int]] = field(default_factory=dict)
 
     async def restart(self) -> None:
         """Say hello again, as the worker does when it starts."""
@@ -560,17 +562,38 @@ class RawWorker:
         assert isinstance(capabilities, dict)
         return {"threads": capabilities["threads"], "cpu_list": capabilities.get("cpu_list")}
 
-    async def ask(self, free: dict[str, object] | None = None) -> httpx2.Response:
-        """Ask for a Batch on the `free` CPUs, by default all of them."""
-        return await self.client.post("/worker/batch", json={"free": free or self.all_cpus()})
+    def _playing_beside(self, free: dict[str, object]) -> list[int]:
+        """The Batches it was leased on none of the CPUs `free`."""
+        named = free.get("cpu_list")
+        if not isinstance(named, list):
+            assert free == self.all_cpus(), "say what plays: the free CPUs are only counted"
+            return []
+        return [batch for batch, lane in self.leased.items() if set(lane).isdisjoint(named)]
+
+    async def ask(
+        self, free: dict[str, object] | None = None, playing: list[int] | None = None
+    ) -> httpx2.Response:
+        """Ask for a Batch on the `free` CPUs, by default all of them, while it plays the
+        Batches `playing`, by default those it was leased on the other CPUs."""
+        free = free or self.all_cpus()
+        if playing is None:
+            playing = self._playing_beside(free)
+        response = await self.client.post("/worker/batch", json={"free": free, "playing": playing})
+        if response.is_success and (batch := response.json()["batch"]) is not None:
+            self.leased[batch["id"]] = batch["lane"]["cpu_list"] or []
+        return response
 
     async def request_batch(
-        self, *, bench: bool = True, free: dict[str, object] | None = None
+        self,
+        *,
+        bench: bool = True,
+        free: dict[str, object] | None = None,
+        playing: list[int] | None = None,
     ) -> dict | None:
-        """Ask for a Batch on the `free` CPUs, by default all of them, and, unless `bench`
+        """`ask` for a Batch on the `free` CPUs while it plays `playing` and, unless `bench`
         is False, bench it as a worker does before playing: at the stub engine's bench of
         each side's Revision, `patch` or `main`, and 1M nps."""
-        response = await self.ask(free)
+        response = await self.ask(free, playing)
         assert response.status_code == HTTPStatus.OK, response.text
         batch = response.json()["batch"]
         if batch is not None and bench:

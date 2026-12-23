@@ -15,9 +15,8 @@ import anyio
 import pytest
 from test_spsa_perturbations import (
     LEASE,
-    PARAMETERS,
+    create_spsa_test,
     drawn_at,
-    parameter_settings,
     played,
     report_of,
 )
@@ -29,7 +28,6 @@ from conftest import (
     hello,
     race,
     raw_worker,
-    spsa_draft,
 )
 from plyforge.db import Database
 
@@ -70,15 +68,17 @@ async def _create(instance: Instance, body: dict[str, object]) -> int:
     return created.json()["id"]
 
 
-async def new_spsa_test(instance: Instance, **settings: object) -> int:
-    """Create an SPSA test of PARAMETERS with other `settings`; returns its ID."""
-    body = {
-        "parameters": parameter_settings(PARAMETERS),
-        "iterations": ITERATIONS,
-        "tc": "10+0.1",
-        **settings,
-    }
-    return await _create(instance, spsa_draft(**body))
+async def new_spsa_test(
+    instance: Instance,
+    iterations: int = ITERATIONS,
+    pairs_per_perturbation: int | None = None,
+    tc: str = "10+0.1",
+    **settings: object,
+) -> int:
+    """`create_spsa_test` with defaults that suit Lanes; returns its ID."""
+    return await create_spsa_test(
+        instance.client, iterations, pairs_per_perturbation, tc=tc, **settings
+    )
 
 
 async def new_sprt(instance: Instance, **settings: object) -> int:
@@ -106,9 +106,19 @@ async def refusal(worker: RawWorker, *free: int) -> float:
     return response.json()["retry_after"]
 
 
-async def fill(worker: RawWorker, threads: int, game: int = 1) -> list[dict]:
-    """Lease Lanes of `game` CPUs each until none of the worker's `threads` is free."""
-    return [await lease(worker, *range(taken, threads)) for taken in range(0, threads, game)]
+async def fill(worker: RawWorker, threads: int) -> list[dict]:
+    """Lease Lanes of one CPU each until none of the worker's `threads` is free."""
+    return [await lease(worker, *range(taken, threads)) for taken in range(threads)]
+
+
+async def lease_counted(worker: RawWorker, threads: int, *playing: dict) -> dict:
+    """The Batch a worker that can't pin is leased, and benches, with `threads` free
+    while it plays the Batches `playing`."""
+    batch = await worker.request_batch(
+        free={"threads": threads, "cpu_list": None}, playing=[b["id"] for b in playing]
+    )
+    assert batch is not None
+    return batch
 
 
 async def finish(worker: RawWorker, batch: dict) -> dict:
@@ -178,12 +188,11 @@ async def test_a_worker_that_cant_pin_is_leased_lanes_by_count(
     await new_spsa_test(instance, threads=2)
 
     async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
-        batches = [
-            await worker.request_batch(free={"threads": free, "cpu_list": None}) for free in (4, 2)
-        ]
+        first = await lease_counted(worker, 4)
+        second = await lease_counted(worker, 2, first)
         totals = await get(instance, "instance/totals")
 
-    assert [b and b["lane"] for b in batches] == [{"threads": 2, "cpu_list": None}] * 2
+    assert [b["lane"] for b in (first, second)] == [{"threads": 2, "cpu_list": None}] * 2
     assert totals["threads_busy"] == 4  # noqa: PLR2004  # both Lanes
 
 
@@ -379,22 +388,43 @@ async def test_a_lease_whose_reply_was_lost_is_superseded_by_the_next_on_its_lan
 async def test_a_lost_lease_of_a_worker_that_cant_pin_leaves_its_playing_batch_counted(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    """Its requests only count its free CPUs, so nothing says which Batch it never got."""
     token = await start(instance, stub_engine)
     await new_spsa_test(instance)
 
     async with raw_worker(instance, token, 4, hello_body=hello(4)) as worker:
+        playing = await lease_counted(worker, 4)
         # It never heard of the second, so it asks for the same three CPUs again.
-        playing, _, _ = [
-            await worker.request_batch(free={"threads": free, "cpu_list": None})
-            for free in (4, 3, 3)
-        ]
+        await lease_counted(worker, 3, playing)
+        await lease_counted(worker, 3, playing)
         both = await get(instance, "instance/totals")
-        assert playing is not None
         await finish(worker, playing)
         one = await get(instance, "instance/totals")
 
     assert (both["threads_busy"], one["threads_busy"]) == (2, 1)
+
+
+async def test_a_worker_that_cant_pin_drops_a_failed_batch_and_keeps_the_newer_one_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """The older Lane's fastchess fails, and its CPU is leased again while the newer plays."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+
+    async with raw_worker(instance, token, 2, hello_body=hello(2)) as worker:
+        failed = await lease_counted(worker, 2)
+        playing = await lease_counted(worker, 1, failed)
+        replacement = await lease_counted(worker, 1, playing)
+        instance.clock.advance(LEASE / 2)
+        for batch in (playing, replacement):
+            await worker.report(batch["id"], **report_of())
+        instance.clock.advance(LEASE / 2)  # the failed Batch's lease runs out
+        totals = await get(instance, "instance/totals")
+        await finish(worker, replacement)
+        # The other Lane still plays, so its test goes on.
+        again = await lease_counted(worker, 1, playing)
+
+    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
+    assert again["test_id"] == playing["test_id"]
 
 
 @pytest.mark.parametrize("how", ["pause", "disable", "build failure", "time losses"])
@@ -501,14 +531,14 @@ async def test_each_lanes_bench_updates_the_speed_of_its_own_slot(
 
 
 async def test_a_request_for_cpus_the_worker_never_named_asks_for_a_hello(
-    instance: Instance, stub_engine: StubEngineRepo
+    instance: Instance,
 ) -> None:
-    token = await start(instance, stub_engine)
-    await new_spsa_test(instance)
+    await instance.create_first_admin()
+    token = (await instance.new_worker_token())["token"]
 
     async with raw_worker(instance, token, 2, hello_body=pinned(2)) as worker:
         unknown = await worker.ask(cpus(0, 7))
-        unnamed = await worker.ask({"threads": 2, "cpu_list": None})
+        unnamed = await worker.ask({"threads": 2, "cpu_list": None}, playing=[])
 
     for response in (unknown, unnamed):
         assert response.status_code == HTTPStatus.CONFLICT
