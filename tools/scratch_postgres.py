@@ -6,12 +6,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from docker.errors import APIError
 from testcontainers.community.postgres import PostgresContainer
 
 from plyforge.db import run_migrations
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
+
+
+# Docker takes the next port in its range on each start, so a few tries get past a busy run.
+START_ATTEMPTS = 20
 
 
 def _use_docker_context() -> None:
@@ -37,14 +42,32 @@ class ScratchPostgres:
     container: str
 
 
+def started(new_container: Callable[[], PostgresContainer]) -> PostgresContainer:
+    """A container from `new_container`, running. Docker picks its host port, and that of
+    testcontainers' own helper, without checking for connections already using it, so a
+    start that fails on a port in use is tried again on the next one."""
+    for _ in range(START_ATTEMPTS - 1):
+        container = new_container()
+        try:
+            return container.start()
+        except APIError as error:
+            container.stop()
+            if "address already in use" not in str(error):
+                raise
+    return new_container().start()
+
+
 @contextmanager
 def scratch_postgres() -> Generator[ScratchPostgres]:
     """Start Postgres, migrate its database to head and yield it."""
     _use_docker_context()
-    with PostgresContainer("postgres:18", driver="psycopg") as postgres:
+    postgres = started(lambda: PostgresContainer("postgres:18", driver="psycopg"))
+    try:
         url = postgres.get_connection_url()
         run_migrations(url)
         yield ScratchPostgres(url, postgres.get_wrapped_container().id)
+    finally:
+        postgres.stop()
 
 
 @contextmanager
