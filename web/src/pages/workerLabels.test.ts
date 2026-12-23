@@ -4,6 +4,8 @@ import {
   coreUseLabel,
   cpuListLabel,
   disabledLabel,
+  laneLabel,
+  leaseLabel,
   npsLabel,
   problemLabel,
   workerComparison,
@@ -225,6 +227,34 @@ describe("cpuListLabel", () => {
     expect(cpuListLabel([0, 2, 4, 5, 6, 12])).toBe("0,2,4-6,12");
     expect(cpuListLabel([3, 2, 1])).toBe("3,2,1");
     expect(cpuListLabel([7])).toBe("7");
+  });
+});
+
+describe("laneLabel", () => {
+  it("names a Lane by its slots and CPUs", () => {
+    expect(laneLabel({ slots: 1, threads: 1, cpu_list: [3] })).toBe("1 slot · CPU 3");
+    expect(laneLabel({ slots: 4, threads: 8, cpu_list: [0, 1, 2, 3, 8, 9, 10, 11] })).toBe(
+      "4 slots · CPUs 0-3,8-11",
+    );
+  });
+
+  it("counts the threads of a Lane whose worker can't pin", () => {
+    expect(laneLabel({ slots: 1, threads: 1, cpu_list: null })).toBe("1 slot · 1 thread");
+    expect(laneLabel({ slots: 1, threads: 2, cpu_list: null })).toBe("1 slot · 2 threads");
+  });
+});
+
+describe("leaseLabel", () => {
+  const now = Date.parse("2026-12-23T10:00:00Z");
+
+  it("says how long a lease has left", () => {
+    expect(leaseLabel("2026-12-23T10:05:00Z", now)).toBe("5 min left");
+    expect(leaseLabel("2026-12-23T10:01:10Z", now)).toBe("2 min left");
+    expect(leaseLabel("2026-12-23T10:00:42Z", now)).toBe("42s left");
+  });
+
+  it("says a lease ran out until the page refreshes", () => {
+    expect(leaseLabel("2026-12-23T09:59:59Z", now)).toBe("ran out");
   });
 });
 

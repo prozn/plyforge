@@ -539,8 +539,9 @@ async def offer_batch(
     Blocked from and those it can't play. Should a report finish that test first, the
     next test in the rule's order is leased instead.
 
-    A worker plays one test at a time: until all its CPUs are free, it is leased only
-    more of the test its other Lanes play, and only while the rule still picks that one.
+    A worker plays one test at a time: until all its CPUs are free and it names no live
+    Batch as playing, it is leased only more of the test its other Lanes play, and only
+    while the rule still picks that one.
     The lease supersedes the Batches the request doesn't name as playing.
 
     Offers take turns, so each ranks the tests with every earlier offer's lease in
@@ -583,7 +584,7 @@ async def offer_batch(
     )
     live = await pace.batches_playing(db, now, worker_ids=[worker.id])
     playing = [batch for batch in live if batch.id in request.playing]
-    if free.threads < capabilities.threads:
+    if playing or free.threads < capabilities.threads:
         # Other Lanes play, even if the instance no longer counts their Batches.
         order = [test_id for test_id in order[:1] if any(b.test_id == test_id for b in playing)]
     for test_id in order:

@@ -1,36 +1,18 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Network, User } from "@/api/generated/model";
-import { makeRouter } from "@/router";
+import { container } from "@/testing/dom";
+import { openPath, settle } from "@/testing/page";
 
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
 // The answers to uploads sent so far, which `answerUploads` gives.
 let unanswered: (() => void)[] = [];
 // The Engine the page shows: ENGINE unless a test archives it.
 let shownEngine: Engine;
 
 beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
   unanswered = [];
   shownEngine = ENGINE;
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
 });
 
 const ENGINE: Engine = {
@@ -166,26 +148,8 @@ function serve(
   return sent;
 }
 
-async function settle() {
-  for (let round = 0; round < 10; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-}
-
 async function openPage() {
-  window.history.pushState({}, "", "/settings/engines/stub?tab=builds");
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = makeRouter(queryClient);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  );
-  await settle();
+  await openPath("/settings/engines/stub?tab=builds");
 }
 
 const panel = () =>

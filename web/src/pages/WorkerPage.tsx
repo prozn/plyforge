@@ -12,8 +12,10 @@ import {
   useGetWorker,
 } from "@/api/generated";
 import type {
+  LiveBatch,
   SlotSpeeds,
   WorkerBatch,
+  WorkerBatchStatus,
   WorkerBlock,
   WorkerCoreClass,
   WorkerDetail,
@@ -23,24 +25,34 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { inlineLink, itemLink } from "@/components/ui/link";
-import { Panel } from "@/components/ui/panel";
+import { CountedTitle, Panel } from "@/components/ui/panel";
 import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
+import { useNow } from "@/lib/useNow";
 import { cn } from "@/lib/utils";
 import { ContributionTotals } from "./ContributionTotals";
 import { ComparisonText } from "./dashboardCells";
 import { comparisonText } from "./dashboardLabels";
 import { StateBadge } from "./TestReport";
 import { OS_LABELS, ProblemBadges, sinceLabel, WorkerStateBadge } from "./Workers";
-import { blockLabel, coreUseLabel, cpuListLabel, npsLabel, workerComparison } from "./workerLabels";
+import {
+  blockLabel,
+  coreUseLabel,
+  cpuListLabel,
+  laneLabel,
+  leaseLabel,
+  liveBatchesLabel,
+  npsLabel,
+  workerComparison,
+} from "./workerLabels";
 
 const route = getRouteApi("/_app/workers/$workerId");
 
-/** The Batches the page lists, newest first: as many as the API sends. */
+/** The Batches the history lists, newest first: as many as the API sends. */
 const RECENT_BATCHES = 10;
 
 /** One worker, Report style, at the app's full width: its contribution, Blocks,
- * Capabilities, core layout and recent Batches, live. */
+ * the Batches it plays, Capabilities, core layout and recent Batches, live. */
 export function WorkerPage() {
   const { workerId } = route.useParams();
   useLiveWorkers(workerId);
@@ -58,6 +70,7 @@ export function WorkerPage() {
   const worker = query.data;
   if (!worker) return null;
   const coreUse = coreUseLabel(worker.core_classes);
+  const liveBatches = liveBatchesLabel(worker.live_batch_count);
   return (
     <div className="space-y-4">
       <Link to="/workers" className="text-muted-foreground hover:text-foreground text-sm">
@@ -85,7 +98,7 @@ export function WorkerPage() {
         {" · "}
         {worker.cpu ?? "Unknown CPU"}
         {coreUse && ` · ${coreUse}`} ·{" "}
-        {worker.current_test ? (
+        {worker.state === "playing" && worker.current_test ? (
           <>
             playing{" "}
             <Link
@@ -95,6 +108,7 @@ export function WorkerPage() {
             >
               {comparisonText(workerComparison(worker.current_test))}
             </Link>
+            {liveBatches && ` (${liveBatches})`}
           </>
         ) : (
           worker.state
@@ -107,6 +121,11 @@ export function WorkerPage() {
           <Blocks worker={worker} />
         </Panel>
       )}
+      {worker.live_batches.length > 0 && (
+        <Panel title={<CountedTitle label="Live batches" count={worker.live_batches.length} />}>
+          <LiveBatches batches={worker.live_batches} />
+        </Panel>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Capabilities">
           <Capabilities worker={worker} />
@@ -115,7 +134,7 @@ export function WorkerPage() {
           <CoreLayout worker={worker} />
         </Panel>
       </div>
-      <Panel title="Recent batches" hint={`The newest ${RECENT_BATCHES}`}>
+      <Panel title="Recent batches" hint={`The newest ${RECENT_BATCHES} no longer played`}>
         <Batches batches={worker.batches} />
       </Panel>
     </div>
@@ -482,9 +501,59 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
   );
 }
 
+/** Every live Batch the worker holds, a row for each of its Lanes. */
+function LiveBatches({ batches }: { batches: LiveBatch[] }) {
+  // A worker gone quiet changes nothing on the page, but its leases still run down.
+  const now = useNow(1000);
+  return (
+    <div className="overflow-x-auto">
+      <table
+        className="w-full min-w-[44rem] text-sm tabular-nums"
+        data-testid="worker-live-batches"
+      >
+        <thead className="text-muted-foreground text-left text-xs">
+          <tr>
+            <th className="py-1 font-medium">Batch</th>
+            <th className="font-medium">Lane</th>
+            <th className="font-medium">Test</th>
+            <th className="text-right font-medium">Pairs</th>
+            <th className="pl-4 font-medium">Result</th>
+            <th className="text-right font-medium">Lease</th>
+            <th className="text-right font-medium">Started</th>
+          </tr>
+        </thead>
+        <tbody>
+          {batches.map((batch) => (
+            <tr key={batch.id} className="border-t">
+              <td className="text-muted-foreground py-1 font-mono text-xs">{batch.id}</td>
+              <td className="pr-3">{laneLabel(batch)}</td>
+              <td className="max-w-80 pr-3">
+                <TestLink test={batch.test} />
+              </td>
+              <td className="text-right whitespace-nowrap">
+                {batch.finished_pairs} / {batch.pairs}
+              </td>
+              <td className="pl-4 whitespace-nowrap">{winsLossesDraws(batch)}</td>
+              <td
+                className="text-right whitespace-nowrap"
+                title="Each report extends it; if it runs out, the unfinished pairs go back to the test"
+              >
+                {leaseLabel(batch.lease_expires_at, now)}
+              </td>
+              <td className="text-muted-foreground text-right whitespace-nowrap">
+                {sinceLabel(batch.created_at, now)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Batches({ batches }: { batches: WorkerBatch[] }) {
   if (batches.length === 0) {
-    return <p className="text-muted-foreground text-sm">No batches yet.</p>;
+    return <p className="text-muted-foreground text-sm">No earlier batches.</p>;
   }
   return (
     <div className="overflow-x-auto">
@@ -516,7 +585,6 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
                 className={cn(
                   "pl-4",
                   (batch.status === "expired" || batch.status === "blocked") && "text-warning",
-                  batch.status === "playing" && "text-positive",
                 )}
               >
                 {batchResult(batch)}
@@ -532,11 +600,19 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
   );
 }
 
+function winsLossesDraws(batch: Pick<WorkerBatch, "wins" | "losses" | "draws">): string {
+  return `+${batch.wins} −${batch.losses} =${batch.draws}`;
+}
+
+/** What became of a Batch that ended with pairs unfinished. */
+const UNFINISHED_LABELS: Record<Exclude<WorkerBatchStatus, "finished">, string> = {
+  expired: "lease expired, pairs returned",
+  blocked: "stopped by a Block, pairs returned",
+  stopped: "stopped early, pairs returned",
+  superseded: "left for a newer batch",
+};
+
 function batchResult(batch: WorkerBatch): string {
-  const wld = `+${batch.wins} −${batch.losses} =${batch.draws}`;
-  if (batch.status === "expired") return `lease expired, pairs returned (${wld})`;
-  if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
-  if (batch.status === "stopped") return `test paused or finished, pairs returned (${wld})`;
-  if (batch.status === "playing") return `playing (${wld})`;
-  return wld;
+  const wld = winsLossesDraws(batch);
+  return batch.status === "finished" ? wld : `${UNFINISHED_LABELS[batch.status]} (${wld})`;
 }

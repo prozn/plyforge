@@ -3356,6 +3356,99 @@
         "title": "LeaderboardRow",
         "type": "object"
       },
+      "LiveBatch": {
+        "description": "A Batch the worker holds a live lease on, and the Lane it plays it on.",
+        "properties": {
+          "cpu_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu List"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draws": {
+            "title": "Draws",
+            "type": "integer"
+          },
+          "finished_pairs": {
+            "title": "Finished Pairs",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lease_expires_at": {
+            "format": "date-time",
+            "title": "Lease Expires At",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "slots": {
+            "title": "Slots",
+            "type": "integer"
+          },
+          "test": {
+            "$ref": "#/components/schemas/WorkerTest"
+          },
+          "threads": {
+            "title": "Threads",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "test",
+          "pairs",
+          "finished_pairs",
+          "wins",
+          "losses",
+          "draws",
+          "created_at",
+          "reported_at",
+          "slots",
+          "threads",
+          "cpu_list",
+          "lease_expires_at"
+        ],
+        "title": "LiveBatch",
+        "type": "object"
+      },
       "Network": {
         "description": "An Engine's weights file, identified by the SHA-256 of the file as uploaded.",
         "properties": {
@@ -7757,6 +7850,7 @@
         "type": "object"
       },
       "WorkerBatch": {
+        "description": "A Batch the worker no longer plays.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -7814,20 +7908,20 @@
           "wins",
           "losses",
           "draws",
-          "status",
           "created_at",
-          "reported_at"
+          "reported_at",
+          "status"
         ],
         "title": "WorkerBatch",
         "type": "object"
       },
       "WorkerBatchStatus": {
         "enum": [
-          "playing",
           "finished",
           "expired",
           "blocked",
-          "stopped"
+          "stopped",
+          "superseded"
         ],
         "title": "WorkerBatchStatus",
         "type": "string"
@@ -8031,6 +8125,17 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "live_batch_count": {
+            "title": "Live Batch Count",
+            "type": "integer"
+          },
+          "live_batches": {
+            "items": {
+              "$ref": "#/components/schemas/LiveBatch"
+            },
+            "title": "Live Batches",
+            "type": "array"
+          },
           "may_disable": {
             "title": "May Disable",
             "type": "boolean"
@@ -8150,6 +8255,7 @@
           "token_revoked",
           "state",
           "current_test",
+          "live_batch_count",
           "cpu",
           "os",
           "arch",
@@ -8177,6 +8283,7 @@
           "may_disable",
           "may_enable",
           "contribution",
+          "live_batches",
           "batches"
         ],
         "title": "WorkerDetail",
@@ -8560,6 +8667,10 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "live_batch_count": {
+            "title": "Live Batch Count",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -8624,6 +8735,7 @@
           "token_revoked",
           "state",
           "current_test",
+          "live_batch_count",
           "cpu",
           "os",
           "arch",

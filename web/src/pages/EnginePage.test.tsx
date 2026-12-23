@@ -1,31 +1,9 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Engine, User } from "@/api/generated/model";
-import { makeRouter } from "@/router";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
-
-beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+import { container } from "@/testing/dom";
+import { openPath, settle } from "@/testing/page";
 
 const ENGINE: Engine = {
   slug: "stub",
@@ -80,28 +58,6 @@ function serve(me: User, engine: Engine = ENGINE): Sent[] {
   return sent;
 }
 
-async function settle() {
-  for (let round = 0; round < 10; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-}
-
-async function openPage(path: string) {
-  window.history.pushState({}, "", path);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = makeRouter(queryClient);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  );
-  await settle();
-}
-
 const headings = () => [...container.querySelectorAll("h2")].map((h) => h.textContent);
 const panel = (title: string) =>
   [...container.querySelectorAll("section")].find(
@@ -119,7 +75,7 @@ describe("the Engine page's tabs", () => {
   it("opens on Overview, with a link to each tab", async () => {
     serve(OWNER);
 
-    await openPage("/settings/engines/stub");
+    await openPath("/settings/engines/stub");
 
     // In reading order, as a phone stacks them.
     expect(headings()).toEqual(["Repository", "Recent tests", "Owners · 1"]);
@@ -136,7 +92,7 @@ describe("the Engine page's tabs", () => {
   ])("opens the tab ?tab=%s names", async (tab, panels) => {
     serve(OWNER);
 
-    await openPage(`/settings/engines/stub?tab=${tab}`);
+    await openPath(`/settings/engines/stub?tab=${tab}`);
 
     expect(headings()).toEqual(panels);
   });
@@ -144,7 +100,7 @@ describe("the Engine page's tabs", () => {
   it("opens Overview for a ?tab= it doesn't know", async () => {
     serve(OWNER);
 
-    await openPage("/settings/engines/stub?tab=nonsense");
+    await openPath("/settings/engines/stub?tab=nonsense");
 
     expect(headings()).toContain("Repository");
   });
@@ -153,7 +109,7 @@ describe("the Engine page's tabs", () => {
 describe("the Engine page", () => {
   it("edits the Engine in the Repository panel", async () => {
     const sent = serve(OWNER);
-    await openPage("/settings/engines/stub");
+    await openPath("/settings/engines/stub");
 
     await act(async () => buttonIn(panel("Repository"), "Edit")?.click());
     const form = panel("Repository")?.querySelector<HTMLFormElement>("form");
@@ -173,7 +129,7 @@ describe("the Engine page", () => {
   it("says an archived Engine is read-only, offering no Edit", async () => {
     serve(OWNER, { ...ENGINE, archived_at: "2026-03-01T12:00:00Z" });
 
-    await openPage("/settings/engines/stub");
+    await openPath("/settings/engines/stub");
 
     const banner = container.querySelector('[data-testid="engine-archived-banner"]');
     expect(banner?.textContent).toContain("Archived on");

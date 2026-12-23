@@ -7,7 +7,7 @@ free. `test_lane_worker.py` has the real worker's side.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -295,6 +295,144 @@ async def test_live_threads_and_eta_count_every_lane(
     assert totals["games_per_minute"] == pytest.approx(3 * 2 * 60 / 64)
     assert (workers["playing"], workers["threads_busy"]) == (1, 6)
     assert row["current_test"]["id"] == test_id
+
+
+async def test_the_workers_pages_show_every_lanes_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    test_id = await new_spsa_test(instance, threads=2)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 6, worker_id, hello_body=pinned(6)) as worker:
+        leased_at = instance.clock.now()
+        batches = [await lease(worker, *range(taken, 6)) for taken in (0, 2, 4)]
+        instance.clock.advance(timedelta(minutes=3))
+        upcoming = batches[1]["perturbation"]
+        await worker.report(batches[1]["id"], **report_of((upcoming, played(upcoming))))
+        [row] = (await get(instance, "workers"))["items"]
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert (row["current_test"]["id"], row["live_batch_count"]) == (test_id, 3)
+    assert page["live_batch_count"] == len(batches)
+    playing = page["live_batches"]
+    assert [b["id"] for b in playing] == [b["id"] for b in batches]
+    assert {b["test"]["id"] for b in playing} == {test_id}
+    assert [(b["slots"], b["threads"], b["cpu_list"]) for b in playing] == [
+        (1, 2, [0, 1]),
+        (1, 2, [2, 3]),
+        (1, 2, [4, 5]),
+    ]
+    pairs = upcoming["pair_count"]
+    assert [(b["finished_pairs"], b["draws"]) for b in playing] == [
+        (0, 0),
+        (pairs, 2 * pairs),
+        (0, 0),
+    ]
+    assert [b["pairs"] for b in playing] == [b["pair_count"] for b in batches]
+    # The report extended its own Batch's lease only.
+    assert [datetime.fromisoformat(b["lease_expires_at"]) for b in playing] == [
+        leased_at + LEASE,
+        leased_at + timedelta(minutes=3) + LEASE,
+        leased_at + LEASE,
+    ]
+    # They join the history once played.
+    assert page["batches"] == []
+
+
+async def test_the_worker_page_keeps_a_lanes_place_and_lists_what_it_played(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 3, worker_id, hello_body=pinned(3)) as worker:
+        first, second, third = await fill(worker, 3)
+        instance.clock.advance(timedelta(minutes=3))
+        for batch in (second, first):
+            await finish(worker, batch)
+        again = await lease(worker, 0, 1)
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert [(b["id"], b["cpu_list"]) for b in page["live_batches"]] == [
+        (again["id"], [0]),
+        (third["id"], [2]),
+    ]
+    assert [(b["id"], b["status"]) for b in page["batches"]] == [
+        (second["id"], "finished"),
+        (first["id"], "finished"),
+    ]
+    # Both Lanes' games count, and each its own slot's time, though they overlapped.
+    games = 2 * (first["pair_count"] + second["pair_count"])
+    contribution = page["contribution"]
+    assert [contribution[k] for k in ("games", "games_7d", "games_30d")] == [games] * 3
+    assert contribution["games_per_day"][-1] == games
+    assert contribution["cpu_hours"] == pytest.approx(2 * 3 / 60)
+
+
+async def test_an_offline_worker_still_shows_the_batches_it_holds(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    worker_id = uuid.uuid4()
+    async with start_instance() as instance:
+        token = await start(instance, stub_engine)
+        test_id = await new_spsa_test(instance)
+        async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+            batches = await fill(worker, 2)
+        cookie = instance.client.cookies["plyforge_session"]
+        instance.clock.advance(4 * LEASE)
+
+    # The restart extends the leases that ran out while the instance was down.
+    async with start_instance() as instance:
+        instance.client.cookies["plyforge_session"] = cookie
+        [row] = (await get(instance, "workers?section=offline"))["items"]
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert (row["state"], row["live_batch_count"]) == ("offline", 2)
+    assert row["current_test"]["id"] == test_id
+    assert [b["id"] for b in page["live_batches"]] == [b["id"] for b in batches]
+    assert page["batches"] == []
+
+
+async def test_a_worker_naming_a_batch_on_cpus_it_calls_free_stays_on_its_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """No real worker does this, but one test at a time holds for any client."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+
+    async with raw_worker(instance, token, 2, hello_body=pinned(2)) as worker:
+        first = await lease(worker, 0, 1)
+        fixed_id = await new_fixed_games_test(instance, priority=1)
+        refused = await worker.ask(cpus(0, 1), playing=[first["id"]])
+        # Once it names none, it left that Batch and may move on.
+        moved = await lease(worker, 0, 1)
+
+    assert refused.json()["batch"] is None, refused.text
+    assert moved["test_id"] == fixed_id
+
+
+async def test_a_superseded_batch_is_history_not_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+        left = await fill(worker, 2)
+        await worker.restart()
+        playing = await lease(worker, 0, 1)
+        page = await get(instance, f"workers/{worker_id}")
+        instance.clock.advance(LEASE)
+        later = await get(instance, f"workers/{worker_id}")
+
+    assert [b["id"] for b in page["live_batches"]] == [playing["id"]]
+    assert [(b["id"], b["status"]) for b in page["batches"]] == [
+        (b["id"], "superseded") for b in reversed(left)
+    ]
+    assert {b["status"] for b in later["batches"]} == {"expired"}
 
 
 async def test_overlapping_lanes_are_sized_from_their_pace_per_slot(
@@ -661,6 +799,38 @@ async def test_a_lease_waiting_on_the_report_that_blocks_its_worker_gets_nothing
             )
 
     assert offer.json()["batch"] is None, offer.text
+
+
+@pytest.mark.parametrize("change", ["a Batch goes live", "the test is deleted"])
+async def test_the_worker_page_survives_a_change_while_it_is_read(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo, change: str
+) -> None:
+    """Each query of the page sees what was committed before it. The change commits once
+    the live Batches are read: before the history, or before their test's names."""
+    paused_at, statement = {
+        "a Batch goes live": ("test_blocks", "UPDATE batches SET superseded = false"),
+        "the test is deleted": ("spsa_states", "DELETE FROM tests"),
+    }[change]
+    worker_id = uuid.uuid4()
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        token = await start(instance, stub_engine)
+        await new_spsa_test(instance)
+        async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+            await lease(worker, 0, 1)
+            await worker.restart()
+            playing = await lease(worker, 0, 1)
+            page, _ = await race(
+                own_database,
+                f"LOCK TABLE {paused_at} IN ACCESS EXCLUSIVE MODE; {statement}",
+                lambda: instance.client.get(f"/api/v1/workers/{worker_id}"),
+                lambda: instance.client.get("/api/v1/me"),
+            )
+
+    assert page.status_code == HTTPStatus.OK, page.text
+    # A Batch that went live since is on the next page read, never in the history as over.
+    assert page.json()["batches"] == []
+    shown = [b["id"] for b in page.json()["live_batches"]]
+    assert shown == ([playing["id"]] if change == "a Batch goes live" else [])
 
 
 async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(

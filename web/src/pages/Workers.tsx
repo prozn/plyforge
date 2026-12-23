@@ -15,6 +15,7 @@ import { Pager } from "./Pager";
 import {
   coreUseLabel,
   disabledLabel,
+  liveBatchesLabel,
   npsLabel,
   PROBLEM_HINTS,
   problemLabel,
@@ -292,6 +293,7 @@ function Section({
 function Row({ worker }: { worker: WorkerRow }) {
   const navigate = useNavigate();
   const open = () => navigate({ to: "/workers/$workerId", params: { workerId: worker.id } });
+  const batches = liveBatchesLabel(worker.live_batch_count);
   return (
     <tr
       className="hover:bg-muted/50 cursor-pointer border-t align-top"
@@ -329,6 +331,7 @@ function Row({ worker }: { worker: WorkerRow }) {
         ) : (
           <span className="text-muted-foreground">–</span>
         )}
+        {batches && <div className="text-muted-foreground text-xs">{batches}</div>}
         {worker.disabled && <DisabledBadge disabled={worker.disabled} className="mt-0.5" full />}
         <ProblemBadges worker={worker} className="mt-0.5" />
       </td>
