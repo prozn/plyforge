@@ -7,7 +7,7 @@ free. `test_lane_worker.py` has the real worker's side.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -295,6 +295,102 @@ async def test_live_threads_and_eta_count_every_lane(
     assert totals["games_per_minute"] == pytest.approx(3 * 2 * 60 / 64)
     assert (workers["playing"], workers["threads_busy"]) == (1, 6)
     assert row["current_test"]["id"] == test_id
+
+
+async def test_the_workers_pages_show_every_lanes_batch(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    test_id = await new_spsa_test(instance, threads=2)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 6, worker_id, hello_body=pinned(6)) as worker:
+        leased_at = instance.clock.now()
+        batches = [await lease(worker, *range(taken, 6)) for taken in (0, 2, 4)]
+        instance.clock.advance(timedelta(minutes=3))
+        upcoming = batches[1]["perturbation"]
+        await worker.report(batches[1]["id"], **report_of((upcoming, played(upcoming))))
+        [row] = (await get(instance, "workers"))["items"]
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert (row["current_test"]["id"], row["live_batches"]) == (test_id, 3)
+    assert page["live_batches"] == 3  # noqa: PLR2004  # a Lane each
+    playing = page["playing"]
+    assert [b["id"] for b in playing] == [b["id"] for b in batches]
+    assert {b["test"]["id"] for b in playing} == {test_id}
+    assert [(b["slots"], b["threads"], b["cpu_list"]) for b in playing] == [
+        (1, 2, [0, 1]),
+        (1, 2, [2, 3]),
+        (1, 2, [4, 5]),
+    ]
+    pairs = upcoming["pair_count"]
+    assert [(b["finished_pairs"], b["draws"]) for b in playing] == [
+        (0, 0),
+        (pairs, 2 * pairs),
+        (0, 0),
+    ]
+    assert [b["pairs"] for b in playing] == [b["pair_count"] for b in batches]
+    # The report extended its own Batch's lease only.
+    assert [datetime.fromisoformat(b["lease_expires_at"]) for b in playing] == [
+        leased_at + LEASE,
+        leased_at + timedelta(minutes=3) + LEASE,
+        leased_at + LEASE,
+    ]
+    # They join the history once played.
+    assert page["batches"] == []
+
+
+async def test_the_worker_page_keeps_a_lanes_place_and_lists_what_it_played(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 3, worker_id, hello_body=pinned(3)) as worker:
+        first, second, third = await fill(worker, 3)
+        instance.clock.advance(timedelta(minutes=3))
+        for batch in (second, first):
+            await finish(worker, batch)
+        again = await lease(worker, 0, 1)
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert [(b["id"], b["cpu_list"]) for b in page["playing"]] == [
+        (again["id"], [0]),
+        (third["id"], [2]),
+    ]
+    assert [(b["id"], b["status"]) for b in page["batches"]] == [
+        (second["id"], "finished"),
+        (first["id"], "finished"),
+    ]
+    # Both Lanes' games count, and each its own slot's time, though they overlapped.
+    games = 2 * (first["pair_count"] + second["pair_count"])
+    contribution = page["contribution"]
+    assert [contribution[k] for k in ("games", "games_7d", "games_30d")] == [games] * 3
+    assert contribution["games_per_day"][-1] == games
+    assert contribution["cpu_hours"] == pytest.approx(2 * 3 / 60)
+
+
+async def test_a_superseded_batch_is_history_not_playing(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+        left = await fill(worker, 2)
+        await worker.restart()
+        playing = await lease(worker, 0, 1)
+        page = await get(instance, f"workers/{worker_id}")
+        instance.clock.advance(LEASE)
+        later = await get(instance, f"workers/{worker_id}")
+
+    assert [b["id"] for b in page["playing"]] == [playing["id"]]
+    assert [(b["id"], b["status"]) for b in page["batches"]] == [
+        (b["id"], "superseded") for b in reversed(left)
+    ]
+    assert {b["status"] for b in later["batches"]} == {"expired"}
 
 
 async def test_overlapping_lanes_are_sized_from_their_pace_per_slot(

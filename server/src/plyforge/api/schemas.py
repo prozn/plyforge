@@ -1732,8 +1732,9 @@ class WorkerRow(Model):
     token_label: str | None
     token_revoked: bool | None
     state: WorkerState
-    # The test of the Batch it plays now.
+    # The test it plays now, and how many Batches of it: one on each of its Lanes.
     current_test: WorkerTest | None
+    live_batches: int
     cpu: str | None
     os: OperatingSystem
     arch: str
@@ -1807,6 +1808,7 @@ class WorkerBlock(Model):
 
 
 class WorkerBatchStatus(enum.StrEnum):
+    # Its lease is live, but its worker is Offline: otherwise it is a LiveBatch.
     PLAYING = "playing"
     # Every pair finished.
     FINISHED = "finished"
@@ -1816,9 +1818,13 @@ class WorkerBatchStatus(enum.StrEnum):
     BLOCKED = "blocked"
     # Ended early because its test was paused or closed.
     STOPPED = "stopped"
+    # Left for a newer Batch, as after a restart; the rest go back once its lease runs out.
+    SUPERSEDED = "superseded"
 
 
-class WorkerBatch(Model):
+class WorkerBatchProgress(Model):
+    """What the worker page shows of any Batch, live or not."""
+
     id: int
     test: WorkerTest
     pairs: int
@@ -1827,9 +1833,26 @@ class WorkerBatch(Model):
     wins: int
     losses: int
     draws: int
-    status: WorkerBatchStatus
     created_at: datetime
     reported_at: datetime | None
+
+
+class WorkerBatch(WorkerBatchProgress):
+    """A Batch the worker no longer plays."""
+
+    status: WorkerBatchStatus
+
+
+class LiveBatch(WorkerBatchProgress):
+    """A Batch the worker plays now, and the Lane it plays it on."""
+
+    # The Lane's game slots, the CPU threads it takes, idle ones included, and which CPUs
+    # they are; None where the worker can't pin.
+    slots: int
+    threads: int
+    cpu_list: list[int] | None
+    # Each report extends it; once it runs out, the unfinished pairs go back to the test.
+    lease_expires_at: datetime
 
 
 class Contribution(Model):
@@ -1958,7 +1981,9 @@ class WorkerDetail(WorkerRow):
     may_disable: bool
     may_enable: bool
     contribution: Contribution
-    # Its 8 newest Batches, newest first.
+    # Every Batch it plays now, in the order of its Lanes' CPUs.
+    playing: list[LiveBatch]
+    # The 10 newest of its other Batches, newest first.
     batches: list[WorkerBatch]
 
     def public_view(self) -> Self:

@@ -12,6 +12,7 @@ import { RecentTestList } from "./RecentTestList";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
+import { liveBatchesLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/users/$username");
 const appRoute = getRouteApi("/_app");
@@ -156,6 +157,11 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                   >
                     {testName(worker.current_test)}
                   </Link>
+                )}
+                {worker.live_batches > 1 && (
+                  <span className="text-muted-foreground ml-2 text-xs">
+                    {liveBatchesLabel(worker.live_batches)}
+                  </span>
                 )}
               </td>
               {showTokens && <td className="px-2 py-1">{worker.token_label}</td>}

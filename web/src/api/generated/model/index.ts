@@ -1501,6 +1501,50 @@ export interface LeaderboardPage {
   total: number;
 }
 
+/**
+ * How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed).
+ */
+export type Verdict = (typeof Verdict)[keyof typeof Verdict];
+
+export const Verdict = {
+  passed: "passed",
+  failed: "failed",
+} as const;
+
+/**
+ * A test as the worker pages name it.
+ */
+export interface WorkerTest {
+  base_ref: string;
+  dev_ref: string;
+  engine: string;
+  id: number;
+  spsa_parameters: number | null;
+  state: TestState;
+  title: string;
+  type: TestType;
+  verdict: Verdict | null;
+}
+
+/**
+ * A Batch the worker plays now, and the Lane it plays it on.
+ */
+export interface LiveBatch {
+  cpu_list: number[] | null;
+  created_at: string;
+  draws: number;
+  finished_pairs: number;
+  id: number;
+  lease_expires_at: string;
+  losses: number;
+  pairs: number;
+  reported_at: string | null;
+  slots: number;
+  test: WorkerTest;
+  threads: number;
+  wins: number;
+}
+
 export interface NetworkPage {
   items: Network[];
   limit: number;
@@ -2045,16 +2089,6 @@ export interface TestStats {
   sprt: SprtStats | null;
 }
 
-/**
- * How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed).
- */
-export type Verdict = (typeof Verdict)[keyof typeof Verdict];
-
-export const Verdict = {
-  passed: "passed",
-  failed: "failed",
-} as const;
-
 export interface Test {
   actions: TestAction[];
   author: string;
@@ -2407,21 +2441,6 @@ export interface WorkerCoreClass {
   name: string;
 }
 
-/**
- * A test as the worker pages name it.
- */
-export interface WorkerTest {
-  base_ref: string;
-  dev_ref: string;
-  engine: string;
-  id: number;
-  spsa_parameters: number | null;
-  state: TestState;
-  title: string;
-  type: TestType;
-  verdict: Verdict | null;
-}
-
 export type WorkerProblem = (typeof WorkerProblem)[keyof typeof WorkerProblem];
 
 export const WorkerProblem = {
@@ -2456,6 +2475,7 @@ export interface WorkerRow {
   games_7d: number;
   id: string;
   last_seen_at: string;
+  live_batches: number;
   name: string;
   os: OperatingSystem;
   out_of_date: boolean;
@@ -2646,8 +2666,12 @@ export const WorkerBatchStatus = {
   expired: "expired",
   blocked: "blocked",
   stopped: "stopped",
+  superseded: "superseded",
 } as const;
 
+/**
+ * A Batch the worker no longer plays.
+ */
 export interface WorkerBatch {
   created_at: string;
   draws: number;
@@ -2694,6 +2718,7 @@ export interface WorkerDetail {
   games_7d: number;
   id: string;
   last_seen_at: string;
+  live_batches: number;
   may_disable: boolean;
   may_enable: boolean;
   may_retry_all: boolean;
@@ -2701,6 +2726,7 @@ export interface WorkerDetail {
   os: OperatingSystem;
   out_of_date: boolean;
   owner: string;
+  playing: LiveBatch[];
   problems: WorkerProblem[];
   ram_mb: number | null;
   slot_speeds: SlotSpeeds | null;

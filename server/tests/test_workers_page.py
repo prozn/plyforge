@@ -161,8 +161,10 @@ async def test_a_worker_on_a_finished_test_is_not_playing(
         # Its lease runs on until its next report, but it has nothing left to play.
         [row] = await workers(instance)
         totals = (await instance.client.get("/api/v1/workers/totals")).json()
+        page = await worker_page(instance, row["id"])
 
-    assert (row["state"], row["current_test"]) == ("idle", None)
+    assert (row["state"], row["current_test"], row["live_batches"]) == ("idle", None, 0)
+    assert (page["playing"], [b["status"] for b in page["batches"]]) == ([], ["stopped"])
     assert (totals["playing"], totals["threads_busy"]) == (0, 0)
 
 
@@ -402,7 +404,7 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
     assert later["contribution"]["games_7d"] == 0
     assert later["contribution"]["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
     assert later["contribution"]["games_per_day"] == [0] * 21 + [6] + [0] * 8
-    assert today["batches"] == [
+    assert today["playing"] == [
         {
             "id": batch["id"],
             "test": {
@@ -421,9 +423,12 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
             "wins": 0,
             "losses": 0,
             "draws": 6,
-            "status": "playing",
-            "created_at": today["batches"][0]["created_at"],
-            "reported_at": today["batches"][0]["reported_at"],
+            "slots": batch["concurrency"],
+            "threads": 4,
+            "cpu_list": None,
+            "created_at": today["playing"][0]["created_at"],
+            "reported_at": today["playing"][0]["reported_at"],
+            "lease_expires_at": today["playing"][0]["lease_expires_at"],
         }
     ]
     # The lease ran out with pairs unfinished, which went back to the test.
@@ -463,8 +468,8 @@ async def test_an_spsa_test_is_named_by_its_parameter_count(
         assert batch is not None
         page = await worker_page(instance, str(worker.client.headers[WORKER_ID_HEADER]))
 
-    assert page["batches"][0]["test"]["id"] == test_id
-    assert page["batches"][0]["test"]["spsa_parameters"] == len(PARAMETERS)
+    assert page["playing"][0]["test"]["id"] == test_id
+    assert page["playing"][0]["test"]["spsa_parameters"] == len(PARAMETERS)
 
 
 async def blocked_worker(instance: Instance, token: str, tests: int = 1) -> tuple[str, list[int]]:
