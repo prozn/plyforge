@@ -22,6 +22,7 @@ from plyforge.api.deps import (
     Viewer,
     datagen_run_not_found,
     find_engine,
+    scheduling_forbidden,
 )
 from plyforge.api.engines import (
     checked_bench,
@@ -43,6 +44,8 @@ from plyforge.api.schemas import (
     TestNetwork,
 )
 from plyforge.builds import BuildSnapshot
+from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT
+from plyforge.permissions import may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 
@@ -173,6 +176,17 @@ def _refused(field: str, type_: str, message: str) -> Invalid:
     return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
 
 
+def check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
+    """Only an approver may choose a priority or throughput other than the default, as for
+    a test."""
+    if may_set_scheduling(user):
+        return
+    if body.priority != DEFAULT_PRIORITY:
+        raise scheduling_forbidden("priority", ["body", "priority"])
+    if body.throughput != DEFAULT_THROUGHPUT:
+        raise scheduling_forbidden("throughput", ["body", "throughput"])
+
+
 async def _network(
     db: AsyncSession,
     services: Services,
@@ -208,6 +222,7 @@ async def create_datagen_run(
     """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
     they saved one that has it, else the Engine's repo's. It keeps the Engine's command
     template and its Build profile's settings as they are now. Approvers only."""
+    check_scheduling(auditor.actor, body)
     engine = await find_engine(db, body.engine)
     refuse_archived(engine)
     if engine.datagen_command is None:
@@ -250,13 +265,21 @@ async def create_datagen_run(
         network_sha256=network,
         target_positions=body.target_positions,
         games_per_chunk=body.games_per_chunk,
+        priority=body.priority,
+        throughput=body.throughput,
     )
     db.add(run)
     await db.flush()
     auditor.datagen_run_change(
         models.AuditAction.DATAGEN_RUN_CREATED,
         run,
-        details={"target_positions": run.target_positions},
+        details={
+            "target_positions": run.target_positions,
+            "priority": run.priority,
+            "throughput": run.throughput,
+        },
+        # A priority other than the default is an approver's call, so the log shows it.
+        always_log=run.priority != DEFAULT_PRIORITY,
     )
     await db.commit()
     await publish_datagen_run(db, services, run.id)

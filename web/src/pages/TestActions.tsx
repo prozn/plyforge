@@ -12,9 +12,8 @@ import {
 } from "@/api/generated";
 import type { Test, TestAction, TestUpdate, User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
-import { Field } from "./Field";
+import { SchedulingFields } from "./SchedulingFields";
 import { controlActions } from "./testLabels";
 
 export type StateAction = Exclude<TestAction, "edit" | "delete">;
@@ -142,36 +141,7 @@ function SchedulingForm({
       className="bg-card flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
-      <Field label="Priority" hint="Workers play only the highest priority they may">
-        {(id) => (
-          <Input
-            id={id}
-            name="priority"
-            type="number"
-            min={-1000}
-            max={1000}
-            step={1}
-            required
-            defaultValue={test.priority}
-            className="w-28"
-          />
-        )}
-      </Field>
-      <Field label="Throughput" hint="Share of threads within the priority, 100 by default">
-        {(id) => (
-          <Input
-            id={id}
-            name="throughput"
-            type="number"
-            min={1}
-            max={10000}
-            step={1}
-            required
-            defaultValue={test.throughput}
-            className="w-28"
-          />
-        )}
-      </Field>
+      <SchedulingFields priority={test.priority} throughput={test.throughput} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={save.isPending}>
           Save

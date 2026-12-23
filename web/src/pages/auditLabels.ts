@@ -338,7 +338,7 @@ export function entryDetail(entry: AuditEntry): string {
     case "test.created":
       return typeof details.title === "string" ? `“${details.title}”` : "";
     case "datagen_run.created":
-      return `Target ${text(details.target_positions)} positions`;
+      return `Target ${text(details.target_positions)} positions${details.priority ? `, priority ${text(details.priority)}` : ""}`;
     case "test.deleted":
       return deleted(details);
     case "user.registered":

@@ -15,8 +15,12 @@ from stub_engine import DATAGEN_ARGS, DATAGEN_COMMAND, DEFAULT_BENCH
 from test_networks import upload
 
 from conftest import draft, drawn_pairs, hello, race, raw_worker, worker_client
-from plyforge import chunks, training_data
+from plyforge import chunks, models, training_data
+from plyforge.api.datagen_runs import check_scheduling
+from plyforge.api.schemas import DatagenRunCreate
 from plyforge.db import Database
+from plyforge.models import Role
+from plyforge.problems import Problem
 from plyforge.training_data import TrainingDataLost, TrainingDataStore
 from plyforge.workers import LEASE
 
@@ -115,6 +119,8 @@ async def test_a_run_may_choose_its_own_settings(
         build_profile="default",
         games_per_chunk=5,
         extra_args="--soft-nodes 100",
+        priority=-5,
+        throughput=50,
     )
     stub_engine.commit(bench=1, message="Moves main on")
 
@@ -123,6 +129,7 @@ async def test_a_run_may_choose_its_own_settings(
     assert seen["revision"] == {"ref": "main", "sha": pinned, "bench": 42, "bench_typed": True}
     assert (seen["network"], seen["games_per_chunk"]) == (None, 5)
     assert (seen["build_profile"], seen["extra_args"]) == ("default", "--soft-nodes 100")
+    assert (seen["priority"], seen["throughput"]) == (-5, 50)
 
 
 async def test_a_member_may_not_create_a_datagen_run(datagen: Instance) -> None:
@@ -132,6 +139,31 @@ async def test_a_member_may_not_create_a_datagen_run(datagen: Instance) -> None:
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()["type"] == "approver-only"
+
+
+@pytest.mark.parametrize(("setting", "value"), [("priority", 5), ("throughput", 200)])
+def test_only_approvers_choose_a_runs_scheduling(setting: str, value: int) -> None:
+    """Called directly: the API lets no member create a run at all until #269."""
+    member, approver = models.User(role=Role.MEMBER), models.User(role=Role.APPROVER)
+    chosen = DatagenRunCreate.model_validate(run_body(**{setting: value}))
+
+    check_scheduling(approver, chosen)
+    check_scheduling(member, DatagenRunCreate.model_validate(run_body(priority=0, throughput=100)))
+    with pytest.raises(Problem) as refused:
+        check_scheduling(member, chosen)
+
+    assert refused.value.body.type == f"{setting}-forbidden"
+
+
+async def test_the_log_shows_a_run_created_at_another_priority(datagen: Instance) -> None:
+    await create_run(datagen.client, throughput=50)
+    await create_run(datagen.client, priority=5)
+
+    response = await datagen.client.get("/api/v1/audit", params={"action": "datagen_run.created"})
+
+    assert [entry["details"] for entry in response.json()["items"]] == [
+        {"target_positions": 1_000_000, "priority": 5, "throughput": 100}
+    ]
 
 
 async def test_an_engine_without_a_datagen_command_takes_no_runs(datagen: Instance) -> None:
@@ -149,6 +181,8 @@ async def test_an_engine_without_a_datagen_command_takes_no_runs(datagen: Instan
     [
         ("target_positions", 0),
         ("games_per_chunk", 10_001),
+        ("priority", 1001),
+        ("throughput", 0),
         ("build_profile", "nope"),
         ("network", "0" * 64),
     ],

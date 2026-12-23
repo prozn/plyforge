@@ -212,8 +212,9 @@ class Auditor:
         run: DatagenRun,
         *,
         details: dict[str, JsonValue] | None = None,
+        always_log: bool = False,
     ) -> None:
         """A change to a Datagen run, which the instance-wide log shows, as for a Test, when
-        someone other than its author made it."""
-        in_log = self.actor.id != run.author_id
+        someone other than its author made it, or with `always_log`."""
+        in_log = always_log or self.actor.id != run.author_id
         self.record(action, of_datagen_run(run), details=details, in_log=in_log)

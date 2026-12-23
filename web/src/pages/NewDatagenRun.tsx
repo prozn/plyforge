@@ -14,6 +14,7 @@ import { datagenProfile, profileNamed } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
 import { FILE_STATE_LABELS } from "./fileLabels";
 import { fieldErrors } from "./newTestForm";
+import { SchedulingFields } from "./SchedulingFields";
 import { Messages } from "./SettingLine";
 import { networkLabel } from "./testLabels";
 import { useEnginesQuery } from "./useEngines";
@@ -22,6 +23,9 @@ import { useNetworksQuery } from "./useNetworks";
 // About 5 minutes for one thread of a typical engine, as the API defaults to.
 const GAMES_PER_CHUNK = 250;
 const MAX_GAMES_PER_CHUNK = 10_000;
+// A run starts from these whatever the Engine's defaults, which are its tests'.
+const PRIORITY = 0;
+const THROUGHPUT = 100;
 
 const FIELDS = [
   "engine",
@@ -32,6 +36,8 @@ const FIELDS = [
   "target_positions",
   "games_per_chunk",
   "extra_args",
+  "priority",
+  "throughput",
 ];
 
 /** Creating a Datagen run of an Engine that has a datagen command. */
@@ -111,6 +117,8 @@ function RunForm({
       target_positions: targetPositions,
       games_per_chunk: Number(form.get("games_per_chunk")),
       extra_args: String(form.get("extra_args")).trim(),
+      priority: Number(form.get("priority")),
+      throughput: Number(form.get("throughput")),
     });
   }
 
@@ -256,6 +264,7 @@ function RunForm({
         )}
       </Field>
       <Messages errors={problems.fields.extra_args} />
+      <SchedulingFields priority={PRIORITY} throughput={THROUGHPUT} errors={problems.fields} />
       <Messages errors={[...problems.rest, ...elsewhere]} />
       <Button
         type="submit"

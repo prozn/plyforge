@@ -353,6 +353,13 @@ describe("entryDetail", () => {
 
     expect(ACTION_LABELS[created.action]).toBe("Datagen run created");
     expect(entryDetail(created)).toBe("Target 1,000,000 positions");
+    const urgent = { target_positions: 1_000_000, priority: 5, throughput: 100 };
+    expect(entryDetail({ ...created, details: urgent })).toBe(
+      "Target 1,000,000 positions, priority 5",
+    );
+    expect(entryDetail({ ...created, details: { ...urgent, priority: 0 } })).toBe(
+      "Target 1,000,000 positions",
+    );
   });
 
   it("gives a Network's Engine, size and source", () => {

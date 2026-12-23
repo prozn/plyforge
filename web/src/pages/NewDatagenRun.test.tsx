@@ -117,6 +117,8 @@ describe("the new Datagen run form", () => {
         target_positions: 500_000_000,
         games_per_chunk: 250,
         extra_args: "--nodes 5000",
+        priority: 0,
+        throughput: 100,
       },
     ]);
     expect(window.location.pathname).toBe("/datagen/7");
@@ -131,10 +133,18 @@ describe("the new Datagen run form", () => {
     await fill("Build profile", "default");
     await fill("Network", "");
     await fill("Target positions", "1000");
+    await fill("Priority", "-5");
+    await fill("Throughput", "50");
     await submit();
 
     expect(posted).toEqual([
-      expect.objectContaining({ bench: 42, build_profile: "default", network: null }),
+      expect.objectContaining({
+        bench: 42,
+        build_profile: "default",
+        network: null,
+        priority: -5,
+        throughput: 50,
+      }),
     ]);
   });
 

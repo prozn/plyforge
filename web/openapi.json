@@ -1685,6 +1685,13 @@
             ],
             "title": "Network"
           },
+          "priority": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Priority",
+            "type": "integer"
+          },
           "ref": {
             "maxLength": 255,
             "minLength": 1,
@@ -1696,6 +1703,13 @@
             "maximum": 100000000000.0,
             "minimum": 1.0,
             "title": "Target Positions",
+            "type": "integer"
+          },
+          "throughput": {
+            "default": 100,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Throughput",
             "type": "integer"
           }
         },

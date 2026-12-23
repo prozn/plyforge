@@ -269,8 +269,10 @@ SIDED_SETTINGS = TypeAdapter(SidedSettings)
 DRAFT_OVERRIDES = TypeAdapter(DraftOverrides)
 PRESET_SETTINGS = TypeAdapter(PresetSettings)
 
-# The priority a test gets unless an approver gives another.
+# The priority a test or Datagen run gets unless an approver gives another.
 DEFAULT_PRIORITY = 0
+# The throughput a Datagen run gets likewise. A test's comes from the defaults.
+DEFAULT_THROUGHPUT = 100
 
 # The approvers' settings. Clones take them from instance defaults unless the author
 # overrides them.

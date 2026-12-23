@@ -659,6 +659,11 @@ export interface DatagenRunCreate {
   games_per_chunk?: number;
   network?: string | null;
   /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
    * @minLength 1
    * @maxLength 255
    * @pattern ^[^\s-]\S*$
@@ -669,6 +674,11 @@ export interface DatagenRunCreate {
    * @maximum 100000000000
    */
   target_positions: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
 }
 
 export interface DatagenRunPage {

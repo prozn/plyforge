@@ -21,6 +21,8 @@ from pydantic import (
 from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
+    DEFAULT_PRIORITY,
+    DEFAULT_THROUGHPUT,
     ClonedPath,
     DraftOverrides,
     Hash,
@@ -966,6 +968,10 @@ class DatagenRunCreate(Model):
     games_per_chunk: GamesPerChunk = 250
     # Left out, the Engine's; empty for none.
     extra_args: DatagenArguments | None = None
+    # As a test's, and only approvers may give others. An Engine's defaults for them are
+    # its tests', so a run doesn't take them.
+    priority: Priority = DEFAULT_PRIORITY
+    throughput: Throughput = DEFAULT_THROUGHPUT
 
 
 class DatagenBlock(Model):
