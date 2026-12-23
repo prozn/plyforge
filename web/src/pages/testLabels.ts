@@ -106,11 +106,11 @@ export function controlActions(
 }
 
 /**
- * Whether the viewer may retry a worker Blocked from the test: its author, an Owner of
- * its Engine, or an approver.
+ * Whether the viewer may retry a worker Blocked from the test or Datagen run: its author,
+ * an Owner of its Engine, or an approver.
  */
-export function mayRetry(test: Pick<Test, "author">, owners: string[], viewer: Viewer): boolean {
-  return test.author === viewer.username || owners.includes(viewer.username) || moderates(viewer);
+export function mayRetry(work: { author: string }, owners: string[], viewer: Viewer): boolean {
+  return work.author === viewer.username || owners.includes(viewer.username) || moderates(viewer);
 }
 
 /**

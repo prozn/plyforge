@@ -112,6 +112,7 @@ const BLOCK_REASONS: Record<BlockReason | DatagenBlockReason, string> = {
   time_losses: "too many time losses",
   file_failed: "file failed",
   datagen_failed: "datagen failed",
+  chunk_invalid: "failed the checks",
 };
 
 // As they read mid-sentence; the first in a line is capitalised.
@@ -330,7 +331,8 @@ export function entryDetail(entry: AuditEntry): string {
     case "test.worker_blocked":
     case "datagen_run.worker_blocked": {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
-      return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+      const why = `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+      return typeof details.detail === "string" ? `${why} (${details.detail})` : why;
     }
     case "test.worker_unblocked":
     case "datagen_run.worker_unblocked":

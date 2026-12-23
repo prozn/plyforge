@@ -1371,7 +1371,7 @@
         "type": "object"
       },
       "DatagenBlock": {
-        "description": "Why a worker is shut out of a Datagen run, until it restarts.",
+        "description": "Why a worker is shut out of a Datagen run, until it restarts or someone retries it.",
         "properties": {
           "detail": {
             "anyOf": [
@@ -1463,6 +1463,7 @@
           "bench_failed",
           "bench_mismatch",
           "datagen_failed",
+          "chunk_invalid",
           "file_failed"
         ],
         "title": "DatagenBlockReason",
@@ -10415,6 +10416,69 @@
           }
         },
         "summary": "Get Datagen Log",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/workers/{worker_id}/retry": {
+      "post": {
+        "description": "Clear a worker's Block from the Datagen run, so it may be given its Batches again.\nOpen to the run's author, an Owner of its Engine and approvers.",
+        "operationId": "retry_datagen_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Retry Datagen Worker",
         "tags": [
           "datagen"
         ]

@@ -3,7 +3,8 @@
 A Datagen run's Training data is `/data/training-data/<run id>.vf`, every accepted Chunk's
 viriformat one after another, which is viriformat itself. The run's `data_bytes` says how
 much of the file is committed. Bytes past that are a Chunk whose commit failed or has yet
-to happen: they are never served, and the next Chunk is written over them.
+to happen: they are never served, and they are cut off when the instance starts and before
+the next Chunk is appended.
 """
 
 import contextlib
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
+from sqlalchemy import select
 
 from plyforge import datagen_batches, models, viriformat
 from plyforge.file_store import MB, FileTooLarge, receive
@@ -77,6 +79,14 @@ class TrainingDataStore:
             os.fsync(data.fileno())
             return data.tell()
 
+    def cut_back(self, run_id: int, committed: int) -> bool:
+        """Cut the run's file back to its first `committed` bytes, if it is longer. Returns
+        whether it was. Blocking."""
+        if self._size(run_id) <= committed:
+            return False
+        os.truncate(self.path(run_id), committed)
+        return True
+
     async def read(self, run_id: int, length: int) -> AsyncIterator[bytes] | None:
         """The first `length` bytes of the run's file, or None when it doesn't hold them."""
         if await anyio.to_thread.run_sync(self._size, run_id) < length:
@@ -97,6 +107,24 @@ async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[byte
             yield content
 
 
+async def cut_back_uncommitted(db: AsyncSession, store: TrainingDataStore) -> int:
+    """Cut every run's file back to its committed length, dropping a Chunk that a crash
+    left there uncommitted. Returns how many were longer. It locks the runs: Postgres may
+    still be finishing a commit of the process that crashed."""
+    run = models.DatagenRun
+    runs = (await db.execute(select(run.id, run.data_bytes).with_for_update())).all()
+    cut = await anyio.to_thread.run_sync(
+        lambda: sum(store.cut_back(run_id, committed) for run_id, committed in runs)
+    )
+    await db.commit()
+    return cut
+
+
+class ChunkRejected(Problem):
+    """The Chunk fails the checks, so its worker is now Blocked from the run, unless the
+    run has ended."""
+
+
 async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what records it
     db: AsyncSession,
     services: Services,
@@ -111,9 +139,10 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
     Training data and count it, all in one transaction, and finish the run once its
     positions reach the target. The reply is as for a report, whose lease it renews too.
 
-    A Chunk already accepted is not appended again. One whose lease ran out is refused,
-    unless its Batch was still being played when the run finished: nobody plays it again,
-    so work that was done by then is kept."""
+    A Chunk already accepted is not appended again, whatever is sent. One whose lease ran
+    out is refused, unless its Batch was still being played when the run finished: nobody
+    plays it again, so work that was done by then is kept. One that fails the checks Blocks
+    the worker from the run and raises ChunkRejected."""
     batch = await datagen_batches.batch_of(db, worker, batch_id)
     if index not in batch.chunks:
         raise Problem(
@@ -151,16 +180,43 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.data_bytes = length
                 await _finish_if_done(db, run, now)
             return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
-    except viriformat.ViriformatError as error:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            ProblemType.CHUNK_INVALID,
-            f"Send Chunk {index} as one whole viriformat file. {error}",
-        ) from error
-    except FileTooLarge as error:
-        raise Problem(
+    except (viriformat.ViriformatError, FileTooLarge) as error:
+        return await _refuse_unless_accepted(
+            db, services, worker, batch_id, index=index, error=error
+        )
+
+
+async def _refuse_unless_accepted(  # noqa: PLR0913  # the Chunk, why, and what records it
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    *,
+    index: int,
+    error: viriformat.ViriformatError | FileTooLarge,
+) -> ReportReply:
+    """Block the worker from the run for a Chunk that failed the checks with `error`, and
+    raise ChunkRejected. Replies as usual to one already accepted, whose upload was only
+    sent again."""
+    batch, run, now = await datagen_batches.locked_batch(db, services, worker, batch_id)
+    if await db.get(models.DatagenChunk, (run.id, index)) is not None:
+        return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
+    await datagen_batches.check_leased(db, batch, run, now)
+    if run.state not in models.CLOSED_STATES:
+        block = models.DatagenBlock(
+            reason=models.DatagenBlockReason.CHUNK_INVALID, detail=f"Chunk {index}: {error}"
+        )
+        await datagen_batches.block_worker(db, worker, run, block, now)
+    await db.commit()
+    if isinstance(error, FileTooLarge):
+        raise ChunkRejected(
             HTTPStatus.CONTENT_TOO_LARGE, ProblemType.CHUNK_TOO_LARGE, str(error)
         ) from error
+    raise ChunkRejected(
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        ProblemType.CHUNK_INVALID,
+        f"Send Chunk {index} as one whole viriformat file. {error}",
+    ) from error
 
 
 def _check(upload: Path, games: int) -> int:

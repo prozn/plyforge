@@ -231,7 +231,7 @@ async def retry_worker_block(
     worker = await _find_worker(db, worker_id)
     blocked = [(b, t) for b, t in await blocked_tests(db, worker_id) if t.id == test_id]
     if not blocked:
-        raise block_not_found(worker_id, test_id)
+        raise block_not_found(worker_id, f"test {test_id}")
     [(_, test)] = blocked
     if not may_retry_block(auditor.actor, await _owner_id(db, worker), test):
         raise Problem(

@@ -1,17 +1,18 @@
 """What a worker tells the instance about a datagen Batch, apart from its Chunks
 (`plyforge.training_data`): its engine's bench, reports that keep the lease alive, and
-failures, which Block it from the Datagen run.
+failures, which Block it from the Datagen run. And retrying such a Block.
 """
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from plyforge import audit, models
 from plyforge.problems import Problem
 from plyforge.workers import (
     LEASE,
+    block_not_found,
     disabled_notice,
     mark_seen,
     no_such_batch,
@@ -27,10 +28,13 @@ from plyforge_protocol import (
 )
 
 if TYPE_CHECKING:
+    import uuid
     from datetime import datetime
 
+    from pydantic import JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from plyforge.audit import Auditor
     from plyforge.services import Services
     from plyforge_protocol import ReportAction
 
@@ -167,7 +171,7 @@ async def record_bench(
                 expected=run.bench,
                 reported=list(nodes),
             )
-            await _block(db, worker, run, mismatch, now)
+            await block_worker(db, worker, run, mismatch, now)
             await db.refresh(batch)
     return await commit_and_reply(db, worker, batch, run, now)
 
@@ -203,12 +207,12 @@ async def record_failure(
             reason=_FAILED[failure.failed], detail=failure.error, log=failure.log
         )
     if run.state not in models.CLOSED_STATES:
-        await _block(db, worker, run, block, now)
+        await block_worker(db, worker, run, block, now)
     await db.commit()
     return StopBatch()
 
 
-async def _block(
+async def block_worker(
     db: AsyncSession,
     worker: models.Worker,
     run: models.DatagenRun,
@@ -221,11 +225,40 @@ async def _block(
     if await db.get(models.DatagenBlock, (run.id, worker.id)) is None:
         block.run_id, block.worker_id, block.created_at = run.id, worker.id, now
         db.add(block)
+        details: dict[str, JsonValue] = {
+            "worker_id": str(worker.id),
+            "worker": worker.name,
+            "reason": block.reason,
+        }
+        if block.reason == models.DatagenBlockReason.CHUNK_INVALID and block.detail is not None:
+            # The instance's own words, unlike what a worker says went wrong.
+            details["detail"] = block.detail
         audit.record_datagen_run_event(
             db,
             now,
             models.AuditAction.DATAGEN_RUN_WORKER_BLOCKED,
             run,
-            {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
+            details,
         )
     await end_leases(db, run, now, models.BatchEnd.BLOCKED, worker)
+
+
+async def retry_block(
+    db: AsyncSession, auditor: Auditor, run: models.DatagenRun, worker_id: uuid.UUID
+) -> None:
+    """Clear the worker's Block from the run, so it may be given its Batches again, noting
+    it in the run's History. The caller commits, then tells the event streams."""
+    block = models.DatagenBlock
+    cleared = await db.scalar(
+        delete(block)
+        .where(block.run_id == run.id, block.worker_id == worker_id)
+        .returning(block.worker_id)
+    )
+    if cleared is None:
+        raise block_not_found(worker_id, f"Datagen run {run.id}")
+    worker = await db.get_one(models.Worker, worker_id)
+    auditor.datagen_run_change(
+        models.AuditAction.DATAGEN_RUN_WORKER_UNBLOCKED,
+        run,
+        details={"worker_id": str(worker.id), "worker": worker.name, "by": "retry"},
+    )

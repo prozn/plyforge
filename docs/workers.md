@@ -268,8 +268,8 @@ The command must:
   to its CPU where the system allows it, and gives it another Chunk when it is done.
 - **Play exactly `{games}` games**, then stop by itself.
 - **Write one [viriformat](https://github.com/cosmobobak/viriformat) 2.x file at `{out}`**, of
-  those games and nothing else. The instance refuses a Chunk that isn't whole viriformat
-  or holds another number of games.
+  those games and nothing else. A Chunk that isn't whole viriformat or holds another number
+  of games is refused, and Blocks the worker from the run.
 - **Exit with status 0**, and only when the file is complete. Any other status, or no file,
   Blocks the worker from the run. The instance keeps the end of what the
   command printed, to say why.

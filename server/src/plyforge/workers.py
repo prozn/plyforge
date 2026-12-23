@@ -218,11 +218,12 @@ async def reset_time_loss_counts(
     await db.execute(update(models.Batch).where(*conditions).values(time_loss_count_reset=True))
 
 
-def block_not_found(worker_id: uuid.UUID, test_id: int) -> Problem:
+def block_not_found(worker_id: uuid.UUID, work: str) -> Problem:
+    """No Block of the worker's from `work`, such as `test 7`."""
     return Problem(
         HTTPStatus.NOT_FOUND,
         "block-not-found",
-        f"No worker {worker_id} is Blocked from test {test_id}.",
+        f"No worker {worker_id} is Blocked from {work}.",
     )
 
 
@@ -765,6 +766,9 @@ async def _offer_chunks(db: AsyncSession, asking: _Asking, run_id: int) -> Batch
     # Again, as for a test: a Chunk's upload may have been ending the worker's leases here.
     if (disabled := await _disabled_offer(db, worker, now)) is not None:
         return disabled
+    # Such an upload, or a bench or failure, may have Blocked the worker meanwhile.
+    if await db.get(models.DatagenBlock, (run.id, worker.id)) is not None:
+        return None
     if lane.threads < asking.capabilities.threads:
         return None
     limit = await chunks.batch_chunks(db, run, worker.id, lane.threads, asking.batch_minutes)

@@ -34,6 +34,7 @@ const FAILURES: Record<Exclude<DatagenBlockReason, "bench_mismatch" | "file_fail
   build_failed: "Build failed",
   bench_failed: "Bench failed",
   datagen_failed: "Datagen failed",
+  chunk_invalid: "Failed the checks",
 };
 
 /** Why a worker is Blocked from a Datagen run, such as `Build failed: make exited with 2`. */

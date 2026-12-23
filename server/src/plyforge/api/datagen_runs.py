@@ -12,9 +12,10 @@ from fastapi.sse import EventSourceResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge import models, network_lifecycle, pace
+from plyforge import datagen_batches, models, network_lifecycle, pace
 from plyforge.api.deps import (
     ApproverAuditor,
+    CurrentAuditor,
     CurrentUser,
     DatagenRunEvents,
     Db,
@@ -45,7 +46,7 @@ from plyforge.api.schemas import (
 )
 from plyforge.builds import BuildSnapshot
 from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT
-from plyforge.permissions import may_set_scheduling
+from plyforge.permissions import may_retry, may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 
@@ -316,6 +317,25 @@ async def stream_datagen_run_events(
         # A run's stream is never sent another's events, or instance-wide ones.
         if isinstance(event, DatagenRunUpdated):
             yield event
+
+
+@router.post("/{run_id}/workers/{worker_id}/retry")
+async def retry_datagen_worker(
+    run_id: int, worker_id: uuid.UUID, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Clear a worker's Block from the Datagen run, so it may be given its Batches again.
+    Open to the run's author, an Owner of its Engine and approvers."""
+    run = await _find_run(db, run_id)
+    if not may_retry(auditor.actor, run):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "retry-forbidden",
+            "Only the run's author, an Owner of its Engine or an approver may retry it.",
+        )
+    await datagen_batches.retry_block(db, auditor, run, worker_id)
+    await db.commit()
+    await publish_datagen_run(db, services, run_id)
+    return await _view(db, services, run)
 
 
 @router.get("/{run_id}/workers/{worker_id}/log")

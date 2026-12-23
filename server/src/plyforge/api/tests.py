@@ -1553,7 +1553,7 @@ async def retry_worker(
         )
     block = await db.get(models.TestBlock, (test_id, worker_id))
     if block is None:
-        raise block_not_found(worker_id, test_id)
+        raise block_not_found(worker_id, f"test {test_id}")
     worker = await db.get_one(models.Worker, worker_id)
     await retry_blocks(db, auditor, worker, [(block, test)])
     await db.commit()

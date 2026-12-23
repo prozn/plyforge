@@ -69,8 +69,9 @@ seed:
 - `PUT /worker/batch/{id}/chunks/{index}`, with a raw `application/octet-stream` body, sends
   each Chunk's viriformat file as soon as it is finished. That request is what counts the
   Chunk. A body that isn't whole viriformat of exactly `games_per_chunk` games gets
-  `chunk-invalid`, one over 64 MB `chunk-too-large`, and a Chunk the Batch wasn't leased
-  `chunk-not-found`. Retry one that got no answer: a Chunk already accepted counts once.
+  `chunk-invalid`, and one over 64 MB `chunk-too-large`: either Blocks the worker from the
+  run and ends its lease. A Chunk the Batch wasn't leased gets `chunk-not-found`. Retry one
+  that got no answer: a Chunk already accepted counts once.
 - `POST /worker/batch/{id}/report` with a `DatagenReport`, which holds no results, keeps the
   lease alive while the engine builds and between Chunks.
 
