@@ -220,7 +220,7 @@ async def test_pgns_are_deleted_once_their_test_finished_longer_ago_than_the_ret
         late = await upload(worker, old_batch, pgn_of(1))
 
     assert saved.status_code == HTTPStatus.OK, saved.text
-    assert saved.json()["pgn_retention_days"] == 30  # noqa: PLR2004  # as saved
+    assert saved.json()["pgn_retention_days"] == 30  # as saved
     assert (await pgns_of(instance, old)) == {"games": 0, "bytes": 0, "deleted": True}
     assert not (instance.data_dir / "pgns" / str(old)).exists()
     assert [(await pgns_of(instance, t))["games"] for t in (recent, running)] == [2, 2]

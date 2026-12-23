@@ -61,8 +61,8 @@ select = [
 known-first-party = ["plyforge", "plyforge_protocol", "plyforge_worker", "conftest", "scratch_postgres"]
 
 [tool.ruff.lint.per-file-ignores]
-# pytest's assert is the point of a test.
-"**/tests/**" = ["S101"]
+# pytest's assert is the point of a test, and so is the literal it compares with.
+"**/tests/**" = ["S101", "PLR2004"]
 # The worker runs git, make and fastchess by design.
 "worker/**" = ["S603", "S607"]
 # FastAPI reads route annotations at runtime.

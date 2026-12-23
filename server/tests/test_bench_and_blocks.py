@@ -567,7 +567,7 @@ async def test_no_results_count_before_the_batch_is_benched(
     assert early.json()["type"] == "bench-required"
     assert later.status_code == HTTPStatus.OK
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["results"]["games"] == 6  # noqa: PLR2004  # the three pairs, once
+    assert test["results"]["games"] == 6  # the three pairs, once
 
 
 async def test_a_bench_needs_one_result_per_slot(

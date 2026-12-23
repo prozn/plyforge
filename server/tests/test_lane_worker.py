@@ -166,7 +166,7 @@ async def test_a_lane_leases_again_without_waiting_for_the_others(
             # The first Batch lasts until the other Lane has played all the rest.
             await traffic.until(
                 lambda: (
-                    len(traffic.batches) == 4  # noqa: PLR2004  # all of them
+                    len(traffic.batches) == 4  # all of them
                     and all(traffic.done(b) for b in list(traffic.batches.values())[1:])
                 )
             )

@@ -242,11 +242,11 @@ def test_cpus_the_worker_cannot_use_are_refused(tmp_path: Path) -> None:
 def test_macos_defaults_to_its_performance_cores_unpinned() -> None:
     plan = choose_cpus(mac(), CpuRequest(), platform_name="darwin")
 
-    assert plan.threads == 8  # noqa: PLR2004  # the M1 Pro's Performance cores
+    assert plan.threads == 8  # the M1 Pro's Performance cores
     assert plan.cpus is None
     assert plan.idle == ("Efficiency: all 2 cores",)
     every_core = choose_cpus(mac(), CpuRequest(cores=Cores.ALL), platform_name="darwin")
-    assert every_core.threads == 10  # noqa: PLR2004  # the M1 Pro's 8 + 2 cores
+    assert every_core.threads == 10  # the M1 Pro's 8 + 2 cores
 
 
 def test_cpus_on_macos_is_an_error() -> None:

@@ -44,7 +44,7 @@ async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
 
     assert "-pgnout" in recorded_args(tmp_path)
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["results"]["games"] == 8  # noqa: PLR2004  # four whole pairs
+    assert test["results"]["games"] == 8  # four whole pairs
     [upload] = hook.bodies
     assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4, 5, 6, 7, 8]
     download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
@@ -99,7 +99,7 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
         assert len(attempted) == 1
         held = False
 
-    assert len(hook.bodies) == 2  # noqa: PLR2004  # one per Batch, once let through
+    assert len(hook.bodies) == 2  # one per Batch, once let through
     assert await _saved_games(instance, test_ids) == [12, 12]  # six whole pairs each
 
 
@@ -189,9 +189,9 @@ async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before
     [upload] = transport.uploads
     assert test["state"] == "paused"
     assert transport.reports[-1] == "lease-expired"
-    assert test["results"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert test["results"]["games"] == 4  # pairs 0 and 1
     assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4]
-    assert test["pgns"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert test["pgns"]["games"] == 4  # pairs 0 and 1
 
 
 async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
@@ -207,7 +207,7 @@ async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     [upload] = hook.bodies
-    assert test["results"]["games"] == 24  # noqa: PLR2004  # the whole test, one Batch
+    assert test["results"]["games"] == 24  # the whole test, one Batch
     assert sorted(game_ids(gzip.decompress(upload).decode())) == list(range(1, 25))
 
 

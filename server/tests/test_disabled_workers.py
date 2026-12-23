@@ -124,7 +124,7 @@ async def test_a_re_enabled_worker_resumes_work_with_the_pairs_its_batch_gave_ba
     assert enabled.status_code == HTTPStatus.OK, enabled.text
     assert enabled.json()["disabled"] is None
     assert again is not None
-    assert again["pair_start"] == 12  # noqa: PLR2004  # the first pair not reported
+    assert again["pair_start"] == 12  # the first pair not reported
 
 
 async def test_nothing_re_enables_a_worker_by_itself(
