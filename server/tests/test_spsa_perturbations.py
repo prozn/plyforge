@@ -497,6 +497,7 @@ async def test_reports_and_leases_at_once_each_draw_from_every_result_before_the
                 lock,
                 lambda: one.report(a["id"], **report_of((pa, played(pa)))),
                 lambda: two.report(b["id"], **report_of((pb, played(pb)))),
+                at="SELECT tests.id",
             )
             pa2 = reports[0].json()["perturbation"]
             _, leased = await race(
@@ -504,6 +505,7 @@ async def test_reports_and_leases_at_once_each_draw_from_every_result_before_the
                 lock,
                 lambda: one.report(a["id"], **report_of((pa, played(pa)), (pa2, played(pa2)))),
                 three.ask,
+                at="SELECT tests.id",
             )
 
     # Every pair is drawn, so θ stays at its start and only k moves.

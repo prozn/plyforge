@@ -347,6 +347,7 @@ async def test_a_book_chosen_by_a_test_being_created_is_not_deleted_under_it(
             "SELECT 1 FROM engines FOR UPDATE",
             lambda: instance.client.post("/api/v1/tests", json=new_test),
             lambda: _delete(instance.client),
+            at="INSERT INTO tests",
         )
 
         assert created.status_code == HTTPStatus.CREATED, created.text
@@ -372,6 +373,7 @@ async def test_a_book_being_made_a_default_is_not_deleted_under_it(
             "SELECT 1 FROM instance_defaults FOR UPDATE",
             lambda: instance.client.put(path, json=defaults),
             lambda: _delete(instance.client),
+            at="SELECT instance_defaults.type",
         )
 
         assert chosen.status_code == HTTPStatus.OK, chosen.text
@@ -396,6 +398,7 @@ async def test_a_test_created_while_its_book_is_deleted_is_refused(
             "SELECT 1 FROM users FOR UPDATE",
             lambda: _delete(instance.client),
             lambda: instance.client.post("/api/v1/tests", json=new_test),
+            at="INSERT INTO audit_entries",
         )
 
         assert deleted.status_code == HTTPStatus.OK, deleted.text

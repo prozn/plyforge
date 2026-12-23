@@ -743,6 +743,7 @@ async def test_two_lanes_asking_at_once_never_over_lease(
                 "SELECT 1 FROM tests FOR UPDATE",
                 lambda: worker.ask(cpus(1, 2)),
                 lambda: worker.ask(cpus(1, 2)),
+                at="SELECT tests.id, tests.type",
             )
             totals = await get(instance, "instance/totals")
 
@@ -769,6 +770,7 @@ async def test_a_report_and_a_lease_of_one_worker_at_once_draw_in_order(
                     "SELECT 1 FROM tests FOR UPDATE",
                     lambda: worker.report(first["id"], **report_of((one, played(one)))),
                     lambda: worker.ask(cpus(1)),
+                    at="SELECT tests.id, tests.type",
                 )
 
     assert reported.status_code == HTTPStatus.OK, reported.text
@@ -796,6 +798,7 @@ async def test_a_lease_waiting_on_the_report_that_blocks_its_worker_gets_nothing
                 "SELECT 1 FROM tests FOR UPDATE",
                 lambda: worker.client.post(f"/worker/batch/{first['id']}/failure", json=failure),
                 lambda: worker.ask(cpus(1)),
+                at="SELECT tests.id, tests.type",
             )
 
     assert offer.json()["batch"] is None, offer.text
@@ -807,9 +810,13 @@ async def test_the_worker_page_survives_a_change_while_it_is_read(
 ) -> None:
     """Each query of the page sees what was committed before it. The change commits once
     the live Batches are read: before the history, or before their test's names."""
-    paused_at, statement = {
-        "a Batch goes live": ("test_blocks", "UPDATE batches SET superseded = false"),
-        "the test is deleted": ("spsa_states", "DELETE FROM tests"),
+    locked, at, statement = {
+        "a Batch goes live": (
+            "test_blocks",
+            "FROM test_blocks",
+            "UPDATE batches SET superseded = false",
+        ),
+        "the test is deleted": ("spsa_states", "engines_1.slug", "DELETE FROM tests"),
     }[change]
     worker_id = uuid.uuid4()
     async with start_instance(database=Database.connect(own_database)) as instance:
@@ -821,9 +828,10 @@ async def test_the_worker_page_survives_a_change_while_it_is_read(
             playing = await lease(worker, 0, 1)
             page, _ = await race(
                 own_database,
-                f"LOCK TABLE {paused_at} IN ACCESS EXCLUSIVE MODE; {statement}",
+                f"LOCK TABLE {locked} IN ACCESS EXCLUSIVE MODE; {statement}",
                 lambda: instance.client.get(f"/api/v1/workers/{worker_id}"),
                 lambda: instance.client.get("/api/v1/me"),
+                at=at,
             )
 
     assert page.status_code == HTTPStatus.OK, page.text
@@ -849,6 +857,7 @@ async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
                 lambda: instance.client.post(
                     f"/api/v1/workers/{worker_id}/disable", json={"reason": "flaky RAM"}
                 ),
+                at="SELECT tests.id, tests.type",
             )
 
     assert disabled.is_success, disabled.text
