@@ -4,7 +4,7 @@ failures, which Block it from the Datagen run.
 """
 
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import update
 
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.services import Services
+    from plyforge_protocol import ReportAction
 
 
 async def locked_batch(
@@ -58,21 +59,26 @@ async def batch_of(db: AsyncSession, worker: models.Worker, batch_id: int) -> mo
     return batch
 
 
-async def refuse_expired(db: AsyncSession) -> Problem:
-    """The refusal of a call whose lease ran out, once the call's stamp on the worker is
-    committed: it tells a restart the instance was up after the lease ran out."""
-    await db.commit()
-    return Problem(
-        HTTPStatus.GONE,
-        ProblemType.LEASE_EXPIRED,
-        "The Batch's lease ran out; its unfinished Chunks went back to the Datagen run.",
-    )
-
-
 def in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
     """Whether the run finished while the Batch was being played: finishing ended its lease.
     One that ended before then, as a disabled worker's does, gave its Chunks back."""
     return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
+
+
+async def check_leased(
+    db: AsyncSession, batch: models.DatagenBatch, run: models.DatagenRun, now: datetime
+) -> None:
+    """Refuse a call whose lease ran out, unless its Batch was in flight when the run
+    finished. The call's stamp on the worker is committed first: it tells a restart the
+    instance was up after the lease ran out."""
+    if now < batch.lease_expires_at or in_flight(batch, run):
+        return
+    await db.commit()
+    raise Problem(
+        HTTPStatus.GONE,
+        ProblemType.LEASE_EXPIRED,
+        "The Batch's lease ran out; its unfinished Chunks went back to the Datagen run.",
+    )
 
 
 async def commit_and_reply(
@@ -89,7 +95,7 @@ async def commit_and_reply(
     disabled = await disabled_notice(db, worker)
     if disabled is not None:
         await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
-    action: Literal["continue", "finish", "stop"] = "stop"
+    action: ReportAction = "stop"
     if disabled is None:
         if run.state in models.OPEN_STATES and now < batch.lease_expires_at:
             action = "continue"
@@ -126,8 +132,7 @@ async def renew_lease(
     """A report on a datagen Batch: it renews the lease, and its reply says whether to go
     on. Chunks count when they are uploaded, not here."""
     batch, run, now = await locked_batch(db, services, worker, batch_id)
-    if now >= batch.lease_expires_at and run.state not in models.CLOSED_STATES:
-        raise await refuse_expired(db)
+    await check_leased(db, batch, run, now)
     batch.reported_at = now
     return await commit_and_reply(db, worker, batch, run, now)
 
@@ -144,8 +149,7 @@ async def record_bench(
     is the same on every thread. How fast the bench ran never matters. The reply is as for a
     report, whose lease it renews too."""
     batch, run, now = await locked_batch(db, services, worker, batch_id)
-    if now >= batch.lease_expires_at and run.state not in models.CLOSED_STATES:
-        raise await refuse_expired(db)
+    await check_leased(db, batch, run, now)
     nodes = report.bench.nodes
     if len(nodes) != batch.lane_threads:
         raise Problem(

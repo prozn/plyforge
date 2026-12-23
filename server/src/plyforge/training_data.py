@@ -130,8 +130,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
             positions = await anyio.to_thread.run_sync(_check, upload, run.games_per_chunk)
             batch, run, now = await datagen_batches.locked_batch(db, services, worker, batch_id)
             if await db.get(models.DatagenChunk, (run.id, index)) is None:
-                if now >= batch.lease_expires_at and not datagen_batches.in_flight(batch, run):
-                    raise await datagen_batches.refuse_expired(db)
+                await datagen_batches.check_leased(db, batch, run, now)
                 committed = run.data_bytes
                 length = await anyio.to_thread.run_sync(store.append, run.id, committed, upload)
                 db.add(

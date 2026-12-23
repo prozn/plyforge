@@ -839,12 +839,16 @@ class DatagenBench(Message):
     bench: BenchResult
 
 
+# Where a Datagen run's engine failed.
+DatagenStage = Literal["build", "bench", "datagen"]
+
+
 class DatagenFailure(Message):
     """A Datagen run's engine failed: it didn't build, its bench failed, or its datagen
     exited with another status than 0 or wrote no file. The worker is Blocked from the run,
     and doesn't try again on its own."""
 
-    failed: Literal["build", "bench", "datagen"]
+    failed: DatagenStage
     # What went wrong, such as `the datagen of Chunk 7 exited with 1`.
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
     # The end of what the build or the engine printed, as `log_tail` cuts it.
@@ -1003,11 +1007,15 @@ class DatagenReport(Message):
     they are uploaded."""
 
 
+# What the worker does next. `finish` is only for a datagen Batch: finish the Chunks being
+# played, and start no more.
+ReportAction = Literal["continue", "finish", "stop"]
+
+
 class ReportReply(Message):
     """The reply to a report, and to a Chunk's upload and a datagen Batch's bench."""
 
-    # `finish` is only for a datagen Batch: finish the Chunks being played, and start no more.
-    action: Literal["continue", "finish", "stop"]
+    action: ReportAction
     lease_seconds: float
     # Set, with `stop`, when the worker is disabled.
     disabled: Disabled | None = None
@@ -1067,6 +1075,7 @@ __all__ = [
     "DatagenCommand",
     "DatagenFailure",
     "DatagenReport",
+    "DatagenStage",
     "Disabled",
     "DrawAdjudication",
     "Failure",
@@ -1089,6 +1098,7 @@ __all__ = [
     "PlayBatch",
     "ProblemType",
     "Report",
+    "ReportAction",
     "ReportReply",
     "ResignAdjudication",
     "Sha256",

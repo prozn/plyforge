@@ -8,7 +8,7 @@ again from the same seed (ADR 0007).
 import contextlib
 import logging
 from collections import deque
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import anyio
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
     from pathlib import Path
 
-    from plyforge_protocol import CpuSet, DatagenBatch, LeasedChunk, ReportReply
+    from plyforge_protocol import CpuSet, DatagenBatch, DatagenStage, LeasedChunk, ReportReply
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.worker import Shared
 
@@ -56,8 +56,7 @@ class _Stop:
 
     def __init__(self) -> None:
         self.event = anyio.Event()
-        # Whether its Chunks are being played, rather than its engine still being made ready.
-        self.playing = False
+        self._chunks_begun = False
         self._last_chunks = False
         self._scopes: set[anyio.CancelScope] = set()
 
@@ -69,10 +68,14 @@ class _Stop:
     def is_set(self) -> bool:
         return self.event.is_set()
 
+    def begin_chunks(self) -> None:
+        """The engine is ready, and its Chunks are played from now on."""
+        self._chunks_begun = True
+
     def after_these_chunks(self) -> None:
         """Start no more Chunks but finish those being played; with none, stop now."""
         self._last_chunks = True
-        if not self.playing:
+        if not self._chunks_begun:
             self.set()
 
     def may_start_chunk(self) -> bool:
@@ -227,7 +230,7 @@ class DatagenLane:
         """Play the Batch's Chunks, each thread taking the next as it finishes one, until
         none is left, no more are to start or a thread fails, which stops the others."""
         waiting = deque(batch.chunks)
-        stop.playing = True
+        stop.begin_chunks()
 
         async def work(thread: int, directory: Path) -> None:
             cpus = self._cpus.cpu_list
@@ -313,9 +316,7 @@ class DatagenLane:
         self._follow(stop, reply)
 
 
-def _failed(
-    stage: Literal["build", "bench", "datagen"], batch: DatagenBatch, problem: str, output: str
-) -> _EngineError:
+def _failed(stage: DatagenStage, batch: DatagenBatch, problem: str, output: str) -> _EngineError:
     """The engine's failure at `stage`, logged with the end of its output."""
     log = log_tail(output.encode())
     logger.error("Batch %d: %s failed: %s\n%s", batch.id, stage, problem, log)

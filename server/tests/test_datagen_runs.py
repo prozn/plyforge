@@ -493,10 +493,12 @@ async def test_chunks_a_disabled_worker_gave_back_are_not_in_flight_at_the_finis
             await send_chunk(other, again, chunk["index"], THREE_GAMES)
         late = await send_chunk(worker, batch, 2, THREE_GAMES)
         told = await worker.report(batch["id"])
+        benched = await send_bench(worker, batch, DEFAULT_BENCH, DEFAULT_BENCH)
 
     after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
     assert (after["state"], after["chunks"]) == ("finished", 2)
-    assert told.json()["action"] == "stop"
+    for reply in (told, benched):
+        assert (reply.status_code, reply.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
     assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
 
 

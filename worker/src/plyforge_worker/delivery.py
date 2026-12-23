@@ -73,8 +73,12 @@ async def deliver[T](
             failed = f"{what} failed ({problem})"
         except httpx2.TransportError as error:
             failed = f"can't reach the instance ({error})"
-        if give_up_after is not None and anyio.current_time() - started >= give_up_after:
-            raise Undelivered(failed)
+        wait = backoff
+        if give_up_after is not None:
+            left = started + give_up_after - anyio.current_time()
+            if left <= 0:
+                raise Undelivered(failed)
+            wait = min(wait, left)  # one last try when the time is up
         logger.warning("Batch %d: %s; retrying", batch_id, failed)
-        await anyio.sleep(backoff)
+        await anyio.sleep(wait)
         backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)

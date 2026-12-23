@@ -194,6 +194,7 @@ async def test_chunks_being_played_when_the_target_is_reached_are_finished(
     reports = ReportHook(uploads, lambda _n, _request: None)
 
     async with start_worker(await new_token(datagen), threads=2, transport=reports) as worker:
+        # Often enough to hear soon that the run stopped.
         worker.report_interval = 0.05
         with anyio.fail_after(TIMEOUT):
             async with anyio.create_task_group() as tasks:
@@ -309,15 +310,21 @@ async def test_a_stop_during_the_network_download_ends_the_batch_quietly(
     await upload(datagen.client, WEIGHTS, name="Main")
     run = await create_run(datagen.client, network=WEIGHTS_SHA)
     # The instance stays too busy to send the file, so the worker keeps trying.
-    busy = ReportHook(datagen.transport, lambda _n, _request: too_many_requests(), call=WEIGHTS_SHA)
+    asked = anyio.Event()
+
+    def refuse(_n: int, _request: httpx2.Request) -> httpx2.Response:
+        asked.set()
+        return too_many_requests()
+
+    busy = ReportHook(datagen.transport, refuse, call=WEIGHTS_SHA)
 
     async with start_worker(await new_token(datagen), threads=1, transport=busy) as worker:
+        # Often enough to hear soon that the run stopped.
         worker.report_interval = 0.05
         with anyio.fail_after(TIMEOUT):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(worker.work_once)
-                while not busy.reports:  # noqa: ASYNC110  # the hook only counts the calls
-                    await anyio.sleep(0.01)
+                await asked.wait()
                 await pause(datagen, connection)
 
     assert await blocks(datagen, run) == []
