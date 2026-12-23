@@ -265,8 +265,9 @@ def _check(upload: Path, games: int) -> int:
 
 
 def _in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
-    """Whether the run finished while the Batch was being played."""
-    return run.state == models.TestState.FINISHED and batch.ended == models.BatchEnd.STOPPED
+    """Whether the run finished while the Batch was being played: finishing ended its lease.
+    One that ended before then, as a disabled worker's does, gave its Chunks back."""
+    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
 
 
 async def _finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:

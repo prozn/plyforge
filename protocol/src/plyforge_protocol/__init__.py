@@ -69,9 +69,10 @@ for a Test, then have each thread play the leased Chunks one at a time, each by 
 Both reply with a `ReportReply`, and both extend the lease. It says `stop` once the run has
 finished or the worker is disabled: stop playing, and ask for another Batch. Once the lease
 runs out both get `lease-expired`, and the Chunks not yet accepted go back to the run, to be
-played again from the same seeds. A run that reaches its target ends its leases, but still
-takes the Chunks of the Batches being played then. A datagen Batch has no bench, failure or
-PGN calls: they answer `batch-not-found`.
+played again from the same seeds; sending one already accepted again gets `stop` instead. A
+run that reaches its target ends its leases, but still takes the Chunks of the Batches being
+played then. A datagen Batch has no bench, failure or PGN calls: they answer
+`batch-not-found`.
 
 **Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
 Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one

@@ -155,8 +155,10 @@ async def report(
     db: Db,
     services: ServicesDep,
 ) -> ReportReply:
-    datagen = await db.get(models.DatagenBatch, batch_id) is not None
-    if isinstance(body, DatagenReport) != datagen:
+    other_kind = models.Batch if isinstance(body, DatagenReport) else models.DatagenBatch
+    mistaken = await db.get(other_kind, batch_id)
+    # Another worker's Batch is refused below, as one that doesn't exist is.
+    if mistaken is not None and mistaken.worker_id == worker.id:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
             ProblemType.REPORT_INVALID,

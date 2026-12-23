@@ -58,6 +58,8 @@ async def test_an_engine_gains_datagen_settings(
 async def test_a_datagen_command_no_worker_could_run_is_refused(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
+    """One case stands for every bad command and argument; the unit tests below go through
+    the reasons."""
     await instance.create_first_admin()
     await instance.register_engine(stub_engine.url)
 

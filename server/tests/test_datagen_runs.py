@@ -470,6 +470,45 @@ async def test_a_disabled_worker_is_told_to_stop_and_its_chunks_go_back(
     assert again["chunks"][0]["index"] == 1
 
 
+async def test_chunks_a_disabled_worker_gave_back_are_not_in_flight_at_the_finish(
+    datagen: Instance,
+) -> None:
+    run = await create_run(datagen.client, games_per_chunk=3, target_positions=800)
+    token = (await datagen.new_worker_token())["token"]
+    worker_id = uuid.uuid4()
+
+    async with (
+        raw_worker(datagen, token, 2, worker_id) as worker,
+        datagen_worker(datagen) as other,
+    ):
+        batch = await lease(worker)
+        await datagen.client.post(f"/api/v1/workers/{worker_id}/disable", json={"reason": "Hot"})
+        await worker.report(batch["id"])  # ends its lease
+        datagen.clock.advance(timedelta(minutes=1))
+        again = await lease(other)
+        for chunk in again["chunks"][:2]:
+            await send_chunk(other, again, chunk["index"], THREE_GAMES)
+        late = await send_chunk(worker, batch, 2, THREE_GAMES)
+
+    after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
+    assert (after["state"], after["chunks"]) == ("finished", 2)
+    assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
+
+
+async def test_a_report_on_a_batch_that_is_not_the_workers_says_only_that(
+    datagen: Instance,
+) -> None:
+    await create_run(datagen.client)
+
+    async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
+        batch = await lease(worker)
+        unknown = await other.report(batch["id"] + 1)
+        not_theirs = await other.report(batch["id"], **drawn_pairs("0", 1))
+
+    for reply in (unknown, not_theirs):
+        assert (reply.status_code, reply.json()["type"]) == (404, "batch-not-found")
+
+
 async def test_datagen_games_are_not_test_games(datagen: Instance) -> None:
     await create_run(datagen.client, games_per_chunk=3)
 
