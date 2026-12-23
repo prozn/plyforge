@@ -185,6 +185,10 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   examples in the research, never from re-deriving the formulas in the test. A case from
   elsewhere, such as the ETA cases recorded from Fishtest's maths, has its source named
   in the file. Nothing downloads or runs Fishtest's code.
+- **viriformat** (`server/tests/test_viriformat.py`): the reader runs against Training data
+  recorded from a real engine in `server/tests/data/viriformat/`, whose README says where
+  each recording came from and how to make another. Corrupt cases are derived from a
+  recording in the test.
 - **Toolchain probe** (`worker/tests/test_toolchain_probe.py`): the probe table runs
   against recorded tool outputs in `tools/toolchain_outputs/` through the fake command
   runner in `tools/fake_toolchain.py`, which the worker's scenario tests use too.
