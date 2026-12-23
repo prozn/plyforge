@@ -26,6 +26,23 @@
     {
       "includes": ["src/api/generated/**"],
       "linter": { "enabled": false }
+    },
+    {
+      "includes": ["src/**/*.test.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "react-dom/client": "Import `container` and `mount` from \"@/testing/dom\" instead."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
