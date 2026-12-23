@@ -3,6 +3,7 @@ import type {
   AuditEntry,
   AuditSubject,
   BlockReason,
+  DatagenBlockReason,
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
@@ -26,6 +27,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_unblocked": "Worker let back",
   "test.pgns_deleted": "PGNs deleted",
   "datagen_run.created": "Datagen run created",
+  "datagen_run.worker_blocked": "Worker Blocked",
+  "datagen_run.worker_unblocked": "Worker let back",
   "engine.created": "Engine registered",
   "engine.edited": "Engine edited",
   "engine.archived": "Engine archived",
@@ -101,13 +104,14 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   webhook: "Webhooks",
 };
 
-const BLOCK_REASONS: Record<BlockReason, string> = {
+const BLOCK_REASONS: Record<BlockReason | DatagenBlockReason, string> = {
   bench_mismatch: "bench mismatch",
   bench_failed: "bench failed",
   too_slow: "too slow",
   build_failed: "build failed",
   time_losses: "too many time losses",
   file_failed: "file failed",
+  datagen_failed: "datagen failed",
 };
 
 // As they read mid-sentence; the first in a line is capitalised.
@@ -323,11 +327,13 @@ export function entryDetail(entry: AuditEntry): string {
       return `${capitalised(text(details.verdict))} after ${text(details.pairs)} pairs`;
     case "test.finished":
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
-    case "test.worker_blocked": {
+    case "test.worker_blocked":
+    case "datagen_run.worker_blocked": {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
       return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
     }
     case "test.worker_unblocked":
+    case "datagen_run.worker_unblocked":
       return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
     case "test.created":
       return typeof details.title === "string" ? `“${details.title}”` : "";

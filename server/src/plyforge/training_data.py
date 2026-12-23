@@ -15,12 +15,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
-from sqlalchemy import update
 
-from plyforge import models, viriformat
+from plyforge import datagen_batches, models, viriformat
 from plyforge.file_store import MB, FileTooLarge, receive
 from plyforge.problems import Problem
-from plyforge.workers import LEASE, disabled_notice, mark_seen, no_such_batch
 from plyforge_protocol import ProblemType, ReportReply
 
 if TYPE_CHECKING:
@@ -99,91 +97,6 @@ async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[byte
             yield content
 
 
-async def _locked_batch(
-    db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
-) -> tuple[models.DatagenBatch, models.DatagenRun, datetime]:
-    """The worker's Batch and its run, both locked, and now, whether or not its lease is
-    live. The run is locked first and the worker read again after, as `workers_batch` does
-    for a Test's: offers hold the run's lock while they decide which leases ran out."""
-    batch = await _batch_of(db, worker, batch_id)
-    run = await db.get_one(
-        models.DatagenRun, batch.run_id, with_for_update=True, populate_existing=True
-    )
-    await db.refresh(batch, with_for_update=True)
-    await db.refresh(worker)
-    now = services.clock.now()
-    mark_seen(worker, now)
-    return batch, run, now
-
-
-async def _batch_of(db: AsyncSession, worker: models.Worker, batch_id: int) -> models.DatagenBatch:
-    batch = await db.get(models.DatagenBatch, batch_id)
-    if batch is None or batch.worker_id != worker.id:
-        raise no_such_batch()
-    return batch
-
-
-async def _refuse_expired(db: AsyncSession) -> Problem:
-    """The refusal of a call whose lease ran out, once the call's stamp on the worker is
-    committed: it tells a restart the instance was up after the lease ran out."""
-    await db.commit()
-    return Problem(
-        HTTPStatus.GONE,
-        ProblemType.LEASE_EXPIRED,
-        "The Batch's lease ran out; its unfinished Chunks went back to the Datagen run.",
-    )
-
-
-async def _answer(
-    db: AsyncSession,
-    worker: models.Worker,
-    batch: models.DatagenBatch,
-    run: models.DatagenRun,
-    now: datetime,
-) -> ReportReply:
-    """Commit, and tell the worker to go on, on a renewed lease, or to stop: because the run
-    takes no more Chunks, the worker is disabled or the Batch's lease is over. A disabled
-    worker's leases on the run end, so its Chunks go back."""
-    disabled = await disabled_notice(db, worker)
-    if disabled is not None:
-        await _end_leases(db, run, now, worker)
-    leased = now < batch.lease_expires_at
-    going_on = leased and disabled is None and run.state in models.OPEN_STATES
-    if going_on:
-        batch.lease_expires_at = now + LEASE
-    await db.commit()
-    return ReportReply(
-        action="continue" if going_on else "stop",
-        lease_seconds=LEASE.total_seconds(),
-        disabled=disabled,
-    )
-
-
-async def _end_leases(
-    db: AsyncSession, run: models.DatagenRun, now: datetime, worker: models.Worker | None = None
-) -> None:
-    """End the live leases on the run, or only `worker`'s. The caller holds its lock."""
-    batch = models.DatagenBatch
-    live = [batch.run_id == run.id, batch.lease_expires_at > now]
-    if worker is not None:
-        live.append(batch.worker_id == worker.id)
-    await db.execute(
-        update(batch).where(*live).values(lease_expires_at=now, ended=models.BatchEnd.STOPPED)
-    )
-
-
-async def renew_lease(
-    db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
-) -> ReportReply:
-    """A report on a datagen Batch: it renews the lease, and its reply says whether to go
-    on. Chunks count when they are uploaded, not here."""
-    batch, run, now = await _locked_batch(db, services, worker, batch_id)
-    if now >= batch.lease_expires_at and run.state not in models.CLOSED_STATES:
-        raise await _refuse_expired(db)
-    batch.reported_at = now
-    return await _answer(db, worker, batch, run, now)
-
-
 async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what records it
     db: AsyncSession,
     services: Services,
@@ -201,7 +114,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
     A Chunk already accepted is not appended again. One whose lease ran out is refused,
     unless its Batch was still being played when the run finished: nobody plays it again,
     so work that was done by then is kept."""
-    batch = await _batch_of(db, worker, batch_id)
+    batch = await datagen_batches.batch_of(db, worker, batch_id)
     if index not in batch.chunks:
         raise Problem(
             HTTPStatus.NOT_FOUND,
@@ -215,10 +128,9 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
     try:
         async with store.received(body, content_length) as upload:
             positions = await anyio.to_thread.run_sync(_check, upload, run.games_per_chunk)
-            batch, run, now = await _locked_batch(db, services, worker, batch_id)
+            batch, run, now = await datagen_batches.locked_batch(db, services, worker, batch_id)
             if await db.get(models.DatagenChunk, (run.id, index)) is None:
-                if now >= batch.lease_expires_at and not _in_flight(batch, run):
-                    raise await _refuse_expired(db)
+                await datagen_batches.check_leased(db, batch, run, now)
                 committed = run.data_bytes
                 length = await anyio.to_thread.run_sync(store.append, run.id, committed, upload)
                 db.add(
@@ -238,7 +150,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.positions += positions
                 run.data_bytes = length
                 await _finish_if_done(db, run, now)
-            return await _answer(db, worker, batch, run, now)
+            return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
     except viriformat.ViriformatError as error:
         raise Problem(
             HTTPStatus.UNPROCESSABLE_CONTENT,
@@ -264,16 +176,10 @@ def _check(upload: Path, games: int) -> int:
     return counts.positions
 
 
-def _in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
-    """Whether the run finished while the Batch was being played: finishing ended its lease.
-    One that ended before then, as a disabled worker's does, gave its Chunks back."""
-    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
-
-
 async def _finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
     """Finish the run, ending its leases, once its counted positions reach the target."""
     if run.state in models.CLOSED_STATES or run.positions < run.target_positions:
         return
     run.state = models.TestState.FINISHED
     run.finished_at = now
-    await _end_leases(db, run, now)
+    await datagen_batches.end_leases(db, run, now, models.BatchEnd.STOPPED)

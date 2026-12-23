@@ -1,0 +1,231 @@
+"""What a worker tells the instance about a datagen Batch, apart from its Chunks
+(`plyforge.training_data`): its engine's bench, reports that keep the lease alive, and
+failures, which Block it from the Datagen run.
+"""
+
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from sqlalchemy import update
+
+from plyforge import audit, models
+from plyforge.problems import Problem
+from plyforge.workers import (
+    LEASE,
+    disabled_notice,
+    mark_seen,
+    no_such_batch,
+    report_invalid,
+)
+from plyforge_protocol import (
+    DatagenBench,
+    DatagenFailure,
+    FileFailure,
+    ProblemType,
+    ReportReply,
+    StopBatch,
+)
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from plyforge.services import Services
+    from plyforge_protocol import ReportAction
+
+
+async def locked_batch(
+    db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
+) -> tuple[models.DatagenBatch, models.DatagenRun, datetime]:
+    """The worker's Batch and its run, both locked, and now, whether or not its lease is
+    live. The run is locked first and the worker read again after, as `workers_batch` does
+    for a Test's: offers hold the run's lock while they decide which leases ran out."""
+    batch = await batch_of(db, worker, batch_id)
+    run = await db.get_one(
+        models.DatagenRun, batch.run_id, with_for_update=True, populate_existing=True
+    )
+    await db.refresh(batch, with_for_update=True)
+    await db.refresh(worker)
+    now = services.clock.now()
+    mark_seen(worker, now)
+    return batch, run, now
+
+
+async def batch_of(db: AsyncSession, worker: models.Worker, batch_id: int) -> models.DatagenBatch:
+    batch = await db.get(models.DatagenBatch, batch_id)
+    if batch is None or batch.worker_id != worker.id:
+        raise no_such_batch()
+    return batch
+
+
+def in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
+    """Whether the run finished while the Batch was being played: finishing ended its lease.
+    One that ended before then, as a disabled worker's does, gave its Chunks back."""
+    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
+
+
+async def check_leased(
+    db: AsyncSession, batch: models.DatagenBatch, run: models.DatagenRun, now: datetime
+) -> None:
+    """Refuse a call whose lease ran out, unless its Batch was in flight when the run
+    finished. The call's stamp on the worker is committed first: it tells a restart the
+    instance was up after the lease ran out."""
+    if now < batch.lease_expires_at or in_flight(batch, run):
+        return
+    await db.commit()
+    raise Problem(
+        HTTPStatus.GONE,
+        ProblemType.LEASE_EXPIRED,
+        "The Batch's lease ran out; its unfinished Chunks went back to the Datagen run.",
+    )
+
+
+async def commit_and_reply(
+    db: AsyncSession,
+    worker: models.Worker,
+    batch: models.DatagenBatch,
+    run: models.DatagenRun,
+    now: datetime,
+) -> ReportReply:
+    """Commit, and tell the worker what to do: go on, on a renewed lease; finish the Chunks
+    it is playing, when the run finished meanwhile; or stop, because the run takes no more
+    Chunks, the worker is disabled or the Batch's lease is over. A disabled worker's leases
+    on the run end, so its Chunks go back."""
+    disabled = await disabled_notice(db, worker)
+    if disabled is not None:
+        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
+    action: ReportAction = "stop"
+    if disabled is None:
+        if run.state in models.OPEN_STATES and now < batch.lease_expires_at:
+            action = "continue"
+            batch.lease_expires_at = now + LEASE
+        elif run.state == models.TestState.FINISHED and in_flight(batch, run):
+            action = "finish"
+    await db.commit()
+    return ReportReply(
+        action=action,
+        lease_seconds=LEASE.total_seconds(),
+        disabled=disabled,
+    )
+
+
+async def end_leases(
+    db: AsyncSession,
+    run: models.DatagenRun,
+    now: datetime,
+    why: models.BatchEnd,
+    worker: models.Worker | None = None,
+) -> None:
+    """End the live leases on the run, or only `worker`'s, noting why. The caller holds its
+    lock."""
+    batch = models.DatagenBatch
+    live = [batch.run_id == run.id, batch.lease_expires_at > now]
+    if worker is not None:
+        live.append(batch.worker_id == worker.id)
+    await db.execute(update(batch).where(*live).values(lease_expires_at=now, ended=why))
+
+
+async def renew_lease(
+    db: AsyncSession, services: Services, worker: models.Worker, batch_id: int
+) -> ReportReply:
+    """A report on a datagen Batch: it renews the lease, and its reply says whether to go
+    on. Chunks count when they are uploaded, not here."""
+    batch, run, now = await locked_batch(db, services, worker, batch_id)
+    await check_leased(db, batch, run, now)
+    batch.reported_at = now
+    return await commit_and_reply(db, worker, batch, run, now)
+
+
+async def record_bench(
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    report: DatagenBench,
+) -> ReportReply:
+    """Check the engine's bench on each of the Batch's threads against the run's, and Block
+    the worker from the run if one doesn't match. A run with no bench takes the first that
+    is the same on every thread. How fast the bench ran never matters. The reply is as for a
+    report, whose lease it renews too."""
+    batch, run, now = await locked_batch(db, services, worker, batch_id)
+    await check_leased(db, batch, run, now)
+    nodes = report.bench.nodes
+    if len(nodes) != batch.lane_threads:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            ProblemType.BENCH_INVALID,
+            f"Bench the engine on all {batch.lane_threads} of the Batch's threads at once.",
+        )
+    if run.state in models.OPEN_STATES and await disabled_notice(db, worker) is None:
+        expected = nodes[0] if run.bench is None else run.bench
+        if set(nodes) == {expected}:
+            run.bench = expected
+        else:
+            mismatch = models.DatagenBlock(
+                reason=models.DatagenBlockReason.BENCH_MISMATCH,
+                expected=run.bench,
+                reported=list(nodes),
+            )
+            await _block(db, worker, run, mismatch, now)
+            await db.refresh(batch)
+    return await commit_and_reply(db, worker, batch, run, now)
+
+
+_FAILED = {
+    "build": models.DatagenBlockReason.BUILD_FAILED,
+    "bench": models.DatagenBlockReason.BENCH_FAILED,
+    "datagen": models.DatagenBlockReason.DATAGEN_FAILED,
+}
+
+
+async def record_failure(
+    db: AsyncSession,
+    services: Services,
+    worker: models.Worker,
+    batch_id: int,
+    failure: DatagenFailure | FileFailure,
+) -> StopBatch:
+    """Block the worker from the Batch's run, because its engine failed or it couldn't fetch
+    or verify the run's Network. Its Chunks go back to the run for other workers.
+
+    As for a test, this needs no live lease, and a paused run still Blocks the worker, but
+    one that has ended doesn't."""
+    _, run, now = await locked_batch(db, services, worker, batch_id)
+    if isinstance(failure, FileFailure):
+        if failure.file != run.network_sha256:
+            raise report_invalid("The failed file is not one of the Batch's files.")
+        block = models.DatagenBlock(
+            reason=models.DatagenBlockReason.FILE_FAILED, file=failure.file, detail=failure.error
+        )
+    else:
+        block = models.DatagenBlock(
+            reason=_FAILED[failure.failed], detail=failure.error, log=failure.log
+        )
+    if run.state not in models.CLOSED_STATES:
+        await _block(db, worker, run, block, now)
+    await db.commit()
+    return StopBatch()
+
+
+async def _block(
+    db: AsyncSession,
+    worker: models.Worker,
+    run: models.DatagenRun,
+    block: models.DatagenBlock,
+    now: datetime,
+) -> None:
+    """Block the worker from the run, noting it in the run's History, and end its leases
+    there. One already Blocked, as when it sends a failure again, stays so for the first
+    reason. The caller holds the run's lock, and commits."""
+    if await db.get(models.DatagenBlock, (run.id, worker.id)) is None:
+        block.run_id, block.worker_id, block.created_at = run.id, worker.id, now
+        db.add(block)
+        audit.record_datagen_run_event(
+            db,
+            now,
+            models.AuditAction.DATAGEN_RUN_WORKER_BLOCKED,
+            run,
+            {"worker_id": str(worker.id), "worker": worker.name, "reason": block.reason},
+        )
+    await end_leases(db, run, now, models.BatchEnd.BLOCKED, worker)

@@ -7,8 +7,9 @@
  *
  * `datagen 1 <games> <out> --seed <seed> [extra arguments]` follows the datagen command
  * contract. The games are random numbers in viriformat's layout, not legal chess, and
- * depend only on the seed and the number of games: extra arguments are ignored. With
- * DATAGEN_FAILS defined in bench.h, it prints that and exits with status 1; with
+ * depend only on the seed and the number of games: extra arguments are ignored, but for
+ * `--hold <dir>`, which has it stop after the first game, write its process ID to
+ * `<dir>/<seed>.pid` and go on once `<dir>/<seed>.go` exists. With DATAGEN_FAILS defined in bench.h, it prints that and exits with status 1; with
  * DATAGEN_WRITES_NOTHING, it exits with status 0. Neither writes a file.
  */
 #include <errno.h>
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "bench.h"
 
@@ -79,6 +81,24 @@ static int parse_u64(const char *text, uint64_t *value) {
     return errno == 0 && *end == 0;
 }
 
+/* Say that the Chunk of `seed` is being played, then wait to be told to go on. */
+static void hold(const char *dir, const char *seed) {
+    char pid[4096], written[4096], go[4096];
+    FILE *file;
+
+    snprintf(pid, sizeof pid, "%s/%s.pid", dir, seed);
+    snprintf(written, sizeof written, "%s/%s.tmp", dir, seed);
+    snprintf(go, sizeof go, "%s/%s.go", dir, seed);
+    file = fopen(written, "w");
+    if (file == NULL)
+        return;
+    fprintf(file, "%ld", (long)getpid());
+    fclose(file);
+    rename(written, pid); /* so it is never seen part-written */
+    while (access(go, F_OK) != 0)
+        usleep(5000);
+}
+
 static int datagen(int argc, char **argv) {
     uint64_t games, state;
     FILE *out;
@@ -94,7 +114,12 @@ static int datagen(int argc, char **argv) {
         perror(argv[4]);
         return 1;
     }
-    while (games--)
+    write_game(out, &state);
+    if (argc > 8 && strcmp(argv[7], "--hold") == 0) {
+        fflush(out);
+        hold(argv[8], argv[6]);
+    }
+    while (--games)
         write_game(out, &state);
     failed = ferror(out);
     if (fclose(out) != 0 || failed) {

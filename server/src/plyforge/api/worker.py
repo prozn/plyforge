@@ -18,7 +18,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from plyforge import models
+from plyforge import datagen_batches, models
 from plyforge.api.deps import (
     CurrentWorker,
     CurrentWorkerToken,
@@ -33,13 +33,14 @@ from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
-from plyforge.training_data import record_chunk, renew_lease
+from plyforge.training_data import record_chunk
 from plyforge.workers import (
     SERVER_VERSION,
     offer_batch,
     record_bench,
     record_failure,
     record_report,
+    report_invalid,
     say_hello,
 )
 from plyforge_protocol import (
@@ -52,8 +53,11 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
+    DatagenBench,
+    DatagenFailure,
     DatagenReport,
     Failure,
+    FileFailure,
     Hello,
     ProblemType,
     Report,
@@ -100,6 +104,19 @@ async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: in
         await publish_test(db, services, batch.test_id)
 
 
+async def _check_kind(
+    db: AsyncSession, worker: models.Worker, batch_id: int, *, datagen: bool
+) -> None:
+    """Refuse a message for a `datagen` Batch about one of the worker's Batches of a test,
+    or the other way round. Another worker's Batch is refused later, as one that doesn't
+    exist is."""
+    mistaken = await db.get(models.Batch if datagen else models.DatagenBatch, batch_id)
+    if mistaken is not None and mistaken.worker_id == worker.id:
+        raise report_invalid(
+            "The message is for the other kind of Batch: a test's or a Datagen run's."
+        )
+
+
 @router.post("/hello")
 async def hello(
     body: Hello, token: CurrentWorkerToken, worker_id: WorkerId, db: Db, services: ServicesDep
@@ -124,11 +141,14 @@ async def request_batch(
 @router.post("/batch/{batch_id}/bench")
 async def bench(
     batch_id: int,
-    body: BenchReport | BenchFailure,
+    body: BenchReport | BenchFailure | DatagenBench,
     worker: CurrentWorker,
     db: Db,
     services: ServicesDep,
-) -> BenchReply:
+) -> BenchReply | ReportReply:
+    await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenBench))
+    if isinstance(body, DatagenBench):
+        return await datagen_batches.record_bench(db, services, worker, batch_id, body)
     reply = await record_bench(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -142,6 +162,12 @@ async def failure(
     db: Db,
     services: ServicesDep,
 ) -> StopBatch:
+    datagen = isinstance(body, DatagenFailure) or (
+        isinstance(body, FileFailure) and await db.get(models.DatagenBatch, batch_id) is not None
+    )
+    await _check_kind(db, worker, batch_id, datagen=datagen)
+    if isinstance(body, DatagenFailure) or (datagen and isinstance(body, FileFailure)):
+        return await datagen_batches.record_failure(db, services, worker, batch_id, body)
     reply = await record_failure(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -155,17 +181,9 @@ async def report(
     db: Db,
     services: ServicesDep,
 ) -> ReportReply:
-    other_kind = models.Batch if isinstance(body, DatagenReport) else models.DatagenBatch
-    mistaken = await db.get(other_kind, batch_id)
-    # Another worker's Batch is refused below, as one that doesn't exist is.
-    if mistaken is not None and mistaken.worker_id == worker.id:
-        raise Problem(
-            HTTPStatus.UNPROCESSABLE_CONTENT,
-            ProblemType.REPORT_INVALID,
-            "Report results on a test's Batch, and none on a Datagen run's.",
-        )
+    await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenReport))
     if isinstance(body, DatagenReport):
-        return await renew_lease(db, services, worker, batch_id)
+        return await datagen_batches.renew_lease(db, services, worker, batch_id)
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply

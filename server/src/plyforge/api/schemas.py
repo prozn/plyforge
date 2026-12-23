@@ -45,6 +45,7 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    DatagenBlockReason,
     DeliveryState,
     DisableLevel,
     NetworkState,
@@ -967,6 +968,31 @@ class DatagenRunCreate(Model):
     extra_args: DatagenArguments | None = None
 
 
+class DatagenBlock(Model):
+    """Why a worker is shut out of a Datagen run, until it restarts."""
+
+    worker_id: uuid.UUID
+    # The worker's name.
+    worker: str
+    reason: DatagenBlockReason
+    # A bench mismatch: the bench expected (None when the run had none yet and the threads
+    # disagreed) and the one each thread reported.
+    expected: int | None
+    reported: list[int] | None
+    # What went wrong, for any other reason. A failed build, bench or datagen also has a log:
+    # `GET /datagen-runs/{run_id}/workers/{worker_id}/log`.
+    detail: str | None
+    # A file the worker couldn't fetch, or whose SHA-256 didn't match: its SHA-256.
+    file: str | None
+    since: datetime
+
+
+class DatagenLog(Model):
+    """The end of what a failed build, bench or datagen printed, at most 64 KB."""
+
+    log: str
+
+
 class DatagenRun(Model):
     """Work that has workers play an Engine's own self-play games, in Chunks, and keeps
     their positions as Training data. It is scheduled like a Test but is not one."""
@@ -991,6 +1017,8 @@ class DatagenRun(Model):
     games: int
     positions: int
     data_bytes: int
+    # The workers Blocked from it, the first Blocked first.
+    blocks: list[DatagenBlock]
     created_at: datetime
     finished_at: datetime | None
 

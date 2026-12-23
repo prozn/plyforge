@@ -34,13 +34,13 @@ from plyforge_protocol import (
     BookFormat,
     BookSpec,
     BookVariant,
+    BuildFailure,
     BuildSpec,
     Capabilities,
     Compiled,
     CpuSet,
     DatagenBatch,
     Disabled,
-    Failure,
     FileFailure,
     Hello,
     LeasedChunk,
@@ -119,8 +119,9 @@ async def say_hello(
 ) -> tuple[Welcome, list[int]]:
     """Record the worker, creating it the first time its UUID is seen.
 
-    A hello is a restart, so it clears the worker's Blocks, and its time forfeits so far
-    no longer count toward one. Returns the welcome and the tests it was Blocked from."""
+    A hello is a restart, so it clears the worker's Blocks, from tests and Datagen runs, and
+    its time forfeits so far no longer count toward one. Returns the welcome and the
+    tests it was Blocked from."""
     now = services.clock.now()
     unblocked = await db.scalars(
         delete(models.TestBlock)
@@ -137,6 +138,7 @@ async def say_hello(
             test,
             {"worker_id": str(worker_id), "worker": hello.name, "by": "restart"},
         )
+    await _clear_datagen_blocks(db, worker_id, hello.name, now)
     await reset_time_loss_counts(db, worker_id)
     worker = await db.get(models.Worker, worker_id)
     new = worker is None
@@ -167,6 +169,29 @@ async def say_hello(
         retry_after=IDLE_RETRY_SECONDS,
     )
     return welcome, test_ids
+
+
+async def _clear_datagen_blocks(
+    db: AsyncSession, worker_id: uuid.UUID, name: str, now: datetime
+) -> None:
+    """Clear the restarted worker's Blocks from Datagen runs, noting each in its run's
+    History."""
+    unblocked = await db.scalars(
+        delete(models.DatagenBlock)
+        .where(models.DatagenBlock.worker_id == worker_id)
+        .returning(models.DatagenBlock.run_id)
+    )
+    runs = await db.scalars(
+        select(models.DatagenRun).where(models.DatagenRun.id.in_(unblocked.all()))
+    )
+    for run in runs:
+        audit.record_datagen_run_event(
+            db,
+            now,
+            models.AuditAction.DATAGEN_RUN_WORKER_UNBLOCKED,
+            run,
+            {"worker_id": str(worker_id), "worker": name, "by": "restart"},
+        )
 
 
 def _slots_of(capabilities: Capabilities) -> tuple[int, list[int] | None]:
@@ -598,9 +623,13 @@ async def _offered_tests(
 async def _offered_runs(
     db: AsyncSession, worker: models.Worker, capabilities: Capabilities
 ) -> list[models.DatagenRun]:
-    """The open Datagen runs the worker can build. One always has free Chunks."""
+    """The open Datagen runs the worker can build and isn't Blocked from. One always has
+    free Chunks."""
+    blocked = select(models.DatagenBlock.run_id).where(models.DatagenBlock.worker_id == worker.id)
     open_runs = await db.scalars(
-        select(models.DatagenRun).where(models.DatagenRun.state.in_(models.OPEN_STATES))
+        select(models.DatagenRun).where(
+            models.DatagenRun.state.in_(models.OPEN_STATES), models.DatagenRun.id.not_in(blocked)
+        )
     )
     pins = pins_of(worker)
     return [
@@ -615,7 +644,7 @@ async def offer_batch(
 ) -> BatchOffer:
     """Lease the worker, on a Lane of its free CPUs, the lowest free pairs of the test, or
     Chunks of the Datagen run, that the fairness rule picks among those with some free,
-    leaving out the tests it is Blocked from and the work it can't play. Should a report
+    leaving out the work it is Blocked from or can't play. Should a report
     finish that first, the next in the rule's order is leased instead.
 
     A worker plays one piece of work at a time: until all its CPUs are free and it names no
@@ -832,7 +861,7 @@ def _next_perturbation(
     return tuning.protocol_perturbation(test.spsa, perturbation)
 
 
-def _invalid(detail: str) -> Problem:
+def report_invalid(detail: str) -> Problem:
     return Problem(HTTPStatus.UNPROCESSABLE_CONTENT, ProblemType.REPORT_INVALID, detail)
 
 
@@ -840,13 +869,13 @@ def _finished_pairs(batch: models.Batch, report: Report) -> set[int]:
     """The report's finished pair numbers, once they fit the Batch and the counts."""
     finished = _pair_set(report.finished)
     if not finished <= set(_batch_pairs(batch)):
-        raise _invalid("The report finishes pairs outside the Batch.")
+        raise report_invalid("The report finishes pairs outside the Batch.")
     if report.pairs != len(finished):
-        raise _invalid("The pentanomial counts a different number of pairs than finished.")
+        raise report_invalid("The pentanomial counts a different number of pairs than finished.")
     if sum(report.endings.values()) > 2 * len(finished):
-        raise _invalid("The report has more game endings than games.")
+        raise report_invalid("The report has more game endings than games.")
     if not report.counts_agree():
-        raise _invalid("The game counts don't match the pentanomial.")
+        raise report_invalid("The game counts don't match the pentanomial.")
     return finished
 
 
@@ -867,9 +896,9 @@ def _check_counts_follow(
     wins, losses, draws or an ending. A report of the same pairs counts them the same.
     """
     if known == finished and not _same_totals(batch, report):
-        raise _invalid("The report counts the same finished pairs differently.")
+        raise report_invalid("The report counts the same finished pairs differently.")
     if known < finished and _counts_shrink(batch, report):
-        raise _invalid("The report counts less of something than an earlier report did.")
+        raise report_invalid("The report counts less of something than an earlier report did.")
 
 
 def _counts_shrink(batch: models.Batch, report: Report) -> bool:
@@ -1212,7 +1241,7 @@ async def record_failure(
     services: Services,
     worker: models.Worker,
     batch_id: int,
-    failure: Failure,
+    failure: BuildFailure | FileFailure,
 ) -> StopBatch:
     """Block the worker from the Batch's test because an engine failed to build, keeping
     the end of the build log, or because it couldn't fetch or verify a file the test
@@ -1229,7 +1258,7 @@ async def record_failure(
         return StopBatch()
     if isinstance(failure, FileFailure):
         if failure.file not in batch_files(test):
-            raise _invalid("The failed file is not one of the Batch's files.")
+            raise report_invalid("The failed file is not one of the Batch's files.")
         block = models.TestBlock(
             reason=models.BlockReason.FILE_FAILED, file=failure.file, detail=failure.error
         )
@@ -1305,7 +1334,7 @@ async def record_report(
     try:
         perturbations = tuning.finished_perturbations(test.spsa, batch, report, finished)
     except tuning.ResultsError as error:
-        raise _invalid(str(error)) from error
+        raise report_invalid(str(error)) from error
     if finished and batch.nps_factor is None:
         raise Problem(
             HTTPStatus.CONFLICT,
@@ -1322,7 +1351,7 @@ async def record_report(
         batch.reported_at = now
         tuning.apply(db, test, perturbations, now)
     elif not finished < known:  # neither older nor newer: the reports disagree
-        raise _invalid("The report drops pairs that an earlier report finished.")
+        raise report_invalid("The report drops pairs that an earlier report finished.")
     batch.lease_expires_at = now + LEASE
     _playing(test)
     await _announce_start(db, services, test, pairs_before)

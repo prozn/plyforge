@@ -9,9 +9,12 @@ for the games of one Chunk, the file to write them to and the Chunk's seed, an u
 
 import re
 import shlex
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AfterValidator, Field
+
+if TYPE_CHECKING:
+    from pathlib import PurePath
 
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 _EXE = "{exe}"
@@ -56,3 +59,19 @@ DatagenCommand = Annotated[
 ]
 # The extra arguments that take the place of `{extra}`; empty for none.
 DatagenArguments = Annotated[str, Field(max_length=_MAX_LENGTH), AfterValidator(_valid_arguments)]
+
+
+def chunk_command(  # noqa: PLR0913  # the template and one value per placeholder
+    command: str, extra_args: str, *, exe: PurePath, games: int, out: PurePath, seed: int
+) -> list[str]:
+    """The words that play one Chunk: a DatagenCommand with its placeholders filled in, and
+    its `{extra}` replaced by the words of the DatagenArguments, taken as they are."""
+    values = {_EXE: str(exe), "{games}": str(games), "{out}": str(out), "{seed}": str(seed)}
+    words: list[str] = []
+    for word in _words(command):
+        if word == _EXTRA:
+            words += _words(extra_args)
+        else:
+            # In one pass, so that a path with braces in it is never filled in itself.
+            words.append(_PLACEHOLDER.sub(lambda found: values[found[0]], word))
+    return words

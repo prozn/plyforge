@@ -147,6 +147,18 @@ def record_test_event(
     record(db, at, action, of_test(test), details=details, in_log=False)
 
 
+def record_datagen_run_event(
+    db: AsyncSession,
+    at: datetime,
+    action: AuditAction,
+    run: DatagenRun,
+    details: dict[str, JsonValue],
+) -> None:
+    """Note in the Datagen run's History something the instance did to it by itself, as
+    `record_test_event` does for a test."""
+    record(db, at, action, of_datagen_run(run), details=details, in_log=False)
+
+
 def history_of(test_id: int) -> list[ColumnElement[bool]]:
     """The conditions on the entries of a test's History."""
     return [AuditEntry.subject_type == AuditSubject.TEST, AuditEntry.subject_id == str(test_id)]

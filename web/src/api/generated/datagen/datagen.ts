@@ -22,6 +22,7 @@ import type {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
+  DatagenLog,
   DatagenRun,
   DatagenRunCreate,
   ProblemDetail,
@@ -445,6 +446,149 @@ export function useDownloadTrainingData<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
   const queryOptions = getDownloadTrainingDataQueryOptions(runId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGetDatagenLogUrl = (runId: number, workerId: string) => {
+  return `/api/v1/datagen-runs/${runId}/workers/${workerId}/log`;
+};
+
+/**
+ * What the build, bench or datagen printed that Blocked the worker from the run.
+ * @summary Get Datagen Log
+ */
+export const getDatagenLog = async (
+  runId: number,
+  workerId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenLog> => {
+  return apiFetch<DatagenLog>(getGetDatagenLogUrl(runId, workerId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetDatagenLogQueryKey = (runId: number, workerId: string) => {
+  return [`/api/v1/datagen-runs/${runId}/workers/${workerId}/log`] as const;
+};
+
+export const getGetDatagenLogQueryOptions = <
+  TData = Awaited<ReturnType<typeof getDatagenLog>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetDatagenLogQueryKey(runId, workerId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getDatagenLog>>> = ({ signal }) =>
+    getDatagenLog(runId, workerId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: runId !== null && runId !== undefined && workerId !== null && workerId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetDatagenLogQueryResult = NonNullable<Awaited<ReturnType<typeof getDatagenLog>>>;
+export type GetDatagenLogQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * What the build, bench or datagen printed that Blocked the worker from the run.
+ * @summary Get Datagen Log
+ */
+export function useGetDatagenLog<
+  TData = Awaited<ReturnType<typeof getDatagenLog>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  workerId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDatagenLog>>,
+          TError,
+          Awaited<ReturnType<typeof getDatagenLog>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * What the build, bench or datagen printed that Blocked the worker from the run.
+ * @summary Get Datagen Log
+ */
+export function useGetDatagenLog<
+  TData = Awaited<ReturnType<typeof getDatagenLog>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDatagenLog>>,
+          TError,
+          Awaited<ReturnType<typeof getDatagenLog>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * What the build, bench or datagen printed that Blocked the worker from the run.
+ * @summary Get Datagen Log
+ */
+export function useGetDatagenLog<
+  TData = Awaited<ReturnType<typeof getDatagenLog>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * What the build, bench or datagen printed that Blocked the worker from the run.
+ * @summary Get Datagen Log
+ */
+export function useGetDatagenLog<
+  TData = Awaited<ReturnType<typeof getDatagenLog>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  workerId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getDatagenLog>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetDatagenLogQueryOptions(runId, workerId, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;
