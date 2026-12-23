@@ -71,6 +71,12 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+async def _remove_tree(directory: Path) -> None:
+    """Remove `directory`, if it is still there, even when the caller is cancelled."""
+    with anyio.CancelScope(shield=True):
+        await anyio.to_thread.run_sync(lambda: shutil.rmtree(directory, ignore_errors=True))
+
+
 async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
     """Clone the Engine's repo as a bare mirror at `mirror`. It is cloned beside it and
     moved there only once whole, so a clone that fails or is cut short leaves no mirror
@@ -84,8 +90,7 @@ async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
         )
         await anyio.Path(partial).replace(mirror)
     finally:
-        with anyio.CancelScope(shield=True):
-            await anyio.to_thread.run_sync(lambda: shutil.rmtree(partial, ignore_errors=True))
+        await _remove_tree(partial)
 
 
 @dataclass(frozen=True)
@@ -197,7 +202,7 @@ class EngineBuilds:
                 )
             await anyio.Path(scratch).replace(plan.target)
         finally:
-            await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
+            await _remove_tree(scratch)
         return plan.binary
 
     async def _clone(self, spec: BuildSpec, scratch: Path) -> None:

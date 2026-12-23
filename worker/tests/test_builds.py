@@ -222,6 +222,30 @@ async def test_a_build_cancelled_while_another_waits_for_it_is_built_by_the_othe
     assert binary.read_text() == "engine\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes for make to write")
+async def test_a_build_cancelled_while_make_runs_leaves_nothing_behind(tmp_path: Path) -> None:
+    """Each scratch directory left would be a full checkout and build tree."""
+    repo, sha = _engine_repo(tmp_path / "engine", WAITING_MAKEFILE)
+    started, go = tmp_path / "started", tmp_path / "go"
+    os.mkfifo(started)
+    make_vars = {"STARTED": str(started), "GO": str(go)}
+    home = tmp_path / "worker"
+
+    try:
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(
+                    EngineBuilds(home).build, _plain_spec(repo, sha), "gcc 15.2.0", make_vars, {}
+                )
+                await _started(started)
+                assert list((home / "builds").iterdir()) != []  # make runs in the scratch
+                tasks.cancel_scope.cancel()
+        assert list((home / "builds").iterdir()) == []
+    finally:
+        _release(started)
+        go.touch()  # the shell make started outlives it, and waits for this
+
+
 async def test_two_commits_of_one_repo_build_at_once(tmp_path: Path) -> None:
     """As Dev and Base of one Engine do on two Lanes: they take turns at its mirror."""
     repo, first = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)
