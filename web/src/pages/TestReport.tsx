@@ -42,7 +42,7 @@ import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
 import { mayRetry, pgnsLabel, stateLabel, TEST_TYPE_LABELS } from "./testLabels";
-import { formatParameters, reportRows } from "./testSettings";
+import { formatParameters, formatValue, reportRows } from "./testSettings";
 import { copySummary, eloUnit, statsLines } from "./testSummary";
 import { DisabledBadge } from "./Workers";
 import { workerStatusLabel } from "./workerLabels";
@@ -610,7 +610,7 @@ function spsaRows(spsa: SpsaSettings): ConfigRow[] {
     },
     {
       term: "Pairs per Perturbation",
-      value: spsa.pairs_per_perturbation ?? "automatic",
+      value: formatValue("pairs_per_perturbation", spsa.pairs_per_perturbation),
       paths: ["pairs_per_perturbation"],
     },
     {

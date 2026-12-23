@@ -54,6 +54,11 @@ class StoredParameter(BaseModel):
 
 _PARAMETERS = TypeAdapter(list[StoredParameter])
 
+# The pairs each Perturbation covers when a test leaves it automatic (ADR 0008): 16 games
+# on a one-game Lane make up for starting fastchess and the engines. The web UI's label for
+# automatic, in `testSettings.ts`, names this number.
+AUTOMATIC_PAIRS_PER_PERTURBATION = 8
+
 
 def start_spsa(
     test: models.Test,
@@ -64,8 +69,8 @@ def start_spsa(
     """Make a new test an SPSA test of `parameters`, over `settings.iterations` pairs,
     with its constants fixed now and θ at each parameter's start.
 
-    `pairs_per_perturbation` is the pairs each Perturbation covers; None gives each
-    Batch twice its concurrency. Raises ValueError for settings with no schedule."""
+    `pairs_per_perturbation` is the pairs each Perturbation covers; None for the
+    automatic size. Raises ValueError for settings with no schedule."""
     if pairs_per_perturbation is not None and pairs_per_perturbation < 1:
         msg = "a Perturbation covers at least one pair"
         raise ValueError(msg)
@@ -139,22 +144,22 @@ def current_parameters(state: models.SpsaState, last_iteration: int) -> list[Cur
     ]
 
 
-def perturbation_pairs(state: models.SpsaState, concurrency: int) -> int:
-    """The pairs each Perturbation of a Batch with `concurrency` game slots covers."""
-    return state.pairs_per_perturbation or 2 * concurrency
+def _perturbation_pairs(state: models.SpsaState) -> int:
+    """The pairs each whole Perturbation of the test covers."""
+    return state.pairs_per_perturbation or AUTOMATIC_PAIRS_PER_PERTURBATION
 
 
-def batch_pairs(state: models.SpsaState, concurrency: int, target: int) -> int:
+def batch_pairs(state: models.SpsaState, target: int) -> int:
     """The most pairs a Batch aiming at `target` pairs takes: whole Perturbations, at
     least one."""
-    size = perturbation_pairs(state, concurrency)
+    size = _perturbation_pairs(state)
     return max(1, target // size) * size
 
 
-def split(state: models.SpsaState, pairs: range, concurrency: int) -> list[models.Perturbation]:
-    """Undrawn Perturbations tiling `pairs`, each covering the state's pairs per
+def split(state: models.SpsaState, pairs: range) -> list[models.Perturbation]:
+    """Undrawn Perturbations tiling `pairs`, each covering the test's pairs per
     Perturbation, the last shortened to fit."""
-    size = perturbation_pairs(state, concurrency)
+    size = _perturbation_pairs(state)
     return [
         models.Perturbation(pair_start=start, pair_count=min(size, pairs.stop - start))
         for start in range(pairs.start, pairs.stop, size)

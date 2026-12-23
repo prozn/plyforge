@@ -185,7 +185,7 @@ def drawn_at(perturbation: dict, k: int, theta: tuple[float, ...] = (100.0, 1.0)
     assert abs(tuned["dev"] - tuned["base"] - 2 * aggression.c * tuned["sign"]) <= 1
 
 
-async def test_a_batch_carries_its_first_perturbation_of_twice_its_concurrency_drawn_at_k_1(
+async def test_an_automatic_batch_carries_its_first_perturbation_of_8_pairs_drawn_at_k_1(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
     _, token = await start_spsa_test(
@@ -196,11 +196,11 @@ async def test_a_batch_carries_its_first_perturbation_of_twice_its_concurrency_d
         batch = await worker.request_batch()
 
     assert batch is not None
-    # 28 pairs fill 15 minutes at 5+0.05 on the Lane's one slot, which plays two a
-    # Perturbation, and only the first is drawn.
-    assert (batch["pair_start"], batch["pair_count"]) == (0, 28)
+    # 28 pairs fill 15 minutes at 5+0.05 on the Lane's one slot, which is three whole
+    # Perturbations of 8, and only the first is drawn.
+    assert (batch["pair_start"], batch["pair_count"]) == (0, 24)
     first = batch["perturbation"]
-    assert (first["pair_start"], first["pair_count"]) == (0, 2)
+    assert (first["pair_start"], first["pair_count"]) == (0, 8)
     assert [p["name"] for p in first["parameters"]] == ["Aggression", "Scale"]
     drawn_at(first, k=1)
 

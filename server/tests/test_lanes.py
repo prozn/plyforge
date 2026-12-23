@@ -39,8 +39,10 @@ if TYPE_CHECKING:
     from conftest import Instance, RawWorker, StartInstance
 
 ITERATIONS = 1000
-# Automatic Perturbations at 10+0.1: 14 pairs a slot fill the default 15 minutes.
+# At 10+0.1, 14 pairs a slot fill the default 15 minutes: seven Perturbations of two, so a
+# Batch outlasts its first.
 PAIRS_A_SLOT = 14
+PAIRS_A_PERTURBATION = 2
 
 
 def cpus(*numbers: int) -> dict[str, object]:
@@ -68,7 +70,7 @@ async def _create(instance: Instance, body: dict[str, object]) -> int:
 async def new_spsa_test(
     instance: Instance,
     iterations: int = ITERATIONS,
-    pairs_per_perturbation: int | None = None,
+    pairs_per_perturbation: int = PAIRS_A_PERTURBATION,
     tc: str = "10+0.1",
     **settings: object,
 ) -> int:

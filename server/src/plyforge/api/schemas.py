@@ -828,7 +828,7 @@ class SpsaSettings(Model):
     a_ratio: float
     # A, in Iterations: the A-ratio times the Iterations.
     a_offset: float
-    # None for twice the concurrency of the Batch each Perturbation goes out with.
+    # None for the automatic size.
     pairs_per_perturbation: int | None
     parameters: list[SpsaParameterSettings]
 
@@ -1321,7 +1321,7 @@ class EffectiveSettings(Model):
     spsa_alpha: float | None = None
     spsa_gamma: float | None = None
     a_ratio: float | None = None
-    # None for twice the concurrency of each Batch, and for other types.
+    # None for the automatic size, and for other types.
     pairs_per_perturbation: int | None = None
     parameters: list[SpsaParameter] | None = None
     scale_method: ScaleMethod

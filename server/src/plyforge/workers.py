@@ -600,7 +600,7 @@ async def offer_batch(
         slots = lane.concurrency
         limit = slots * pairs_per_slot(test, worker.id, slots, settings.batch_minutes)
         if test.spsa is not None:
-            limit = tuning.batch_pairs(test.spsa, slots, limit)
+            limit = tuning.batch_pairs(test.spsa, limit)
         pairs = first_free_pairs(test, now, limit)
         if pairs is not None:
             await _supersede(db, [batch for batch in live if batch not in playing])
@@ -638,7 +638,7 @@ async def _lease(
     """Store the Batch and offer it, to play on `lane`. An SPSA test's is split into
     Perturbations, with only the first drawn."""
     if test.spsa is not None:
-        batch.perturbations = tuning.split(test.spsa, _batch_pairs(batch), batch.concurrency)
+        batch.perturbations = tuning.split(test.spsa, _batch_pairs(batch))
     db.add(batch)
     if test.state == models.TestState.PENDING:
         test.state = models.TestState.RUNNING

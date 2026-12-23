@@ -614,7 +614,8 @@ const TEST_WIDE_ROWS = [
     label: "Pairs per Perturbation",
     group: "SPSA",
     types: SPSA,
-    editor: { kind: "nullable", none: "automatic" },
+    // The size is the server's AUTOMATIC_PAIRS_PER_PERTURBATION, in `tuning.py`.
+    editor: { kind: "nullable", none: "automatic (8 pairs)" },
     auditLabel: "Pairs per Perturbation",
     parse: parseNullableNumber,
   }),

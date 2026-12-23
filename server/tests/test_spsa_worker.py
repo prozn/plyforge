@@ -218,20 +218,20 @@ async def test_each_perturbation_logs_how_much_of_its_slot_time_was_idle(
     ]
 
 
-async def test_automatic_perturbations_cover_twice_the_batchs_concurrency(
+async def test_automatic_perturbations_cover_8_pairs_and_the_last_is_shortened_to_the_budget(
     spsa_test: SpsaTest, start_worker: StartWorker
 ) -> None:
-    await spsa_test.start(iterations=4, pairs_per_perturbation=None)
+    await spsa_test.start(iterations=10, pairs_per_perturbation=None)
     spy, _ = spy_on(spsa_test.instance)
 
-    async with start_worker(spsa_test.token, threads=2, transport=spy) as worker:
+    async with start_worker(spsa_test.token, threads=1, transport=spy) as worker:
+        # A Batch each: the first has room for one whole Perturbation.
+        assert await worker.work_once() is None
         assert await worker.work_once() is None
 
-    (_batch,) = spy.batches
-    # One game slot, whatever the worker has, so each Perturbation covers two pairs.
-    assert [(p["pair_start"], p["pair_count"]) for p in spy.perturbations] == [(0, 2), (2, 2)]
+    assert [(p["pair_start"], p["pair_count"]) for p in spy.perturbations] == [(0, 8), (8, 2)]
     state = await spsa_test.progress()
-    assert [sample.iteration for sample in state.samples] == [2, 4]
+    assert [sample.iteration for sample in state.samples] == [8, 10]
     test = await spsa_test.from_api()
     assert test["state"] == "finished"
 
