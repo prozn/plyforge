@@ -484,7 +484,7 @@ async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
         await engine.dispose()
 
 
-async def _until(url: str, done: Callable[[], bool], waiting: int) -> list[str]:
+async def until_waiting(url: str, done: Callable[[], bool], waiting: int) -> list[str]:
     """Until `done` holds or `waiting` connections wait on a lock, for up to 10 seconds.
     The queries that wait, each on one line, or none once `done` holds."""
     engine = create_async_engine(url, poolclass=NullPool)
@@ -525,9 +525,9 @@ async def race(
 
     async with anyio.create_task_group() as tasks, _holding(url, lock):
         tasks.start_soon(run, "paused", paused)
-        pauses = await _until(url, lambda: "paused" in responses, waiting=1)
+        pauses = await until_waiting(url, lambda: "paused" in responses, waiting=1)
         tasks.start_soon(run, "meanwhile", meanwhile)
-        await _until(url, lambda: "meanwhile" in responses, waiting=2)
+        await until_waiting(url, lambda: "meanwhile" in responses, waiting=2)
     assert pauses, f"the request never paused; expected it to at {at!r}"
     assert any(at in query for query in pauses), f"paused at {pauses}, not at {at!r}"
     return responses["paused"], responses["meanwhile"]

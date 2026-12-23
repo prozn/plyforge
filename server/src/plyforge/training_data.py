@@ -109,13 +109,15 @@ async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[byte
 
 async def cut_back_uncommitted(db: AsyncSession, store: TrainingDataStore) -> int:
     """Cut every run's file back to its committed length, dropping a Chunk that a crash
-    left there uncommitted. Returns how many were longer. Call it before the instance takes
-    any Chunk."""
+    left there uncommitted. Returns how many were longer. It locks the runs: Postgres may
+    still be finishing a commit of the process that crashed."""
     run = models.DatagenRun
-    runs = (await db.execute(select(run.id, run.data_bytes))).all()
-    return await anyio.to_thread.run_sync(
+    runs = (await db.execute(select(run.id, run.data_bytes).with_for_update())).all()
+    cut = await anyio.to_thread.run_sync(
         lambda: sum(store.cut_back(run_id, committed) for run_id, committed in runs)
     )
+    await db.commit()
+    return cut
 
 
 class ChunkRejected(Problem):

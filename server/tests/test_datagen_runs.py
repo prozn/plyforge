@@ -9,9 +9,12 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import anyio
 import httpx2
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 from stub_engine import DATAGEN_ARGS, DATAGEN_COMMAND, DEFAULT_BENCH
 from test_networks import upload
 
@@ -22,6 +25,7 @@ from conftest import (
     race,
     raw_worker,
     refuse_commits,
+    until_waiting,
     worker_client,
 )
 from plyforge import chunks, models, training_data
@@ -778,6 +782,39 @@ async def test_a_chunk_lost_between_its_append_and_its_commit_leaves_no_bytes(
     assert at_startup == committed
     assert again.status_code == HTTPStatus.OK, again.text
     assert path.read_bytes() == committed + replayed
+
+
+async def test_a_restart_keeps_a_chunk_whose_commit_is_still_landing(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The process that sent the commit is gone, but Postgres hasn't finished it when the
+    next one starts."""
+    async with start_instance(database=Database.connect(own_database)) as before:
+        await before.create_first_admin()
+        await before.register_engine(stub_engine.url)
+        await before.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+        run = await create_run(before.client, games_per_chunk=3)
+        path = TrainingDataStore(before.data_dir / "training-data").path(run["id"])
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(THREE_GAMES)
+
+    started = anyio.Event()
+
+    async def restart() -> None:
+        async with start_instance(database=Database.connect(own_database)):
+            started.set()
+
+    engine = create_async_engine(own_database, poolclass=NullPool)
+    async with anyio.create_task_group() as tasks, engine.begin() as landing:
+        await landing.execute(
+            text("UPDATE datagen_runs SET data_bytes = :length"), {"length": len(THREE_GAMES)}
+        )
+        tasks.start_soon(restart)
+        waits = await until_waiting(own_database, started.is_set, waiting=1)
+    await engine.dispose()
+
+    assert any("FROM datagen_runs" in query for query in waits)
+    assert path.read_bytes() == THREE_GAMES
 
 
 async def test_a_chunk_sent_twice_at_once_is_appended_once(
