@@ -1,9 +1,11 @@
 """Building an engine: clone or fetch its repo, check out the pinned commit, run `make`."""
 
+import contextlib
 import hashlib
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,9 +16,10 @@ from typing import TYPE_CHECKING
 import anyio
 
 from plyforge_protocol import credential_env, log_tail
+from plyforge_worker.process_tree import run_process_tree
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from plyforge_protocol import BuildSpec
 
@@ -33,15 +36,25 @@ class BuildError(Exception):
         self.log = log
 
 
-async def _run(command: list[str], cwd: Path | None = None, credential: str | None = None) -> bytes:
+async def _run(
+    command: list[str],
+    cwd: Path | None = None,
+    credential: str | None = None,
+    *,
+    whole_tree: bool = False,
+) -> bytes:
     """Run `command` and return its output, git sending `credential` to the repo's host.
-    Raises BuildError if it can't be started, such as when `cwd` doesn't exist, or exits
-    with an error."""
+    With `whole_tree`, cancelling it ends what it started too, but it has no terminal,
+    where git's ssh may ask for a passphrase. Raises BuildError if it can't be started,
+    such as when `cwd` doesn't exist, or exits with an error."""
     env = {**os.environ, **_GIT_ENV, **credential_env(credential)}
     try:
-        result = await anyio.run_process(
-            command, cwd=cwd, env=env, check=False, stderr=subprocess.STDOUT
-        )
+        if whole_tree:
+            result = await run_process_tree(command, cwd=cwd, env=env)
+        else:
+            result = await anyio.run_process(
+                command, cwd=cwd, env=env, check=False, stderr=subprocess.STDOUT
+            )
     except OSError as error:
         raise BuildError(f"{command[0]} {command[1]} could not start: {error}", "") from error
     if result.returncode != 0:
@@ -71,6 +84,29 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def _unlock(remove: Callable[[str], None], path: str, _error: BaseException) -> None:
+    """Carry on past what `shutil.rmtree` can't remove. Windows removes nothing
+    read-only, as git's objects are, so there it is made writable and removed, unless it
+    is a link: that would make its target writable."""
+    if sys.platform == "win32" and remove in (os.unlink, os.rmdir) and not os.path.islink(path):
+        with contextlib.suppress(OSError):
+            os.chmod(path, stat.S_IWRITE)
+            remove(path)
+
+
+async def _remove_tree(directory: Path) -> None:
+    """Remove `directory`, if it is still there, even when the caller is cancelled. A
+    process killed just before may still write to it or hold it open for a moment, so it
+    is tried again for up to a second."""
+    with anyio.CancelScope(shield=True):
+        for _ in range(10):
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(directory, onexc=_unlock))
+            if not await anyio.Path(directory).exists():
+                return
+            await anyio.sleep(0.1)
+    logger.warning("Can't remove %s", directory)
+
+
 async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
     """Clone the Engine's repo as a bare mirror at `mirror`. It is cloned beside it and
     moved there only once whole, so a clone that fails or is cut short leaves no mirror
@@ -84,8 +120,7 @@ async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:
         )
         await anyio.Path(partial).replace(mirror)
     finally:
-        with anyio.CancelScope(shield=True):
-            await anyio.to_thread.run_sync(lambda: shutil.rmtree(partial, ignore_errors=True))
+        await _remove_tree(partial)
 
 
 @dataclass(frozen=True)
@@ -189,6 +224,7 @@ class EngineBuilds:
             output = await _run(
                 ["make", "-j", *spec.make_targets, f"EXE={plan.exe}", *plan.variables],
                 cwd=scratch / spec.build_dir,
+                whole_tree=True,
             )
             if not (scratch / spec.build_dir / plan.binary.name).is_file():
                 raise BuildError(
@@ -197,7 +233,7 @@ class EngineBuilds:
                 )
             await anyio.Path(scratch).replace(plan.target)
         finally:
-            await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
+            await _remove_tree(scratch)
         return plan.binary
 
     async def _clone(self, spec: BuildSpec, scratch: Path) -> None:

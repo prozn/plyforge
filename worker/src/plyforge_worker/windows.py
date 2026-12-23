@@ -1,4 +1,4 @@
-"""Win32 calls through ctypes: the processor topology, hard affinity and EcoQoS.
+"""Win32 calls through ctypes: the processor topology, hard affinity, EcoQoS and jobs.
 
 Windows only. Each function raises OSError when a call fails. CPU n of processor group
 g is CPU 64g + n, as the topology probe numbers them. Affinity masks cover one group,
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Generator
 
 ERROR_INSUFFICIENT_BUFFER = 122
+PROCESS_TERMINATE = 0x0001
+PROCESS_SET_QUOTA = 0x0100
 PROCESS_SET_INFORMATION = 0x0200
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 THREAD_SUSPEND_RESUME = 0x0002
@@ -116,6 +118,10 @@ def _kernel32() -> ctypes.CDLL:
     kernel32.Thread32Next.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ThreadEntry))
     kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
     kernel32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
+    kernel32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     return kernel32
 
 
@@ -271,6 +277,33 @@ def start_suspended(pid: int, cpus: Collection[int] | None) -> None:
                 raise _failed("SetProcessAffinityMask")
         _opt_out_of_ecoqos(kernel32, handle)
     _resume(kernel32, pid)
+
+
+@contextmanager
+def new_job() -> Generator[int]:
+    """A job to put a process in, closed on leaving. Closing it ends no process."""
+    kernel32 = _kernel32()
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise _failed("CreateJobObjectW")
+    try:
+        yield job
+    finally:
+        kernel32.CloseHandle(job)
+
+
+def assign_to_job(job: int, pid: int) -> None:
+    """Put process `pid` in `job`, and with it every process it starts from then on."""
+    kernel32 = _kernel32()
+    with _opened_process(kernel32, pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE) as handle:
+        if not kernel32.AssignProcessToJobObject(job, handle):
+            raise _failed("AssignProcessToJobObject")
+
+
+def terminate_job(job: int) -> None:
+    """Kill every process in `job`."""
+    if not _kernel32().TerminateJobObject(job, 1):
+        raise _failed("TerminateJobObject")
 
 
 def child_pids(pid: int) -> set[int]:
