@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
     from plyforge_protocol import Batch
 
-pytestmark = pytest.mark.anyio
-
 # Never waited for in full: a test that would wait this long has failed.
 LONG = 60.0
 # A rest that tests do wait for. Only ever checked as the least time taken, so a slow

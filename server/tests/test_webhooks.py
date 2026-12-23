@@ -15,9 +15,6 @@ from conftest import Instance, StartInstance, drawn_pairs, raw_worker, setup_tes
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 
 async def create_webhook(instance: Instance, **body: object) -> dict:
     """A webhook the signed-in admin creates, sent to a receiver URL unless `url` says."""

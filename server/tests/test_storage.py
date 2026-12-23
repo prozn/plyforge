@@ -6,7 +6,6 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Literal
 
-import pytest
 from test_books import EPD, PGN
 from test_books import upload as upload_book
 from test_networks import WEIGHTS
@@ -21,8 +20,6 @@ if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
     from conftest import Instance
-
-pytestmark = pytest.mark.anyio
 
 STORAGE = "/api/v1/instance/storage"
 

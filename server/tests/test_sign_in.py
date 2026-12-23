@@ -120,7 +120,6 @@ async def test_failed_sign_ins_are_throttled_until_the_window_expires(instance: 
     assert response.status_code == HTTPStatus.OK
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("trusted_proxies", "expected"),
     [("127.0.0.0/8", HTTPStatus.OK), ("198.51.100.1", HTTPStatus.TOO_MANY_REQUESTS)],

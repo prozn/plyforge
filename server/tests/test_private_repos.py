@@ -18,9 +18,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartWorker
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 GAMES = 12
 TOKEN = "glpat-private-read"  # noqa: S105  # the fake host's token
 

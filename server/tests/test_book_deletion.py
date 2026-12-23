@@ -23,9 +23,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 EPD_SHA = hashlib.sha256(EPD).hexdigest()
 
 

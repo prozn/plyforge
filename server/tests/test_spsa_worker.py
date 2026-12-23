@@ -38,8 +38,6 @@ if TYPE_CHECKING:
     from conftest import Instance, StartWorker
     from plyforge import tuning
 
-pytestmark = pytest.mark.anyio
-
 LEASE = timedelta(minutes=5)
 # The first two rounds of the recording: WW, then DD.
 TWO_ROUNDS = {"pentanomial": [0, 0, 1, 0, 1], "wins": 2, "losses": 0, "draws": 2}

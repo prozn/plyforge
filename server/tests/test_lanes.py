@@ -38,9 +38,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, RawWorker, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 ITERATIONS = 1000
 # Automatic Perturbations at 10+0.1: 14 pairs a slot fill the default 15 minutes.
 PAIRS_A_SLOT = 14

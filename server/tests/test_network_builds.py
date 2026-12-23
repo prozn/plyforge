@@ -11,7 +11,6 @@ import logging
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import pytest
 from file_hook import FileHook
 from stub_engine import WRONG_NETWORK
 from test_networks import delete_network, upload
@@ -19,12 +18,11 @@ from test_networks import delete_network, upload
 from conftest import raw_worker
 
 if TYPE_CHECKING:
+    import pytest
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
-
-pytestmark = pytest.mark.anyio
 
 MAIN = b"main weights"
 NEXT = b"next weights"

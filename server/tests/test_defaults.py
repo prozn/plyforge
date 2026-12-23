@@ -17,9 +17,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 OTHER_BENCH = 4444444
 # The stub engine's SPRT default Elo1, the instance's SPRT cap on games, a throughput
 # edited on a live test, and an approver's priority.

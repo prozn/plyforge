@@ -28,8 +28,6 @@ from fake_toolchain import (
 from plyforge_protocol import CpuFlag
 from plyforge_worker.toolchain import ToolchainError, probe_toolchain, run_tool
 
-pytestmark = pytest.mark.anyio
-
 
 async def test_gcc_git_make_and_rust_report_their_versions() -> None:
     tools = FakeTools(

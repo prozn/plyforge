@@ -27,9 +27,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, RawWorker, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 LEASE = timedelta(minutes=5)
 THREADS = 2
 PARAMETERS = (

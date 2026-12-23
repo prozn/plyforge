@@ -28,9 +28,6 @@ if TYPE_CHECKING:
 
     from conftest import NewDatabase, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 PLYFORGE = Path(sys.executable).parent / "plyforge"
 
 

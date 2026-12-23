@@ -110,7 +110,6 @@ async def test_the_time_control_is_scaled_by_reference_nps_over_base_speed(
     assert reply["tc"] == "20+0.2"
 
 
-@pytest.mark.anyio  # before collection ends, or the parameters are lost
 @pytest.mark.parametrize(
     ("method", "factor", "tc"),
     [("dev", 0.5, "5+0.05"), ("base", 2.0, "20+0.2"), ("mean", 1.25, "12.5+0.125")],

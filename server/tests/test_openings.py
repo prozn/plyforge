@@ -13,7 +13,6 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import pytest
 from fake_fastchess import recorded_args
 from test_books import EPD, EPD_POSITIONS, PGN, set_instance_book, upload
 
@@ -25,8 +24,6 @@ if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
-
-pytestmark = pytest.mark.anyio
 
 LEASE = timedelta(minutes=5)
 EPD_SHA = hashlib.sha256(EPD).hexdigest()

@@ -31,9 +31,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartWorker
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 LANES = 2
 # Pairs per Perturbation, and time controls at which a Batch is one of them or two.
 PAIRS = 2

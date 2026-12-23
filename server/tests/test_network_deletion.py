@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartInstance
 
-pytestmark = pytest.mark.anyio
-
 MAIN = b"main weights"
 MAIN_SHA = hashlib.sha256(MAIN).hexdigest()
 
