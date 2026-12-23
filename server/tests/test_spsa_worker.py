@@ -93,7 +93,7 @@ class SpsaTest:
     id: int = 0
     token: str = field(default="", repr=False)
 
-    async def start(self, iterations: int, pairs_per_perturbation: int | None) -> None:
+    async def start(self, iterations: int, pairs_per_perturbation: int) -> None:
         """Create the test, of `iterations`, as a member, and a worker token."""
         await self.instance.register_stub_engine(self.stub_engine)
         client = self.instance.client
@@ -216,24 +216,6 @@ async def test_each_perturbation_logs_how_much_of_its_slot_time_was_idle(
         f"Batch {batch['id']}: played Perturbation {second} in 9.0s on 1 slots, "
         "10.0s of games: -11.1% idle",
     ]
-
-
-async def test_automatic_perturbations_cover_8_pairs_and_the_last_is_shortened_to_the_budget(
-    spsa_test: SpsaTest, start_worker: StartWorker
-) -> None:
-    await spsa_test.start(iterations=10, pairs_per_perturbation=None)
-    spy, _ = spy_on(spsa_test.instance)
-
-    async with start_worker(spsa_test.token, threads=1, transport=spy) as worker:
-        # A Batch each: the first has room for one whole Perturbation.
-        assert await worker.work_once() is None
-        assert await worker.work_once() is None
-
-    assert [(p["pair_start"], p["pair_count"]) for p in spy.perturbations] == [(0, 8), (8, 2)]
-    state = await spsa_test.progress()
-    assert [sample.iteration for sample in state.samples] == [8, 10]
-    test = await spsa_test.from_api()
-    assert test["state"] == "finished"
 
 
 async def test_each_perturbation_is_reported_with_its_signs_as_soon_as_it_is_whole(
