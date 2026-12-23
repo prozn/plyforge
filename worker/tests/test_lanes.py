@@ -19,7 +19,7 @@ from plyforge_worker.lanes import Lanes
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from plyforge_protocol import Batch
+    from plyforge_protocol import Batch, DatagenBatch
 
 # Never waited for in full: a test that would wait this long has failed.
 LONG = 60.0
@@ -59,7 +59,7 @@ class Script:
         self._ends[self._leased] = anyio.Event()
         return BatchOffer(batch=batch(id=self._leased, lane=offer.model_dump(), concurrency=1))
 
-    async def play(self, played: Batch) -> None:
+    async def play(self, played: Batch | DatagenBatch) -> None:
         await self._ends[played.id].wait()
         if (error := self._errors.get(played.id)) is not None:
             raise error

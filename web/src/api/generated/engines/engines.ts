@@ -459,9 +459,9 @@ export const getUpdateEngineUrl = (slug: string) => {
 };
 
 /**
- * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
- * Owners and approvers may. A repo on another host drops the read credential, which is
- * never sent to another host: set one for the new host afterwards.
+ * Rename an Engine, change its repo URL, default Base ref, Reference NPS or datagen
+ * settings. Its Owners and approvers may. A repo on another host drops the read
+ * credential, which is never sent to another host: set one for the new host afterwards.
  * @summary Update Engine
  */
 export const updateEngine = async (
@@ -521,9 +521,9 @@ export type UpdateEngineMutationError = ValidationProblemDetail | ProblemDetail;
 export type UpdateEngineMutationVariables = { slug: string; data: EngineUpdate };
 
 /**
- * Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
- * Owners and approvers may. A repo on another host drops the read credential, which is
- * never sent to another host: set one for the new host afterwards.
+ * Rename an Engine, change its repo URL, default Base ref, Reference NPS or datagen
+ * settings. Its Owners and approvers may. A repo on another host drops the read
+ * credential, which is never sent to another host: set one for the new host afterwards.
  * @summary Update Engine
  */
 export const useUpdateEngine = <
@@ -1951,7 +1951,7 @@ export const getDeleteBuildProfileUrl = (slug: string, name: string) => {
 };
 
 /**
- * Delete a Build profile no test uses. The default profile stays.
+ * Delete a Build profile no test or Datagen run uses. The default profile stays.
  * @summary Delete Build Profile
  */
 export const deleteBuildProfile = async (
@@ -2011,7 +2011,7 @@ export type DeleteBuildProfileMutationError = ValidationProblemDetail | ProblemD
 export type DeleteBuildProfileMutationVariables = { slug: string; name: string };
 
 /**
- * Delete a Build profile no test uses. The default profile stays.
+ * Delete a Build profile no test or Datagen run uses. The default profile stays.
  * @summary Delete Build Profile
  */
 export const useDeleteBuildProfile = <

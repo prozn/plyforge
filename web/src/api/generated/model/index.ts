@@ -90,6 +90,7 @@ export const AuditAction = {
   testworker_blocked: "test.worker_blocked",
   testworker_unblocked: "test.worker_unblocked",
   testpgns_deleted: "test.pgns_deleted",
+  datagen_runcreated: "datagen_run.created",
   enginecreated: "engine.created",
   engineedited: "engine.edited",
   enginearchived: "engine.archived",
@@ -161,6 +162,7 @@ export type AuditSubject = (typeof AuditSubject)[keyof typeof AuditSubject];
 
 export const AuditSubject = {
   test: "test",
+  datagen_run: "datagen_run",
   engine: "engine",
   instance: "instance",
   user: "user",
@@ -554,6 +556,78 @@ export interface CredentialSet {
    * @pattern ^\S+$
    */
   credential: string;
+}
+
+/**
+ * A side's Network, or a Datagen run's, by the hash the test or run was created with.
+ * Its name is the Network's own, from its Engine.
+ */
+export interface TestNetwork {
+  name: string;
+  sha256: string;
+}
+
+/**
+ * One side's Revision: the ref as typed and the commit it was pinned to.
+ */
+export interface Revision {
+  bench: number | null;
+  bench_typed: boolean;
+  ref: string;
+  sha: string;
+}
+
+/**
+ * Work that has workers play an Engine's own self-play games, in Chunks, and keeps
+ * their positions as Training data. It is scheduled like a Test but is not one.
+ */
+export interface DatagenRun {
+  author: string;
+  build_profile: string;
+  chunks: number;
+  created_at: string;
+  data_bytes: number;
+  engine: string;
+  extra_args: string;
+  finished_at: string | null;
+  games: number;
+  games_per_chunk: number;
+  id: number;
+  network: TestNetwork | null;
+  positions: number;
+  priority: number;
+  revision: Revision;
+  state: TestState;
+  target_positions: number;
+  throughput: number;
+}
+
+/**
+ * A Datagen run to create: an Engine, by slug, one Revision of it, and how many
+ * positions its Training data should reach.
+ */
+export interface DatagenRunCreate {
+  bench?: number | null;
+  build_profile?: string | null;
+  engine: string;
+  extra_args?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  games_per_chunk?: number;
+  network?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
+  /**
+   * @minimum 1
+   * @maximum 100000000000
+   */
+  target_positions: number;
 }
 
 /**
@@ -1065,6 +1139,9 @@ export interface Engine {
   archived_at: string | null;
   build_profiles: BuildProfile[];
   credential_set_at: string | null;
+  datagen_build_profile: string | null;
+  datagen_command: string | null;
+  datagen_extra_args: string;
   default_base_ref: string;
   forks: Fork[];
   name: string;
@@ -1287,9 +1364,14 @@ export interface EnginePage {
 
 /**
  * The settings to change; those left out stay. A new slug leaves the old one leading
- * to the Engine. A new repo URL is cloned before it is saved.
+ * to the Engine. A new repo URL is cloned before it is saved. `datagen_command` null
+ * takes no more Datagen runs, and `datagen_build_profile` null leaves them the default
+ * Build profile.
  */
 export interface EngineUpdate {
+  datagen_build_profile?: string | null;
+  datagen_command?: string | null;
+  datagen_extra_args?: string | null;
   default_base_ref?: string | null;
   name?: string | null;
   reference_nps?: number | null;
@@ -1868,16 +1950,6 @@ export interface ResultsPoint {
   sprt_elo: Interval | null;
 }
 
-/**
- * One side's Revision: the ref as typed and the commit it was pinned to.
- */
-export interface Revision {
-  bench: number | null;
-  bench_typed: boolean;
-  ref: string;
-  sha: string;
-}
-
 export interface SetupRequest {
   /**
    * @minLength 8
@@ -2036,15 +2108,6 @@ export const TestAction = {
   cancel: "cancel",
   delete: "delete",
 } as const;
-
-/**
- * A side's Network, by the hash the test was created with. Its name is the
- * Network's own, from its Engine.
- */
-export interface TestNetwork {
-  name: string;
-  sha256: string;
-}
 
 /**
  * A test's Book as it was when the test was created.

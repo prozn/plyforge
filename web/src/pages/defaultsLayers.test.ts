@@ -178,6 +178,9 @@ function engine(slug: string, presets: string[] = []): Engine {
     owners: [],
     presets: presets.map((name) => ({ name, settings: {} })),
     reference_nps: 1_000_000,
+    datagen_command: null,
+    datagen_extra_args: "",
+    datagen_build_profile: null,
     repo_url: "",
     tests: { last_created_at: null, queued: 0, running: 0, total: 0 },
   };

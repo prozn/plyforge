@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from plyforge.models import (
         ApiToken,
         Book,
+        DatagenRun,
         Engine,
         Invite,
         Network,
@@ -54,6 +55,10 @@ class Subject:
 def of_test(test: Test) -> Subject:
     label = f"{test.dev_engine.slug} {test.dev_ref} vs {test.base_ref}"
     return Subject(AuditSubject.TEST, str(test.id), label)
+
+
+def of_datagen_run(run: DatagenRun) -> Subject:
+    return Subject(AuditSubject.DATAGEN_RUN, str(run.id), f"{run.engine.slug} {run.ref}")
 
 
 def of_user(user: User) -> Subject:
@@ -188,3 +193,15 @@ class Auditor:
         too when someone other than its author made it, or with `always_log`."""
         in_log = always_log or self.actor.id != test.author_id
         self.record(action, of_test(test), details=details, in_log=in_log)
+
+    def datagen_run_change(
+        self,
+        action: AuditAction,
+        run: DatagenRun,
+        *,
+        details: dict[str, JsonValue] | None = None,
+    ) -> None:
+        """A change to a Datagen run, which the instance-wide log shows, as for a Test, when
+        someone other than its author made it."""
+        in_log = self.actor.id != run.author_id
+        self.record(action, of_datagen_run(run), details=details, in_log=in_log)

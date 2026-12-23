@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from plyforge.pgns import PgnStore
     from plyforge.security import Passwords
     from plyforge.settings import Settings
+    from plyforge.training_data import TrainingDataStore
     from plyforge.webhooks import Webhooks
 
 
@@ -33,6 +34,7 @@ class Services:
     books: BookStore
     networks: NetworkStore
     pgns: PgnStore
+    training_data: TrainingDataStore
     passwords: Passwords
     # The outbox of webhook events, and their delivery.
     webhooks: Webhooks

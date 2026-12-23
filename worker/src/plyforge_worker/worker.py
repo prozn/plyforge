@@ -20,6 +20,7 @@ import httpx2
 from plyforge_protocol import (
     BuildFailure,
     CpuSet,
+    DatagenBatch,
     Failure,
     FileFailure,
     Hello,
@@ -767,7 +768,12 @@ class Worker:
         machine = await self._current_machine()
         self._update_if_due()
 
-        async def play(batch: Batch) -> None:
+        async def play(batch: Batch | DatagenBatch) -> None:
+            if isinstance(batch, DatagenBatch):
+                # Its Chunks go back to the run when the lease ends (#265 plays them).
+                logger.warning("Batch %d: this worker can't play Datagen runs yet", batch.id)
+                await anyio.sleep(self._retry_after)
+                return
             # As last probed, which may be since the first Lane was leased.
             await Lane(self._shared, self._machine or machine, batch.lane).play(batch)
 

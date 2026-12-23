@@ -158,7 +158,7 @@ PLYFORGE_PORT=127.0.0.1:8000
 ## Backups
 
 `plyforge backup` writes one tar archive to standard output: the database, and
-`/data` (Books, Networks and Saved PGNs). It leaves out the Engine repository mirrors,
+`/data` (Books, Networks, Saved PGNs and Training data). It leaves out the Engine repository mirrors,
 which the instance clones again when it next needs them. Run it while the instance
 is up:
 
@@ -167,7 +167,8 @@ docker compose exec -T app plyforge backup > plyforge-$(date +%F).tar
 ```
 
 `--no-pgns` leaves Saved PGNs out, to keep the archive small. After restoring such
-a backup, the tests that saved PGNs show "PGNs deleted".
+a backup, the tests that saved PGNs show "PGNs deleted". Training data stays in, and can be
+many GB: a Datagen run's positions take about 4 bytes each.
 
 The archive holds the whole database, which includes the instance's secrets: the
 session secret, the GitHub sign-in client secret, Engine Read credentials and webhook

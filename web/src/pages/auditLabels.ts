@@ -25,6 +25,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_blocked": "Worker Blocked",
   "test.worker_unblocked": "Worker let back",
   "test.pgns_deleted": "PGNs deleted",
+  "datagen_run.created": "Datagen run created",
   "engine.created": "Engine registered",
   "engine.edited": "Engine edited",
   "engine.archived": "Engine archived",
@@ -87,6 +88,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   test: "Tests",
+  datagen_run: "Datagen runs",
   engine: "Engines",
   instance: "Settings",
   user: "Accounts",
@@ -139,6 +141,9 @@ const SETTING_LABELS: Record<string, string> = {
   is_default: "default",
   default_profile: "default profile",
   default_network: "default Network",
+  datagen_command: "datagen command",
+  datagen_extra_args: "datagen extra arguments",
+  datagen_build_profile: "datagen Build profile",
   credential: "credential",
   fork: "fork",
 };
@@ -326,6 +331,8 @@ export function entryDetail(entry: AuditEntry): string {
       return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
     case "test.created":
       return typeof details.title === "string" ? `“${details.title}”` : "";
+    case "datagen_run.created":
+      return `Target ${text(details.target_positions)} positions`;
     case "test.deleted":
       return deleted(details);
     case "user.registered":

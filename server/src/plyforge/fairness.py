@@ -21,12 +21,17 @@ STARVED = 0.75
 
 
 class WorkKind(enum.StrEnum):
-    """A kind of work that workers are shared across."""
+    """A kind of work that workers are shared across. A tie goes to the kind listed first:
+    Datagen runs fill the workers that tests leave idle."""
 
     TEST = "test"
+    DATAGEN = "datagen"
 
 
-@dataclass(frozen=True, order=True)
+_KIND_ORDER = list(WorkKind)
+
+
+@dataclass(frozen=True)
 class WorkId:
     """Which piece of work: IDs are unique only within a kind."""
 
@@ -50,16 +55,18 @@ def offer_order(
 ) -> list[WorkId]:
     """The candidates' work in the order to offer it to a worker of `threads` whose
     current work is `current`: by priority level, highest first, and within a level its
-    current work first if it is near enough fair, then by ratio, ties going to the older
-    of a kind. Later levels matter only when the earlier ones' free work is gone before
-    the worker can lease it."""
+    current work first if it is near enough fair, then by ratio, ties going to a
+    test before a Datagen run, then to the older. Later levels matter only when the earlier
+    ones' free work is gone before the worker can lease it."""
     order: list[WorkId] = []
     by_priority = sorted(candidates, key=lambda c: -c.priority)
     for _, group in itertools.groupby(by_priority, key=lambda c: c.priority):
         level = list(group)
         ratios = {c.work: (c.threads + threads) / c.throughput for c in level}
         fair = (sum(c.threads for c in level) + threads) / sum(c.throughput for c in level)
-        ranked = sorted(ratios, key=lambda work: (ratios[work], work))
+        ranked = sorted(
+            ratios, key=lambda work: (ratios[work], _KIND_ORDER.index(work.kind), work.id)
+        )
         lowest = ratios[ranked[0]]
         if current in ratios and lowest / fair > STARVED and ratios[current] / fair < STICKY:
             ranked.remove(current)

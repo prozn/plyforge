@@ -337,6 +337,17 @@ describe("entryDetail", () => {
     expect(entryDetail(unnamed)).toBe("Deleted → Live");
   });
 
+  it("gives a new Datagen run's target", () => {
+    const created = entry({
+      action: "datagen_run.created",
+      subject_type: "datagen_run",
+      details: { target_positions: 1_000_000 },
+    });
+
+    expect(ACTION_LABELS[created.action]).toBe("Datagen run created");
+    expect(entryDetail(created)).toBe("Target 1,000,000 positions");
+  });
+
   it("gives a Network's Engine, size and source", () => {
     const added = entry({
       action: "network.created",

@@ -44,7 +44,7 @@ export async function fakeWorker(
       Authorization: `Bearer ${(await token.json()).token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
       // PROTOCOL_VERSION in protocol/src/plyforge_protocol/__init__.py.
-      "X-Plyforge-Protocol-Version": "20",
+      "X-Plyforge-Protocol-Version": "21",
     },
   });
   const hello = await worker.post("/worker/hello", {

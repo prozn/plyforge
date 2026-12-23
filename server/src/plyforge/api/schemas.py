@@ -29,6 +29,7 @@ from plyforge.defaults import (
     Priority,
     ProfileName,
     SettingPath,
+    Sha256,
     SidedSettings,
     Source,
     SpsaParameter,
@@ -64,12 +65,15 @@ from plyforge.stats import EloModel
 from plyforge_protocol import (
     DEFAULT_NETWORK_MAKE_VARIABLE,
     MAX_BENCH,
+    MAX_GAMES_PER_CHUNK,
     MAX_MAKE_TARGETS,
     MAX_MAKE_VARIABLES,
     AcceptedCompiler,
     BuildDir,
     Compiler,
     CpuFlag,
+    DatagenArguments,
+    DatagenCommand,
     DrawAdjudication,
     MakeTarget,
     MakeVariable,
@@ -516,6 +520,14 @@ class Engine(Model):
     # Archived Engines are read-only, apart from unarchiving, and take no new tests.
     archived_at: datetime | None
     tests: EngineTests
+    # How workers run its own datagen, with `{exe}`, `{games}`, `{out}`, `{seed}` and
+    # `{extra}` in it; None takes no Datagen runs.
+    datagen_command: str | None
+    # What fills the command's `{extra}` in a Datagen run that gives none of its own.
+    datagen_extra_args: str
+    # The Build profile a Datagen run builds unless it says otherwise; None for the
+    # Engine's default one.
+    datagen_build_profile: str | None
 
     def public_view(self) -> Engine:
         if self.credential_set_at is None:
@@ -713,7 +725,9 @@ class EngineCreate(BuildSettings):
 
 class EngineUpdate(Model):
     """The settings to change; those left out stay. A new slug leaves the old one leading
-    to the Engine. A new repo URL is cloned before it is saved."""
+    to the Engine. A new repo URL is cloned before it is saved. `datagen_command` null
+    takes no more Datagen runs, and `datagen_build_profile` null leaves them the default
+    Build profile."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -722,6 +736,9 @@ class EngineUpdate(Model):
     repo_url: RepoUrl | None = None
     default_base_ref: Ref | None = None
     reference_nps: Nps | None = None
+    datagen_command: DatagenCommand | None = None
+    datagen_extra_args: DatagenArguments | None = None
+    datagen_build_profile: ProfileName | None = None
 
 
 class CredentialSet(Model):
@@ -916,11 +933,66 @@ class TestBook(Model):
 
 
 class TestNetwork(Model):
-    """A side's Network, by the hash the test was created with. Its name is the
-    Network's own, from its Engine."""
+    """A side's Network, or a Datagen run's, by the hash the test or run was created with.
+    Its name is the Network's own, from its Engine."""
 
     sha256: str
     name: str
+
+
+# What a Datagen run may ask for: the target's cap keeps its Training data under about
+# half a terabyte, and its Chunks countable.
+TargetPositions = Annotated[int, Field(ge=1, le=100_000_000_000)]
+GamesPerChunk = Annotated[int, Field(ge=1, le=MAX_GAMES_PER_CHUNK)]
+
+
+class DatagenRunCreate(Model):
+    """A Datagen run to create: an Engine, by slug, one Revision of it, and how many
+    positions its Training data should reach."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    engine: str
+    ref: Ref
+    # Left out, it is read from the commit, if the Build profile checks benches.
+    bench: Bench | None = None
+    # One of the Engine's Networks, by hash, or null for none. Left out, its default one.
+    network: Sha256 | None = None
+    # Left out, the Engine's Build profile for datagen, or else its default one.
+    build_profile: ProfileName | None = None
+    target_positions: TargetPositions
+    # Fixed for the run's life. 250 games take one thread about 5 minutes.
+    games_per_chunk: GamesPerChunk = 250
+    # Left out, the Engine's; empty for none.
+    extra_args: DatagenArguments | None = None
+
+
+class DatagenRun(Model):
+    """Work that has workers play an Engine's own self-play games, in Chunks, and keeps
+    their positions as Training data. It is scheduled like a Test but is not one."""
+
+    id: int
+    state: TestState
+    engine: str
+    author: str
+    revision: Revision
+    # By its name when the run was created.
+    build_profile: str
+    network: TestNetwork | None
+    # It finishes once its accepted Chunks hold this many positions.
+    target_positions: int
+    games_per_chunk: int
+    extra_args: str
+    priority: int
+    throughput: int
+    # Its accepted Chunks, the games and positions they hold, and their size in bytes,
+    # which is the length of the Training data's file.
+    chunks: int
+    games: int
+    positions: int
+    data_bytes: int
+    created_at: datetime
+    finished_at: datetime | None
 
 
 class TestPgns(Model):
