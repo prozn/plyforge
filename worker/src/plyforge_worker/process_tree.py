@@ -24,13 +24,15 @@ _KILL_SECONDS = 10
 async def run_process_tree(
     command: Sequence[str], *, cwd: Path | None, env: Mapping[str, str]
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run `command` and return its exit code and its output, stderr merged into stdout.
-    When cancelled, kill it and every process it started, and wait for them to end, so
-    none still writes to `cwd` afterwards. Raises OSError if it can't be started."""
+    """Run `command` with stdin closed and return its exit code and its output, stderr
+    merged into stdout. When cancelled, kill it and every process it started, and wait
+    until none holds its output, so they no longer write to `cwd`. Raises OSError if it
+    can't be started."""
     async with await anyio.open_process(
         list(command),
         cwd=cwd,
         env=env,
+        stdin=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         start_new_session=True,  # its own process group, to kill as one; no-op on Windows
     ) as process:
@@ -48,8 +50,8 @@ async def run_process_tree(
 
 
 async def _kill_tree(process: Process) -> None:
-    """Kill `process`, started in a session of its own, and all it started, and wait for
-    them to end."""
+    """Kill `process`, started in a session of its own, and all it started, and wait
+    until none holds its output."""
     if sys.platform == "win32":
         # It finds the children by their parent, so it runs before anything is killed.
         with contextlib.suppress(OSError):
@@ -58,7 +60,8 @@ async def _kill_tree(process: Process) -> None:
         # Every process in the group has ended already, or on macOS is a zombie.
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
-    # They inherited the output pipe, so it ends when the last of them has.
+    # They inherited the output pipe, so it ends when the last of them has. One whose
+    # output went elsewhere isn't waited for, but it was killed with the rest.
     if process.stdout is not None:
         async for _ in process.stdout:
             pass

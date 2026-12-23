@@ -254,6 +254,28 @@ async def test_a_build_cancelled_while_make_runs_leaves_nothing_behind(tmp_path:
         stop.touch()  # ends a writer that a failed test left behind
 
 
+# Reads its input to the end before it writes the binary, as a tool that prompts does.
+READING_MAKEFILE = (
+    OUT_PREAMBLE
+    + """
+default:
+\tcat
+\tprintf 'engine\\n' > $(OUT)
+"""
+)
+
+
+async def test_a_make_that_reads_its_input_finds_none_rather_than_waiting(tmp_path: Path) -> None:
+    repo, sha = _engine_repo(tmp_path / "engine", READING_MAKEFILE)
+
+    with anyio.fail_after(10):
+        binary = await EngineBuilds(tmp_path / "worker").build(
+            _plain_spec(repo, sha), "gcc 15.2.0", {}, {}
+        )
+
+    assert binary.read_text() == "engine\n"
+
+
 async def test_two_commits_of_one_repo_build_at_once(tmp_path: Path) -> None:
     """As Dev and Base of one Engine do on two Lanes: they take turns at its mirror."""
     repo, first = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)
