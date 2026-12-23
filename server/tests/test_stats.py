@@ -96,16 +96,20 @@ lower_elos = st.floats(min_value=-10, max_value=10)
 widths = st.floats(min_value=0.5, max_value=10)
 
 
-# At least some pairs in each middle cell. On a handful of pairs, or nearly all draws,
-# the generalised LLR is not monotone (Fishtest agrees): a win can raise the variance
-# more than the score.
-realistic_pentanomials = st.tuples(
-    st.integers(0, 30_000),
-    st.integers(100, 30_000),
-    st.integers(100, 60_000),
-    st.integers(100, 30_000),
-    st.integers(0, 30_000),
-).map(list)
+# At least some pairs in each middle cell, and at most 95% of them level. On a handful of
+# pairs, or nearly all draws (from about 98%), the generalised LLR is not monotone
+# (Fishtest agrees): a win can raise the variance more than the score.
+realistic_pentanomials = (
+    st.tuples(
+        st.integers(0, 30_000),
+        st.integers(100, 30_000),
+        st.integers(100, 60_000),
+        st.integers(100, 30_000),
+        st.integers(0, 30_000),
+    )
+    .map(list)
+    .filter(lambda pentanomial: pentanomial[2] <= 0.95 * sum(pentanomial))
+)
 # A pair moving up one cell: one of its games goes better for Dev.
 better_games = st.sampled_from([(0, 1), (1, 2), (1, 3), (2, 3), (3, 4)])
 
@@ -119,8 +123,9 @@ def test_llr_rises_when_a_game_goes_better_for_dev(
     model: stats.EloModel,
 ) -> None:
     worse, better = move
-    # Nor is it into an empty cell, whose 1e-3 stand-in then jumps to one pair.
-    assume(pentanomial[worse] > 0 and pentanomial[better] > 0)
+    # Nor is it when a cell is empty before or after the move: its 1e-3 stand-in differs
+    # from the pair that arrives or leaves by a jump.
+    assume(pentanomial[worse] > 1 and pentanomial[better] > 0)
     improved = list(pentanomial)
     improved[worse] -= 1
     improved[better] += 1
