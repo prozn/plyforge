@@ -16,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { count } from "@/lib/format";
+import { count, dateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { datagenBlockLabel, positionsPerGame, progressLabel } from "./datagenLabels";
 import { shortSha } from "./Field";
@@ -116,10 +116,6 @@ function Stats({ run }: { run: DatagenRun }) {
       ))}
     </dl>
   );
-}
-
-function dateTime(iso: string): string {
-  return new Date(iso).toLocaleString();
 }
 
 function configuration(run: DatagenRun): [term: string, value: ReactNode][] {

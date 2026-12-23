@@ -152,8 +152,10 @@ def test_a_run_and_a_test_of_one_id_have_streams_of_their_own() -> None:
             test.receive_nowait()
 
 
-async def test_an_unknown_run_has_no_stream(datagen: Instance) -> None:
-    async with datagen.events(f"{RUNS}/999/events") as stream:
+async def test_an_unknown_run_has_no_stream(instance: Instance) -> None:
+    await instance.create_first_admin()
+
+    async with instance.events(f"{RUNS}/999/events") as stream:
         pass
 
     assert stream.status == HTTPStatus.NOT_FOUND

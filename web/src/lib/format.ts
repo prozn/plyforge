@@ -21,3 +21,8 @@ export function dayLabel(iso: string): string {
     year: "numeric",
   });
 }
+
+/** When something happened, to the second, as the viewer's locale writes it. */
+export function dateTime(iso: string): string {
+  return new Date(iso).toLocaleString();
+}

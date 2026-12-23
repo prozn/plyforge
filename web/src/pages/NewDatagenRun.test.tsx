@@ -47,7 +47,7 @@ const NETWORK: Network = {
 };
 
 /** The instance as the form sees it. Returns the bodies it posted. */
-function serve(engines: Engine[], me: User = APPROVER): unknown[] {
+function serve(engines: Engine[], me: User = APPROVER, networks = [NETWORK]): unknown[] {
   const posted: unknown[] = [];
   vi.stubGlobal(
     "EventSource",
@@ -61,7 +61,7 @@ function serve(engines: Engine[], me: User = APPROVER): unknown[] {
       const url = new URL(String(input), "http://plyforge.test");
       if (url.pathname === "/api/v1/me") return Response.json(me);
       if (url.pathname === "/api/v1/engines") return pagedResponse(url, engines);
-      if (url.pathname === "/api/v1/engines/stub/networks") return pagedResponse(url, [NETWORK]);
+      if (url.pathname === "/api/v1/engines/stub/networks") return pagedResponse(url, networks);
       if (url.pathname === "/api/v1/datagen-runs/7") return Response.json(makeRun());
       if (url.pathname === "/api/v1/datagen-runs" && init?.method === "POST") {
         posted.push(JSON.parse(String(init.body)));
@@ -151,6 +151,34 @@ describe("the new Datagen run form", () => {
 
     expect(posted).toHaveLength(1);
     expect(posted[0]).not.toHaveProperty("network");
+  });
+
+  it("shows a default Network whose file is missing, so another can be picked", async () => {
+    const posted = serve([ENGINE], APPROVER, [{ ...NETWORK, state: "missing" }]);
+    await openPath("/datagen/new");
+    const network = control("Network");
+    expect(network.value).toBe(NETWORK.sha256);
+    expect(network.textContent).toContain("File missing");
+
+    await fill("Network", "");
+    await fill("Revision", "main");
+    await fill("Target positions", "1000");
+    await submit();
+
+    expect(posted).toEqual([expect.objectContaining({ network: null })]);
+  });
+
+  it("can't be sent while it doesn't know the Engine's Networks", async () => {
+    // Its Networks aren't found.
+    serve([{ ...ENGINE, slug: "other" }]);
+
+    await openPath("/datagen/new");
+
+    const create = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Create Datagen run",
+    );
+    expect(create?.disabled).toBe(true);
+    expect(container.textContent).toContain("Couldn't load the Engine's Networks");
   });
 
   it("sends nothing until the target is a number", async () => {

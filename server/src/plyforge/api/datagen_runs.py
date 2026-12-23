@@ -77,25 +77,21 @@ async def _views(
     for batch in playing:
         threads[batch.run_id] += batch.lane_threads
     workers = Counter(run_id for run_id, _ in {(b.run_id, b.worker_id) for b in playing})
-    return [
-        _shown(
-            _view_of(
-                run,
-                owners,
-                workers=workers[run.id],
-                eta_seconds=pace.datagen_eta_seconds(run, rates.get(run.id), threads[run.id]),
-            ),
+    views = [
+        _view_of(
             run,
-            public=public,
+            owners,
+            workers=workers[run.id],
+            eta_seconds=pace.datagen_eta_seconds(run, rates.get(run.id), threads[run.id]),
         )
         for run in runs
     ]
-
-
-def _shown(view: DatagenRun, run: models.DatagenRun, *, public: bool) -> DatagenRun:
-    """The view, without its private details if it is for the Public view."""
     if not public:
-        return view
+        return views
+    return [_public_run(view, run) for view, run in zip(views, runs, strict=True)]
+
+
+def _public_run(view: DatagenRun, run: models.DatagenRun) -> DatagenRun:
     return view.public_view(private=run.engine.credential_set_at is not None)
 
 
@@ -168,7 +164,7 @@ async def publish_datagen_run(db: AsyncSession, services: Services, run_id: int)
     services.events.publish(
         run.work,
         DatagenRunUpdated(run=view),
-        public_event=DatagenRunUpdated(run=_shown(view, run, public=True)),
+        public_event=DatagenRunUpdated(run=_public_run(view, run)),
     )
     await db.commit()
 

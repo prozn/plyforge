@@ -12,11 +12,12 @@ import { BenchField } from "./BenchField";
 import { parsePositions } from "./datagenLabels";
 import { datagenProfile, profileNamed } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
+import { FILE_STATE_LABELS } from "./fileLabels";
 import { fieldErrors } from "./newTestForm";
 import { Messages } from "./SettingLine";
 import { networkLabel } from "./testLabels";
 import { useEnginesQuery } from "./useEngines";
-import { useNetworks } from "./useNetworks";
+import { useNetworksQuery } from "./useNetworks";
 
 // About 5 minutes for one thread of a typical engine, as the API defaults to.
 const GAMES_PER_CHUNK = 250;
@@ -71,7 +72,8 @@ function RunForm({
   onEngine: (slug: string) => void;
 }) {
   const navigate = useNavigate();
-  const networks = useNetworks(engine.slug);
+  const networksQuery = useNetworksQuery(engine.slug);
+  const networks = networksQuery.data ?? [];
   // The Revision as of leaving its field, to look its Bench up.
   const [gitRef, setGitRef] = useState("");
   const [bench, setBench] = useState("");
@@ -187,16 +189,22 @@ function RunForm({
           >
             <option value="">None</option>
             {networks
-              .filter((n) => n.state === "live")
+              // A default that lost its file still shows, as the run would be refused for it.
+              .filter((n) => n.state === "live" || n.is_default)
               .map((n) => (
                 <option key={n.sha256} value={n.sha256}>
-                  {networkLabel(n)}
+                  {n.state === "live"
+                    ? networkLabel(n)
+                    : `${networkLabel(n)}: ${FILE_STATE_LABELS[n.state]}`}
                 </option>
               ))}
           </NativeSelect>
         )}
       </Field>
       <Messages errors={problems.fields.network} />
+      <Messages
+        errors={networksQuery.isError ? ["Couldn't load the Engine's Networks."] : undefined}
+      />
       <Field
         label="Target positions"
         hint={
@@ -249,7 +257,11 @@ function RunForm({
       </Field>
       <Messages errors={problems.fields.extra_args} />
       <Messages errors={[...problems.rest, ...elsewhere]} />
-      <Button type="submit" className="justify-self-start" disabled={create.isPending}>
+      <Button
+        type="submit"
+        className="justify-self-start"
+        disabled={create.isPending || networksQuery.data === undefined}
+      >
         Create Datagen run
       </Button>
     </form>

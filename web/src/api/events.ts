@@ -397,13 +397,18 @@ export function followDatagenRuns(queryClient: QueryClient, connect?: Connect): 
           return;
         }
         let shown = false;
+        let newest = false;
         queryClient.setQueriesData<DatagenRunPage>({ queryKey: lists }, (page) => {
-          if (!page?.items.some((item) => item.id === run.id)) return page;
+          if (!page?.items.some((item) => item.id === run.id)) {
+            if (page?.offset === 0 && page.items.every((item) => item.id < run.id)) newest = true;
+            return page;
+          }
           shown = true;
           return { ...page, items: page.items.map((item) => (item.id === run.id ? run : item)) };
         });
-        // Only a new run moves the pages, which list the newest first.
-        if (!shown && run.state === "pending") {
+        // Only a new run moves the pages, which list the newest first. A worker may have
+        // taken it already.
+        if (!shown && newest) {
           void queryClient.invalidateQueries({ queryKey: lists });
         }
       },

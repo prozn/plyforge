@@ -838,6 +838,14 @@ describe("followDatagenRuns", () => {
     expect(list.stale()).toBe(true);
   });
 
+  it("refetches the list for a new run a worker took before its first event", () => {
+    const list = following(makeRun());
+
+    source().send(runUpdated(makeRun({ id: 9, state: "running" })));
+
+    expect(list.stale()).toBe(true);
+  });
+
   it("leaves the list alone for a running run on another page", () => {
     const list = following(makeRun());
 

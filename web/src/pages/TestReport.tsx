@@ -32,6 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
+import { dateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AuditTable } from "./AuditEntries";
 import { type ConfigPath, type SideValue, sideRows } from "./configurationRows";
@@ -283,10 +284,6 @@ export function StateBadge({ test }: { test: Pick<Test, "state" | "verdict"> }) 
       {stateLabel(test)}
     </span>
   );
-}
-
-function dateTime(iso: string): string {
-  return new Date(iso).toLocaleString();
 }
 
 /** A test-wide row of the Configuration. */
