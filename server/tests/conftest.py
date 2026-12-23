@@ -6,7 +6,6 @@ runs inside a transaction that is rolled back afterwards. Time is controlled
 through a fake clock.
 """
 
-import inspect
 import itertools
 import logging
 import re
@@ -99,13 +98,6 @@ def hello(
 
 
 HELLO = hello()
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Run every async test under anyio without marking each one."""
-    for item in items:
-        if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.function):
-            item.add_marker(pytest.mark.anyio)
 
 
 @pytest.fixture(scope="session")

@@ -461,7 +461,6 @@ async def _save_tc(instance: Instance, path: str, tc: str) -> httpx2.Response:
             return await client.post("/api/v1/tests", json=body)
 
 
-@pytest.mark.anyio  # before collection ends, or the parameters are lost
 @pytest.mark.parametrize("path", ["instance defaults", "engine defaults", "preset", "overrides"])
 async def test_every_place_settings_are_saved_checks_the_time_control(
     instance: Instance, stub_engine: StubEngineRepo, path: str

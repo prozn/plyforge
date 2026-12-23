@@ -43,6 +43,8 @@ pythonpath = ["server/tests", "tools"]
 addopts = ["--import-mode=importlib", "--strict-markers", "-p", "anyio", "-m", "not native"]
 # `just test-worker` runs the native tests too.
 markers = ["native: runs the real tools on this machine rather than recorded outputs"]
+# Runs every async test without a marker on each.
+anyio_mode = "auto"
 xfail_strict = true
 filterwarnings = ["error"]
 
