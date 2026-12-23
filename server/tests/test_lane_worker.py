@@ -31,9 +31,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartWorker
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 LANES = 2
 # Pairs per Perturbation, and time controls at which a Batch is one of them or two.
 PAIRS = 2
@@ -166,7 +163,7 @@ async def test_a_lane_leases_again_without_waiting_for_the_others(
             # The first Batch lasts until the other Lane has played all the rest.
             await traffic.until(
                 lambda: (
-                    len(traffic.batches) == 4  # noqa: PLR2004  # all of them
+                    len(traffic.batches) == 4  # all of them
                     and all(traffic.done(b) for b in list(traffic.batches.values())[1:])
                 )
             )
@@ -310,6 +307,6 @@ async def test_a_worker_wide_step_waits_until_every_lane_is_done(
     assert kept == [True]
     first, second = list(traffic.batches)[:LANES]
     assert traffic.calls[:3] == ["hello", f"lease {first}", f"lease {second}"]
-    assert sorted(traffic.calls[3:5]) == [f"done {first}", f"done {second}"]
+    assert sorted(traffic.calls[3:5]) == sorted([f"done {first}", f"done {second}"])
     # Only then the step: a hello with Rust, before the next lease, or the relaunch.
     assert traffic.calls[5:6] == (["hello"] if step == "reprobe" else [])

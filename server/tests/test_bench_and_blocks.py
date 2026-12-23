@@ -110,7 +110,6 @@ async def test_the_time_control_is_scaled_by_reference_nps_over_base_speed(
     assert reply["tc"] == "20+0.2"
 
 
-@pytest.mark.anyio  # before collection ends, or the parameters are lost
 @pytest.mark.parametrize(
     ("method", "factor", "tc"),
     [("dev", 0.5, "5+0.05"), ("base", 2.0, "20+0.2"), ("mean", 1.25, "12.5+0.125")],
@@ -567,7 +566,7 @@ async def test_no_results_count_before_the_batch_is_benched(
     assert early.json()["type"] == "bench-required"
     assert later.status_code == HTTPStatus.OK
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["results"]["games"] == 6  # noqa: PLR2004  # the three pairs, once
+    assert test["results"]["games"] == 6  # the three pairs, once
 
 
 async def test_a_bench_needs_one_result_per_slot(

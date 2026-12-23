@@ -27,9 +27,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, RawWorker, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 LEASE = timedelta(minutes=5)
 THREADS = 2
 PARAMETERS = (
@@ -232,7 +229,7 @@ async def test_the_report_finishing_a_perturbation_brings_the_next_drawn_from_it
     # Applied at the k it was drawn at.
     after_second = schedule.update(after_first, k=5, signs=(-1, 1), wins=0, losses=4)
     state = await progress(connection, test_id)
-    assert state.iterations == 8  # noqa: PLR2004  # two Perturbations of four
+    assert state.iterations == 8  # two Perturbations of four
     assert state.theta == pytest.approx(after_second)
 
 
@@ -497,6 +494,7 @@ async def test_reports_and_leases_at_once_each_draw_from_every_result_before_the
                 lock,
                 lambda: one.report(a["id"], **report_of((pa, played(pa)))),
                 lambda: two.report(b["id"], **report_of((pb, played(pb)))),
+                at="SELECT tests.id",
             )
             pa2 = reports[0].json()["perturbation"]
             _, leased = await race(
@@ -504,6 +502,7 @@ async def test_reports_and_leases_at_once_each_draw_from_every_result_before_the
                 lock,
                 lambda: one.report(a["id"], **report_of((pa, played(pa)), (pa2, played(pa2)))),
                 three.ask,
+                at="SELECT tests.id",
             )
 
     # Every pair is drawn, so θ stays at its start and only k moves.
@@ -568,10 +567,10 @@ async def test_a_gap_left_by_an_expired_lease_goes_out_on_its_own(
         after = await plays.request_batch()
         assert lost is not None
         assert after is not None
-        assert after["pair_start"] == 24  # noqa: PLR2004  # right after the lost Batch
+        assert after["pair_start"] == 24  # right after the lost Batch
         results = []
         upcoming = lost["perturbation"]
-        while upcoming["pair_start"] < 16:  # noqa: PLR2004  # all but its last Perturbation
+        while upcoming["pair_start"] < 16:  # all but its last Perturbation
             results.append((upcoming, played(upcoming)))
             reply = await dies.report(lost["id"], **report_of(*results))
             upcoming = reply.json()["perturbation"]

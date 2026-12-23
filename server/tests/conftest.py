@@ -6,7 +6,6 @@ runs inside a transaction that is rolled back afterwards. Time is controlled
 through a fake clock.
 """
 
-import inspect
 import itertools
 import logging
 import re
@@ -99,13 +98,6 @@ def hello(
 
 
 HELLO = hello()
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Run every async test under anyio without marking each one."""
-    for item in items:
-        if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.function):
-            item.add_marker(pytest.mark.anyio)
 
 
 @pytest.fixture(scope="session")
@@ -481,8 +473,8 @@ async def own_database(empty_database: str) -> str:
 
 @asynccontextmanager
 async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
-    """A transaction elsewhere that holds the row lock `lock` takes for the block, which
-    pauses a request that needs that row at that point."""
+    """A transaction elsewhere that holds the lock `lock` takes for the block, which
+    pauses a request that needs that row or table at that point."""
     engine = create_async_engine(url, poolclass=NullPool)
     try:
         async with engine.connect() as connection, connection.begin():
@@ -492,20 +484,23 @@ async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
         await engine.dispose()
 
 
-async def _until(url: str, done: Callable[[], bool], waiting: int) -> None:
-    """Until `done` holds or `waiting` connections wait on a lock, for up to 10 seconds."""
+async def _until(url: str, done: Callable[[], bool], waiting: int) -> list[str]:
+    """Until `done` holds or `waiting` connections wait on a lock, for up to 10 seconds.
+    The queries that wait, each on one line, or none once `done` holds."""
     engine = create_async_engine(url, poolclass=NullPool)
     query = text(
-        "SELECT count(*) FROM pg_stat_activity "
+        "SELECT query FROM pg_stat_activity "
         "WHERE datname = current_database() AND wait_event_type = 'Lock'"
     )
     try:
         with anyio.fail_after(10):
             while not done():
                 async with engine.connect() as connection:
-                    if (await connection.scalar(query) or 0) >= waiting:
-                        return
+                    queries = (await connection.scalars(query)).all()
+                if len(queries) >= waiting:
+                    return [" ".join(q.split()) for q in queries]
                 await anyio.sleep(0.02)
+        return []
     finally:
         await engine.dispose()
 
@@ -515,9 +510,14 @@ async def race(
     lock: str,
     paused: Callable[[], Awaitable[httpx2.Response]],
     meanwhile: Callable[[], Awaitable[httpx2.Response]],
+    *,
+    at: str,
 ) -> tuple[httpx2.Response, httpx2.Response]:
     """Start `paused`, a request that `lock`, held elsewhere, pauses partway; then start
-    `meanwhile`, and let both finish once it has finished or waits too."""
+    `meanwhile`, and let both finish once it has finished or waits too.
+
+    `at` is part of the query `paused` must pause at. Without the check, a lock that
+    pauses it too early, too late or never leaves a test that passes on broken code."""
     responses: dict[str, httpx2.Response] = {}
 
     async def run(name: str, request: Callable[[], Awaitable[httpx2.Response]]) -> None:
@@ -525,9 +525,11 @@ async def race(
 
     async with anyio.create_task_group() as tasks, _holding(url, lock):
         tasks.start_soon(run, "paused", paused)
-        await _until(url, lambda: "paused" in responses, waiting=1)
+        pauses = await _until(url, lambda: "paused" in responses, waiting=1)
         tasks.start_soon(run, "meanwhile", meanwhile)
         await _until(url, lambda: "meanwhile" in responses, waiting=2)
+    assert pauses, f"the request never paused; expected it to at {at!r}"
+    assert any(at in query for query in pauses), f"paused at {pauses}, not at {at!r}"
     return responses["paused"], responses["meanwhile"]
 
 

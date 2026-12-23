@@ -11,7 +11,6 @@ import logging
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-import pytest
 from file_hook import FileHook
 from stub_engine import WRONG_NETWORK
 from test_networks import delete_network, upload
@@ -19,12 +18,11 @@ from test_networks import delete_network, upload
 from conftest import raw_worker
 
 if TYPE_CHECKING:
+    import pytest
     from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
-
-pytestmark = pytest.mark.anyio
 
 MAIN = b"main weights"
 NEXT = b"next weights"
@@ -207,7 +205,7 @@ async def test_a_network_whose_hash_never_matches_blocks_the_real_worker(
     async with start_worker(token, threads=1, transport=hook) as worker:
         assert await worker.work_once() is None  # given a Batch, then Blocked
 
-    assert hook.downloads == 2  # noqa: PLR2004  # tried once more, then gave up
+    assert hook.downloads == 2  # tried once more, then gave up
     [block] = await _blocks(instance, test["id"])
     assert block is not None
     assert (block["reason"], block["file"]) == ("file_failed", MAIN_SHA)

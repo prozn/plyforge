@@ -19,9 +19,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 HIGH = 5
 THROUGHPUT = 300
 # The throughput the instance's defaults give.

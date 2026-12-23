@@ -16,7 +16,7 @@ from plyforge_worker.builds import BuildError, EngineBuilds
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = [pytest.mark.anyio, pytest.mark.native]
+pytestmark = pytest.mark.native
 
 # Names the binary as OpenBench expects, and as mudskipper's makefile does: `$(EXE)`,
 # with `.exe` on Windows. The makefiles below write a script rather than compiling, so

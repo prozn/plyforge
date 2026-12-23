@@ -18,9 +18,6 @@ from plyforge_protocol import (
 if TYPE_CHECKING:
     from conftest import Instance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 # The version the instance reports: its package's, as installed.
 SERVER_VERSION = version("plyforge")
 # Long enough to hold 32 random bytes after the prefix, so it can't be guessed.

@@ -150,6 +150,7 @@ async def test_a_public_stream_opening_as_the_view_closes_is_ended(
                 lambda: instance.client.patch(
                     "/api/v1/instance/settings", json={"public_view": False}
                 ),
+                at="SELECT tests.id",
             )
 
     assert closed.status_code == HTTPStatus.OK, closed.text

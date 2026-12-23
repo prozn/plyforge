@@ -80,9 +80,6 @@ async def test_an_sprt_test_is_created_with_its_wald_bounds(
     }
 
 
-# Marked here, not by conftest: a parametrized test needs the anyio marker before
-# collection ends, or its parameters are lost.
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("type_", "sprt"),
     [

@@ -192,6 +192,7 @@ async def test_a_change_queued_behind_another_finds_the_old_password_gone(
             BOBS_ROW,
             lambda: _change_password(bob, new="first new password"),
             lambda: _change_password(phone, new="second new password"),
+            at="SELECT users.id",
         )
 
         assert first.status_code == HTTPStatus.OK, first.text
@@ -217,6 +218,7 @@ async def test_a_change_queued_behind_a_reset_link_finds_the_old_password_gone(
                 "/auth/password-reset", json={"token": token, "password": "the admin's choice"}
             ),
             lambda: _change_password(bob),
+            at="SELECT users.id",
         )
 
         assert reset.status_code == HTTPStatus.OK, reset.text
@@ -240,6 +242,7 @@ async def test_a_change_queued_behind_a_new_reset_link_voids_it(
             BOBS_ROW,
             lambda: instance.client.post("/api/v1/users/bob/password-reset"),
             lambda: _change_password(bob),
+            at="SELECT users.id",
         )
 
         assert made.status_code == HTTPStatus.CREATED, made.text
@@ -263,6 +266,7 @@ async def test_a_sign_in_queued_behind_a_change_finds_the_old_password_gone(
             BOBS_ROW,
             lambda: _change_password(bob),
             lambda: _sign_in(instance, PASSWORD),
+            at="SELECT users.id",
         )
 
         assert change.status_code == HTTPStatus.OK, change.text
@@ -282,6 +286,7 @@ async def test_a_change_queued_behind_deactivation_is_refused(
             BOBS_ROW,
             lambda: instance.client.patch("/api/v1/users/bob", json={"status": "deactivated"}),
             lambda: _change_password(bob),
+            at="SELECT users.id",
         )
 
         assert deactivate.status_code == HTTPStatus.OK, deactivate.text

@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
     from plyforge_protocol import Batch
 
-pytestmark = pytest.mark.anyio
-
 # Never waited for in full: a test that would wait this long has failed.
 LONG = 60.0
 # A rest that tests do wait for. Only ever checked as the least time taken, so a slow
@@ -172,7 +170,7 @@ async def test_while_a_step_is_due_finished_lanes_wait_for_the_others() -> None:
         return due
 
     assert await run(script, during, cpus(0, 1), step_due=step_due) is None
-    assert len(script.asked) == 2  # noqa: PLR2004  # one a Lane
+    assert len(script.asked) == 2  # one a Lane
 
 
 async def test_a_failed_check_for_steps_is_raised_once_every_lane_is_done() -> None:
@@ -199,7 +197,7 @@ async def test_cpus_freed_during_the_check_for_steps_are_asked_for_too() -> None
     checking, checked = anyio.Event(), anyio.Event()
 
     async def step_due() -> bool:
-        if len(script.asked) == 3:  # noqa: PLR2004  # the first Lane is done
+        if len(script.asked) == 3:  # the first Lane is done
             checking.set()
             await checked.wait()
         return False
@@ -281,4 +279,4 @@ async def test_a_refusal_of_the_worker_is_raised_once_every_lane_is_done(where: 
 
     assert raised.value is refusal
     assert finished
-    assert len(script.asked) == 2  # noqa: PLR2004  # nothing more was leased
+    assert len(script.asked) == 2  # nothing more was leased

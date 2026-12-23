@@ -38,8 +38,6 @@ if TYPE_CHECKING:
     from conftest import Instance, StartWorker
     from plyforge import tuning
 
-pytestmark = pytest.mark.anyio
-
 LEASE = timedelta(minutes=5)
 # The first two rounds of the recording: WW, then DD.
 TWO_ROUNDS = {"pentanomial": [0, 0, 1, 0, 1], "wins": 2, "losses": 0, "draws": 2}
@@ -164,7 +162,7 @@ async def test_a_worker_plays_each_perturbation_with_its_options_and_openings(
         {"Aggression": -1, "Scale": -1},
     ]
     runs = recorded_runs(tmp_path)
-    assert len(runs) == 2  # noqa: PLR2004  # one fastchess run per Perturbation
+    assert len(runs) == 2  # one fastchess run per Perturbation
     book = tmp_path / "worker" / "files" / EPD_SHA
     for args, perturbation in zip(runs, (first, second), strict=True):
         assert flag_values(args, "-rounds") == ["2"]
@@ -292,15 +290,15 @@ async def test_a_stop_mid_perturbation_leaves_it_out_and_starts_no_more(
         f"Batch {spy.batches[0]['id']}: played Perturbation {first['id']}",
         f"Batch {spy.batches[0]['id']}: played Perturbation {second['id']}",
     ]
-    assert len(recorded_runs(tmp_path)) == 2  # noqa: PLR2004  # the third never started
-    assert len(hook.delivered) >= 2  # noqa: PLR2004  # the prompt one and the last
+    assert len(recorded_runs(tmp_path)) == 2  # the third never started
+    assert len(hook.delivered) >= 2  # the prompt one and the last
     for report in hook.delivered:
         assert report["finished"] == "0"
         assert listed(report) == [as_drawn(first)]
         # The first pair is the recording's WW; the second Perturbation's lone game is
         # in no field.
         assert (report["pentanomial"], report["wins"], report["draws"]) == ([0, 0, 0, 0, 1], 2, 0)
-        assert sum(report["endings"].values()) == 2  # noqa: PLR2004  # the first pair's games
+        assert sum(report["endings"].values()) == 2  # the first pair's games
     state = await spsa_test.progress()
     assert state.iterations == 1
     test = await spsa_test.from_api()
@@ -333,7 +331,7 @@ async def test_fastchess_failing_mid_perturbation_still_reports_the_whole_ones(
     assert {report["finished"] for report in hook.delivered} == {"0-1"}
     assert listed(hook.delivered[-1]) == [as_drawn(first)]
     state = await spsa_test.progress()
-    assert state.iterations == 2  # noqa: PLR2004  # the first Perturbation's pairs
+    assert state.iterations == 2  # the first Perturbation's pairs
     test = await spsa_test.from_api()
     assert test["state"] == "running"
     assert test["results"]["pentanomial"] == TWO_ROUNDS["pentanomial"]
@@ -444,7 +442,7 @@ async def test_a_report_in_flight_as_a_perturbation_ends_doesnt_have_it_played_a
 
     first, second = spy.perturbations
     assert [report["perturbations"] for report in held] == [[]]
-    assert len(recorded_runs(tmp_path)) == 2  # noqa: PLR2004  # each played once
+    assert len(recorded_runs(tmp_path)) == 2  # each played once
     assert listed(hook.delivered[-1]) == [as_drawn(first), as_drawn(second)]
     assert (await spsa_test.from_api())["state"] == "finished"
 
@@ -468,7 +466,7 @@ async def test_a_late_report_drops_the_batch_and_its_pairs_return_with_new_pertu
     assert dropped.iterations == 0
     lost, *reissued = spy.perturbations
     # The lost Batch's second Perturbation was never drawn or played.
-    assert len(recorded_runs(tmp_path)) == 3  # noqa: PLR2004  # the lost one and two reissued
+    assert len(recorded_runs(tmp_path)) == 3  # the lost one and two reissued
     # The same pairs, under new Perturbations: drawn afresh.
     assert [(p["pair_start"], p["pair_count"]) for p in reissued] == [(0, 2), (2, 2)]
     # Only the reissued Perturbations ever reached the instance, and counted once.

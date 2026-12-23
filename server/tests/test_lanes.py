@@ -38,9 +38,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, RawWorker, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 ITERATIONS = 1000
 # Automatic Perturbations at 10+0.1: 14 pairs a slot fill the default 15 minutes.
 PAIRS_A_SLOT = 14
@@ -193,7 +190,7 @@ async def test_a_worker_that_cant_pin_is_leased_lanes_by_count(
         totals = await get(instance, "instance/totals")
 
     assert [b["lane"] for b in (first, second)] == [{"threads": 2, "cpu_list": None}] * 2
-    assert totals["threads_busy"] == 4  # noqa: PLR2004  # both Lanes
+    assert totals["threads_busy"] == 4  # both Lanes
 
 
 async def test_hash_caps_a_workers_lanes_at_its_slot_count(
@@ -246,8 +243,8 @@ async def test_other_batches_take_every_slot(
 
     # The odd CPU stays idle, but is the Lane's.
     assert lanes([batch]) == [[0, 1, 2, 3, 4]]
-    assert batch["concurrency"] == 2  # noqa: PLR2004  # two games of two threads
-    assert totals["threads_busy"] == 4  # noqa: PLR2004  # two games of two
+    assert batch["concurrency"] == 2  # two games of two threads
+    assert totals["threads_busy"] == 4  # two games of two
 
 
 async def test_a_free_lane_waits_for_the_others_before_another_test(
@@ -267,7 +264,7 @@ async def test_a_free_lane_waits_for_the_others_before_another_test(
         await refusal(worker, 0)
         moved = await lease(worker, 0, 1)
 
-    assert 0 < wait < 60  # noqa: PLR2004  # soon
+    assert 0 < wait < 60  # soon
     assert (first["test_id"], moved["test_id"]) == (spsa_id, urgent)
     assert (lanes([moved]), moved["concurrency"]) == ([[0, 1]], 2)
 
@@ -452,7 +449,7 @@ async def test_overlapping_lanes_are_sized_from_their_pace_per_slot(
     assert [b["pair_count"] for b in batches] == [3, 3]
     # 3 pairs in 120 s on each of two slots, and a nominal round of one: 7 in 480
     # slot-seconds, 13.1 in 15 minutes. The Lanes' time overlaps, but isn't one slot's.
-    assert again["pair_count"] == 13  # noqa: PLR2004  # worked out above
+    assert again["pair_count"] == 13  # worked out above
 
 
 async def test_fairness_counts_an_spsa_lane_at_its_games_threads(
@@ -502,7 +499,7 @@ async def test_a_restart_supersedes_every_lanes_batch(
 
     assert first["test_id"] == test_id
     assert one["threads_busy"] == 1
-    assert every["threads_busy"] == 3  # noqa: PLR2004  # a CPU each
+    assert every["threads_busy"] == 3  # a CPU each
     assert moved["test_id"] == fixed_id
     assert (left["workers"], left["eta_seconds"]) == (0, None)
 
@@ -520,7 +517,7 @@ async def test_a_lease_whose_reply_was_lost_is_superseded_by_the_next_on_its_lan
         totals = await get(instance, "instance/totals")
 
     assert lanes([again]) == [[1]]
-    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
+    assert totals["threads_busy"] == 2  # a CPU each
 
 
 async def test_a_lost_lease_of_a_worker_that_cant_pin_leaves_its_playing_batch_counted(
@@ -561,7 +558,7 @@ async def test_a_worker_that_cant_pin_drops_a_failed_batch_and_keeps_the_newer_o
         # The other Lane still plays, so its test goes on.
         again = await lease_counted(worker, 1, playing)
 
-    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
+    assert totals["threads_busy"] == 2  # a CPU each
     assert again["test_id"] == playing["test_id"]
 
 
@@ -743,13 +740,14 @@ async def test_two_lanes_asking_at_once_never_over_lease(
                 "SELECT 1 FROM tests FOR UPDATE",
                 lambda: worker.ask(cpus(1, 2)),
                 lambda: worker.ask(cpus(1, 2)),
+                at="SELECT tests.id, tests.type",
             )
             totals = await get(instance, "instance/totals")
 
     offers = [reply.json()["batch"] for reply in replies]
     assert lanes(offers) == [[1], [1]]
     assert {batch["pair_start"] for batch in offers} == {PAIRS_A_SLOT, 2 * PAIRS_A_SLOT}
-    assert totals["threads_busy"] == 2  # noqa: PLR2004  # a CPU each
+    assert totals["threads_busy"] == 2  # a CPU each
 
 
 async def test_a_report_and_a_lease_of_one_worker_at_once_draw_in_order(
@@ -769,6 +767,7 @@ async def test_a_report_and_a_lease_of_one_worker_at_once_draw_in_order(
                     "SELECT 1 FROM tests FOR UPDATE",
                     lambda: worker.report(first["id"], **report_of((one, played(one)))),
                     lambda: worker.ask(cpus(1)),
+                    at="SELECT tests.id, tests.type",
                 )
 
     assert reported.status_code == HTTPStatus.OK, reported.text
@@ -796,6 +795,7 @@ async def test_a_lease_waiting_on_the_report_that_blocks_its_worker_gets_nothing
                 "SELECT 1 FROM tests FOR UPDATE",
                 lambda: worker.client.post(f"/worker/batch/{first['id']}/failure", json=failure),
                 lambda: worker.ask(cpus(1)),
+                at="SELECT tests.id, tests.type",
             )
 
     assert offer.json()["batch"] is None, offer.text
@@ -807,9 +807,13 @@ async def test_the_worker_page_survives_a_change_while_it_is_read(
 ) -> None:
     """Each query of the page sees what was committed before it. The change commits once
     the live Batches are read: before the history, or before their test's names."""
-    paused_at, statement = {
-        "a Batch goes live": ("test_blocks", "UPDATE batches SET superseded = false"),
-        "the test is deleted": ("spsa_states", "DELETE FROM tests"),
+    locked, at, statement = {
+        "a Batch goes live": (
+            "test_blocks",
+            "FROM test_blocks",
+            "UPDATE batches SET superseded = false",
+        ),
+        "the test is deleted": ("spsa_states", "engines_1.slug", "DELETE FROM tests"),
     }[change]
     worker_id = uuid.uuid4()
     async with start_instance(database=Database.connect(own_database)) as instance:
@@ -821,9 +825,10 @@ async def test_the_worker_page_survives_a_change_while_it_is_read(
             playing = await lease(worker, 0, 1)
             page, _ = await race(
                 own_database,
-                f"LOCK TABLE {paused_at} IN ACCESS EXCLUSIVE MODE; {statement}",
+                f"LOCK TABLE {locked} IN ACCESS EXCLUSIVE MODE; {statement}",
                 lambda: instance.client.get(f"/api/v1/workers/{worker_id}"),
                 lambda: instance.client.get("/api/v1/me"),
+                at=at,
             )
 
     assert page.status_code == HTTPStatus.OK, page.text
@@ -849,6 +854,7 @@ async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
                 lambda: instance.client.post(
                     f"/api/v1/workers/{worker_id}/disable", json={"reason": "flaky RAM"}
                 ),
+                at="SELECT tests.id, tests.type",
             )
 
     assert disabled.is_success, disabled.text

@@ -18,10 +18,7 @@ from plyforge_worker.bench import bench_every_slot
 from plyforge_worker.games import PairTally, play
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process, run_process
 
-pytestmark = [
-    pytest.mark.anyio,
-    pytest.mark.skipif(sys.platform not in {"linux", "win32"}, reason="macOS can't pin"),
-]
+pytestmark = pytest.mark.skipif(sys.platform not in {"linux", "win32"}, reason="macOS can't pin")
 
 # Prints the CPUs the process may run on. On Windows `sys.executable` may be a launcher
 # that starts the real interpreter as its child, which inherits the mask.

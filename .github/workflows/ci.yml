@@ -171,8 +171,8 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
-          path: web/playwright-report/
+          name: playwright-results
+          path: web/test-results/
           if-no-files-found: ignore
 
   # A real engine's real games through a real worker against the built image.

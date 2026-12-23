@@ -27,8 +27,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
     from pathlib import Path
 
-pytestmark = pytest.mark.anyio
-
 BOOK = b"".join(
     b"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 %d\n" % i for i in range(2000)
 )
@@ -203,14 +201,14 @@ async def test_a_transfer_is_retried_for_as_long_as_it_keeps_breaking_off(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
     cache = FileCache(tmp_path / "files")
-    host.break_after = lambda n: 2000 * n if n <= 3 else None  # noqa: PLR2004  # three breaks
+    host.break_after = lambda n: 2000 * n if n <= 3 else None  # three breaks
 
     fetched = await cache.fetch([BOOK_SHA], instance)
 
     assert fetched[BOOK_SHA].read_bytes() == BOOK
     first, *resumed = host.ranges()
     assert first is None
-    assert len(resumed) == 3  # noqa: PLR2004  # each retry resumed
+    assert len(resumed) == 3  # each retry resumed
     assert all(r is not None for r in resumed)
 
 
@@ -222,12 +220,12 @@ async def test_an_instance_that_is_failing_or_busy_is_retried_until_it_serves(
     host.answer = lambda n: (
         httpx2.Response(statuses[n], json={"type": "about:blank"}) if n in statuses else None
     )
-    host.break_after = lambda n: 0 if n == 3 else None  # noqa: PLR2004  # and a dropped connection
+    host.break_after = lambda n: 0 if n == 3 else None  # and a dropped connection
 
     fetched = await cache.fetch([BOOK_SHA], instance)
 
     assert fetched[BOOK_SHA].read_bytes() == BOOK
-    assert len(host.requests) == 4  # noqa: PLR2004  # 503, 429, a drop, then the file
+    assert len(host.requests) == 4  # 503, 429, a drop, then the file
 
 
 async def test_an_instance_refusing_the_worker_is_no_file_failure(
@@ -270,7 +268,7 @@ async def test_a_bad_hash_twice_fails_and_leaves_nothing_in_the_cache(
 
     assert failed.value.sha256 == BOOK_SHA
     assert "SHA-256" in str(failed.value)
-    assert len(host.requests) == 2  # noqa: PLR2004  # one retry
+    assert len(host.requests) == 2  # one retry
     assert not cached(root)
     assert not [path for path in root.rglob("*") if path.is_file()]  # nor a partial file
 
@@ -290,7 +288,7 @@ async def test_a_file_the_instance_lacks_fails_after_one_retry(
 
     assert failed.value.sha256 == missing
     assert "file-not-found" in str(failed.value)
-    assert len(host.requests) == 2  # noqa: PLR2004  # one retry
+    assert len(host.requests) == 2  # one retry
     assert not partial.exists()
 
 
@@ -298,19 +296,21 @@ async def test_a_404_that_is_not_the_instance_lacking_the_file_is_retried(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
     # A proxy's 404, say while the instance is being moved, is no fault in the file.
-    host.answer = lambda n: httpx2.Response(HTTPStatus.NOT_FOUND, text="no") if n <= 2 else None  # noqa: PLR2004  # more than the one retry
+    host.answer = lambda n: (
+        httpx2.Response(HTTPStatus.NOT_FOUND, text="no") if n <= 2 else None
+    )  # more than the one retry
 
     fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
 
     assert fetched[BOOK_SHA].read_bytes() == BOOK
-    assert len(host.requests) == 3  # noqa: PLR2004  # two 404s, then the file
+    assert len(host.requests) == 3  # two 404s, then the file
 
 
 async def test_a_reply_that_ends_short_without_an_error_is_resumed(
     tmp_path: Path, host: FakeInstance, instance: InstanceClient
 ) -> None:
     # A cut gzip stream that ends cleanly, twice: more than the one retry a bad file gets.
-    host.end_after = lambda n: 3000 if n <= 2 else None  # noqa: PLR2004  # two short replies
+    host.end_after = lambda n: 3000 if n <= 2 else None  # two short replies
 
     fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
 
@@ -327,7 +327,7 @@ async def test_another_byte_range_than_asked_for_starts_the_file_again(
     wrong = httpx2.Response(
         HTTPStatus.PARTIAL_CONTENT, headers={"Content-Range": "bytes 0-9/99"}, content=b"x" * 10
     )
-    host.answer = lambda n: wrong if n == 2 else None  # noqa: PLR2004  # the resumed request
+    host.answer = lambda n: wrong if n == 2 else None  # the resumed request
 
     fetched = await FileCache(tmp_path / "files").fetch([BOOK_SHA], instance)
 
@@ -429,7 +429,9 @@ async def test_a_complete_leftover_partial_file_is_fetched_again_in_one_attempt(
     leftover.parent.mkdir(parents=True)
     leftover.write_bytes(BOOK + b"extra")
     # The fresh fetch fails, so only one attempt is left for it after the refused range.
-    host.tamper = lambda n, body: body if n <= 2 else body.replace(b"KQkq", b"----")  # noqa: PLR2004  # after the 416 and the refetch
+    host.tamper = lambda n, body: (
+        body if n <= 2 else body.replace(b"KQkq", b"----")
+    )  # after the 416 and the refetch
 
     fetched = await FileCache(root).fetch([BOOK_SHA], instance)
 

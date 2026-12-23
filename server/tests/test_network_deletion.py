@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartInstance
 
-pytestmark = pytest.mark.anyio
-
 MAIN = b"main weights"
 MAIN_SHA = hashlib.sha256(MAIN).hexdigest()
 
@@ -451,6 +449,7 @@ async def test_a_network_chosen_by_a_test_being_created_is_not_deleted_under_it(
             "SELECT 1 FROM engines FOR UPDATE",
             lambda: instance.client.post("/api/v1/tests", json=new_test),
             lambda: _delete(instance.client),
+            at="SELECT engines.id FROM engines",
         )
 
         assert created.status_code == HTTPStatus.CREATED, created.text
@@ -478,6 +477,7 @@ async def test_a_test_created_while_its_network_is_deleted_is_refused(
             "SELECT 1 FROM users FOR UPDATE",
             lambda: _delete(instance.client),
             lambda: instance.client.post("/api/v1/tests", json=new_test),
+            at="INSERT INTO audit_entries",
         )
 
         assert deleted.status_code == HTTPStatus.OK, deleted.text
@@ -500,6 +500,7 @@ async def test_a_network_a_preset_is_being_saved_with_is_not_deleted_under_it(
             "SELECT 1 FROM engines FOR UPDATE",
             lambda: instance.client.post("/api/v1/engines/stub/presets", json=preset),
             lambda: _delete(instance.client),
+            at="SELECT engines.id, engines.slug",
         )
 
         assert saved.status_code == HTTPStatus.CREATED, saved.text
