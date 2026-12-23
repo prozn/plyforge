@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     trusted_proxies: str = ""
     # Maximum startup wait for Postgres to answer before running migrations, in seconds.
     database_wait_seconds: float = 60.0
-    # Persistent Engine repository mirrors, Networks, Books and Saved PGNs.
+    # Persistent Engine repository mirrors, Networks, Books, Saved PGNs and Training data.
     data_dir: Path = Path("/data")
     # Where `pg_dump` and `pg_restore` are, for the dump before migrations and for
     # `plyforge backup`/`restore`; None finds them on PATH.

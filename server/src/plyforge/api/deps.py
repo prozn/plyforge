@@ -239,6 +239,14 @@ async def get_approver(user: CurrentUser) -> User:
 ApproverUser = Annotated[User, Depends(get_approver)]
 
 
+async def get_approver_auditor(_: ApproverUser, auditor: CurrentAuditor) -> Auditor:
+    """Records an approver's changes in the audit log, refusing other members."""
+    return auditor
+
+
+ApproverAuditor = Annotated[Auditor, Depends(get_approver_auditor)]
+
+
 async def get_admin(user: CurrentUser) -> User:
     if not has_role(user, Role.ADMIN):
         raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may do that.")

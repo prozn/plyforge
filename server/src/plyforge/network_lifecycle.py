@@ -51,28 +51,34 @@ class TestUse:
 
 @dataclass
 class Usage:
-    """What stops a Network from being deleted: the live tests that play it, being its
-    Engine's default, and the Engine's Presets that name it."""
+    """What stops a Network from being deleted: the live tests and Datagen runs that play
+    it, being its Engine's default, and the Engine's Presets that name it."""
 
     tests: list[TestUse] = field(default_factory=list)
+    # The live Datagen runs' IDs, in order.
+    datagen_runs: list[int] = field(default_factory=list)
     default: bool = False
     # The Presets' names, in order.
     presets: list[str] = field(default_factory=list)
 
     @property
     def blocks(self) -> bool:
-        return bool(self.tests or self.default or self.presets)
+        return bool(self.tests or self.datagen_runs or self.default or self.presets)
 
     def explain(self, name: str, engine: str) -> str:
         """Why the Network called `name` of the Engine called `engine` may not be deleted
         yet, as a sentence or two."""
         clauses: list[str] = []
         advice: list[str] = []
-        if self.tests:
-            ids = [str(test.id) for test in self.tests]
-            one = len(ids) == 1
-            clauses.append(f"is used by {'test' if one else 'tests'} {listed(ids)}")
-            advice.append("stop it" if one else "stop them")
+        users = [
+            _in_use_by("test", [test.id for test in self.tests]),
+            _in_use_by("Datagen run", self.datagen_runs),
+        ]
+        if named := [use for use in users if use is not None]:
+            clauses.append(f"is used by {listed(named)}")
+            advice.append(
+                "stop it" if len(self.tests) + len(self.datagen_runs) == 1 else "stop them"
+            )
         if self.default:
             clauses.append(f"is {engine}'s default Network")
             advice.append("choose another default")
@@ -84,6 +90,13 @@ class Usage:
         return f"{name} {listed(clauses)}. {todo[0].upper()}{todo[1:]} first."
 
 
+def _in_use_by(noun: str, ids: list[int]) -> str | None:
+    """What of one kind uses a Network, such as `tests 3 and 5`; None for nothing."""
+    if not ids:
+        return None
+    return f"{noun if len(ids) == 1 else f'{noun}s'} {listed([str(i) for i in ids])}"
+
+
 async def usages(db: AsyncSession, engine_id: int, hashes: Collection[str]) -> dict[str, Usage]:
     """What uses each of the Engine's Networks with these hashes, by hash; every hash is
     there. A Preset names only a Network of its own Engine, so only the Engine's are
@@ -92,6 +105,19 @@ async def usages(db: AsyncSession, engine_id: int, hashes: Collection[str]) -> d
     if hashes:
         for sha, test in await _live_tests(db, engine_id, hashes):
             found[sha].tests.append(test)
+        run = models.DatagenRun
+        runs = await db.execute(
+            select(run.network_sha256, run.id)
+            .where(
+                run.engine_id == engine_id,
+                run.network_sha256.in_(hashes),
+                run.state.in_(models.LIVE_STATES),
+            )
+            .order_by(run.id)
+        )
+        for sha, run_id in runs:
+            if sha is not None:
+                found[sha].datagen_runs.append(run_id)
         default = await db.scalar(
             select(models.Network.sha256).where(
                 models.Network.engine_id == engine_id,
@@ -339,7 +365,7 @@ async def delete(
     Hold `store.adding`, then the Engine's lock (`lock_engine`), which reloads the
     Engine, so whether it is archived is as last committed.
 
-    Raises NetworkNotFound, or NetworkInUse while a live test uses it or, unless the
+    Raises NetworkNotFound, or NetworkInUse while a live test or Datagen run uses it or, unless the
     Engine is archived, while it is the Engine's default or a Preset names it. An
     archived Engine starts no tests, so its default and Presets use nothing; deleting its
     default leaves it with none."""
@@ -360,7 +386,7 @@ async def delete(
     # when the deletion commits.
     usage = (await usages(db, engine.id, [sha256]))[sha256]
     if engine.archived_at is not None:
-        usage = Usage(tests=usage.tests)
+        usage = Usage(tests=usage.tests, datagen_runs=usage.datagen_runs)
     if usage.blocks:
         raise NetworkInUse(network, engine, usage)
     before = network_state(store, network)

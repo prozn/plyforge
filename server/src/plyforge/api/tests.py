@@ -37,7 +37,7 @@ from plyforge.api.deps import (
 )
 from plyforge.api.engines import (
     RepoSource,
-    commit_bench,
+    checked_bench,
     pin_revision,
     profile_named,
     refuse_archived,
@@ -128,7 +128,7 @@ from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import block_not_found, retry_blocks
-from plyforge_protocol import MAX_BENCH, Capabilities, Termination
+from plyforge_protocol import Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -519,36 +519,6 @@ async def prune_pgns(db: AsyncSession, services: Services) -> None:
         await publish_test(db, services, test_id)
 
 
-async def _checked_bench(
-    services: Services, engine: models.Engine, at: SideAt, source: RepoSource, sha: str
-) -> int:
-    """The bench of the commit's `Bench:` line, which a side must have when its Build
-    profile checks benches and none was typed. `at` is where the draft gives the side:
-    `dev`, `base`, or `tuned` for an SPSA test's one configuration."""
-    bench = await commit_bench(services, engine, source, sha)
-    commit = f"The commit {sha[:12]}" if at == "tuned" else f"The {at.title()} commit {sha[:12]}"
-    if bench is None:
-        raise _bench_problem(at, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
-    if bench > MAX_BENCH:
-        raise _bench_problem(
-            at,
-            "bench-out-of-range",
-            f"{commit} says Bench: {bench}, more than {MAX_BENCH}. Type its bench.",
-        )
-    return bench
-
-
-def _bench_problem(at: SideAt, type_: str, detail: str) -> Problem:
-    """A problem with a side's bench, located at the draft's Bench of that side."""
-    loc: list[str | int] = ["body", at, "bench"]
-    return Problem(
-        HTTPStatus.UNPROCESSABLE_CONTENT,
-        type_,
-        detail,
-        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
-    )
-
-
 # Where a draft gives a side: Dev or Base, or an SPSA test's Tuned configuration, which
 # plays both.
 type SideAt = Literal["dev", "base", "tuned"]
@@ -854,7 +824,10 @@ async def _pin_sides(
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
         bench = typed.bench
         if bench is None and profile.check_bench:
-            bench = await _checked_bench(services, engine, typed.at, source, sha)
+            commit = "The commit" if draft.shared else f"The {typed.at.title()} commit"
+            bench = await checked_bench(
+                services, engine, source, sha, commit=commit, loc=["body", typed.at, "bench"]
+            )
         pinned[side] = _Pinned(ref, sha, source, bench)
     dev = pinned[models.Side.DEV]
     return dev, pinned.get(models.Side.BASE, dev)

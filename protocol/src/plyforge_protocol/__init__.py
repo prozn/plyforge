@@ -53,6 +53,27 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
    `pgns-deleted`.
 
+**Datagen Batches.** A `BatchOffer` may hold a `DatagenBatch` instead of a `Batch`: Chunks
+of a Datagen run, on every CPU the worker has. Fetch its `files` and make its one `build` as
+for a Test, then have each thread play the leased Chunks one at a time, each by running
+`command` (`plyforge_protocol.datagen`) for `games_per_chunk` games from the Chunk's seed:
+
+- `PUT /worker/batch/{id}/chunks/{index}`, with a raw `application/octet-stream` body, sends
+  each Chunk's viriformat file as soon as it is finished. That request is what counts the
+  Chunk. A body that isn't whole viriformat of exactly `games_per_chunk` games gets
+  `chunk-invalid`, one over 64 MB `chunk-too-large`, and a Chunk the Batch wasn't leased
+  `chunk-not-found`. Retry one that got no answer: a Chunk already accepted counts once.
+- `POST /worker/batch/{id}/report` with a `DatagenReport`, which holds no results, keeps the
+  lease alive while the engine builds and between Chunks.
+
+Both reply with a `ReportReply`, and both extend the lease. It says `stop` once the run has
+finished or the worker is disabled: stop playing, and ask for another Batch. Once the lease
+runs out both get `lease-expired`, and the Chunks not yet accepted go back to the run, to be
+played again from the same seeds; sending one already accepted again gets `stop` instead. A
+run that reaches its target ends its leases, but still takes the Chunks of the Batches being
+played then. A datagen Batch has no bench, failure or PGN calls: they answer
+`batch-not-found`.
+
 **Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
 Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one
 game's CPUs and plays one game at a time, so while CPUs are left the worker asks again at
@@ -101,6 +122,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from plyforge_protocol.datagen import MAX_GAMES_PER_CHUNK, DatagenArguments, DatagenCommand
 from plyforge_protocol.toolchain import (
     COMPANIONS,
     CPU_FLAG_MACROS,
@@ -122,7 +144,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 20
+PROTOCOL_VERSION = 21
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -154,6 +176,9 @@ class ProblemType(enum.StrEnum):
     PGNS_NOT_SAVED = "pgns-not-saved"
     PGNS_DELETED = "pgns-deleted"
     PAIRS_NOT_REPORTED = "pairs-not-reported"
+    CHUNK_NOT_FOUND = "chunk-not-found"
+    CHUNK_INVALID = "chunk-invalid"
+    CHUNK_TOO_LARGE = "chunk-too-large"
 
 
 class Message(BaseModel):
@@ -473,12 +498,12 @@ class NetworkSpec(Message):
 
 
 class BuildSpec(Message):
-    """How to build one side of a test."""
+    """How to build one side of a test, or a Datagen run's engine."""
 
     engine: str
-    # The Engine's repo, or the fork of the test's author that the commit came from.
+    # The Engine's repo, or the fork of the test's or run's author that the commit came from.
     repo_url: str
-    # The Revision as the test's author typed it, and the commit it was pinned to.
+    # The Revision as its author typed it, and the commit it was pinned to.
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
@@ -548,6 +573,7 @@ class Batch(Message):
     Without a Book, games start from the initial position.
     """
 
+    kind: Literal["test"] = "test"
     id: int
     test_id: int
     pair_start: Count
@@ -646,6 +672,45 @@ class Perturbation(Message):
         return self
 
 
+# A Chunk's seed: an unsigned 64-bit number.
+Seed = Annotated[int, Field(ge=0, lt=2**64)]
+
+
+class LeasedChunk(Message):
+    """A Chunk to play: its number in its Datagen run, and the seed its games follow from."""
+
+    index: Count
+    seed: Seed
+
+
+class DatagenBatch(Message):
+    """Chunks of one Datagen run, leased to a worker to play one per thread of its Lane at a
+    time. Batches of both kinds share their IDs, so an ID names one Batch."""
+
+    kind: Literal["datagen"] = "datagen"
+    id: int
+    run_id: int
+    # Every CPU the worker has.
+    lane: CpuSet
+    build: BuildSpec
+    # The Engine's command template, and what fills its `{extra}`.
+    command: DatagenCommand
+    extra_args: DatagenArguments
+    games_per_chunk: Annotated[int, Field(ge=1, le=MAX_GAMES_PER_CHUNK)]
+    chunks: Annotated[list[LeasedChunk], Field(min_length=1)]
+    lease_seconds: float
+    # The files it builds with, its Network's if it has one, by SHA-256: fetch them from
+    # `GET /worker/files/{sha256}` before building.
+    files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _network_is_among_the_files(self) -> DatagenBatch:
+        network = self.build.network
+        if network is not None and network.sha256 not in self.files:
+            raise ValueError("the build's network must be one of the Batch's files")
+        return self
+
+
 class Disabled(Message):
     """Why the worker gets no work: it is disabled on the instance, by `by` (a username),
     until someone re-enables it there."""
@@ -658,7 +723,7 @@ class BatchOffer(Message):
     """A Batch to play, or how long to wait before asking again; with `disabled` when the
     worker is disabled, which gets no Batch."""
 
-    batch: Batch | None = None
+    batch: Annotated[Batch | DatagenBatch, Field(discriminator="kind")] | None = None
     retry_after: float | None = None
     disabled: Disabled | None = None
 
@@ -893,7 +958,14 @@ class Report(PairResults):
     perturbations: list[PerturbationResult] = Field(default_factory=list)
 
 
+class DatagenReport(Message):
+    """A report on a datagen Batch, which only keeps its lease alive: its Chunks count when
+    they are uploaded."""
+
+
 class ReportReply(Message):
+    """The reply to a report, and to a Chunk's upload."""
+
     action: Literal["continue", "stop"]
     lease_seconds: float
     # Set, with `stop`, when the worker is disabled.
@@ -912,6 +984,7 @@ __all__ = [
     "MAX_ADJUDICATION_MOVES",
     "MAX_ADJUDICATION_SCORE",
     "MAX_BENCH",
+    "MAX_GAMES_PER_CHUNK",
     "MAX_MAKE_TARGETS",
     "MAX_MAKE_VARIABLES",
     "MAX_SYZYGY_PIECES",
@@ -947,11 +1020,16 @@ __all__ = [
     "CoreLayout",
     "CpuFlag",
     "CpuSet",
+    "DatagenArguments",
+    "DatagenBatch",
+    "DatagenCommand",
+    "DatagenReport",
     "Disabled",
     "DrawAdjudication",
     "Failure",
     "FileFailure",
     "Hello",
+    "LeasedChunk",
     "MakeTarget",
     "MakeVariable",
     "MakeVariableAssignment",

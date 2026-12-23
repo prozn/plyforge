@@ -12,6 +12,7 @@ from plyforge.api import (
     audit,
     books,
     browser,
+    datagen_runs,
     engines,
     github,
     health,
@@ -40,6 +41,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
+from plyforge.training_data import TrainingDataStore
 from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
@@ -115,6 +117,7 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         books=BookStore(settings.data_dir / "books"),
         networks=NetworkStore(settings.data_dir / "networks"),
         pgns=PgnStore(settings.data_dir / "pgns"),
+        training_data=TrainingDataStore(settings.data_dir / "training-data"),
         passwords=passwords or Passwords(),
         webhooks=Webhooks(
             clock,
@@ -235,6 +238,7 @@ def build_app(web_dir: Path | None = None, *, trusted_proxies: str = "") -> Fast
     app.include_router(books.router)
     app.include_router(networks.router)
     app.include_router(tests.router)
+    app.include_router(datagen_runs.router)
     app.include_router(worker_tokens.router)
     app.include_router(api_tokens.router)
     app.include_router(workers.router)

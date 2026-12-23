@@ -1,0 +1,194 @@
+"""Datagen runs: creating them, following them and downloading their Training data."""
+
+from http import HTTPStatus
+
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from plyforge import models, network_lifecycle
+from plyforge.api.deps import (
+    ApproverAuditor,
+    CurrentUser,
+    Db,
+    ServicesDep,
+    find_engine,
+)
+from plyforge.api.engines import (
+    checked_bench,
+    given_profile,
+    pin_revision,
+    profile_named,
+    refuse_archived,
+)
+from plyforge.api.schemas import DatagenRun, DatagenRunCreate, Revision, TestNetwork
+from plyforge.builds import BuildSnapshot
+from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
+from plyforge.services import Services
+
+router = APIRouter(prefix="/api/v1/datagen-runs", tags=["datagen"], responses=RESPONSES)
+
+
+def view_of(run: models.DatagenRun) -> DatagenRun:
+    network = run.network
+    return DatagenRun(
+        id=run.id,
+        state=run.state,
+        engine=run.engine.slug,
+        author=run.author.username,
+        revision=Revision(ref=run.ref, sha=run.sha, bench=run.bench, bench_typed=run.bench_typed),
+        build_profile=run.profile_name,
+        network=None if network is None else TestNetwork(sha256=network.sha256, name=network.name),
+        target_positions=run.target_positions,
+        games_per_chunk=run.games_per_chunk,
+        extra_args=run.extra_args,
+        priority=run.priority,
+        throughput=run.throughput,
+        chunks=run.chunks,
+        games=run.games,
+        positions=run.positions,
+        data_bytes=run.data_bytes,
+        created_at=run.created_at,
+        finished_at=run.finished_at,
+    )
+
+
+async def _find_run(db: AsyncSession, run_id: int) -> models.DatagenRun:
+    run = await db.get(models.DatagenRun, run_id)
+    if run is None:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "datagen-run-not-found", f"There is no Datagen run {run_id}."
+        )
+    return run
+
+
+def _refused(field: str, type_: str, message: str) -> Invalid:
+    return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
+
+
+async def _network(
+    db: AsyncSession,
+    services: Services,
+    body: DatagenRunCreate,
+    engine: models.Engine,
+    profile: models.BuildProfile,
+) -> str | None:
+    """The hash of the Network the run builds with: the one given, else the Engine's
+    default, unless its Build profile takes none."""
+    given = "network" in body.model_fields_set
+    if profile.network_make_variable is None:
+        if body.network is not None:
+            raise _refused(
+                "network",
+                "network_unused",
+                f"The Build profile {profile.name} sets no network make variable, so it "
+                "builds without a Network.",
+            )
+        return None
+    if given:
+        return body.network
+    _, default = await network_lifecycle.network_refs(db, services.networks, engine.id)
+    return default
+
+
+@router.post("", status_code=HTTPStatus.CREATED)
+async def create_datagen_run(
+    body: DatagenRunCreate,
+    db: Db,
+    services: ServicesDep,
+    auditor: ApproverAuditor,
+) -> DatagenRun:
+    """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
+    they saved one that has it, else the Engine's repo's. It keeps the Engine's command
+    template and its Build profile's settings as they are now. Approvers only."""
+    engine = await find_engine(db, body.engine)
+    refuse_archived(engine)
+    if engine.datagen_command is None:
+        raise _refused(
+            "engine",
+            "datagen_command_missing",
+            f"{engine.name} has no datagen command. Set one on the Engine first.",
+        )
+    if body.build_profile is None:
+        profile = engine.datagen_build_profile or profile_named(engine, None)
+    else:
+        profile = given_profile(engine, body.build_profile, "build_profile")
+    sha, source = await pin_revision(services, engine, body.ref, fork_of=auditor.actor)
+    bench = body.bench
+    if bench is None and profile.check_bench:
+        bench = await checked_bench(
+            services, engine, source, sha, commit="The commit", loc=["body", "bench"]
+        )
+    network = await _network(db, services, body, engine, profile)
+    # Held until the run commits, so the Network isn't deleted under it.
+    if issues := await network_lifecycle.live_network_issues(
+        db, services.networks, engine, network, ("body", "network")
+    ):
+        raise Invalid(issues)
+    run = models.DatagenRun(
+        state=models.TestState.PENDING,
+        author=auditor.actor,
+        created_at=services.clock.now(),
+        engine=engine,
+        profile_id=profile.id,
+        profile_name=profile.name,
+        ref=body.ref,
+        sha=sha,
+        repo_url=source.url,
+        build=BuildSnapshot.of(profile).to_stored(),
+        command=engine.datagen_command,
+        extra_args=engine.datagen_extra_args if body.extra_args is None else body.extra_args,
+        bench=bench,
+        bench_typed=body.bench is not None,
+        network_sha256=network,
+        target_positions=body.target_positions,
+        games_per_chunk=body.games_per_chunk,
+    )
+    db.add(run)
+    await db.flush()
+    auditor.datagen_run_change(
+        models.AuditAction.DATAGEN_RUN_CREATED,
+        run,
+        details={"target_positions": run.target_positions},
+    )
+    await db.commit()
+    await db.refresh(run)
+    return view_of(run)
+
+
+@router.get("/{run_id}")
+async def get_datagen_run(run_id: int, _: CurrentUser, db: Db) -> DatagenRun:
+    return view_of(await _find_run(db, run_id))
+
+
+@router.get(
+    "/{run_id}/training-data",
+    response_class=StreamingResponse,
+    responses={HTTPStatus.OK: {"content": {"application/octet-stream": {}}}},
+)
+async def download_training_data(
+    run_id: int, _: CurrentUser, db: Db, services: ServicesDep
+) -> StreamingResponse:
+    """The Training data of the Chunks accepted so far, as one viriformat file. It works
+    while the run is going."""
+    run = await _find_run(db, run_id)
+    length = run.data_bytes
+    if not length:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "no-training-data", "The Datagen run has no Training data yet."
+        )
+    await db.commit()
+    if (content := await services.training_data.read(run_id, length)) is None:
+        raise Problem(
+            HTTPStatus.GONE,
+            "training-data-missing",
+            "The Datagen run's Training data is no longer on the instance.",
+        )
+    return StreamingResponse(
+        content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="plyforge-datagen-run-{run_id}.vf"',
+            "Content-Length": str(length),
+        },
+    )

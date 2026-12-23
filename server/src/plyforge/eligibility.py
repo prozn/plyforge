@@ -1,5 +1,5 @@
-"""Which workers may play a test: the requirements its Build profiles and settings set,
-and which of them a worker's Capabilities fail. Pure functions, no database."""
+"""Which workers may play a test or a Datagen run: the requirements its Build profiles and
+settings set, and which of them a worker's Capabilities fail. Pure functions, no database."""
 
 import enum
 from dataclasses import dataclass
@@ -76,9 +76,9 @@ class SideRequirements:
 
 @dataclass(frozen=True)
 class Requirements:
-    """What a test needs of a worker: both sides' Engines, which a pinned worker must be
-    pinned to, both sides' profiles, the threads one game takes and the Syzygy tables it
-    adjudicates with."""
+    """What a test or a Datagen run needs of a worker: its Engines (both sides' for a test),
+    which a pinned worker must be pinned to, their profiles, the threads one game takes and
+    the Syzygy tables it adjudicates with."""
 
     engines: frozenset[str]
     profiles: tuple[ProfileNeeds, ...]
@@ -118,6 +118,18 @@ class Requirements:
                 hash_mb=test.base_hash,
             ),
             test.syzygy,
+        )
+
+    @classmethod
+    def of_datagen_run(cls, run: models.DatagenRun) -> Requirements:
+        """What a Datagen run needs: only its Engine and build. Each thread plays a Chunk of
+        its own, and what memory that takes isn't known."""
+        return cls(
+            engines=frozenset({run.engine.slug}),
+            profiles=(ProfileNeeds.of(BuildSnapshot.stored(run.build)),),
+            threads=1,
+            hash_mb=0,
+            syzygy=None,
         )
 
 

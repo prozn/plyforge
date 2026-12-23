@@ -4,7 +4,7 @@ finish (ADR 0004)."""
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from plyforge import models
 from plyforge.fairness import WorkId, WorkKind
@@ -44,16 +44,47 @@ async def batches_playing(
     return [batch for batch in batches if finished_pairs(batch) < batch.pair_count]
 
 
-async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:
-    """The work of the worker's newest Batch, which it may still be playing or have just
-    finished; None before its first."""
-    test_id = await db.scalar(
-        select(models.Batch.test_id)
-        .where(models.Batch.worker_id == worker_id)
-        .order_by(models.Batch.id.desc())
-        .limit(1)
+async def datagen_batches_playing(
+    db: AsyncSession, now: datetime, *, worker_id: uuid.UUID | None = None
+) -> list[models.DatagenBatch]:
+    """The Datagen runs' Batches being played now, by the same rule as `batches_playing`,
+    oldest first; only `worker_id`'s when given."""
+    batch = models.DatagenBatch
+    playing = select(batch).where(
+        batch.lease_expires_at > now,
+        ~batch.superseded,
+        batch.chunks_accepted < func.cardinality(batch.chunks),
     )
-    return None if test_id is None else WorkId(WorkKind.TEST, test_id)
+    if worker_id is not None:
+        playing = playing.where(batch.worker_id == worker_id)
+    return list(await db.scalars(playing.order_by(batch.id)))
+
+
+async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:
+    """The work of the worker's newest Batch of either kind, which it may still be playing
+    or have just finished; None before its first."""
+    newest: list[tuple[int, WorkId]] = []
+    for kind, batch_id, work_id, played_by in (
+        (WorkKind.TEST, models.Batch.id, models.Batch.test_id, models.Batch.worker_id),
+        (
+            WorkKind.DATAGEN,
+            models.DatagenBatch.id,
+            models.DatagenBatch.run_id,
+            models.DatagenBatch.worker_id,
+        ),
+    ):
+        row = (
+            await db.execute(
+                select(batch_id, work_id)
+                .where(played_by == worker_id)
+                .order_by(batch_id.desc())
+                .limit(1)
+            )
+        ).first()
+        if row is not None:
+            newest.append((row[0], WorkId(kind, row[1])))
+    # Batches of both kinds take their IDs from one sequence.
+    return max(newest, key=lambda batch: batch[0])[1] if newest else None
 
 
 def by_test(batches: Iterable[models.Batch]) -> dict[int, list[models.Batch]]:

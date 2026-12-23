@@ -33,6 +33,7 @@ from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
+from plyforge.training_data import record_chunk, renew_lease
 from plyforge.workers import (
     SERVER_VERSION,
     offer_batch,
@@ -45,11 +46,13 @@ from plyforge_protocol import (
     FILE_SIZE_HEADER,
     SERVER_VERSION_HEADER,
     SHA256_PATTERN,
+    Batch,
     BatchOffer,
     BatchRequest,
     BenchFailure,
     BenchReply,
     BenchReport,
+    DatagenReport,
     Failure,
     Hello,
     ProblemType,
@@ -113,7 +116,7 @@ async def request_batch(
     body: BatchRequest, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> BatchOffer:
     offer = await offer_batch(db, services, worker, body)
-    if offer.batch is not None:
+    if isinstance(offer.batch, Batch):
         await publish_test(db, services, offer.batch.test_id)
     return offer
 
@@ -146,8 +149,23 @@ async def failure(
 
 @router.post("/batch/{batch_id}/report")
 async def report(
-    batch_id: int, body: Report, worker: CurrentWorker, db: Db, services: ServicesDep
+    batch_id: int,
+    body: Report | DatagenReport,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
 ) -> ReportReply:
+    other_kind = models.Batch if isinstance(body, DatagenReport) else models.DatagenBatch
+    mistaken = await db.get(other_kind, batch_id)
+    # Another worker's Batch is refused below, as one that doesn't exist is.
+    if mistaken is not None and mistaken.worker_id == worker.id:
+        raise Problem(
+            HTTPStatus.UNPROCESSABLE_CONTENT,
+            ProblemType.REPORT_INVALID,
+            "Report results on a test's Batch, and none on a Datagen run's.",
+        )
+    if isinstance(body, DatagenReport):
+        return await renew_lease(db, services, worker, batch_id)
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -162,6 +180,28 @@ async def upload_pgn(
     test_id = await record_upload(db, services, worker, batch_id, request.stream())
     await publish_test(db, services, test_id)
     await prune_pgns(db, services)
+
+
+@router.put("/batch/{batch_id}/chunks/{index}")
+async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
+    *,
+    batch_id: int,
+    index: int,
+    request: Request,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
+) -> ReportReply:
+    """A finished Chunk of a datagen Batch, as one viriformat file."""
+    return await record_chunk(
+        db,
+        services,
+        worker,
+        batch_id,
+        index,
+        body=request.stream(),
+        content_length=request.headers.get("content-length"),
+    )
 
 
 async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:

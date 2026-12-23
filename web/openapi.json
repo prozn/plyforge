@@ -164,6 +164,7 @@
           "test.worker_blocked",
           "test.worker_unblocked",
           "test.pgns_deleted",
+          "datagen_run.created",
           "engine.created",
           "engine.edited",
           "engine.archived",
@@ -345,6 +346,7 @@
         "description": "The kind of thing an audit entry is about.",
         "enum": [
           "test",
+          "datagen_run",
           "engine",
           "instance",
           "user",
@@ -1366,6 +1368,206 @@
         "title": "CredentialSet",
         "type": "object"
       },
+      "DatagenRun": {
+        "description": "Work that has workers play an Engine's own self-play games, in Chunks, and keeps\ntheir positions as Training data. It is scheduled like a Test but is not one.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "build_profile": {
+            "title": "Build Profile",
+            "type": "string"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_bytes": {
+            "title": "Data Bytes",
+            "type": "integer"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "extra_args": {
+            "title": "Extra Args",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "games_per_chunk": {
+            "title": "Games Per Chunk",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
+          "target_positions": {
+            "title": "Target Positions",
+            "type": "integer"
+          },
+          "throughput": {
+            "title": "Throughput",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "engine",
+          "author",
+          "revision",
+          "build_profile",
+          "network",
+          "target_positions",
+          "games_per_chunk",
+          "extra_args",
+          "priority",
+          "throughput",
+          "chunks",
+          "games",
+          "positions",
+          "data_bytes",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "DatagenRun",
+        "type": "object"
+      },
+      "DatagenRunCreate": {
+        "additionalProperties": false,
+        "description": "A Datagen run to create: an Engine, by slug, one Revision of it, and how many\npositions its Training data should reach.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "build_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Profile"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "games_per_chunk": {
+            "default": 250,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Games Per Chunk",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Ref",
+            "type": "string"
+          },
+          "target_positions": {
+            "maximum": 100000000000.0,
+            "minimum": 1.0,
+            "title": "Target Positions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "engine",
+          "ref",
+          "target_positions"
+        ],
+        "title": "DatagenRunCreate",
+        "type": "object"
+      },
       "DefaultKind": {
         "description": "The layer of defaults that names a Book.",
         "enum": [
@@ -2169,6 +2371,32 @@
             ],
             "title": "Credential Set At"
           },
+          "datagen_build_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Build Profile"
+          },
+          "datagen_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Command"
+          },
+          "datagen_extra_args": {
+            "title": "Datagen Extra Args",
+            "type": "string"
+          },
           "default_base_ref": {
             "title": "Default Base Ref",
             "type": "string"
@@ -2233,7 +2461,10 @@
           "forks",
           "credential_set_at",
           "archived_at",
-          "tests"
+          "tests",
+          "datagen_command",
+          "datagen_extra_args",
+          "datagen_build_profile"
         ],
         "title": "Engine",
         "type": "object"
@@ -2459,8 +2690,47 @@
       },
       "EngineUpdate": {
         "additionalProperties": false,
-        "description": "The settings to change; those left out stay. A new slug leaves the old one leading\nto the Engine. A new repo URL is cloned before it is saved.",
+        "description": "The settings to change; those left out stay. A new slug leaves the old one leading\nto the Engine. A new repo URL is cloned before it is saved. `datagen_command` null\ntakes no more Datagen runs, and `datagen_build_profile` null leaves them the default\nBuild profile.",
         "properties": {
+          "datagen_build_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Build Profile"
+          },
+          "datagen_command": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Command"
+          },
+          "datagen_extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Extra Args"
+          },
           "default_base_ref": {
             "anyOf": [
               {
@@ -6290,7 +6560,7 @@
         "type": "object"
       },
       "TestNetwork": {
-        "description": "A side's Network, by the hash the test was created with. Its name is the\nNetwork's own, from its Engine.",
+        "description": "A side's Network, or a Datagen run's, by the hash the test or run was created with.\nIts name is the Network's own, from its Engine.",
         "properties": {
           "name": {
             "title": "Name",
@@ -9590,6 +9860,159 @@
         ]
       }
     },
+    "/api/v1/datagen-runs": {
+      "post": {
+        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Approvers only.",
+        "operationId": "create_datagen_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}": {
+      "get": {
+        "operationId": "get_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/training-data": {
+      "get": {
+        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going.",
+        "operationId": "download_training_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Download Training Data",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
     "/api/v1/engines": {
       "get": {
         "description": "Engines by name. The test form lists only those not archived.",
@@ -9775,7 +10198,7 @@
         ]
       },
       "patch": {
-        "description": "Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its\nOwners and approvers may. A repo on another host drops the read credential, which is\nnever sent to another host: set one for the new host afterwards.",
+        "description": "Rename an Engine, change its repo URL, default Base ref, Reference NPS or datagen\nsettings. Its Owners and approvers may. A repo on another host drops the read\ncredential, which is never sent to another host: set one for the new host afterwards.",
         "operationId": "update_engine",
         "parameters": [
           {
@@ -11070,7 +11493,7 @@
     },
     "/api/v1/engines/{slug}/profiles/{name}": {
       "delete": {
-        "description": "Delete a Build profile no test uses. The default profile stays.",
+        "description": "Delete a Build profile no test or Datagen run uses. The default profile stays.",
         "operationId": "delete_build_profile",
         "parameters": [
           {

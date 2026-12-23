@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, select, update
 
-from plyforge import audit, fairness, models, pace, stats, tuning
+from plyforge import audit, chunks, fairness, models, pace, stats, tuning
 from plyforge.books import BookSnapshot
 from plyforge.builds import BuildSnapshot
 from plyforge.credentials import credential_for
@@ -38,10 +38,12 @@ from plyforge_protocol import (
     Capabilities,
     Compiled,
     CpuSet,
+    DatagenBatch,
     Disabled,
     Failure,
     FileFailure,
     Hello,
+    LeasedChunk,
     NetworkSpec,
     PairResults,
     Perturbation,
@@ -66,6 +68,8 @@ if TYPE_CHECKING:
     from plyforge.audit import Auditor
     from plyforge.fairness import WorkId
     from plyforge.services import Services
+
+    type AnyBatch = models.Batch | models.DatagenBatch
 
 SERVER_VERSION = version("plyforge")
 # A Batch's lease lasts this long after it is handed out or last reported on.
@@ -146,7 +150,7 @@ async def say_hello(
     worker.version = hello.version
     worker.protocol_version = PROTOCOL_VERSION
     worker.capabilities = hello.capabilities.model_dump(mode="json")
-    _seen(worker, now)
+    mark_seen(worker, now)
     if new:
         audit.record(
             db,
@@ -289,12 +293,12 @@ async def note_refused_protocol(
         return None
     changed = worker.protocol_version != protocol_version
     worker.protocol_version = protocol_version
-    _seen(worker, services.clock.now())
+    mark_seen(worker, services.clock.now())
     await db.commit()
     return worker.id if changed else None
 
 
-def _seen(worker: models.Worker, now: datetime) -> None:
+def mark_seen(worker: models.Worker, now: datetime) -> None:
     """Note that the worker called now, so it is online again if it had gone offline."""
     worker.last_seen_at = now
     worker.offline_announced = False
@@ -329,13 +333,15 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     last_up = await db.scalar(select(func.max(models.Worker.last_seen_at)))
     if last_up is None:
         return 0
-    extended = await db.scalars(
-        update(models.Batch)
-        .where(models.Batch.lease_expires_at > last_up, models.Batch.lease_expires_at < now)
-        .values(lease_expires_at=now + LEASE)
-        .returning(models.Batch.id)
-    )
-    count = len(extended.all())
+    count = 0
+    for batch in (models.Batch, models.DatagenBatch):
+        extended = await db.scalars(
+            update(batch)
+            .where(batch.lease_expires_at > last_up, batch.lease_expires_at < now)
+            .values(lease_expires_at=now + LEASE)
+            .returning(batch.id)
+        )
+        count += len(extended.all())
     await db.commit()
     return count
 
@@ -345,19 +351,37 @@ def _build_spec(engine: models.Engine, side: models.Side, test: models.Test) -> 
     the Engine's read credential where the side's repo is on the credential's host."""
     dev = side == models.Side.DEV
     build = BuildSnapshot.stored(test.dev_build if dev else test.base_build)
-    url = test.dev_repo_url if dev else test.base_repo_url
+    return _spec_of_commit(
+        engine,
+        build,
+        url=test.dev_repo_url if dev else test.base_repo_url,
+        ref=test.dev_ref if dev else test.base_ref,
+        sha=test.dev_sha if dev else test.base_sha,
+        network=_network_spec(test, side),
+    )
+
+
+def _spec_of_commit(  # noqa: PLR0913  # a commit, how it builds and with which Network
+    engine: models.Engine,
+    build: BuildSnapshot,
+    *,
+    url: str,
+    ref: str,
+    sha: str,
+    network: NetworkSpec | None,
+) -> BuildSpec:
     return BuildSpec(
         engine=engine.slug,
         repo_url=url,
         credential=credential_for(engine, url),
-        ref=test.dev_ref if dev else test.base_ref,
-        sha=test.dev_sha if dev else test.base_sha,
+        ref=ref,
+        sha=sha,
         build_dir=build.build_dir,
         make_targets=list(build.make_targets),
         make_variables=list(build.make_variables),
         compilers=list(build.compilers),
         cpu_flags=in_list_order(build.cpu_flags),
-        network=_network_spec(test, side),
+        network=network,
     )
 
 
@@ -367,9 +391,13 @@ def _network_spec(test: models.Test, side: models.Side) -> NetworkSpec | None:
     bundles its own."""
     dev = side == models.Side.DEV
     sha256 = test.dev_network_sha256 if dev else test.base_network_sha256
-    variable = BuildSnapshot.stored(
-        test.dev_build if dev else test.base_build
-    ).network_make_variable
+    return _network_for_build(
+        sha256, BuildSnapshot.stored(test.dev_build if dev else test.base_build)
+    )
+
+
+def _network_for_build(sha256: str | None, build: BuildSnapshot) -> NetworkSpec | None:
+    variable = build.network_make_variable
     if sha256 is None or variable is None:
         return None
     return NetworkSpec(sha256=sha256, make_variable=variable)
@@ -442,6 +470,9 @@ async def _threads_playing(
     Batch being played counts as its Lane's threads, idle ones included."""
     threads: Counter[WorkId] = Counter()
     for batch in await pace.batches_playing(db, now):
+        if batch.worker_id != worker.id:
+            threads[batch.work] += batch.lane_threads
+    for batch in await pace.datagen_batches_playing(db, now):
         if batch.worker_id != worker.id:
             threads[batch.work] += batch.lane_threads
     return threads
@@ -525,31 +556,78 @@ async def _disabled_offer(
     await db.refresh(worker)
     if (disabled := await disabled_notice(db, worker)) is None:
         return None
-    _seen(worker, now)
+    mark_seen(worker, now)
     await db.commit()
     return BatchOffer(
         retry_after=DISABLED_RETRY_SECONDS * _random.uniform(0.9, 1.1), disabled=disabled
     )
 
 
+@dataclass(frozen=True)
+class _Asking:
+    """A worker asking for a Batch: what it can do, the CPUs free now, and the Batches it
+    left, which a new lease supersedes."""
+
+    worker: models.Worker
+    capabilities: Capabilities
+    free: CpuSet
+    left: Sequence[AnyBatch]
+    batch_minutes: int
+    now: datetime
+
+
+async def _offered_tests(
+    db: AsyncSession, worker: models.Worker, capabilities: Capabilities, now: datetime
+) -> list[models.Test]:
+    """The open tests with free pairs that the worker can play and isn't Blocked from."""
+    blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
+    open_tests = await db.scalars(
+        select(models.Test).where(
+            models.Test.state.in_(models.OPEN_STATES), models.Test.id.not_in(blocked)
+        )
+    )
+    pins = pins_of(worker)
+    return [
+        test
+        for test in open_tests.all()
+        if not unmet(capabilities, Requirements.of_test(test), pins)
+        and first_free_pairs(test, now, 1) is not None
+    ]
+
+
+async def _offered_runs(
+    db: AsyncSession, worker: models.Worker, capabilities: Capabilities
+) -> list[models.DatagenRun]:
+    """The open Datagen runs the worker can build. One always has free Chunks."""
+    open_runs = await db.scalars(
+        select(models.DatagenRun).where(models.DatagenRun.state.in_(models.OPEN_STATES))
+    )
+    pins = pins_of(worker)
+    return [
+        run
+        for run in open_runs.all()
+        if not unmet(capabilities, Requirements.of_datagen_run(run), pins)
+    ]
+
+
 async def offer_batch(
     db: AsyncSession, services: Services, worker: models.Worker, request: BatchRequest
 ) -> BatchOffer:
-    """Lease the worker, on a Lane of its free CPUs, the lowest free pairs of the test
-    the fairness rule picks among those with free pairs, leaving out the tests it is
-    Blocked from and those it can't play. Should a report finish that test first, the
-    next test in the rule's order is leased instead.
+    """Lease the worker, on a Lane of its free CPUs, the lowest free pairs of the test, or
+    Chunks of the Datagen run, that the fairness rule picks among those with some free,
+    leaving out the tests it is Blocked from and the work it can't play. Should a report
+    finish that first, the next in the rule's order is leased instead.
 
-    A worker plays one test at a time: until all its CPUs are free and it names no live
-    Batch as playing, it is leased only more of the test its other Lanes play, and only
+    A worker plays one piece of work at a time: until all its CPUs are free and it names no
+    live Batch as playing, it is leased only more of the test its other Lanes play, and only
     while the rule still picks that one.
     The lease supersedes the Batches the request doesn't name as playing.
 
-    Offers take turns, so each ranks the tests with every earlier offer's lease in
-    place. Reports don't wait for offers; an offer waits for a report's lock on a test
-    rather than skip it, so a busy test never loses a worker to a lower priority.
+    Offers take turns, so each ranks the work with every earlier offer's lease in
+    place. Reports don't wait for offers; an offer waits for a report's lock on a test or
+    run rather than skip it, so busy work never loses a worker to a lower priority.
     Another Lane of the worker may be reporting, so like a report this writes the
-    worker's row only once it holds the test's lock.
+    worker's row only once it holds the work's lock.
 
     A disabled worker gets no Batch, and is told to ask again in about 5 minutes."""
     await db.execute(select(func.pg_advisory_xact_lock(_OFFER_LOCK)))
@@ -560,75 +638,143 @@ async def offer_batch(
     settings = await db.get_one(models.InstanceSettings, 1)
     capabilities = Capabilities.model_validate(worker.capabilities)
     free = _free_cpus(capabilities, request.free)
-    pins = pins_of(worker)
-    blocked = select(models.TestBlock.test_id).where(models.TestBlock.worker_id == worker.id)
-    open_tests = await db.scalars(
-        select(models.Test).where(
-            models.Test.state.in_(models.OPEN_STATES), models.Test.id.not_in(blocked)
-        )
-    )
-    tests = [
-        test
-        for test in open_tests.all()
-        if not unmet(capabilities, Requirements.of_test(test), pins)
-        and first_free_pairs(test, now, 1) is not None
-    ]
     threads = await _threads_playing(db, worker, now)
     current = await pace.current_work(db, worker.id)
+    offered: list[models.Test | models.DatagenRun] = [
+        *await _offered_tests(db, worker, capabilities, now),
+        *await _offered_runs(db, worker, capabilities),
+    ]
     candidates = [
-        fairness.Candidate(test.work, test.priority, test.throughput, threads[test.work])
-        for test in tests
+        fairness.Candidate(work.work, work.priority, work.throughput, threads[work.work])
+        for work in offered
     ]
     order = fairness.offer_order(candidates, capabilities.threads, current)
-    live = await pace.batches_playing(db, now, worker_ids=[worker.id])
+    live: list[AnyBatch] = [
+        *await pace.batches_playing(db, now, worker_ids=[worker.id]),
+        *await pace.datagen_batches_playing(db, now, worker_id=worker.id),
+    ]
     playing = [batch for batch in live if batch.id in request.playing]
     if playing or free.threads < capabilities.threads:
         # Other Lanes play, even if the instance no longer counts their Batches.
         order = [work for work in order[:1] if any(b.work == work for b in playing)]
+    asking = _Asking(
+        worker=worker,
+        capabilities=capabilities,
+        free=free,
+        left=[batch for batch in live if batch not in playing],
+        batch_minutes=settings.batch_minutes,
+        now=now,
+    )
     for work in order:
-        # Every kind of work so far is a test.
-        test = await _lock_open_test(db, work.id, worker.id)
-        if test is None:
-            continue
-        # Again, now that another Lane's report can't be ending the worker's leases here.
-        if (disabled := await _disabled_offer(db, worker, now)) is not None:
-            return disabled
-        lane = _lane_for(test, capabilities, free)
-        if lane is None:
-            continue
-        slots = lane.concurrency
-        limit = slots * pairs_per_slot(test, worker.id, slots, settings.batch_minutes)
-        if test.spsa is not None:
-            limit = tuning.batch_pairs(test.spsa, limit)
-        pairs = first_free_pairs(test, now, limit)
-        if pairs is not None:
-            await _supersede(db, [batch for batch in live if batch not in playing])
-            batch = models.Batch(
-                test_id=test.id,
-                worker_id=worker.id,
-                pair_start=pairs.start,
-                pair_count=len(pairs),
-                concurrency=slots,
-                lane_threads=lane.cpus.threads,
-                lane_cpus=lane.cpus.cpu_list,
-                created_at=now,
-                lease_expires_at=now + LEASE,
-                results=PairResults.empty(),
-                endings={},
-            )
-            _seen(worker, now)
-            return await _lease(db, services, test, batch, lane.cpus)
-    _seen(worker, now)
+        match work.kind:
+            case fairness.WorkKind.TEST:
+                offer = await _offer_pairs(db, services, asking, work.id)
+            case fairness.WorkKind.DATAGEN:
+                offer = await _offer_chunks(db, asking, work.id)
+        if offer is not None:
+            return offer
+    mark_seen(worker, now)
     await db.commit()
     return BatchOffer(retry_after=IDLE_RETRY_SECONDS * _random.uniform(0.8, 1.2))
 
 
-async def _supersede(db: AsyncSession, batches: Iterable[models.Batch]) -> None:
+async def _offer_pairs(
+    db: AsyncSession, services: Services, asking: _Asking, test_id: int
+) -> BatchOffer | None:
+    """A Batch of the test, or what a disabled worker is offered; None if the test can't
+    lease one now after all."""
+    worker, now = asking.worker, asking.now
+    test = await _lock_open_test(db, test_id, worker.id)
+    if test is None:
+        return None
+    # Again, now that another Lane's report can't be ending the worker's leases here.
+    if (disabled := await _disabled_offer(db, worker, now)) is not None:
+        return disabled
+    lane = _lane_for(test, asking.capabilities, asking.free)
+    if lane is None:
+        return None
+    slots = lane.concurrency
+    limit = slots * pairs_per_slot(test, worker.id, slots, asking.batch_minutes)
+    if test.spsa is not None:
+        limit = tuning.batch_pairs(test.spsa, limit)
+    pairs = first_free_pairs(test, now, limit)
+    if pairs is None:
+        return None
+    await _supersede(db, asking.left)
+    batch = models.Batch(
+        test_id=test.id,
+        worker_id=worker.id,
+        pair_start=pairs.start,
+        pair_count=len(pairs),
+        concurrency=slots,
+        lane_threads=lane.cpus.threads,
+        lane_cpus=lane.cpus.cpu_list,
+        created_at=now,
+        lease_expires_at=now + LEASE,
+        results=PairResults.empty(),
+        endings={},
+    )
+    mark_seen(worker, now)
+    return await _lease(db, services, test, batch, lane.cpus)
+
+
+async def _offer_chunks(db: AsyncSession, asking: _Asking, run_id: int) -> BatchOffer | None:
+    """A Batch of the Datagen run's Chunks, on every CPU the worker has, or what a disabled
+    worker is offered; None if the run or the worker can't take one now after all."""
+    worker, now, lane = asking.worker, asking.now, asking.free
+    run = await db.scalar(
+        select(models.DatagenRun)
+        .where(models.DatagenRun.id == run_id, models.DatagenRun.state.in_(models.OPEN_STATES))
+        .with_for_update(of=models.DatagenRun)
+        .execution_options(populate_existing=True)
+    )
+    if run is None:
+        return None
+    # Again, as for a test: a Chunk's upload may have been ending the worker's leases here.
+    if (disabled := await _disabled_offer(db, worker, now)) is not None:
+        return disabled
+    if lane.threads < asking.capabilities.threads:
+        return None
+    limit = await chunks.batch_chunks(db, run, worker.id, lane.threads, asking.batch_minutes)
+    await _supersede(db, asking.left)
+    batch = models.DatagenBatch(
+        run_id=run.id,
+        worker_id=worker.id,
+        chunks=await chunks.free_chunks(db, run, now, limit),
+        lane_threads=lane.threads,
+        lane_cpus=lane.cpu_list,
+        created_at=now,
+        lease_expires_at=now + LEASE,
+    )
+    db.add(batch)
+    run.state = models.TestState.RUNNING
+    mark_seen(worker, now)
+    await db.flush()  # the Batch gets its ID
+    build = BuildSnapshot.stored(run.build)
+    network = _network_for_build(run.network_sha256, build)
+    offer = DatagenBatch(
+        id=batch.id,
+        run_id=run.id,
+        lane=lane,
+        build=_spec_of_commit(
+            run.engine, build, url=run.repo_url, ref=run.ref, sha=run.sha, network=network
+        ),
+        command=run.command,
+        extra_args=run.extra_args,
+        games_per_chunk=run.games_per_chunk,
+        chunks=[LeasedChunk(index=i, seed=chunks.seed(run.id, i)) for i in batch.chunks],
+        lease_seconds=LEASE.total_seconds(),
+        files=[] if network is None else [network.sha256],
+    )
+    await db.commit()
+    return BatchOffer(batch=offer)
+
+
+async def _supersede(db: AsyncSession, batches: Iterable[AnyBatch]) -> None:
     """Note that their worker left the Batches for a newer one."""
     if ids := [batch.id for batch in batches]:
-        await db.execute(
-            update(models.Batch).where(models.Batch.id.in_(ids)).values(superseded=True)
-        )
+        for batch in (models.Batch, models.DatagenBatch):
+            await db.execute(update(batch).where(batch.id.in_(ids)).values(superseded=True))
 
 
 async def _lease(
@@ -806,7 +952,7 @@ def _record_end(
     audit.record_test_event(db, now, action, test, details)
 
 
-def _no_such_batch() -> Problem:
+def no_such_batch() -> Problem:
     return Problem(
         HTTPStatus.NOT_FOUND, ProblemType.BATCH_NOT_FOUND, "This worker has no such Batch."
     )
@@ -827,16 +973,16 @@ async def workers_batch(
         )
     )
     if test_id is None:
-        raise _no_such_batch()
+        raise no_such_batch()
     # Offers hold the test's lock while they decide which leases ran out, so read the
     # clock only once holding it: a lease an offer already reissued stays expired.
     test = await db.get(models.Test, test_id, with_for_update=True, populate_existing=True)
     batch = await db.get(models.Batch, batch_id, with_for_update=True, populate_existing=True)
     if test is None or batch is None:  # deleted, perhaps while this waited
-        raise _no_such_batch()
+        raise no_such_batch()
     await db.refresh(worker)
     now = services.clock.now()
-    _seen(worker, now)
+    mark_seen(worker, now)
     return batch, test, now
 
 
