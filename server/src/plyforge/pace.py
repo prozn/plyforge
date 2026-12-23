@@ -1,6 +1,7 @@
-"""Which Batches workers are playing now, how fast they play, and so when a test will
-finish (ADR 0004)."""
+"""Which Batches workers are playing now, how fast they play, and so when a test or a
+Datagen run will finish (ADR 0004)."""
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -45,16 +46,22 @@ async def batches_playing(
 
 
 async def datagen_batches_playing(
-    db: AsyncSession, now: datetime, *, worker_id: uuid.UUID | None = None
+    db: AsyncSession,
+    now: datetime,
+    *,
+    run_ids: Collection[int] | None = None,
+    worker_id: uuid.UUID | None = None,
 ) -> list[models.DatagenBatch]:
     """The Datagen runs' Batches being played now, by the same rule as `batches_playing`,
-    oldest first; only `worker_id`'s when given."""
+    oldest first; only those of `run_ids` and `worker_id`'s when given."""
     batch = models.DatagenBatch
     playing = select(batch).where(
         batch.lease_expires_at > now,
         ~batch.superseded,
         batch.chunks_accepted < func.cardinality(batch.chunks),
     )
+    if run_ids is not None:
+        playing = playing.where(batch.run_id.in_(run_ids))
     if worker_id is not None:
         playing = playing.where(batch.worker_id == worker_id)
     return list(await db.scalars(playing.order_by(batch.id)))
@@ -148,3 +155,61 @@ def eta_seconds(
     if rate <= 0:
         return None
     return remaining_pairs / rate
+
+
+# How many of a Datagen run's newest Batches with an accepted Chunk show its recent pace.
+RECENT_BATCHES = 20
+
+
+async def datagen_thread_rates(db: AsyncSession, run_ids: Collection[int]) -> dict[int, float]:
+    """The Chunks a second one thread has lately played of each of the Datagen runs; a run
+    with no accepted Chunk is left out.
+
+    A Batch's threads play a Chunk each at a time, so one that has given in k Chunks on t
+    threads is in its round k / t, rounded up, and each round took its share of the time to
+    the latest Chunk. Counting Chunks alone would make a run look slow while the rest of a
+    round is on its way."""
+    batch, chunk = models.DatagenBatch, models.DatagenChunk
+    numbered = (
+        select(
+            batch.id,
+            func.row_number().over(partition_by=batch.run_id, order_by=batch.id.desc()).label("n"),
+        )
+        .where(batch.run_id.in_(run_ids), batch.chunks_accepted > 0)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(
+            batch.run_id,
+            batch.lane_threads,
+            batch.chunks_accepted,
+            func.extract("epoch", func.max(chunk.accepted_at) - batch.created_at),
+        )
+        .join(numbered, numbered.c.id == batch.id)
+        .join(chunk, chunk.batch_id == batch.id)
+        .where(numbered.c.n <= RECENT_BATCHES)
+        .group_by(batch.id)
+    )
+    played: dict[int, tuple[int, float]] = {}
+    for run_id, threads, chunks, seconds in rows:
+        thread_chunks, thread_seconds = played.get(run_id, (0, 0.0))
+        rounds = math.ceil(chunks / threads)
+        played[run_id] = (
+            thread_chunks + threads * rounds,
+            thread_seconds + threads * float(seconds),
+        )
+    return {run_id: chunks / seconds for run_id, (chunks, seconds) in played.items() if seconds > 0}
+
+
+def datagen_eta_seconds(
+    run: models.DatagenRun, chunks_per_thread_second: float | None, threads: int
+) -> float | None:
+    """How long the run's `threads` threads playing now need for the positions it still
+    wants, at the positions a game has held so far; None when it can't tell."""
+    if run.state != models.TestState.RUNNING or not run.positions or not run.games:
+        return None
+    if chunks_per_thread_second is None or not threads:
+        return None
+    games_per_second = threads * chunks_per_thread_second * run.games_per_chunk
+    remaining_games = (run.target_positions - run.positions) * run.games / run.positions
+    return remaining_games / games_per_second

@@ -972,8 +972,9 @@ class DatagenBlock(Model):
     """Why a worker is shut out of a Datagen run, until it restarts."""
 
     worker_id: uuid.UUID
-    # The worker's name.
+    # The worker's name, and the member whose worker token it connects with.
     worker: str
+    owner: str
     reason: DatagenBlockReason
     # A bench mismatch: the bench expected (None when the run had none yet and the threads
     # disagreed) and the one each thread reported.
@@ -985,6 +986,12 @@ class DatagenBlock(Model):
     # A file the worker couldn't fetch, or whose SHA-256 didn't match: its SHA-256.
     file: str | None
     since: datetime
+
+    def public_view(self) -> DatagenBlock:
+        # As a test's Block: worker-reported details may contain paths or a log excerpt.
+        return self.model_copy(
+            update={"worker": public_worker_name(self.owner, self.worker_id), "detail": None}
+        )
 
 
 class DatagenLog(Model):
@@ -1017,10 +1024,29 @@ class DatagenRun(Model):
     games: int
     positions: int
     data_bytes: int
+    # The workers playing it now.
+    workers: int
+    # About how long until its positions reach the target, at its positions per game so
+    # far and the recent pace of the threads playing it (ADR 0004). None before its first
+    # Chunk, while no worker is playing it and once it has ended.
+    eta_seconds: float | None
     # The workers Blocked from it, the first Blocked first.
     blocks: list[DatagenBlock]
     created_at: datetime
     finished_at: datetime | None
+
+    def public_view(self, *, private: bool) -> DatagenRun:
+        """What visitors see; `private` for a run of a private repository."""
+        return self.model_copy(
+            update={
+                "revision": self.revision.public_view() if private else self.revision,
+                "blocks": [block.public_view() for block in self.blocks],
+            }
+        )
+
+
+class DatagenRunPage(Page[DatagenRun]):
+    pass
 
 
 class TestPgns(Model):
@@ -1374,8 +1400,18 @@ class WorkerUpdated(Model):
     worker_id: uuid.UUID
 
 
-# What the instance's event stream sends: every test's events, and the workers'.
-InstanceEvent = Annotated[TestUpdated | TestDeleted | WorkerUpdated, Field(discriminator="type")]
+class DatagenRunUpdated(Model):
+    """A Datagen run changed, as when a Chunk of it was accepted."""
+
+    type: Literal["datagen_run.updated"] = "datagen_run.updated"
+    run: DatagenRun
+
+
+# What the instance's event stream sends: every test's and Datagen run's events, and the
+# workers'.
+InstanceEvent = Annotated[
+    TestUpdated | TestDeleted | DatagenRunUpdated | WorkerUpdated, Field(discriminator="type")
+]
 
 
 class SideValues(Model):

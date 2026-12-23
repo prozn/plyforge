@@ -95,6 +95,8 @@ async def test_an_approver_creates_a_datagen_run_with_the_engines_settings(
         "games": 0,
         "positions": 0,
         "data_bytes": 0,
+        "workers": 0,
+        "eta_seconds": None,
         "blocks": [],
         "created_at": "2026-01-01T12:00:00Z",
         "finished_at": None,

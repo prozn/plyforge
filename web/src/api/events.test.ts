@@ -1,7 +1,10 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { makeRun } from "@/testing/datagen";
 import {
   type EventSourceLike,
+  followDatagenRun,
+  followDatagenRuns,
   followInstance,
   followTest,
   followWorkers,
@@ -10,17 +13,22 @@ import {
   subscribe,
 } from "./events";
 import {
+  getGetDatagenRunQueryKey,
   getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
   getGetWorkerQueryKey,
   getGetWorkerTotalsQueryKey,
+  getListDatagenRunsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
   getListWorkersQueryKey,
 } from "./generated";
 import type {
+  DatagenRun,
+  DatagenRunPage,
+  DatagenRunUpdated,
   InstanceTotals,
   ResultsPoint,
   SpsaSample,
@@ -758,5 +766,83 @@ describe("followWorkers", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+function runUpdated(run: DatagenRun): DatagenRunUpdated {
+  return { type: "datagen_run.updated", run };
+}
+
+describe("followDatagenRun", () => {
+  it("refetches the run whenever the stream opens", async () => {
+    const queryClient = new QueryClient();
+    const key = getGetDatagenRunQueryKey(7);
+    const server = await answeringServer(queryClient, key, ["before", "after"]);
+    followDatagenRun(queryClient, 7, connect);
+
+    expect(source().url).toBe("/api/v1/datagen-runs/7/events");
+    source().open();
+
+    await vi.waitFor(() => expect(server.data()).toBe("after"));
+    server.stop();
+  });
+
+  it("replaces the cached run as its Chunks are accepted", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(getGetDatagenRunQueryKey(7), makeRun());
+    followDatagenRun(queryClient, 7, connect);
+    const later = makeRun({ chunks: 3, positions: 102_600 });
+
+    source().send(runUpdated(later));
+
+    expect(queryClient.getQueryData(getGetDatagenRunQueryKey(7))).toEqual(later);
+  });
+});
+
+describe("followDatagenRuns", () => {
+  const page = (...items: DatagenRun[]): DatagenRunPage => ({
+    items,
+    total: items.length,
+    limit: 50,
+    offset: 0,
+  });
+  const key = getListDatagenRunsQueryKey({ limit: 50, offset: 0 });
+
+  function following(...items: DatagenRun[]) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(key, page(...items));
+    followDatagenRuns(queryClient, connect);
+    return {
+      runs: () => queryClient.getQueryData<DatagenRunPage>(key)?.items,
+      stale: () => queryClient.getQueryState(key)?.isInvalidated,
+    };
+  }
+
+  it("patches a run the list shows, leaving the others and the tests' events alone", () => {
+    const other = makeRun({ id: 8 });
+    const list = following(other, makeRun());
+    const later = makeRun({ state: "finished", eta_seconds: null });
+
+    source().send(updated(makeTest()));
+    source().send(runUpdated(later));
+
+    expect(list.runs()).toEqual([other, later]);
+    expect(list.stale()).toBe(false);
+  });
+
+  it("refetches the list for a new run", () => {
+    const list = following(makeRun());
+
+    source().send(runUpdated(makeRun({ id: 9, state: "pending" })));
+
+    expect(list.stale()).toBe(true);
+  });
+
+  it("leaves the list alone for a running run on another page", () => {
+    const list = following(makeRun());
+
+    source().send(runUpdated(makeRun({ id: 1 })));
+
+    expect(list.stale()).toBe(false);
   });
 });

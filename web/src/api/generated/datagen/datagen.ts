@@ -25,6 +25,8 @@ import type {
   DatagenLog,
   DatagenRun,
   DatagenRunCreate,
+  DatagenRunPage,
+  ListDatagenRunsParams,
   ProblemDetail,
   ValidationProblemDetail,
 } from "../model/index";
@@ -80,6 +82,152 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListDatagenRunsUrl = (params?: ListDatagenRunsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/datagen-runs?${stringifiedParams}`
+    : `/api/v1/datagen-runs`;
+};
+
+/**
+ * The Datagen runs, newest first.
+ * @summary List Datagen Runs
+ */
+export const listDatagenRuns = async (
+  params?: ListDatagenRunsParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRunPage> => {
+  return apiFetch<DatagenRunPage>(getListDatagenRunsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListDatagenRunsQueryKey = (params?: ListDatagenRunsParams) => {
+  return [`/api/v1/datagen-runs`, ...(params ? [params] : [])] as const;
+};
+
+export const getListDatagenRunsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listDatagenRuns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListDatagenRunsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatagenRuns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListDatagenRunsQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listDatagenRuns>>> = ({ signal }) =>
+    listDatagenRuns(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listDatagenRuns>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ListDatagenRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listDatagenRuns>>>;
+export type ListDatagenRunsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The Datagen runs, newest first.
+ * @summary List Datagen Runs
+ */
+export function useListDatagenRuns<
+  TData = Awaited<ReturnType<typeof listDatagenRuns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params: undefined | ListDatagenRunsParams,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatagenRuns>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatagenRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listDatagenRuns>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Datagen runs, newest first.
+ * @summary List Datagen Runs
+ */
+export function useListDatagenRuns<
+  TData = Awaited<ReturnType<typeof listDatagenRuns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListDatagenRunsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatagenRuns>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatagenRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listDatagenRuns>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Datagen runs, newest first.
+ * @summary List Datagen Runs
+ */
+export function useListDatagenRuns<
+  TData = Awaited<ReturnType<typeof listDatagenRuns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListDatagenRunsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatagenRuns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The Datagen runs, newest first.
+ * @summary List Datagen Runs
+ */
+export function useListDatagenRuns<
+  TData = Awaited<ReturnType<typeof listDatagenRuns>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  params?: ListDatagenRunsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listDatagenRuns>>, TError, TData>>;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListDatagenRunsQueryOptions(params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getCreateDatagenRunUrl = () => {
   return `/api/v1/datagen-runs`;
@@ -292,6 +440,165 @@ export function useGetDatagenRun<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
   const queryOptions = getGetDatagenRunQueryOptions(runId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getStreamDatagenRunEventsUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/events`;
+};
+
+/**
+ * One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+ * among them. Refetch the run once the stream opens: events carry no IDs and are not
+ * replayed.
+ * @summary Stream Datagen Run Events
+ */
+export const streamDatagenRunEvents = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<string> => {
+  return apiFetch<string>(getStreamDatagenRunEventsUrl(runId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStreamDatagenRunEventsQueryKey = (runId: number) => {
+  return [`/api/v1/datagen-runs/${runId}/events`] as const;
+};
+
+export const getStreamDatagenRunEventsQueryOptions = <
+  TData = Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getStreamDatagenRunEventsQueryKey(runId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof streamDatagenRunEvents>>> = ({ signal }) =>
+    streamDatagenRunEvents(runId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: runId !== null && runId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type StreamDatagenRunEventsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof streamDatagenRunEvents>>
+>;
+export type StreamDatagenRunEventsQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+ * among them. Refetch the run once the stream opens: events carry no IDs and are not
+ * replayed.
+ * @summary Stream Datagen Run Events
+ */
+export function useStreamDatagenRunEvents<
+  TData = Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamDatagenRunEvents>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+ * among them. Refetch the run once the stream opens: events carry no IDs and are not
+ * replayed.
+ * @summary Stream Datagen Run Events
+ */
+export function useStreamDatagenRunEvents<
+  TData = Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+          TError,
+          Awaited<ReturnType<typeof streamDatagenRunEvents>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+ * among them. Refetch the run once the stream opens: events carry no IDs and are not
+ * replayed.
+ * @summary Stream Datagen Run Events
+ */
+export function useStreamDatagenRunEvents<
+  TData = Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+ * among them. Refetch the run once the stream opens: events carry no IDs and are not
+ * replayed.
+ * @summary Stream Datagen Run Events
+ */
+export function useStreamDatagenRunEvents<
+  TData = Awaited<ReturnType<typeof streamDatagenRunEvents>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof streamDatagenRunEvents>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getStreamDatagenRunEventsQueryOptions(runId, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

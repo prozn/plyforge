@@ -24,6 +24,7 @@ import type { BuildProfile, Engine, EngineUpdate } from "@/api/generated/model";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { itemLink } from "@/components/ui/link";
+import { NativeSelect } from "@/components/ui/native-select";
 import { CountedTitle, Panel } from "@/components/ui/panel";
 import {
   Table,
@@ -41,6 +42,7 @@ import { EngineBadges } from "./EngineBadges";
 import { EngineDefaults, Presets } from "./EngineDefaults";
 import {
   compilersLabel,
+  datagenProfile,
   makeCommand,
   mayEditEngine,
   mayRemoveOwner,
@@ -61,7 +63,7 @@ const RECENT_TESTS = 10;
 
 /**
  * An Engine's page, in three tabs: Overview (its repository and forks, recent tests and
- * Owners), Build profiles & Networks, and Default settings (test defaults and Presets).
+ * Owners), Build profiles & Networks, and Default settings (test defaults, Presets and datagen).
  * An archived Engine is read-only, apart from Unarchive and deleting its Networks.
  */
 export function EnginePage({ slug, tab = "overview" }: { slug: string; tab?: EngineTab }) {
@@ -190,6 +192,7 @@ function EngineDetails({ engine, tab }: { engine: Engine; tab: EngineTab }) {
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <EngineDefaults engine={engine} access={layerAccess} />
           <Presets engine={engine} access={layerAccess} />
+          <Datagen engine={engine} editable={editable} />
         </div>
       )}
     </div>
@@ -360,6 +363,121 @@ function EngineSettings({ engine, onDone }: { engine: Engine; onDone: () => void
         </Field>
       </div>
       <FormError error={mutation.error} />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={mutation.isPending}>
+          Save
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** How the Engine generates Training data: its datagen command, and what a Datagen run
+ * takes unless it says otherwise. Edit turns the panel into the form. */
+function Datagen({ engine, editable }: { engine: Engine; editable: boolean }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <Panel
+      title="Datagen"
+      hint="How workers run this Engine's own datagen for a Datagen run"
+      action={
+        editable && !editing && <HeadingAction onClick={() => setEditing(true)}>Edit</HeadingAction>
+      }
+    >
+      {editable && editing ? (
+        <DatagenSettings engine={engine} onDone={() => setEditing(false)} />
+      ) : engine.datagen_command === null ? (
+        <p className="text-muted-foreground text-sm">
+          Takes no Datagen runs: it has no datagen command.
+        </p>
+      ) : (
+        <dl className="grid gap-3">
+          <Row label="Command">
+            <span className="font-mono text-xs wrap-anywhere">{engine.datagen_command}</span>
+          </Row>
+          <Row label="Extra arguments">
+            <span className="font-mono text-xs wrap-anywhere">
+              {engine.datagen_extra_args || "None"}
+            </span>
+          </Row>
+          <Row label="Build profile">{datagenProfile(engine)?.name}</Row>
+        </dl>
+      )}
+    </Panel>
+  );
+}
+
+function DatagenSettings({ engine, onDone }: { engine: Engine; onDone: () => void }) {
+  const mutation = useEngineMutation(engine, (body: EngineUpdate) =>
+    updateEngine(engine.slug, body),
+  );
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    mutation.mutate(
+      {
+        datagen_command: String(form.get("datagen_command")).trim() || null,
+        datagen_extra_args: String(form.get("datagen_extra_args")).trim(),
+        datagen_build_profile: String(form.get("datagen_build_profile")) || null,
+      },
+      { onSuccess: onDone },
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4" aria-label="Edit datagen">
+      <Field
+        label="Command"
+        hint="Starts with {exe} and uses {games}, {out}, {seed} and {extra}. Leave it empty to take no Datagen runs."
+      >
+        {(id) => (
+          <Input
+            id={id}
+            name="datagen_command"
+            defaultValue={engine.datagen_command ?? ""}
+            placeholder="{exe} datagen {games} {out} --seed {seed} {extra}"
+            className="font-mono"
+          />
+        )}
+      </Field>
+      <Field label="Extra arguments" hint="Take the place of {extra}, unless a run gives its own.">
+        {(id) => (
+          <Input
+            id={id}
+            name="datagen_extra_args"
+            defaultValue={engine.datagen_extra_args}
+            className="font-mono"
+          />
+        )}
+      </Field>
+      <Field label="Build profile" hint="What a run builds, unless it picks another.">
+        {(id) => (
+          <NativeSelect
+            id={id}
+            name="datagen_build_profile"
+            defaultValue={engine.datagen_build_profile ?? ""}
+          >
+            <option value="">The Engine's default</option>
+            {engine.build_profiles.map((profile) => (
+              <option key={profile.name} value={profile.name}>
+                {profile.name}
+              </option>
+            ))}
+          </NativeSelect>
+        )}
+      </Field>
+      <FormError
+        error={mutation.error}
+        labels={{
+          datagen_command: "Command",
+          datagen_extra_args: "Extra arguments",
+          datagen_build_profile: "Build profile",
+        }}
+      />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={mutation.isPending}>
           Save

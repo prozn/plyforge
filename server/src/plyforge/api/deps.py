@@ -20,8 +20,10 @@ from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
 from plyforge.defaults import SchedulingSetting
 from plyforge.events import PublicStreamLimit
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.models import (
     ApiToken,
+    DatagenRun,
     Engine,
     EngineSlug,
     InstanceSettings,
@@ -321,6 +323,21 @@ def test_not_found(test_id: int) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
 
 
+def datagen_run_not_found(run_id: int) -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND, "datagen-run-not-found", f"There is no Datagen run {run_id}."
+    )
+
+
+async def _check_work(db: AsyncSession, work: WorkId) -> None:
+    """Refuse work that doesn't exist."""
+    if work.kind == WorkKind.TEST:
+        if await db.get(Test, work.id) is None:
+            raise test_not_found(work.id)
+    elif await db.get(DatagenRun, work.id) is None:
+        raise datagen_run_not_found(work.id)
+
+
 def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Problem:
     """Refuse a change to a test's or a layer's priority or throughput by someone who
     may not set it, located where the request gave it, so a form shows it beside the
@@ -340,7 +357,7 @@ type Events = ObjectReceiveStream[InstanceEvent]
 
 @asynccontextmanager
 async def _subscribe(
-    request: Request, response: Response, services: Services, test_id: int | None = None
+    request: Request, response: Response, services: Services, work: WorkId | None = None
 ) -> AsyncGenerator[Events]:
     """Admit and subscribe before sending headers, releasing the DB connection for
     the lifetime of the stream."""
@@ -348,8 +365,8 @@ async def _subscribe(
         async with services.database.session() as db:
             caller = await _authenticate(request, response, db, services)
             member = await _view_member(request, db, caller, opening_stream=True)
-            if test_id is not None and await db.get(Test, test_id) is None:
-                raise test_not_found(test_id)
+            if work is not None:
+                await _check_work(db, work)
             credential = None
             if caller is not None:
                 credential = (
@@ -359,7 +376,7 @@ async def _subscribe(
                 )
             try:
                 events = stack.enter_context(
-                    services.events.subscribe(test_id, credential, public=member is None)
+                    services.events.subscribe(work, credential, public=member is None)
                 )
             except PublicStreamLimit as error:
                 raise Problem(
@@ -373,8 +390,9 @@ async def _subscribe(
 async def subscribe_to_instance(
     request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
-    """Every test's events, from before the response starts until it ends, or the session
-    or API token it was opened with does, or, for a visitor, the Public view closes."""
+    """Every test's and Datagen run's events, from before the response starts until it ends,
+    or the session or API token it was opened with does, or, for a visitor, the Public view
+    closes."""
     async with _subscribe(request, response, services) as events:
         yield events
 
@@ -387,11 +405,22 @@ async def subscribe_to_test(
 ) -> AsyncIterator[Events]:
     """One test's events, from before the response starts, so the browser's refetch once
     the stream opens misses nothing. It ends as the instance's stream does."""
-    async with _subscribe(request, response, services, test_id) as events:
+    async with _subscribe(request, response, services, WorkId(WorkKind.TEST, test_id)) as events:
         yield events
 
 
 TestEvents = Annotated[Events, Depends(subscribe_to_test)]
+
+
+async def subscribe_to_datagen_run(
+    run_id: int, request: Request, response: Response, services: ServicesDep
+) -> AsyncIterator[Events]:
+    """One Datagen run's events, as `subscribe_to_test` gives a test's."""
+    async with _subscribe(request, response, services, WorkId(WorkKind.DATAGEN, run_id)) as events:
+        yield events
+
+
+DatagenRunEvents = Annotated[Events, Depends(subscribe_to_datagen_run)]
 
 
 async def _valid_worker_token(

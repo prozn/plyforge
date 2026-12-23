@@ -268,8 +268,8 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
 
 @router.get("/events", tags=["events"], response_class=EventSourceResponse)
 async def stream_events(events: InstanceEvents) -> AsyncIterable[InstanceEvent]:
-    """Every test's changes, and workers' changes no test event shows, as Server-Sent
-    Events. Refetch what you show once the stream opens: events carry no IDs and are not
+    """Every test's and Datagen run's changes, and workers' changes no test event shows, as
+    Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
     replayed."""
     async for event in events:
         yield event

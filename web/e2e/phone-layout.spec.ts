@@ -1,17 +1,9 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { admin, signIn } from "./admin";
-import { CSRF, createTest } from "./fixtures";
+import { CSRF, createTest, expectToFitTheScreen } from "./fixtures";
 
 // An iPhone-sized screen. Signing in first also proves the sign-in page fits.
 test.use({ viewport: { width: 390, height: 844 } });
-
-/** Whether the page is no wider than the screen, so nothing scrolls sideways. */
-async function expectToFitTheScreen(page: Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(0);
-}
 
 async function openMenu(page: Page) {
   await page.getByRole("button", { name: "Menu" }).click();
@@ -26,6 +18,7 @@ test("on a phone the navigation folds into a menu", async ({ page }) => {
   await openMenu(page);
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
     "Tests",
+    "Datagen",
     "Workers",
     "Leaderboard",
     "Settings",

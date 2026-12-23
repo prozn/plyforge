@@ -7,19 +7,25 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
+  getGetDatagenRunQueryKey,
   getGetInstanceTotalsQueryKey,
   getGetTestHistoryQueryKey,
   getGetTestQueryKey,
   getGetTestWorkersQueryKey,
   getGetWorkerQueryKey,
   getGetWorkerTotalsQueryKey,
+  getListDatagenRunsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
   getListWorkersQueryKey,
+  getStreamDatagenRunEventsUrl,
   getStreamEventsUrl,
   getStreamTestEventsUrl,
 } from "./generated";
 import type {
+  DatagenRun,
+  DatagenRunPage,
+  DatagenRunUpdated,
   ResultsPoint,
   SpsaSample,
   Test,
@@ -74,6 +80,18 @@ export function isTestDeleted(value: unknown): value is TestDeleted {
   );
 }
 
+/** Whether a payload is a `datagen_run.updated` event. */
+export function isDatagenRunUpdated(value: unknown): value is DatagenRunUpdated {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "datagen_run.updated" &&
+    "run" in value &&
+    typeof value.run === "object"
+  );
+}
+
 /** Whether a payload is a `worker.updated` event. */
 export function isWorkerUpdated(value: unknown): value is WorkerUpdated {
   return (
@@ -94,10 +112,10 @@ function isTestEvent(value: unknown): value is TestEvent {
 }
 
 /** Everything the instance's stream sends. */
-export type InstanceEvent = TestEvent | WorkerUpdated;
+export type InstanceEvent = TestEvent | DatagenRunUpdated | WorkerUpdated;
 
 function isInstanceEvent(value: unknown): value is InstanceEvent {
-  return isTestEvent(value) || isWorkerUpdated(value);
+  return isTestEvent(value) || isDatagenRunUpdated(value) || isWorkerUpdated(value);
 }
 
 /**
@@ -346,6 +364,54 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
   };
 }
 
+/** Keeps the cached Datagen run current while its stream is open. */
+export function followDatagenRun(
+  queryClient: QueryClient,
+  runId: number,
+  connect?: Connect,
+): () => void {
+  const key = getGetDatagenRunQueryKey(runId);
+  return subscribe(
+    getStreamDatagenRunEventsUrl(runId),
+    {
+      isEvent: isDatagenRunUpdated,
+      refresh: () => refetch(queryClient, key),
+      onEvent: ({ run }) => patch<DatagenRun>(queryClient, key, () => run),
+    },
+    connect,
+  );
+}
+
+/** Keeps every cached page of the Datagen list current while the stream is open. */
+export function followDatagenRuns(queryClient: QueryClient, connect?: Connect): () => void {
+  // A prefix of every page's key, so one call covers every cached page.
+  const lists = getListDatagenRunsQueryKey();
+  return subscribe(
+    getStreamEventsUrl(),
+    {
+      isEvent: isDatagenRunUpdated,
+      refresh: () => refetch(queryClient, lists),
+      onEvent: ({ run }) => {
+        if (queryClient.isFetching({ queryKey: lists }) > 0) {
+          refetch(queryClient, lists);
+          return;
+        }
+        let shown = false;
+        queryClient.setQueriesData<DatagenRunPage>({ queryKey: lists }, (page) => {
+          if (!page?.items.some((item) => item.id === run.id)) return page;
+          shown = true;
+          return { ...page, items: page.items.map((item) => (item.id === run.id ? run : item)) };
+        });
+        // Only a new run moves the pages, which list the newest first.
+        if (!shown && run.state === "pending") {
+          void queryClient.invalidateQueries({ queryKey: lists });
+        }
+      },
+    },
+    connect,
+  );
+}
+
 /**
  * Keeps the Workers table, its totals and, given `workerId`, that worker's page current
  * while the instance's stream is open. Events don't carry workers, and nearly any of
@@ -391,6 +457,18 @@ export function useLiveWorkers(workerId?: string) {
 export function useLiveTest(testId: number) {
   const queryClient = useQueryClient();
   useEffect(() => followTest(queryClient, testId), [queryClient, testId]);
+}
+
+/** Follows one Datagen run's stream while the calling component is mounted. */
+export function useLiveDatagenRun(runId: number) {
+  const queryClient = useQueryClient();
+  useEffect(() => followDatagenRun(queryClient, runId), [queryClient, runId]);
+}
+
+/** Follows the instance's stream for the Datagen list while mounted. */
+export function useLiveDatagenRuns() {
+  const queryClient = useQueryClient();
+  useEffect(() => followDatagenRuns(queryClient), [queryClient]);
 }
 
 /** Follows the instance's stream while the calling component is mounted. */
