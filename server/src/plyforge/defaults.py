@@ -225,8 +225,7 @@ class TestWideSettings(TypedDict, total=False):
     spsa_alpha: SpsaAlpha
     spsa_gamma: SpsaGamma
     a_ratio: ARatio
-    # The pairs each Perturbation covers; null for twice the concurrency of the Batch
-    # it goes out with.
+    # The pairs each Perturbation covers; null for the automatic size.
     pairs_per_perturbation: PairsPerPerturbation | None
     # The engine options an SPSA test tunes. Never an instance default: they belong to
     # an Engine.

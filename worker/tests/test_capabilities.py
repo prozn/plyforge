@@ -151,7 +151,6 @@ def test_multi_threaded_games_and_workers_without_a_list_are_not() -> None:
     assert "-use-affinity" not in unlisted
 
 
-@pytest.mark.anyio
 async def test_capabilities_report_the_cpu_list_in_use() -> None:
     cpus = [4, 6]
 
@@ -163,7 +162,6 @@ async def test_capabilities_report_the_cpu_list_in_use() -> None:
     assert machine.capabilities.cpu_list == cpus
 
 
-@pytest.mark.anyio
 async def test_relative_syzygy_directories_reach_fastchess_absolute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

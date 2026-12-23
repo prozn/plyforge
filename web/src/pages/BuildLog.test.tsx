@@ -1,34 +1,18 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BuildLog, User } from "@/api/generated/model";
 import { copyText } from "@/lib/clipboard";
-import { makeRouter } from "@/router";
+import { container, unmount } from "@/testing/dom";
+import { openPath } from "@/testing/page";
 
 vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn(async () => true) }));
 
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
-
 beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
   localStorage.clear();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
   vi.mocked(copyText).mockClear();
 });
 
@@ -55,26 +39,8 @@ function serve(buildLog: BuildLog = BUILD_LOG) {
   );
 }
 
-async function settle() {
-  for (let round = 0; round < 10; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-}
-
 async function openPage() {
-  window.history.pushState({}, "", "/tests/7/workers/w1/build-log");
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = makeRouter(queryClient);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  );
-  await settle();
+  await openPath("/tests/7/workers/w1/build-log");
 }
 
 const button = (label: string) =>
@@ -102,8 +68,7 @@ describe("the build log page", () => {
     expect(button("Wrap lines")?.getAttribute("aria-pressed")).toBe("true");
     expect(log()?.classList).toContain("whitespace-pre-wrap");
 
-    act(() => root.unmount());
-    root = createRoot(container);
+    unmount();
     await openPage();
 
     expect(button("Wrap lines")?.getAttribute("aria-pressed")).toBe("true");

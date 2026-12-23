@@ -1,63 +1,19 @@
-import { type APIRequestContext, expect, type Page, request, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { signIn } from "./admin";
-import { CSRF, createTest } from "./fixtures";
+import { createTest } from "./fixtures";
+import {
+  type Batch,
+  batchOf,
+  bench,
+  fakeWorker,
+  type Perturbation,
+  perturbationsReport,
+  SPSA_PARAMETERS,
+} from "./worker";
 
-type Perturbation = {
-  id: number;
-  pair_start: number;
-  pair_count: number;
-  parameters: { name: string; sign: number }[];
-};
-type Batch = {
-  id: number;
-  test_id: number;
-  pair_start: number;
-  concurrency: number;
-  perturbations: Perturbation[];
-};
-// The stub engine's bench on `main`, which both sides of the test play.
-const STUB_BENCH = 1234567;
 type Rgb = [number, number, number];
 // The first SPSA parameter's line: PALETTE[0] in TestCharts.tsx.
 const FIRST_PARAMETER: Rgb = [14, 165, 233];
-
-/** A worker that speaks the protocol by hand, so the test decides when it reports. */
-async function fakeWorker(baseURL: string, token: string): Promise<APIRequestContext> {
-  const worker = await request.newContext({
-    baseURL,
-    extraHTTPHeaders: {
-      Authorization: `Bearer ${token}`,
-      "X-Plyforge-Worker-Id": crypto.randomUUID(),
-      // PROTOCOL_VERSION in protocol/src/plyforge_protocol/__init__.py.
-      "X-Plyforge-Protocol-Version": "18",
-    },
-  });
-  const hello = await worker.post("/worker/hello", {
-    data: {
-      name: "e2e-fake",
-      version: "0.0.0",
-      capabilities: {
-        os: "linux",
-        arch: "x86_64",
-        threads: 1,
-        tools: { git: "2.53.0", make: "4.4.1", gcc: "15.2.0" },
-      },
-    },
-  });
-  await expect(hello).toBeOK();
-  return worker;
-}
-
-/** Benches the Batch as a worker does before playing it, at the stub's bench and 1M nps. */
-async function bench(worker: APIRequestContext, batch: Batch) {
-  const slots = (value: number) => Array.from({ length: batch.concurrency }, () => value);
-  const result = { nodes: slots(STUB_BENCH), nps: slots(1_000_000) };
-  const reply = await worker.post(`/worker/batch/${batch.id}/bench`, {
-    data: { dev: result, base: result },
-  });
-  expect(reply.ok()).toBe(true);
-  expect((await reply.json()).action).toBe("play");
-}
 
 /** A cumulative report of the Batch's first `pairs` pairs: Dev wins one game of each. */
 function report(batch: Batch, pairs: number) {
@@ -70,19 +26,6 @@ function report(batch: Batch, pairs: number) {
     draws: pairs,
     endings: { normal: 2 * pairs },
   };
-}
-
-/**
- * A Batch of the given test. The oldest test with free pairs gets each Batch, and
- * other specs leave tests behind, so take Batches until one is of this test.
- */
-async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch> {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const batch: Batch | null = (await (await worker.post("/worker/batch")).json()).batch;
-    if (batch === null) break;
-    if (batch.test_id === testId) return batch;
-  }
-  throw new Error(`the worker was never offered a Batch of test ${testId}`);
 }
 
 /** How many solid pixels of `colour` the canvas of the chart `testId` holds. */
@@ -138,15 +81,10 @@ function spsaImage(page: Page): Promise<string> {
     .evaluate((canvas) => (canvas instanceof HTMLCanvasElement ? canvas.toDataURL() : ""));
 }
 
-test("the test page updates live as a worker reports", async ({ page, baseURL }) => {
-  if (!baseURL) throw new Error("no baseURL; run `just e2e`");
+test("the test page updates live as a worker reports", async ({ page }) => {
   await signIn(page);
   const testId = await createTest(page);
-  const token = await page.request.post("/api/v1/worker-tokens", {
-    headers: CSRF,
-    data: { label: "e2e" },
-  });
-  const worker = await fakeWorker(baseURL, (await token.json()).token);
+  const worker = await fakeWorker(page);
 
   const batch = await batchOf(worker, testId);
   await bench(worker, batch);
@@ -180,36 +118,7 @@ test("the test page updates live as a worker reports", async ({ page, baseURL })
   await worker.dispose();
 });
 
-/** A cumulative report of whole Perturbations, Dev winning every pair of each. */
-function perturbationsReport(perturbations: Perturbation[]) {
-  const results = perturbations.map((p) => ({
-    id: p.id,
-    signs: Object.fromEntries(p.parameters.map(({ name, sign }) => [name, sign])),
-    pentanomial: [0, 0, 0, 0, p.pair_count],
-    wins: 2 * p.pair_count,
-    losses: 0,
-    draws: 0,
-  }));
-  const finished = perturbations.flatMap((p) =>
-    Array.from({ length: p.pair_count }, (_, i) => p.pair_start + i),
-  );
-  const pairs = finished.length;
-  return {
-    finished: finished.join(","),
-    pentanomial: [0, 0, 0, 0, pairs],
-    wins: 2 * pairs,
-    losses: 0,
-    draws: 0,
-    endings: { normal: 2 * pairs },
-    perturbations: results,
-  };
-}
-
-test("an SPSA test's page follows its Iterations and parameters live", async ({
-  page,
-  baseURL,
-}) => {
-  if (!baseURL) throw new Error("no baseURL; run `just e2e`");
+test("an SPSA test's page follows its Iterations and parameters live", async ({ page }) => {
   await signIn(page);
   const testId = await createTest(page, {
     type: "spsa",
@@ -217,19 +126,10 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
       tc: "10+0.1",
       iterations: 100,
       pairs_per_perturbation: 2,
-      parameters: [
-        { name: "Aggression", kind: "int", start: 100, min: 0, max: 200, c_end: 10, r_end: 0.002 },
-        // Its r_end differs from Aggression's, so their normalised lines never coincide
-        // and Scale, drawn last, can't hide Aggression's.
-        { name: "Scale", kind: "float", start: 1, min: 0.5, max: 1.5, c_end: 0.05, r_end: 0.004 },
-      ],
+      parameters: SPSA_PARAMETERS,
     },
   });
-  const token = await page.request.post("/api/v1/worker-tokens", {
-    headers: CSRF,
-    data: { label: "e2e-spsa" },
-  });
-  const worker = await fakeWorker(baseURL, (await token.json()).token);
+  const worker = await fakeWorker(page);
 
   const batch = await batchOf(worker, testId);
   await bench(worker, batch);
@@ -239,11 +139,14 @@ test("an SPSA test's page follows its Iterations and parameters live", async ({
   await expect(table.getByRole("row", { name: /Aggression/ })).toContainText("100");
   await page.evaluate(() => document.body.setAttribute("data-loaded-once", "yes"));
 
-  const [first, second] = batch.perturbations;
-  if (!first || !second) throw new Error("the Batch has fewer than two Perturbations");
+  const first = batch.perturbation;
+  if (!first) throw new Error("the Batch has no Perturbation");
   const reportOf = (perturbations: Perturbation[]) =>
     worker.post(`/worker/batch/${batch.id}/report`, { data: perturbationsReport(perturbations) });
-  expect((await reportOf([first])).ok()).toBe(true);
+  const reply = await reportOf([first]);
+  expect(reply.ok()).toBe(true);
+  const second: Perturbation | null = (await reply.json()).perturbation;
+  if (!second) throw new Error("the Batch has no second Perturbation");
   await expect(page.getByTestId("test-stats")).toContainText("Iterations: 2 of 100");
   // The first sample draws Aggression's line from Iteration 0.
   await expect.poll(() => pixelsOf(page, "spsa-chart", FIRST_PARAMETER)).toBeGreaterThan(0);

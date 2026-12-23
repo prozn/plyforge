@@ -46,7 +46,7 @@ async def _enable(browser: httpx2.AsyncClient, worker_id: str) -> httpx2.Respons
 
 
 async def _offer(worker: RawWorker) -> dict:
-    response = await worker.client.post("/worker/batch")
+    response = await worker.ask()
     assert response.status_code == HTTPStatus.OK, response.text
     return response.json()
 
@@ -124,7 +124,7 @@ async def test_a_re_enabled_worker_resumes_work_with_the_pairs_its_batch_gave_ba
     assert enabled.status_code == HTTPStatus.OK, enabled.text
     assert enabled.json()["disabled"] is None
     assert again is not None
-    assert again["pair_start"] == 12  # noqa: PLR2004  # the first pair not reported
+    assert again["pair_start"] == 12  # the first pair not reported
 
 
 async def test_nothing_re_enables_a_worker_by_itself(
@@ -416,6 +416,7 @@ async def test_an_owners_disable_queued_behind_an_approvers_finds_it_disabled(
             WORKER_ROW,
             lambda: _disable(instance.client, worker_id, "flaky RAM"),
             lambda: _disable(bob, worker_id, "taking it home"),
+            at="SELECT workers.id",
         )
         page = (await instance.client.get(f"/api/v1/workers/{worker_id}")).json()
 
@@ -435,8 +436,9 @@ async def test_a_batch_request_waiting_its_turn_sees_a_disable_made_meanwhile(
             offer, disabled = await race(
                 own_database,
                 OFFER_TURN,
-                lambda: worker.client.post("/worker/batch"),
+                worker.ask,
                 lambda: _disable(instance.client, worker_id),
+                at="SELECT pg_advisory_xact_lock",
             )
 
     assert disabled.status_code == HTTPStatus.OK, disabled.text
@@ -459,6 +461,7 @@ async def test_a_report_waiting_on_its_batch_sees_a_disable_made_meanwhile(
                 BATCH_ROW,
                 lambda: worker.report(batch["id"], **drawn_pairs("0-1", 2)),
                 lambda: _disable(instance.client, worker_id),
+                at="SELECT batches.id",
             )
 
     assert disabled.status_code == HTTPStatus.OK, disabled.text

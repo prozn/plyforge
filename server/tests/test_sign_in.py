@@ -120,7 +120,6 @@ async def test_failed_sign_ins_are_throttled_until_the_window_expires(instance: 
     assert response.status_code == HTTPStatus.OK
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("trusted_proxies", "expected"),
     [("127.0.0.0/8", HTTPStatus.OK), ("198.51.100.1", HTTPStatus.TOO_MANY_REQUESTS)],
@@ -224,7 +223,11 @@ async def test_overlapping_password_checks_reserve_the_last_attempt(
 
         await _fail_sign_ins(instance.client, 4)
         first, overlapping = await race(
-            own_database, "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", guess, guess
+            own_database,
+            "LOCK TABLE users IN ACCESS EXCLUSIVE MODE",
+            guess,
+            guess,
+            at="SELECT users.id",
         )
         assert first.status_code == HTTPStatus.UNAUTHORIZED
         assert overlapping.status_code == HTTPStatus.TOO_MANY_REQUESTS

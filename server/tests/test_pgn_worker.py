@@ -44,7 +44,7 @@ async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
 
     assert "-pgnout" in recorded_args(tmp_path)
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-    assert test["results"]["games"] == 8  # noqa: PLR2004  # four whole pairs
+    assert test["results"]["games"] == 8  # four whole pairs
     [upload] = hook.bodies
     assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4, 5, 6, 7, 8]
     download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
@@ -53,13 +53,23 @@ async def test_the_worker_uploads_only_the_games_of_the_pairs_it_reported(
     assert test["pgns"] == {"games": 8, "bytes": len(upload), "deleted": False}
 
 
+async def _two_tests_saving_pgns(instance: Instance, stub_engine: StubEngineRepo) -> list[int]:
+    """The IDs of two tests of one Batch each."""
+    first = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
+    second = await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True)
+    return [first, second["id"]]
+
+
+async def _saved_games(instance: Instance, test_ids: list[int]) -> list[int]:
+    """How many games the instance holds PGNs of, for each test."""
+    tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in test_ids]
+    return [test["pgns"]["games"] for test in tests]
+
+
 async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_plays(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
 ) -> None:
-    first = await instance.create_stub_test(stub_engine, games=12, save_pgns=True)
-    second = (await instance.create_test("stub", dev_ref="patch", base_ref="main", save_pgns=True))[
-        "id"
-    ]
+    test_ids = await _two_tests_saving_pgns(instance, stub_engine)
     token = (await instance.new_worker_token())["token"]
     held = True
     attempted: set[str] = set()
@@ -79,7 +89,7 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
             await attempt.wait()
         assert await worker.work_once() is None
         attempt = anyio.Event()
-        tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in (first, second)]
+        tests = [(await instance.client.get(f"/api/v1/tests/{t}")).json() for t in test_ids]
         # Both Batches played and reported while the first upload was still being lost.
         assert [test["state"] for test in tests] == ["finished", "finished"]
         assert hook.bodies == []
@@ -89,10 +99,8 @@ async def test_a_lost_upload_is_retried_in_the_background_while_the_next_batch_p
         assert len(attempted) == 1
         held = False
 
-    assert len(hook.bodies) == 2  # noqa: PLR2004  # one per Batch, once let through
-    for test_id in (first, second):
-        test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
-        assert test["pgns"]["games"] == 12  # noqa: PLR2004  # six whole pairs
+    assert len(hook.bodies) == 2  # one per Batch, once let through
+    assert await _saved_games(instance, test_ids) == [12, 12]  # six whole pairs each
 
 
 async def test_a_restart_resumes_an_interrupted_upload_without_playing_another_batch(
@@ -181,9 +189,9 @@ async def test_a_batch_cut_short_by_a_pause_uploads_the_pairs_it_reported_before
     [upload] = transport.uploads
     assert test["state"] == "paused"
     assert transport.reports[-1] == "lease-expired"
-    assert test["results"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert test["results"]["games"] == 4  # pairs 0 and 1
     assert game_ids(gzip.decompress(upload).decode()) == [1, 2, 3, 4]
-    assert test["pgns"]["games"] == 4  # noqa: PLR2004  # pairs 0 and 1
+    assert test["pgns"]["games"] == 4  # pairs 0 and 1
 
 
 async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
@@ -199,7 +207,7 @@ async def test_a_batch_longer_than_the_recording_uploads_every_game_once(
 
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     [upload] = hook.bodies
-    assert test["results"]["games"] == 24  # noqa: PLR2004  # the whole test, one Batch
+    assert test["results"]["games"] == 24  # the whole test, one Batch
     assert sorted(game_ids(gzip.decompress(upload).decode())) == list(range(1, 25))
 
 
@@ -231,3 +239,73 @@ async def test_an_upload_refused_for_the_protocol_waits_for_the_upgraded_worker(
     [upload] = let_through.bodies
     download = await instance.client.get(f"/api/v1/tests/{test_id}/pgn.gz")
     assert download.content == upload
+
+
+class HeldUpload(httpx2.AsyncBaseTransport):
+    """Holds the first PGN upload on its way until `let_go` is set, then answers it with
+    `answer`, or passes it on without one. Keeps every upload's path."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport, answer: httpx2.Response | None) -> None:
+        self._inner = inner
+        self._answer = answer
+        self.held = anyio.Event()
+        self.let_go = anyio.Event()
+        self.uploads: list[str] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/pgn"):
+            self.uploads.append(request.url.path)
+            if not self.held.is_set():
+                self.held.set()
+                await self.let_go.wait()
+                if self._answer is not None:
+                    return self._answer
+        return await self._inner.handle_async_request(request)
+
+
+async def test_a_pgn_handed_over_as_the_uploader_gives_up_is_uploaded_without_another_batch(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """The uploader stops at an upload refused for the protocol. A PGN handed over during
+    that upload still wakes it, and it sends both."""
+    test_ids = await _two_tests_saving_pgns(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    transport = HeldUpload(instance.transport, upgrade_required())
+
+    async with start_worker(token, threads=2, transport=transport, stream=SIX_PAIRS_PGN) as worker:
+        with anyio.fail_after(30):
+            assert await worker.work_once() is None
+            await transport.held.wait()
+            assert await worker.work_once() is None
+        transport.let_go.set()
+
+    refused, first, second = transport.uploads
+    assert refused == first != second
+    assert await _saved_games(instance, test_ids) == [12, 12]
+
+
+async def test_two_lanes_handing_over_pgns_at_once_upload_each_once(
+    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+) -> None:
+    """Even with no background uploader, when each Lane would upload for itself."""
+    test_ids = await _two_tests_saving_pgns(instance, stub_engine)
+    token = (await instance.new_worker_token())["token"]
+    transport = HeldUpload(instance.transport, None)
+
+    async with start_worker(
+        token, threads=2, transport=transport, stream=SIX_PAIRS_PGN, uploading=False
+    ) as worker:
+
+        async def play_on_a_lane() -> None:
+            assert await worker.work_once() is None
+            # The other Lane, uploading, is held until this one has handed its PGN over.
+            transport.let_go.set()
+
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as lanes:
+                lanes.start_soon(play_on_a_lane)
+                lanes.start_soon(play_on_a_lane)
+
+    first, second = transport.uploads
+    assert first != second
+    assert await _saved_games(instance, test_ids) == [12, 12]

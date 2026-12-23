@@ -22,9 +22,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 HIGH = 5
 TEST = {"engine": "stub", "dev_ref": "patch", "base_ref": "main", "tc": "10+0.1", "games": 12}
 

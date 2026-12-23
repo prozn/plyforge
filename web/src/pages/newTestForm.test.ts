@@ -558,9 +558,9 @@ describe("SPSA settings", () => {
     expect(draftOverrides(edits, "sprt")).toEqual({});
   });
 
-  it("show parameters by name, and automatic Perturbations as automatic", () => {
+  it("show parameters by name, and automatic Perturbations with their size", () => {
     expect(formatValue("parameters", [futility, depth])).toBe("Futility, Depth");
-    expect(formatValue("pairs_per_perturbation", null)).toBe("automatic");
+    expect(formatValue("pairs_per_perturbation", null)).toBe("automatic (8 pairs)");
   });
 });
 

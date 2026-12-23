@@ -123,3 +123,22 @@ async def ensure_fastchess(cache: Path, http: httpx2.AsyncClient, release: Relea
 
     await anyio.to_thread.run_sync(install)
     return binary
+
+
+class FastchessBinary:
+    """The cached fastchess binary under `cache`, of `release` or else this machine's,
+    downloaded once however many of the worker's Lanes ask for it at once."""
+
+    def __init__(
+        self, cache: Path, http: httpx2.AsyncClient, release: Release | None = None
+    ) -> None:
+        self._cache = cache
+        self._http = http
+        self._release = release
+        self._lock = anyio.Lock()
+
+    async def path(self) -> Path:
+        """The binary, downloading and checking it the first time."""
+        release = self._release or release_for_this_machine()
+        async with self._lock:
+            return await ensure_fastchess(self._cache, self._http, release)

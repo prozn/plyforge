@@ -1,32 +1,10 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { NewWebhook, User } from "@/api/generated/model";
 import { pagedResponse } from "@/api/pagedResponse";
-import { makeRouter } from "@/router";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
-
-beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+import { container } from "@/testing/dom";
+import { openPath, settle } from "@/testing/page";
 
 const ADMIN: User = { username: "ada", role: "admin", status: "active" };
 
@@ -73,26 +51,8 @@ function serve(): { creates: number } {
   return sent;
 }
 
-async function settle() {
-  for (let round = 0; round < 10; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-}
-
 async function openPage() {
-  window.history.pushState({}, "", "/settings/webhooks");
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = makeRouter(queryClient);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  );
-  await settle();
+  await openPath("/settings/webhooks");
 }
 
 const button = (name: string) =>

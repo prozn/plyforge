@@ -3,14 +3,12 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
-
 from plyforge_worker.pending import PendingPgns
 
 if TYPE_CHECKING:
     from os import stat_result
 
-pytestmark = pytest.mark.anyio
+    import pytest
 
 INSTANCE = "https://plyforge.test"
 

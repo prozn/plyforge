@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance
 
-pytestmark = pytest.mark.anyio
-
 FUTILITY = {
     "name": "Futility",
     "kind": "float",

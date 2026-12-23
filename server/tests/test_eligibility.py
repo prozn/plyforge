@@ -152,7 +152,7 @@ async def test_a_worker_needs_the_syzygy_tables_the_test_needs(
         batch = await seven.request_batch(bench=False)
 
     assert batch is not None
-    assert batch["syzygy"] == 6  # noqa: PLR2004  # the test's requirement
+    assert batch["syzygy"] == 6  # the test's requirement
 
 
 async def test_a_worker_builds_with_an_accepted_compiler_that_sees_the_flags(

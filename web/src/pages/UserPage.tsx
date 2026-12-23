@@ -12,6 +12,7 @@ import { RecentTestList } from "./RecentTestList";
 import { engineDetailsPath, SETTINGS_SECTIONS } from "./settingsSections";
 import { atLeast, ROLE_LABELS } from "./userLabels";
 import { sinceLabel, testName, WorkerStateBadge } from "./Workers";
+import { liveBatchesLabel } from "./workerLabels";
 
 const route = getRouteApi("/_app/users/$username");
 const appRoute = getRouteApi("/_app");
@@ -157,6 +158,7 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                     {testName(worker.current_test)}
                   </Link>
                 )}
+                <LiveBatchCount batches={worker.live_batch_count} />
               </td>
               {showTokens && <td className="px-2 py-1">{worker.token_label}</td>}
               <td className="max-w-56 truncate px-2 py-1">{worker.cpu ?? "Unknown CPU"}</td>
@@ -201,4 +203,10 @@ function Engines({ user }: { user: UserProfile }) {
       ))}
     </ul>
   );
+}
+
+/** How many Batches a worker plays, if several. */
+function LiveBatchCount({ batches }: { batches: number }) {
+  const label = liveBatchesLabel(batches);
+  return label && <span className="text-muted-foreground ml-2 text-xs">{label}</span>;
 }

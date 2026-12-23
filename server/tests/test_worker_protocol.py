@@ -18,13 +18,14 @@ from plyforge_protocol import (
 if TYPE_CHECKING:
     from conftest import Instance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 # The version the instance reports: its package's, as installed.
 SERVER_VERSION = version("plyforge")
 # Long enough to hold 32 random bytes after the prefix, so it can't be guessed.
 MIN_TOKEN_LENGTH = 40
+
+
+# HELLO's CPUs, all free.
+FREE = {"free": {"threads": 4}, "playing": []}
 
 
 async def test_a_member_creates_a_labelled_worker_token_shown_once(instance: Instance) -> None:
@@ -140,7 +141,7 @@ async def test_every_worker_reply_carries_the_server_version(instance: Instance)
 
     async with worker_client(instance, token) as worker:
         hello = await worker.post("/worker/hello", json=HELLO)
-        offer = await worker.post("/worker/batch")
+        offer = await worker.post("/worker/batch", json=FREE)
         missing = await worker.post("/worker/batch/1/report", json={})
 
     assert hello.json()["server_version"] == SERVER_VERSION
@@ -153,7 +154,7 @@ async def test_a_batch_request_before_hello_is_refused(instance: Instance) -> No
     token = (await instance.new_worker_token())["token"]
 
     async with worker_client(instance, token) as worker:
-        response = await worker.post("/worker/batch")
+        response = await worker.post("/worker/batch", json=FREE)
 
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json()["type"] == "hello-required"
@@ -165,7 +166,7 @@ async def test_with_no_work_the_worker_is_told_when_to_ask_again(instance: Insta
 
     async with worker_client(instance, token) as worker:
         await worker.post("/worker/hello", json=HELLO)
-        response = await worker.post("/worker/batch")
+        response = await worker.post("/worker/batch", json=FREE)
 
     assert response.status_code == HTTPStatus.OK
     assert response.json()["batch"] is None

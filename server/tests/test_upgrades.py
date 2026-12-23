@@ -19,9 +19,6 @@ if TYPE_CHECKING:
 
     from conftest import NewDatabase, StartInstance
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 # A revision before the latest, which every later schema migrates from.
 OLDER = "0039"
 

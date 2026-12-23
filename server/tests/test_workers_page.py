@@ -101,8 +101,8 @@ async def test_a_worker_playing_a_batch_shows_its_test_and_counts_in_the_totals(
         "base_ref": "main",
         "spsa_parameters": None,
     }
-    assert rows[0]["games_7d"] == 6  # noqa: PLR2004  # three finished pairs
-    assert rows[0]["bench_nps"] == 1e6  # noqa: PLR2004  # RawWorker's bench
+    assert rows[0]["games_7d"] == 6  # three finished pairs
+    assert rows[0]["bench_nps"] == 1e6  # RawWorker's bench
     assert totals == {
         "connected": 2,
         "playing": 1,
@@ -145,8 +145,8 @@ async def test_threads_busy_counts_every_thread_of_each_game(
         assert batch is not None
         totals = (await instance.client.get("/api/v1/workers/totals")).json()
 
-    assert batch["concurrency"] == 4  # noqa: PLR2004  # 8 threads, 2 per game
-    assert totals["threads_busy"] == 8  # noqa: PLR2004  # every thread
+    assert batch["concurrency"] == 4  # 8 threads, 2 per game
+    assert totals["threads_busy"] == 8  # every thread
 
 
 async def test_a_worker_on_a_finished_test_is_not_playing(
@@ -161,8 +161,10 @@ async def test_a_worker_on_a_finished_test_is_not_playing(
         # Its lease runs on until its next report, but it has nothing left to play.
         [row] = await workers(instance)
         totals = (await instance.client.get("/api/v1/workers/totals")).json()
+        page = await worker_page(instance, row["id"])
 
-    assert (row["state"], row["current_test"]) == ("idle", None)
+    assert (row["state"], row["current_test"], row["live_batch_count"]) == ("idle", None, 0)
+    assert (page["live_batches"], [b["status"] for b in page["batches"]]) == ([], ["stopped"])
     assert (totals["playing"], totals["threads_busy"]) == (0, 0)
 
 
@@ -262,9 +264,9 @@ async def test_blocks_slow_benches_and_uneven_slots_show_as_badges(
         "mean": 225_000,
         "spread": 0.2,
     }
-    assert row["block_count"] == 2  # noqa: PLR2004  # both tests
+    assert row["block_count"] == 2  # both tests
     assert row["problems"] == ["blocked", "uneven_speed", "too_slow"]
-    assert row["bench_nps"] == 225_000  # noqa: PLR2004  # the slots' mean
+    assert row["bench_nps"] == 225_000  # the slots' mean
     assert totals["blocked"] == 1
 
 
@@ -400,9 +402,9 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
         "games_per_day": [0] * 29 + [6],
     }
     assert later["contribution"]["games_7d"] == 0
-    assert later["contribution"]["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
+    assert later["contribution"]["games_30d"] == 6  # the same three pairs
     assert later["contribution"]["games_per_day"] == [0] * 21 + [6] + [0] * 8
-    assert today["batches"] == [
+    assert today["live_batches"] == [
         {
             "id": batch["id"],
             "test": {
@@ -421,9 +423,12 @@ async def test_contribution_counts_finished_games_by_day_and_cpu_hours(
             "wins": 0,
             "losses": 0,
             "draws": 6,
-            "status": "playing",
-            "created_at": today["batches"][0]["created_at"],
-            "reported_at": today["batches"][0]["reported_at"],
+            "slots": batch["concurrency"],
+            "threads": 4,
+            "cpu_list": None,
+            "created_at": today["live_batches"][0]["created_at"],
+            "reported_at": today["live_batches"][0]["reported_at"],
+            "lease_expires_at": today["live_batches"][0]["lease_expires_at"],
         }
     ]
     # The lease ran out with pairs unfinished, which went back to the test.
@@ -463,8 +468,8 @@ async def test_an_spsa_test_is_named_by_its_parameter_count(
         assert batch is not None
         page = await worker_page(instance, str(worker.client.headers[WORKER_ID_HEADER]))
 
-    assert page["batches"][0]["test"]["id"] == test_id
-    assert page["batches"][0]["test"]["spsa_parameters"] == len(PARAMETERS)
+    assert page["live_batches"][0]["test"]["id"] == test_id
+    assert page["live_batches"][0]["test"]["spsa_parameters"] == len(PARAMETERS)
 
 
 async def blocked_worker(instance: Instance, token: str, tests: int = 1) -> tuple[str, list[int]]:
@@ -512,7 +517,7 @@ async def test_retry_all_clears_every_block_and_tells_the_streams(
     await instance.register_stub_engine(stub_engine)
     token = (await instance.new_worker_token())["token"]
     worker_id, test_ids = await blocked_worker(instance, token, tests=2)
-    assert len((await worker_page(instance, worker_id))["blocks"]) == 2  # noqa: PLR2004  # both tests
+    assert len((await worker_page(instance, worker_id))["blocks"]) == 2  # both tests
 
     async with instance.events("/api/v1/events") as stream:
         response = await instance.client.post(f"/api/v1/workers/{worker_id}/retry")

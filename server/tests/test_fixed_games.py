@@ -5,6 +5,7 @@ real compiler and `make`, and plays through a fake fastchess that replays a
 recorded `-events` stream.
 """
 
+import logging
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,6 +13,7 @@ from fake_fastchess import SIX_PAIRS_PGN, Staging
 from report_hook import ReportHook
 from test_openings import EPD_SHA, book_test
 
+from conftest import idle_lines
 from plyforge_worker.games import GamesError
 
 if TYPE_CHECKING:
@@ -23,10 +25,14 @@ if TYPE_CHECKING:
 
 
 async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
-    instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker
+    instance: Instance,
+    stub_engine: StubEngineRepo,
+    start_worker: StartWorker,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     test_id = await instance.create_stub_test(stub_engine, games=12)
     token = (await instance.new_worker_token())["token"]
+    caplog.set_level(logging.INFO, logger="plyforge_worker.worker")
 
     async with start_worker(token, threads=2) as worker:
         assert await worker.work_once() is None  # played a Batch
@@ -34,6 +40,10 @@ async def test_a_worker_plays_a_fixed_games_test_to_the_finish(
 
     assert retry_after is not None
     assert retry_after > 0
+    # The worker's clock ticks a second at each read: fastchess starting, then the
+    # recording's 24 game events, then its end. Its games take 34 seconds in all.
+    (played,) = idle_lines(caplog)
+    assert played.endswith(": played the Batch in 25.0s on 2 slots, 34.0s of games: 32.0% idle")
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
     assert test["finished_at"] is not None
@@ -87,11 +97,11 @@ async def test_fastchess_leaves_nothing_where_the_worker_was_started(
     assert list(started_from.iterdir()) == []
 
 
-async def test_a_batch_clears_what_fastchess_left_from_a_killed_worker(
+async def test_a_restart_clears_what_fastchess_left_from_a_killed_worker(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
-    """A worker killed mid-Batch never removes fastchess's directory, so the next Batch
-    clears every one it finds: a worker plays one Batch at a time."""
+    """A worker killed mid-Batch never removes fastchess's directory, so it is
+    cleared when the worker next starts, before any Lane plays."""
     left = tmp_path / "worker" / "games" / "7"
     left.mkdir(parents=True)
     (left / "config.json").write_text("{}")

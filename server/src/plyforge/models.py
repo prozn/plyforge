@@ -2,6 +2,7 @@
 
 import enum
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import JsonValue
@@ -894,9 +895,9 @@ class Worker(Base):
     capabilities: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
-    # Its latest bench's nodes per second on each game slot, in slot order: the mean of
-    # Dev's and Base's. None until it benches, and again when a restart changes its
-    # slots.
+    # The nodes per second of the latest bench on each game slot, in slot order: the mean
+    # of Dev's and Base's. Each Lane benches its own slots. None until it benches, and
+    # again when a restart changes its slots.
     slot_nps: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
     # Whether webhooks were told it went offline since it was last seen. Every call it
     # makes clears it.
@@ -940,7 +941,7 @@ class BatchEnd(enum.StrEnum):
 
 
 class Batch(Base):
-    """Pairs leased to one worker, with the latest cumulative report it sent."""
+    """Pairs leased to one Lane of a worker, with the latest cumulative report it sent."""
 
     __tablename__ = "batches"
 
@@ -950,6 +951,13 @@ class Batch(Base):
     pair_start: Mapped[int]
     pair_count: Mapped[int]
     concurrency: Mapped[int]
+    # Its Lane: the CPU threads it takes, idle ones included, and which CPUs they are;
+    # None for a worker that can't pin.
+    lane_threads: Mapped[int]
+    lane_cpus: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    # Its worker left it for a newer Batch on its Lane, as after a restart, so it isn't
+    # being played, even while its lease is live.
+    superseded: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]
     # When its latest report arrived; None until the first.
@@ -978,7 +986,7 @@ class Batch(Base):
     # worker restarted or was retried on the test since.
     time_loss_count_reset: Mapped[bool] = mapped_column(server_default=text("false"))
 
-    # An SPSA test's Perturbations issued with it, which tile its pairs in order.
+    # An SPSA test's Perturbations, which tile its pairs in order and are drawn one by one.
     perturbations: Mapped[list[Perturbation]] = relationship(
         order_by="Perturbation.pair_start", lazy="selectin"
     )
@@ -1033,7 +1041,7 @@ class SpsaState(Base):
     a_ratio: Mapped[float] = mapped_column(Float)
     # A, in Iterations: the A-ratio times the test's Iterations.
     a_offset: Mapped[float] = mapped_column(Float)
-    # The pairs each Perturbation covers; None for twice the Batch's concurrency.
+    # The pairs each Perturbation covers; None for the automatic size.
     pairs_per_perturbation: Mapped[int | None]
     theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
     # The pairs of every accepted Perturbation so far.
@@ -1042,26 +1050,37 @@ class SpsaState(Base):
     samples: Mapped[int] = mapped_column(server_default=text("0"))
 
 
-class Perturbation(Base):
-    """One set of signs issued with a Batch of an SPSA test, for a contiguous run of its
-    pairs, and the exact option values Dev and Base play them with.
+@dataclass(frozen=True)
+class Draw:
+    """What a Perturbation is played with, fixed when it is drawn: the schedule index `k`,
+    which is the test's completed Iterations then, plus one; each parameter's sign; and
+    each side's value for it, in parameter order, whole for an integer parameter."""
 
-    `k` is the schedule index it was issued at: the test's completed Iterations then,
-    plus one. It is applied once, as a whole, when a report finishes all its pairs; its
-    results are kept from then on. One whose Batch's lease ended before it finished
-    is never applied, and its pairs go out again with fresh signs.
+    k: int
+    signs: list[int]
+    dev_options: list[float]
+    base_options: list[float]
+
+
+class Perturbation(Base):
+    """A contiguous run of the pairs of an SPSA test's Batch, played with one set of signs
+    and the exact option values they give Dev and Base.
+
+    It is stored undrawn with its Batch, and drawn when its worker is about to play it. It
+    is applied once, as a whole, when a report finishes all its pairs; its results are
+    kept from then on. One whose Batch's lease ended before it finished is never applied,
+    and its pairs go out again under a new Perturbation.
     """
 
     __tablename__ = "perturbations"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id", ondelete="CASCADE"), index=True)
-    k: Mapped[int]
-    signs: Mapped[list[int]] = mapped_column(ARRAY(Integer))
-    # Each side's value for each parameter, in parameter order: whole numbers for an
-    # integer parameter.
-    dev_options: Mapped[list[float]] = mapped_column(JSONB)
-    base_options: Mapped[list[float]] = mapped_column(JSONB)
+    # Its `drawn`, in four columns; None until it is drawn.
+    k: Mapped[int | None]
+    signs: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    dev_options: Mapped[list[float] | None] = mapped_column(JSONB)
+    base_options: Mapped[list[float] | None] = mapped_column(JSONB)
     pair_start: Mapped[int]
     pair_count: Mapped[int]
     # Set once it is applied, with its results from Dev's point of view.
@@ -1070,6 +1089,23 @@ class Perturbation(Base):
     wins: Mapped[int | None]
     losses: Mapped[int | None]
     draws: Mapped[int | None]
+
+    @property
+    def drawn(self) -> Draw | None:
+        """What it is played with, once it is drawn."""
+        if (
+            self.k is None
+            or self.signs is None
+            or self.dev_options is None
+            or self.base_options is None
+        ):
+            return None
+        return Draw(self.k, list(self.signs), list(self.dev_options), list(self.base_options))
+
+    @drawn.setter
+    def drawn(self, draw: Draw) -> None:
+        self.k, self.signs = draw.k, draw.signs
+        self.dev_options, self.base_options = draw.dev_options, draw.base_options
 
     @property
     def results(self) -> PairResults | None:

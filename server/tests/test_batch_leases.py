@@ -9,6 +9,8 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import pytest
+
 from conftest import draft, drawn_pairs, raw_worker, setup_test
 
 if TYPE_CHECKING:
@@ -80,6 +82,66 @@ async def test_a_workers_next_batch_is_sized_from_its_measured_pace(
     # 360 s: 40 pairs in 15 minutes, 10 a slot.
     assert second is not None
     assert second["pair_count"] == 10 * THREADS
+
+
+async def get_eta(instance: Instance, test_id: int) -> float | None:
+    return (await instance.client.get(f"/api/v1/tests/{test_id}")).json()["eta_seconds"]
+
+
+async def test_a_worker_on_the_same_slots_keeps_its_batch_sizes_and_eta(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Pace per slot-second gives the numbers a worker's whole pace gave while its slot
+    count stays the same."""
+    test_id, token = await setup_test(instance, stub_engine, games=2000, tc="D=10")
+
+    async with raw_worker(instance, token, threads=THREADS) as worker:
+        first = await worker.request_batch()
+        assert first is not None
+        instance.clock.advance(timedelta(minutes=2))
+        await worker.report(first["id"], **drawn_pairs("0-11", 12))
+        second = await worker.request_batch()
+        assert second is not None
+        leased = await get_eta(instance, test_id)
+        instance.clock.advance(timedelta(minutes=4))
+        await worker.report(second["id"], **drawn_pairs("12-31", 20))
+        reported = await get_eta(instance, test_id)
+        third = await worker.request_batch()
+
+    # 12 pairs in 120 s plus a nominal round of 4 pairs in 240 s: 16 pairs in 360 s.
+    assert second["pair_count"] == 10 * THREADS
+    # 988 pairs left at 16 pairs in 360 s.
+    assert leased == pytest.approx(22_230)
+    # 968 pairs left at 32 + 4 pairs in 360 + 240 s.
+    assert reported == pytest.approx(16_133.33, abs=0.01)
+    # 36 pairs in 600 s is 54 pairs in 15 minutes: 13 whole pairs a slot.
+    assert third is not None
+    assert third["pair_count"] == 13 * THREADS
+
+
+async def test_a_worker_back_on_fewer_slots_is_sized_from_its_pace_per_slot(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    test_id, token = await setup_test(instance, stub_engine, games=2000, tc="D=10")
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, threads=THREADS, worker_id=worker_id) as before:
+        first = await before.request_batch()
+        assert first is not None
+        instance.clock.advance(timedelta(minutes=2))
+        await before.report(first["id"], **drawn_pairs("0-11", 12))
+    # It restarts with half its cores.
+    async with raw_worker(instance, token, threads=2, worker_id=worker_id) as after:
+        second = await after.request_batch()
+        eta = await get_eta(instance, test_id)
+
+    # 12 pairs in 120 s on 4 slots is 480 slot-seconds; with a nominal round of 2 pairs
+    # on its 2 slots, 2 x 240 slot-seconds, that is 14 pairs in 960 slot-seconds: 13.1
+    # pairs a slot in 15 minutes.
+    assert second is not None
+    assert second["pair_count"] == 13 * 2
+    # 988 pairs left at 2 x 14 / 960 pairs a second.
+    assert eta == pytest.approx(33_874.29, abs=0.01)
 
 
 async def test_a_fixed_games_test_is_never_handed_more_pairs_than_it_needs(

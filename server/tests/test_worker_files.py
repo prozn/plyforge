@@ -29,9 +29,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartWorker
 
-# Marked here, not only by conftest, so anyio keeps the parametrized cases.
-pytestmark = pytest.mark.anyio
-
 THREADS = 2
 EPD_SHA = hashlib.sha256(EPD).hexdigest()
 
@@ -224,7 +221,7 @@ async def test_a_book_whose_hash_never_matches_blocks_the_real_worker(
         retry_after = await worker.work_once()
 
     assert retry_after is not None  # Blocked from the only test
-    assert hook.downloads == 2  # noqa: PLR2004  # tried once more, then gave up
+    assert hook.downloads == 2  # tried once more, then gave up
     assert worker_files(tmp_path) == set()  # nothing unverified was kept
     [row] = await workers_of(instance, test_id)
     assert (row["block"]["reason"], row["block"]["file"]) == ("file_failed", EPD_SHA)
@@ -260,7 +257,7 @@ async def test_empty_reports_keep_the_lease_alive_while_a_book_downloads(
     assert reports.delivered[0]["finished"] == ""
     test = (await instance.client.get(f"/api/v1/tests/{test_id}")).json()
     assert test["state"] == "finished"
-    assert test["results"]["games"] == 12  # noqa: PLR2004  # the Batch kept its lease
+    assert test["results"]["games"] == 12  # the Batch kept its lease
 
 
 async def test_a_worker_stops_downloading_when_the_test_is_paused(

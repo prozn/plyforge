@@ -548,7 +548,7 @@ async def test_an_archived_engine_is_read_only_and_takes_no_tests_until_unarchiv
     assert [e["slug"] for e in live.json()["items"]] == ["other"]
     gone = await instance.client.get("/api/v1/engines", params={"archived": True})
     assert [e["slug"] for e in gone.json()["items"]] == ["stub"]
-    assert (await instance.client.get("/api/v1/engines")).json()["total"] == 2  # noqa: PLR2004  # both Engines
+    assert (await instance.client.get("/api/v1/engines")).json()["total"] == 2  # both Engines
     unarchived = await instance.client.post("/api/v1/engines/stub/unarchive")
     assert unarchived.json()["archived_at"] is None
     await instance.create_test("stub", dev_ref="patch", base_ref="main")

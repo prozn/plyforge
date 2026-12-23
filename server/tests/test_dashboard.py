@@ -392,6 +392,28 @@ async def test_a_workers_measured_pace_carries_over_to_its_next_batch(
     assert reported["eta_seconds"] == pytest.approx(21778.2, abs=0.01)
 
 
+async def test_a_worker_that_moves_on_counts_only_on_its_new_test(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    first, token = await setup_test(instance, stub_engine, games=1000)
+    worker_id = uuid.uuid4()
+    async with raw_worker(instance, token, threads=2, worker_id=worker_id) as before:
+        assert await before.request_batch() is not None
+    second = (await instance.create_test("stub", "patch", "main", games=1000, priority=1))["id"]
+    # It restarts while its first lease is still live, and takes the higher priority.
+    async with raw_worker(instance, token, threads=2, worker_id=worker_id) as after:
+        batch = await after.request_batch()
+        assert batch is not None
+        assert batch["test_id"] == second
+        left = await get_test(instance, first)
+        joined = await get_test(instance, second)
+        workers = (await instance.client.get(f"/api/v1/tests/{first}/workers")).json()
+
+    assert (left["workers"], left["eta_seconds"]) == (0, None)
+    assert joined["workers"] == 1
+    assert [worker["status"] for worker in workers["workers"]] == ["idle"]
+
+
 async def test_a_restarted_worker_counts_once_with_its_newest_batch(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

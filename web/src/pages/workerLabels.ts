@@ -1,5 +1,6 @@
 import type {
   Block,
+  LiveBatch,
   TestWorker,
   WorkerCoreClass,
   WorkerDisabled,
@@ -100,7 +101,7 @@ export const SEVERE_PROBLEMS: ReadonlySet<WorkerProblem> = new Set<WorkerProblem
 /** What each problem badge means, for its tooltip. */
 export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
   out_of_date:
-    "On another version than the instance's; it gets work while the instance accepts its protocol. With auto-update on, it relaunches as the instance's version after its Batch",
+    "On another version than the instance's; it gets work while the instance accepts its protocol. With auto-update on, it relaunches as the instance's version once its Batches are done",
   needs_upgrade:
     "Its protocol version is no longer accepted, so it gets no work until it is upgraded",
   blocked: "Blocked from tests until it restarts or someone retries",
@@ -130,6 +131,28 @@ export function cpuListLabel(cpus: number[]): string {
     start = i + 1;
   });
   return parts.join(",");
+}
+
+/** How many Batches a worker plays at once, such as `8 batches`; null unless several. */
+export function liveBatchesLabel(batches: number): string | null {
+  return batches > 1 ? `${count(batches)} batches` : null;
+}
+
+/** A Lane's game slots and what they run on: `1 slot · CPU 3`, or the CPU threads it
+ * takes where the worker can't pin. */
+export function laneLabel(lane: Pick<LiveBatch, "slots" | "threads" | "cpu_list">): string {
+  const slots = lane.slots === 1 ? "1 slot" : `${count(lane.slots)} slots`;
+  if (lane.cpu_list === null) {
+    return `${slots} · ${lane.threads === 1 ? "1 thread" : `${count(lane.threads)} threads`}`;
+  }
+  return `${slots} · ${lane.cpu_list.length === 1 ? "CPU" : "CPUs"} ${cpuListLabel(lane.cpu_list)}`;
+}
+
+/** How long a lease has left, such as `4 min left`, rounded up. */
+export function leaseLabel(expiresAt: string, now: number = Date.now()): string {
+  const seconds = Math.ceil((new Date(expiresAt).getTime() - now) / 1000);
+  if (seconds <= 0) return "ran out";
+  return seconds < 60 ? `${seconds}s left` : `${Math.ceil(seconds / 60)} min left`;
 }
 
 /** What a test a worker played compares, as the dashboard and user page show it. */

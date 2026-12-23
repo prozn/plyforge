@@ -1,5 +1,7 @@
 """The public, scriptable API. The SPA uses only this, apart from browser flows."""
 
+import uuid
+from collections import Counter
 from collections.abc import AsyncIterable
 from http import HTTPStatus
 
@@ -227,29 +229,29 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
         .select_from(models.Test)
         .where(models.Test.state == models.TestState.RUNNING)
     )
-    # Tests with a live lease, with every Batch, since a worker's pace spans its Batches.
-    leased = select(models.Batch.test_id).where(models.Batch.lease_expires_at > now)
+    batches = await pace.batches_playing(db, now)
+    # The tests being played that are still open, with every Batch, since a worker's
+    # pace spans its Batches.
     tests = await db.scalars(
         select(models.Test).where(
-            models.Test.id.in_(leased), models.Test.state.not_in(models.CLOSED_STATES)
+            models.Test.id.in_({batch.test_id for batch in batches}),
+            models.Test.state.not_in(models.CLOSED_STATES),
         )
     )
     by_id = {test.id: test for test in tests.all()}
-    # Across every test at once, so a worker counts once wherever its newest Batch is.
-    batches = pace.playing((b for test in by_id.values() for b in test.batches), now)
-    playing = [(batch, by_id[batch.test_id]) for batch in batches]
-    pairs_per_second = sum(
-        pace.worker_pace(test, batch.worker_id, batch.concurrency).rate for batch, test in playing
-    )
+    playing = [(batch, by_id[batch.test_id]) for batch in batches if batch.test_id in by_id]
+    pairs_per_second = sum(pace.batch_rate(test, batch) for batch, test in playing)
+    busy: Counter[uuid.UUID] = Counter()
+    for batch, test in playing:
+        busy[batch.worker_id] += batch.concurrency * test.game_threads
     return InstanceTotals(
         workers_connected=len(connected),
-        workers_playing=len({batch.worker_id for batch, _ in playing}),
+        workers_playing=len(busy),
         # No more than each worker offers now: one that restarted with fewer threads
         # keeps its earlier Batch until it asks for another, and a disabled one until
         # its next report.
         threads_busy=sum(
-            min(batch.concurrency * test.game_threads, offered.get(batch.worker_id, 0))
-            for batch, test in playing
+            min(threads, offered.get(worker_id, 0)) for worker_id, threads in busy.items()
         ),
         threads_total=sum(offered.values()),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,

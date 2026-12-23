@@ -20,9 +20,11 @@ from plyforge.api.redaction import short_commit_ref
 from plyforge.api.schemas import (
     Block,
     Contribution,
+    LiveBatch,
     SlotSpeed,
     SlotSpeeds,
     WorkerBatch,
+    WorkerBatchProgress,
     WorkerBatchStatus,
     WorkerBlock,
     WorkerCoreClass,
@@ -44,7 +46,7 @@ from plyforge.services import Services
 from plyforge.workers import SERVER_VERSION, SlotBench, inactive_since, slot_bench
 from plyforge_protocol import PROTOCOL_VERSION, Capabilities
 
-# The 10 newest Batches show on the worker page.
+# The worker page lists this many of the newest Batches no longer played.
 RECENT_BATCHES = 10
 # The worker page charts the games of this many days, as the user page does.
 CONTRIBUTION_DAYS = 30
@@ -95,8 +97,10 @@ def disabled_view(worker: models.Worker, by: str | None) -> WorkerDisabled | Non
 class _Activity:
     """What the rows of some workers need beyond the workers themselves."""
 
-    playing: dict[uuid.UUID, models.Batch]
-    # The CPU threads each playing worker's games take.
+    # Each playing worker's Batches, oldest first: one on each of its Lanes, all of one
+    # test, which `tests` has.
+    playing: dict[uuid.UUID, list[models.Batch]]
+    # The CPU threads each playing worker's games take, on all its Lanes.
     threads_busy: dict[uuid.UUID, int]
     tests: dict[int, WorkerTest]
     blocks: dict[uuid.UUID, int]
@@ -170,23 +174,25 @@ async def _worker_tests(
 async def _activity(
     db: AsyncSession, ids: list[uuid.UUID], now: datetime, *, public: bool
 ) -> _Activity:
-    leased = (
-        await db.execute(
-            select(
-                models.Batch, models.Test.state, models.Test.dev_threads, models.Test.base_threads
-            )
-            .join(models.Test, models.Test.id == models.Batch.test_id)
-            .where(models.Batch.worker_id.in_(ids), models.Batch.lease_expires_at > now)
+    batches = await pace.batches_playing(db, now, worker_ids=ids)
+    test_ids = {batch.test_id for batch in batches}
+    rows = await db.execute(
+        select(models.Test.id, models.Test.dev_threads, models.Test.base_threads).where(
+            models.Test.id.in_(test_ids)
         )
-    ).all()
-    tests = {batch.id: (state, max(dev, base)) for batch, state, dev, base in leased}
-    # Each worker's newest leased Batch, unless the instance told it to stop or its test
-    # has closed since.
-    playing = {
-        batch.worker_id: batch
-        for batch in pace.playing((batch for batch, *_ in leased), now)
-        if batch.ended is None and tests[batch.id][0] not in models.CLOSED_STATES
-    }
+    )
+    threads = {test_id: max(dev, base) for test_id, dev, base in rows}
+    tests = await _worker_tests(db, test_ids, public=public)
+    # Unless the instance told it to stop or its test has closed since.
+    playing: dict[uuid.UUID, list[models.Batch]] = {}
+    threads_busy: Counter[uuid.UUID] = Counter()
+    for batch in batches:
+        test, game_threads = tests.get(batch.test_id), threads.get(batch.test_id)
+        if test is None or game_threads is None:
+            continue  # deleted since its Batches were read
+        if batch.ended is None and test.state not in models.CLOSED_STATES:
+            playing.setdefault(batch.worker_id, []).append(batch)
+            threads_busy[batch.worker_id] += batch.concurrency * game_threads
     blocks = await db.execute(
         select(models.TestBlock.worker_id, func.count())
         .where(models.TestBlock.worker_id.in_(ids))
@@ -209,11 +215,8 @@ async def _activity(
     settings = await db.get_one(models.InstanceSettings, 1)
     return _Activity(
         playing=playing,
-        threads_busy={
-            worker_id: batch.concurrency * tests[batch.id][1]
-            for worker_id, batch in playing.items()
-        },
-        tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}, public=public),
+        threads_busy=threads_busy,
+        tests=tests,
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
         nps_factors={worker_id: factor for worker_id, factor in factors if factor is not None},
@@ -255,10 +258,10 @@ def _problems(
 def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
     worker = listed.worker
     capabilities = Capabilities.model_validate(worker.capabilities)
-    batch = activity.playing.get(worker.id) if active else None
+    playing = activity.playing.get(worker.id, [])
     state = WorkerState.OFFLINE
     if active:
-        state = WorkerState.IDLE if batch is None else WorkerState.PLAYING
+        state = WorkerState.PLAYING if playing else WorkerState.IDLE
     blocks = activity.blocks.get(worker.id, 0)
     layout = capabilities.topology
     speeds = slot_bench(worker)
@@ -270,7 +273,8 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         token_label=listed.token.label,
         token_revoked=listed.token.revoked_at is not None,
         state=state,
-        current_test=None if batch is None else activity.tests.get(batch.test_id),
+        current_test=activity.tests[playing[0].test_id] if playing else None,
+        live_batch_count=len(playing),
         cpu=capabilities.cpu,
         os=capabilities.os,
         arch=capabilities.arch,
@@ -469,23 +473,68 @@ _ENDED = {
 }
 
 
-def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
+def _batch_status(batch: models.Batch, test: WorkerTest, now: datetime) -> WorkerBatchStatus | None:
+    """What became of the Batch; None while it is live."""
     if pace.finished_pairs(batch) >= batch.pair_count:
         return WorkerBatchStatus.FINISHED
     if batch.ended is not None:
         return _ENDED[batch.ended]
-    if now < batch.lease_expires_at:
-        return WorkerBatchStatus.PLAYING
-    return WorkerBatchStatus.EXPIRED
+    if now >= batch.lease_expires_at:
+        return WorkerBatchStatus.EXPIRED
+    if batch.superseded:
+        return WorkerBatchStatus.SUPERSEDED
+    if test.state in models.CLOSED_STATES:
+        # The lease runs on only for the worker's last report.
+        return WorkerBatchStatus.STOPPED
+    return None
+
+
+def _batch_progress(batch: models.Batch, test: WorkerTest) -> WorkerBatchProgress:
+    return WorkerBatchProgress(
+        id=batch.id,
+        test=test,
+        pairs=batch.pair_count,
+        finished_pairs=pace.finished_pairs(batch),
+        wins=batch.wins,
+        losses=batch.losses,
+        draws=batch.draws,
+        created_at=batch.created_at,
+        reported_at=batch.reported_at,
+    )
+
+
+def _live_batches(batches: list[models.Batch], tests: dict[int, WorkerTest]) -> list[LiveBatch]:
+    """The Batches in the order of their Lanes' CPUs, so each Lane keeps its place as its
+    Batches come and go; oldest first where the worker can't pin."""
+    return [
+        LiveBatch(
+            **_batch_progress(batch, tests[batch.test_id]).model_dump(),
+            slots=batch.concurrency,
+            threads=batch.lane_threads,
+            cpu_list=batch.lane_cpus,
+            lease_expires_at=batch.lease_expires_at,
+        )
+        for batch in sorted(batches, key=lambda b: (b.lane_cpus or [], b.id))
+    ]
 
 
 async def _recent_batches(
-    db: AsyncSession, worker_id: uuid.UUID, now: datetime, *, public: bool
+    db: AsyncSession,
+    worker_id: uuid.UUID,
+    playing: list[models.Batch],
+    now: datetime,
+    *,
+    public: bool,
 ) -> list[WorkerBatch]:
+    """The worker's newest Batches other than those `playing`, which were read before:
+    leaves out a Batch that went live since, and one whose test was deleted since."""
     batches = list(
         await db.scalars(
             select(models.Batch)
-            .where(models.Batch.worker_id == worker_id)
+            .where(
+                models.Batch.worker_id == worker_id,
+                models.Batch.id.not_in([batch.id for batch in playing]),
+            )
             .order_by(models.Batch.id.desc())
             .limit(RECENT_BATCHES)
         )
@@ -493,18 +542,12 @@ async def _recent_batches(
     tests = await _worker_tests(db, {batch.test_id for batch in batches}, public=public)
     return [
         WorkerBatch(
-            id=batch.id,
-            test=tests[batch.test_id],
-            pairs=batch.pair_count,
-            finished_pairs=pace.finished_pairs(batch),
-            wins=batch.wins,
-            losses=batch.losses,
-            draws=batch.draws,
-            status=_batch_status(batch, now),
-            created_at=batch.created_at,
-            reported_at=batch.reported_at,
+            **_batch_progress(batch, test).model_dump(),
+            status=status,
         )
         for batch in batches
+        if (test := tests.get(batch.test_id)) is not None
+        and (status := _batch_status(batch, test, now)) is not None
     ]
 
 
@@ -528,12 +571,6 @@ async def _find_listed(db: AsyncSession, worker_id: uuid.UUID) -> _Listed | None
     return None if found is None else _Listed(*found)
 
 
-async def _row_at(db: AsyncSession, listed: _Listed, now: datetime, *, public: bool) -> WorkerRow:
-    since = await inactive_since(db, now)
-    activity = await _activity(db, [listed.worker.id], now, public=public)
-    return _row(listed, activity, active=listed.worker.last_seen_at > since)
-
-
 async def public_worker_row(
     db: AsyncSession, worker_id: uuid.UUID, now: datetime
 ) -> WorkerRow | None:
@@ -541,7 +578,9 @@ async def public_worker_row(
     listed = await _find_listed(db, worker_id)
     if listed is None:
         return None
-    return (await _row_at(db, listed, now, public=True)).public_view()
+    active = listed.worker.last_seen_at > await inactive_since(db, now)
+    [row] = await _rows(db, [listed], now, active=active, public=True)
+    return row
 
 
 async def detail(
@@ -553,7 +592,10 @@ async def detail(
         raise worker_not_found(worker_id)
     worker, token = listed.worker, listed.token
     public = user is None
-    row = await _row_at(db, listed, now, public=public)
+    activity = await _activity(db, [worker.id], now, public=public)
+    active = worker.last_seen_at > await inactive_since(db, now)
+    row = _row(listed, activity, active)
+    playing = activity.playing.get(worker.id, [])
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await blocked_tests(db, worker.id)
     tests = await _worker_tests(db, {test.id for _, test in blocked}, public=public)
@@ -593,6 +635,7 @@ async def detail(
         and worker.disabled_level is not None
         and may_enable(user, token.user_id, worker.disabled_level),
         contribution=await _contribution(db, worker.id, now),
-        batches=await _recent_batches(db, worker.id, now, public=public),
+        live_batches=_live_batches(playing, activity.tests),
+        batches=await _recent_batches(db, worker.id, playing, now, public=public),
     )
     return page.public_view() if public else page

@@ -92,7 +92,7 @@ async def test_the_leaderboard_ranks_members_by_games_over_30_days(
     bob_later = later["items"][0]
     assert bob_later["username"] == "bob"
     assert (bob_later["active_workers"], bob_later["games_7d"]) == (0, 0)
-    assert bob_later["games_30d"] == 6  # noqa: PLR2004  # the same three pairs
+    assert bob_later["games_30d"] == 6  # the same three pairs
 
 
 async def test_games_over_30_days_outrank_games_all_time(

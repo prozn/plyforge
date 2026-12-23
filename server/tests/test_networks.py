@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
     from conftest import Instance, StartInstance
 
-pytestmark = pytest.mark.anyio
-
 # Not a real Network: the instance keeps any file as it came, without parsing it. It
 # looks gzipped, so a Network that was decompressed would not match.
 WEIGHTS = gzip.compress(b"weights " * 1000)

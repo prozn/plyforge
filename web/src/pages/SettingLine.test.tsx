@@ -1,15 +1,10 @@
 // @vitest-environment happy-dom
 import { act, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Book, SpsaParameter, TestPreview } from "@/api/generated/model";
+import { container, mount } from "@/testing/dom";
 import { SETTING_ROWS } from "./newTestForm";
 import { SettingLine } from "./SettingLine";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const preview: TestPreview = {
   settings: {
@@ -55,20 +50,6 @@ function row(path: string) {
   return found;
 }
 
-let container: HTMLDivElement;
-let root: Root;
-
-beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-});
-
 type Props = ComponentProps<typeof SettingLine>;
 
 function render(props: Partial<Props> & Pick<Props, "row">) {
@@ -88,7 +69,7 @@ function render(props: Partial<Props> & Pick<Props, "row">) {
     onReset: () => {},
     ...props,
   };
-  act(() => root.render(<SettingLine {...all} />));
+  mount(<SettingLine {...all} />);
 }
 
 const tag = () => container.querySelector('[data-testid="source-tag"]');

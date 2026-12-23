@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -25,7 +26,7 @@ from plyforge_worker.cpus import format_cpu_list
 from plyforge_worker.pinning import keep_children_out_of_ecoqos, open_process
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from plyforge_protocol import Batch, OptionValue, Perturbation
@@ -153,6 +154,47 @@ class PairTally:
         )
 
 
+class RunTime:
+    """How a fastchess run spends its game slots' time, timed by `clock`, in seconds,
+    as events arrive: fastchess's events carry no times. The clock is read now, as the
+    run starts, at each game's start and finish, and at `end`.
+
+    A game counts from its `game_started` to its `game_finished`. One still playing
+    when the run ends, as when it is stopped, counts up to the end: its slot was busy
+    until then.
+    """
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._started = clock()
+        self._playing: dict[int, float] = {}
+        self.wall_seconds = 0.0
+        self.game_seconds = 0.0
+
+    def feed(self, event: dict[str, object]) -> None:
+        """Take one fastchess event, as it arrives."""
+        match event:
+            case {"event": "game_started", "game": int(game)}:
+                self._playing[game] = self._clock()
+            case {"event": "game_finished", "game": int(game)} if game in self._playing:
+                self.game_seconds += self._clock() - self._playing.pop(game)
+
+    def end(self) -> None:
+        """The run ends now."""
+        now = self._clock()
+        for started in self._playing.values():
+            self.game_seconds += now - started
+        self._playing.clear()
+        self.wall_seconds = now - self._started
+
+    def idle(self, slots: int) -> float | None:
+        """The share of `slots` times the wall time not spent in games, or None for a
+        run that took no time."""
+        if self.wall_seconds <= 0 or slots < 1:
+            return None
+        return 1 - self.game_seconds / (slots * self.wall_seconds)
+
+
 class Part(NamedTuple):
     """The pairs of a Batch one fastchess run plays: all of a plain Batch's, or one
     Perturbation's of an SPSA Batch, which the engines play with its values."""
@@ -171,6 +213,11 @@ class Part(NamedTuple):
         """The Perturbation's pairs, played with its values."""
         return cls(perturbation.pair_start, perturbation.pair_count, perturbation)
 
+    @classmethod
+    def first_of(cls, batch: Batch) -> Part:
+        """What to play first: an SPSA Batch's first Perturbation, or all of a plain one."""
+        return cls.all_of(batch) if batch.perturbation is None else cls.of(batch.perturbation)
+
     @property
     def name(self) -> str:
         """`Perturbation 7`, or `the Batch`."""
@@ -178,14 +225,14 @@ class Part(NamedTuple):
 
 
 class BatchTally(Protocol):
-    """A Batch's tally, plain or SPSA: the parts to play, each into its own pairs'
-    tally, and the report of what counts so far."""
+    """A Batch's tally, plain or SPSA: the pairs' tally each part is played into, and the
+    report of what counts so far."""
 
     @property
     def finished(self) -> set[int]: ...
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        """Each part to play, in order, with the tally fastchess feeds as it plays it."""
+    def start(self, part: Part) -> PairTally:
+        """The tally fastchess feeds as it plays `part`."""
         ...
 
     def add(self, part: Part, pairs: PairTally) -> bool:
@@ -198,25 +245,23 @@ class BatchTally(Protocol):
 
 def tally_for(batch: Batch) -> BatchTally:
     """A fresh tally for the Batch: per Perturbation for an SPSA Batch."""
-    if batch.perturbations:
-        return PerturbationTally(batch.perturbations)
-    part = Part.all_of(batch)
-    return PlainTally(part, PairTally(pair_start=part.pair_start))
+    if batch.perturbation is not None:
+        return PerturbationTally()
+    return PlainTally(PairTally(pair_start=batch.pair_start))
 
 
 @dataclass
 class PlainTally:
     """A plain Batch's tally: one part, every pair counting as soon as it finishes."""
 
-    part: Part
     pairs: PairTally
 
     @property
     def finished(self) -> set[int]:
         return self.pairs.finished
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        yield self.part, self.pairs
+    def start(self, part: Part) -> PairTally:
+        return self.pairs
 
     def add(self, part: Part, pairs: PairTally) -> bool:
         """Always counts: each pair already counted as it finished."""
@@ -234,12 +279,10 @@ class PerturbationTally:
     part-played goes back to the test and is played again with fresh signs.
     """
 
-    perturbations: Sequence[Perturbation]
     whole: list[tuple[Perturbation, PairTally]] = field(default_factory=list)
 
-    def parts(self) -> Iterator[tuple[Part, PairTally]]:
-        for perturbation in self.perturbations:
-            yield Part.of(perturbation), PairTally(pair_start=perturbation.pair_start)
+    def start(self, part: Part) -> PairTally:
+        return PairTally(pair_start=part.pair_start)
 
     def add(self, part: Part, pairs: PairTally) -> bool:
         """Count the part's Perturbation if all its pairs finished. Returns whether they
@@ -418,7 +461,7 @@ def fastchess_command(  # noqa: PLR0913  # the Batch, its engines and the worker
     ]  # fmt: skip  # one flag and its values per line, as fastchess documents them
 
 
-async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs and directory
+async def play(  # noqa: PLR0913  # what to play, where it runs (its CPUs and directory) and its clock
     command: list[str],
     pairs: int,
     tally: PairTally,
@@ -426,18 +469,21 @@ async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs a
     *,
     cpus: Sequence[int] | None = None,
     cwd: Path | None = None,
-) -> None:
+    clock: Callable[[], float] = time.monotonic,
+) -> RunTime:
     """Play `pairs` pairs with a `fastchess_command`, feeding `tally` as games finish.
     fastchess, and so every engine it starts, runs inside a hard mask over `cpus`, if
     given, and in the directory `cwd`, where it autosaves its `config.json`; the
     command's paths must not be relative to anywhere else.
 
-    Setting `stop` ends fastchess.
+    Setting `stop` ends fastchess. Returns how the run spent its time by `clock`, from
+    fastchess starting until its output ends.
     """
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
     async with await open_process(command, cpus=cpus, cwd=cwd) as process:
         if process.stdout is None:
             raise GamesError("fastchess has no stdout", "")
+        timing = RunTime(clock)
         lines = BufferedByteReceiveStream(process.stdout)
 
         async def terminate_on_stop() -> None:
@@ -453,10 +499,14 @@ async def play(  # noqa: PLR0913  # what to play, then where it runs: its CPUs a
                 except anyio.IncompleteRead, anyio.EndOfStream:
                     break
                 if line.startswith(EVENT_PREFIX):
-                    tally.feed(json.loads(line))
+                    event = json.loads(line)
+                    tally.feed(event)
+                    timing.feed(event)
                 else:
                     tail.append(line.decode(errors="replace"))
             tasks.cancel_scope.cancel()
+        timing.end()
         returncode = await process.wait()
     if returncode != 0 and not stop.is_set() and len(tally.finished) < pairs:
         raise GamesError(f"fastchess exited with {returncode}", "\n".join(tail))
+    return timing

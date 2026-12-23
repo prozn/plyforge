@@ -197,7 +197,12 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   one with `just record-topology` and add where it came from to that file's list. The
   pinning tests start real processes on Linux.
 - **Web** (`web/src/**/*.test.{ts,tsx}`): Vitest for logic that lives only in the SPA.
-- **End to end** (`web/e2e/`): Playwright against the built image under compose.
+  A test that renders imports `web/src/testing/dom.ts`, which gives each test an empty
+  `container` to `mount` into and cleans up after it. One of a whole page stubs `fetch`
+  and opens it with `openPath` from `web/src/testing/page.tsx`.
+- **End to end** (`web/e2e/`): Playwright against the built image under compose. `worker.ts`
+  has a worker that speaks the protocol by hand. To look at a page with real data, run
+  `just e2e workers-pages.spec.ts`: it leaves screenshots in `web/test-results/`.
 - **Release tooling** (`tools/tests/`): the version check and bump, the image tags and
   the previous release, on copies of the version files and lists of tags. `just smoke`
   and `just upgrade-test` are end-to-end checks themselves, run in CI rather than
