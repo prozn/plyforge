@@ -1041,7 +1041,7 @@ class SpsaState(Base):
     a_ratio: Mapped[float] = mapped_column(Float)
     # A, in Iterations: the A-ratio times the test's Iterations.
     a_offset: Mapped[float] = mapped_column(Float)
-    # The pairs each Perturbation covers; None for twice the Batch's concurrency.
+    # The pairs each Perturbation covers; None for the automatic size.
     pairs_per_perturbation: Mapped[int | None]
     theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
     # The pairs of every accepted Perturbation so far.
