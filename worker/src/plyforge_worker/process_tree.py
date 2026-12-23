@@ -6,12 +6,13 @@ import os
 import signal
 import subprocess
 import sys
+from functools import partial
 from typing import TYPE_CHECKING
 
 import anyio
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
     from pathlib import Path
 
     from anyio.abc import Process
@@ -28,14 +29,7 @@ async def run_process_tree(
     merged into stdout. When cancelled, kill it and every process it started, and wait
     until none holds its output, so they no longer write to `cwd`. Raises OSError if it
     can't be started."""
-    async with await anyio.open_process(
-        list(command),
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,  # its own process group, to kill as one; no-op on Windows
-    ) as process:
+    async with _started_tree(command, cwd, env) as (process, kill_tree):
         output = bytearray()
         try:
             if process.stdout is not None:
@@ -43,25 +37,53 @@ async def run_process_tree(
                     output += chunk
             returncode = await process.wait()
         except BaseException:
-            with anyio.move_on_after(_KILL_SECONDS, shield=True):
-                await _kill_tree(process)
+            # It fails when all have ended already, or on macOS are zombies.
+            with contextlib.suppress(OSError):
+                kill_tree()
+            # They inherited the output pipe, so it ends when the last of them has. One
+            # whose output went elsewhere isn't waited for, but was killed with the rest.
+            if process.stdout is not None:
+                with anyio.move_on_after(_KILL_SECONDS, shield=True):
+                    async for _ in process.stdout:
+                        pass
             raise
     return subprocess.CompletedProcess(command, returncode, bytes(output))
 
 
-async def _kill_tree(process: Process) -> None:
-    """Kill `process`, started in a session of its own, and all it started, and wait
-    until none holds its output."""
+@contextlib.asynccontextmanager
+async def _started_tree(
+    command: Sequence[str], cwd: Path | None, env: Mapping[str, str]
+) -> AsyncGenerator[tuple[Process, Callable[[], None]]]:
+    """Start `command`, and give it with a function that kills it and all it started: a
+    process group on POSIX. On Windows it is a job, since MSYS2's make and shells leave
+    processes whose parent is gone, which a walk from parent to child misses."""
     if sys.platform == "win32":
-        # It finds the children by their parent, so it runs before anything is killed.
-        with contextlib.suppress(OSError):
-            await anyio.run_process(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False)
+        from plyforge_worker import windows  # noqa: PLC0415  # Windows only
+
+        with windows.new_job() as job:
+            async with await anyio.open_process(
+                list(command),
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                creationflags=windows.CREATE_SUSPENDED,
+            ) as process:
+                try:
+                    # Before it runs, so that all it starts are in the job too.
+                    windows.assign_to_job(job, process.pid)
+                    windows.start_suspended(process.pid, None)
+                except OSError:
+                    process.kill()
+                    raise
+                yield process, partial(windows.terminate_job, job)
     else:
-        # Every process in the group has ended already, or on macOS is a zombie.
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
-    # They inherited the output pipe, so it ends when the last of them has. One whose
-    # output went elsewhere isn't waited for, but it was killed with the rest.
-    if process.stdout is not None:
-        async for _ in process.stdout:
-            pass
+        async with await anyio.open_process(
+            list(command),
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as process:
+            yield process, partial(os.killpg, process.pid, signal.SIGKILL)

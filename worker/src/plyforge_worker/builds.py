@@ -1,9 +1,11 @@
 """Building an engine: clone or fetch its repo, check out the pinned commit, run `make`."""
 
+import contextlib
 import hashlib
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,7 @@ from plyforge_protocol import credential_env, log_tail
 from plyforge_worker.process_tree import run_process_tree
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from plyforge_protocol import BuildSpec
 
@@ -82,10 +84,26 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def _unlock(remove: Callable[[str], None], path: str, _error: BaseException) -> None:
+    """Carry on past what `shutil.rmtree` can't remove. Windows removes no read-only
+    file, as git's objects are, so there one is made writable and removed."""
+    if sys.platform == "win32" and remove is os.unlink:
+        with contextlib.suppress(OSError):
+            os.chmod(path, stat.S_IWRITE)
+            remove(path)
+
+
 async def _remove_tree(directory: Path) -> None:
-    """Remove `directory`, if it is still there, even when the caller is cancelled."""
+    """Remove `directory`, if it is still there, even when the caller is cancelled. A
+    process killed just before may still write to it or hold it open for a moment, so it
+    is tried again for up to a second."""
     with anyio.CancelScope(shield=True):
-        await anyio.to_thread.run_sync(lambda: shutil.rmtree(directory, ignore_errors=True))
+        for _ in range(10):
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(directory, onexc=_unlock))
+            if not await anyio.Path(directory).exists():
+                return
+            await anyio.sleep(0.1)
+    logger.warning("Can't remove %s", directory)
 
 
 async def _clone_mirror(spec: BuildSpec, mirror: Path) -> None:

@@ -138,7 +138,8 @@ default:
 
 
 async def test_a_build_that_fails_while_another_waits_for_it_fails_both(tmp_path: Path) -> None:
-    """The waiting Lane gets the same BuildError rather than running make again."""
+    """The waiting Lane gets the same BuildError rather than running make again. The
+    failed build leaves nothing behind, not even git's read-only files on Windows."""
     repo, sha = _engine_repo(tmp_path / "engine", FAILING_MAKEFILE)
     spec = _plain_spec(repo, sha)
     runs = tmp_path / "runs"
@@ -157,6 +158,7 @@ async def test_a_build_that_fails_while_another_waits_for_it_fails_both(tmp_path
 
     assert runs.read_text() == "make\n"
     assert errors == ["make -j exited with 2"] * 2
+    assert list((tmp_path / "worker" / "builds").iterdir()) == []
 
 
 # Says it started into the pipe `STARTED` names, then writes the binary once the file
