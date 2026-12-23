@@ -90,7 +90,8 @@ To run a `plyforge` command against the dev instance, stop `just serve` and use
 config, so the next `just serve` prints a new setup link.
 
 The stub engine that the tests use (`tools/stub_engine.py`) builds and answers UCI but
-can't play legal moves, so real fastchess games need a real engine.
+can't play legal moves, so real fastchess games need a real engine. Its `datagen` writes
+well-formed Training data, but the games in it aren't legal chess either.
 
 ## Coding standards
 
