@@ -222,13 +222,22 @@ async def test_a_build_cancelled_while_another_waits_for_it_is_built_by_the_othe
     assert binary.read_text() == "engine\n"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes for make to write")
+# Keeps writing files, as the compilers under make do, until its directory is gone or the
+# file `STOP` names exists. Makes the file `STARTED` names once it has written some.
+WRITING_MAKEFILE = """\
+default:
+\t@i=0; while [ ! -e '$(STOP)' ] && printf 'x' > "object-$$i"; do \\
+\t\ti=$$((i + 1)); [ $$i -ne 100 ] || printf 'make\\n' > '$(STARTED)'; \\
+\tdone
+"""
+
+
 async def test_a_build_cancelled_while_make_runs_leaves_nothing_behind(tmp_path: Path) -> None:
-    """Each scratch directory left would be a full checkout and build tree."""
-    repo, sha = _engine_repo(tmp_path / "engine", WAITING_MAKEFILE)
-    started, go = tmp_path / "started", tmp_path / "go"
-    os.mkfifo(started)
-    make_vars = {"STARTED": str(started), "GO": str(go)}
+    """Not even what the processes make started write while the build is cleared away.
+    Each scratch directory left would be a checkout and build tree."""
+    repo, sha = _engine_repo(tmp_path / "engine", WRITING_MAKEFILE)
+    started, stop = tmp_path / "started", tmp_path / "stop"
+    make_vars = {"STARTED": str(started), "STOP": str(stop)}
     home = tmp_path / "worker"
 
     try:
@@ -237,13 +246,12 @@ async def test_a_build_cancelled_while_make_runs_leaves_nothing_behind(tmp_path:
                 tasks.start_soon(
                     EngineBuilds(home).build, _plain_spec(repo, sha), "gcc 15.2.0", make_vars, {}
                 )
-                await _started(started)
-                assert list((home / "builds").iterdir()) != []  # make runs in the scratch
+                while not started.exists():  # noqa: ASYNC110  # another process makes it
+                    await anyio.sleep(0.01)
                 tasks.cancel_scope.cancel()
         assert list((home / "builds").iterdir()) == []
     finally:
-        _release(started)
-        go.touch()  # the shell make started outlives it, and waits for this
+        stop.touch()  # ends a writer that a failed test left behind
 
 
 async def test_two_commits_of_one_repo_build_at_once(tmp_path: Path) -> None:
