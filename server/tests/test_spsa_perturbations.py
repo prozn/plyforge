@@ -236,7 +236,9 @@ async def test_the_report_finishing_a_perturbation_brings_the_next_drawn_from_it
 async def test_a_set_pairs_per_perturbation_sizes_the_perturbations_and_a_gap_shortens_one(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await start_spsa_test(instance, stub_engine, iterations=30, pairs_per_perturbation=8)
+    _, token = await start_spsa_test(
+        instance, stub_engine, iterations=30, pairs_per_perturbation=12
+    )
 
     async with (
         raw_worker(instance, token, threads=THREADS) as first,
@@ -249,12 +251,11 @@ async def test_a_set_pairs_per_perturbation_sizes_the_perturbations_and_a_gap_sh
         in_whole, _ = await play_out(first, whole)
         in_rest, _ = await play_out(second, rest)
 
-    # 28 pairs a Batch hold three whole Perturbations of 8; the last 6 of the 30
+    # 28 pairs a Batch hold two whole Perturbations of 12; the last 6 of the 30
     # Iterations make one shortened Perturbation.
     assert [(p["pair_start"], p["pair_count"]) for p in in_whole] == [
-        (0, 8),
-        (8, 8),
-        (16, 8),
+        (0, 12),
+        (12, 12),
     ]
     assert [(p["pair_start"], p["pair_count"]) for p in in_rest] == [(24, 6)]
 
