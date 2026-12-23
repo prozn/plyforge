@@ -846,6 +846,28 @@ describe("followDatagenRuns", () => {
     expect(list.stale()).toBe(true);
   });
 
+  it.each(["pending", "running"] as const)(
+    "refetches the list for a new %s run announced after a newer one",
+    (state) => {
+      const list = following(makeRun({ id: 11 }), makeRun({ id: 9 }));
+
+      source().send(runUpdated(makeRun({ id: 10, state })));
+
+      expect(list.stale()).toBe(true);
+    },
+  );
+
+  it("refetches a later page for a new run, which moves it along", () => {
+    const queryClient = new QueryClient();
+    const second = getListDatagenRunsQueryKey({ limit: 1, offset: 1 });
+    queryClient.setQueryData(second, { ...page(makeRun()), total: 2, limit: 1, offset: 1 });
+    followDatagenRuns(queryClient, connect);
+
+    source().send(runUpdated(makeRun({ id: 9, state: "pending" })));
+
+    expect(queryClient.getQueryState(second)?.isInvalidated).toBe(true);
+  });
+
   it("leaves the list alone for a running run on another page", () => {
     const list = following(makeRun());
 
