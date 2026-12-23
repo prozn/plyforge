@@ -19,6 +19,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from plyforge import datagen_batches, models
+from plyforge.api.datagen_runs import publish_datagen_run
 from plyforge.api.deps import (
     CurrentWorker,
     CurrentWorkerToken,
@@ -29,6 +30,7 @@ from plyforge.api.deps import (
 )
 from plyforge.api.tests import prune_pgns, publish_test
 from plyforge.api.worker_views import publish_worker
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
@@ -104,6 +106,20 @@ async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: in
         await publish_test(db, services, batch.test_id)
 
 
+async def _publish_work(db: AsyncSession, services: Services, work: WorkId) -> None:
+    """Tell the event streams that the test or Datagen run changed."""
+    if work.kind == WorkKind.TEST:
+        await publish_test(db, services, work.id)
+    else:
+        await publish_datagen_run(db, services, work.id)
+
+
+async def _publish_batch_run(db: AsyncSession, services: Services, batch_id: int) -> None:
+    """Tell the event streams that the datagen Batch's run changed."""
+    batch = await db.get_one(models.DatagenBatch, batch_id)
+    await publish_datagen_run(db, services, batch.run_id)
+
+
 async def _check_kind(
     db: AsyncSession, worker: models.Worker, batch_id: int, *, datagen: bool
 ) -> None:
@@ -122,8 +138,8 @@ async def hello(
     body: Hello, token: CurrentWorkerToken, worker_id: WorkerId, db: Db, services: ServicesDep
 ) -> Welcome:
     welcome, unblocked = await say_hello(db, services, token, worker_id, body)
-    for test_id in unblocked:
-        await publish_test(db, services, test_id)
+    for work in unblocked:
+        await _publish_work(db, services, work)
     publish_worker(services, worker_id)
     return welcome
 
@@ -135,6 +151,8 @@ async def request_batch(
     offer = await offer_batch(db, services, worker, body)
     if isinstance(offer.batch, Batch):
         await publish_test(db, services, offer.batch.test_id)
+    elif offer.batch is not None:
+        await publish_datagen_run(db, services, offer.batch.run_id)
     return offer
 
 
@@ -148,7 +166,9 @@ async def bench(
 ) -> BenchReply | ReportReply:
     await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenBench))
     if isinstance(body, DatagenBench):
-        return await datagen_batches.record_bench(db, services, worker, batch_id, body)
+        told = await datagen_batches.record_bench(db, services, worker, batch_id, body)
+        await _publish_batch_run(db, services, batch_id)
+        return told
     reply = await record_bench(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -167,7 +187,9 @@ async def failure(
     )
     await _check_kind(db, worker, batch_id, datagen=datagen)
     if isinstance(body, DatagenFailure) or (datagen and isinstance(body, FileFailure)):
-        return await datagen_batches.record_failure(db, services, worker, batch_id, body)
+        stop = await datagen_batches.record_failure(db, services, worker, batch_id, body)
+        await _publish_batch_run(db, services, batch_id)
+        return stop
     reply = await record_failure(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -183,7 +205,9 @@ async def report(
 ) -> ReportReply:
     await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenReport))
     if isinstance(body, DatagenReport):
-        return await datagen_batches.renew_lease(db, services, worker, batch_id)
+        told = await datagen_batches.renew_lease(db, services, worker, batch_id)
+        await _publish_batch_run(db, services, batch_id)
+        return told
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -211,7 +235,7 @@ async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
     services: ServicesDep,
 ) -> ReportReply:
     """A finished Chunk of a datagen Batch, as one viriformat file."""
-    return await record_chunk(
+    reply = await record_chunk(
         db,
         services,
         worker,
@@ -220,6 +244,8 @@ async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
         body=request.stream(),
         content_length=request.headers.get("content-length"),
     )
+    await _publish_batch_run(db, services, batch_id)
+    return reply
 
 
 async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:

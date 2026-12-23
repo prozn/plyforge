@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from private_git_host import PrivateGitHost
-from stub_engine import StubEngineRepo
+from stub_engine import DATAGEN_COMMAND, StubEngineRepo
 
 from conftest import PATCH_BENCH, draft, hello, raw_worker
 
@@ -392,3 +392,25 @@ async def test_public_rest_and_both_streams_redact_private_revisions_and_worker_
     assert (await visitor.get(f"{path}/workers/{worker_id}/build-log")).status_code == (
         HTTPStatus.UNAUTHORIZED
     )
+
+
+async def test_the_public_view_shortens_a_datagen_runs_private_revision(
+    instance: Instance, private_host: PrivateGitHost, private_engine: StubEngineRepo
+) -> None:
+    await instance.create_first_admin()
+    await _register(
+        instance, private_host.url("stub-engine.git"), credential=TOKEN, confirm_unverified=True
+    )
+    await instance.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+    await instance.client.patch("/api/v1/instance/settings", json={"public_view": True})
+    sha = private_engine.sha("patch")
+    created = await instance.client.post(
+        "/api/v1/datagen-runs", json={"engine": "stub", "ref": sha, "target_positions": 1}
+    )
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    visitor = await instance.browser()
+
+    shown = (await visitor.get(f"/api/v1/datagen-runs/{created.json()['id']}")).json()
+
+    assert created.json()["revision"]["sha"] == sha
+    assert shown["revision"]["ref"] == shown["revision"]["sha"] == sha[:8]

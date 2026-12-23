@@ -28,3 +28,9 @@ Batches are sized from this rate too (#159). A worker's next Batch is as many wh
 - Batches record when they were last reported on (`reported_at`). The migration fills it in for existing Batches with finished pairs from their lease, which every report set to run out one lease period later.
 - Only a worker's newest live Batch counts. A worker that restarts takes a new Batch while its old lease is still live, and counting both would double its slots. [ADR 0008](0008-spsa-plays-one-perturbation-per-game-slot.md) narrows this to a worker's newest live Batch on each Lane.
 - The ETA is worked out on read from the Batches already loaded with the test, plus one query for the Batches being played, shared by every test a read shows. The fairness rule, the dashboard totals and the workers page use the same query. This widens ADR 0003's "only the SPRT ETA is worked out on read": the pace is cheap arithmetic over a test's Batches, not statistics over its history. The dashboard's games per minute sums the same rates over every live Batch.
+
+## Datagen runs
+
+A Datagen run's ETA follows the live pool too. It is the positions still wanted, over the positions a game has held so far, times the games a second its workers play: the threads of the live Batches on it, at the recent pace of one thread. That pace comes from the run's newest Batches with an accepted Chunk (20 of them), whichever workers played them. Each thread plays a Chunk at a time, so a Batch is counted in whole rounds of a Chunk a thread: counting only the Chunks that arrived would make the ETA jump up at the start of each round and fall back as the rest came in.
+
+There is no nominal prior. How long an engine takes over a game depends on its node limits and adjudication, so the ETA is unknown until the first Chunk is accepted. As for a Test, it is unknown while no worker holds a live Batch.

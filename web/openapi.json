@@ -1406,6 +1406,10 @@
             ],
             "title": "File"
           },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
           "reason": {
             "$ref": "#/components/schemas/DatagenBlockReason"
           },
@@ -1441,6 +1445,7 @@
         "required": [
           "worker_id",
           "worker",
+          "owner",
           "reason",
           "expected",
           "reported",
@@ -1512,6 +1517,17 @@
             "title": "Engine",
             "type": "string"
           },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          },
           "extra_args": {
             "title": "Extra Args",
             "type": "string"
@@ -1571,6 +1587,10 @@
           "throughput": {
             "title": "Throughput",
             "type": "integer"
+          },
+          "workers": {
+            "title": "Workers",
+            "type": "integer"
           }
         },
         "required": [
@@ -1590,6 +1610,8 @@
           "games",
           "positions",
           "data_bytes",
+          "workers",
+          "eta_seconds",
           "blocks",
           "created_at",
           "finished_at"
@@ -1663,6 +1685,13 @@
             ],
             "title": "Network"
           },
+          "priority": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Priority",
+            "type": "integer"
+          },
           "ref": {
             "maxLength": 255,
             "minLength": 1,
@@ -1675,6 +1704,13 @@
             "minimum": 1.0,
             "title": "Target Positions",
             "type": "integer"
+          },
+          "throughput": {
+            "default": 100,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Throughput",
+            "type": "integer"
           }
         },
         "required": [
@@ -1683,6 +1719,57 @@
           "target_positions"
         ],
         "title": "DatagenRunCreate",
+        "type": "object"
+      },
+      "DatagenRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenRun"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "DatagenRunPage",
+        "type": "object"
+      },
+      "DatagenRunUpdated": {
+        "description": "A Datagen run changed, as when a Chunk of it was accepted.",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "type": {
+            "const": "datagen_run.updated",
+            "default": "datagen_run.updated",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "run"
+        ],
+        "title": "DatagenRunUpdated",
         "type": "object"
       },
       "DefaultKind": {
@@ -9978,6 +10065,71 @@
       }
     },
     "/api/v1/datagen-runs": {
+      "get": {
+        "description": "The Datagen runs, newest first.",
+        "operationId": "list_datagen_runs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRunPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Datagen Runs",
+        "tags": [
+          "datagen"
+        ]
+      },
       "post": {
         "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Approvers only.",
         "operationId": "create_datagen_run",
@@ -10076,6 +10228,81 @@
           }
         },
         "summary": "Get Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/events": {
+      "get": {
+        "description": "One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted\namong them. Refetch the run once the stream opens: events carry no IDs and are not\nreplayed.",
+        "operationId": "stream_datagen_run_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/DatagenRunUpdated"
+                      },
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Stream Datagen Run Events",
         "tags": [
           "datagen"
         ]
@@ -11932,7 +12159,7 @@
     },
     "/api/v1/events": {
       "get": {
-        "description": "Every test's changes, and workers' changes no test event shows, as Server-Sent\nEvents. Refetch what you show once the stream opens: events carry no IDs and are not\nreplayed.",
+        "description": "Every test's and Datagen run's changes, and workers' changes no test event shows, as\nServer-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not\nreplayed.",
         "operationId": "stream_events",
         "responses": {
           "200": {
@@ -11945,6 +12172,7 @@
                       "contentSchema": {
                         "discriminator": {
                           "mapping": {
+                            "datagen_run.updated": "#/components/schemas/DatagenRunUpdated",
                             "test.deleted": "#/components/schemas/TestDeleted",
                             "test.updated": "#/components/schemas/TestUpdated",
                             "worker.updated": "#/components/schemas/WorkerUpdated"
@@ -11957,6 +12185,9 @@
                           },
                           {
                             "$ref": "#/components/schemas/TestDeleted"
+                          },
+                          {
+                            "$ref": "#/components/schemas/DatagenRunUpdated"
                           },
                           {
                             "$ref": "#/components/schemas/WorkerUpdated"

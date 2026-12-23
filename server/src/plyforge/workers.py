@@ -116,12 +116,12 @@ async def say_hello(
     token: models.WorkerToken,
     worker_id: uuid.UUID,
     hello: Hello,
-) -> tuple[Welcome, list[int]]:
+) -> tuple[Welcome, list[WorkId]]:
     """Record the worker, creating it the first time its UUID is seen.
 
     A hello is a restart, so it clears the worker's Blocks, from tests and Datagen runs, and
     its time forfeits so far no longer count toward one. Returns the welcome and the
-    tests it was Blocked from."""
+    tests and Datagen runs it was Blocked from."""
     now = services.clock.now()
     unblocked = await db.scalars(
         delete(models.TestBlock)
@@ -129,7 +129,7 @@ async def say_hello(
         .returning(models.TestBlock.test_id)
     )
     test_ids = list(unblocked.all())
-    tests = await db.scalars(select(models.Test).where(models.Test.id.in_(test_ids)))
+    tests = (await db.scalars(select(models.Test).where(models.Test.id.in_(test_ids)))).all()
     for test in tests:
         audit.record_test_event(
             db,
@@ -138,7 +138,7 @@ async def say_hello(
             test,
             {"worker_id": str(worker_id), "worker": hello.name, "by": "restart"},
         )
-    await _clear_datagen_blocks(db, worker_id, hello.name, now)
+    runs = await _clear_datagen_blocks(db, worker_id, hello.name, now)
     await reset_time_loss_counts(db, worker_id)
     worker = await db.get(models.Worker, worker_id)
     new = worker is None
@@ -162,28 +162,30 @@ async def say_hello(
             actor=await db.get_one(models.User, token.user_id),
             details={"token": token.label},
         )
+    unblocked_from = [work.work for work in (*tests, *runs)]
     await db.commit()
     welcome = Welcome(
         server_version=SERVER_VERSION,
         protocol_version=PROTOCOL_VERSION,
         retry_after=IDLE_RETRY_SECONDS,
     )
-    return welcome, test_ids
+    return welcome, unblocked_from
 
 
 async def _clear_datagen_blocks(
     db: AsyncSession, worker_id: uuid.UUID, name: str, now: datetime
-) -> None:
+) -> Sequence[models.DatagenRun]:
     """Clear the restarted worker's Blocks from Datagen runs, noting each in its run's
-    History."""
+    History. Returns the runs."""
     unblocked = await db.scalars(
         delete(models.DatagenBlock)
         .where(models.DatagenBlock.worker_id == worker_id)
         .returning(models.DatagenBlock.run_id)
     )
-    runs = await db.scalars(
+    found = await db.scalars(
         select(models.DatagenRun).where(models.DatagenRun.id.in_(unblocked.all()))
     )
+    runs = found.all()
     for run in runs:
         audit.record_datagen_run_event(
             db,
@@ -192,6 +194,7 @@ async def _clear_datagen_blocks(
             run,
             {"worker_id": str(worker_id), "worker": name, "by": "restart"},
         )
+    return runs
 
 
 def _slots_of(capabilities: Capabilities) -> tuple[int, list[int] | None]:

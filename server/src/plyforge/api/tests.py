@@ -122,6 +122,7 @@ from plyforge.defaults import (
     spsa_parameter,
     stored_overrides,
 )
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.models import AuditAction
 from plyforge.permissions import may_control, may_retry, may_set_scheduling
 from plyforge.pgns import prune
@@ -507,7 +508,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         else [sample_of(s) for s in await tuning.latest_samples(db, test_id)],
     )
     services.events.publish(
-        test_id, event, public_event=event.model_copy(update={"test": _public_test(view, test)})
+        test.work, event, public_event=event.model_copy(update={"test": _public_test(view, test)})
     )
     await db.commit()
 
@@ -1400,7 +1401,7 @@ async def delete_test(test_id: int, db: Db, services: ServicesDep, auditor: Curr
             if attempt + 1 == _DELETE_ATTEMPTS or not isinstance(error.orig, DeadlockDetected):
                 raise
     event = TestDeleted(test_id=test_id)
-    services.events.publish(test_id, event, public_event=event)
+    services.events.publish(WorkId(WorkKind.TEST, test_id), event, public_event=event)
 
 
 # A Batch handed out between locking the test's Batches and the test itself can still

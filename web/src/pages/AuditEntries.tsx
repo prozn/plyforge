@@ -7,11 +7,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { dateTime } from "@/lib/format";
 import { ACTION_LABELS, actorLabel, entryDetail } from "./auditLabels";
-
-function dateTime(iso: string): string {
-  return new Date(iso).toLocaleString();
-}
 
 /** Audit entries, newest first; with `subjects`, each one's subject as well. */
 export function AuditTable({ entries, subjects }: { entries: AuditEntry[]; subjects?: boolean }) {

@@ -42,8 +42,8 @@ export const getStreamEventsUrl = () => {
 };
 
 /**
- * Every test's changes, and workers' changes no test event shows, as Server-Sent
- * Events. Refetch what you show once the stream opens: events carry no IDs and are not
+ * Every test's and Datagen run's changes, and workers' changes no test event shows, as
+ * Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
  * replayed.
  * @summary Stream Events
  */
@@ -83,8 +83,8 @@ export type StreamEventsQueryResult = NonNullable<Awaited<ReturnType<typeof stre
 export type StreamEventsQueryError = ValidationProblemDetail | ProblemDetail;
 
 /**
- * Every test's changes, and workers' changes no test event shows, as Server-Sent
- * Events. Refetch what you show once the stream opens: events carry no IDs and are not
+ * Every test's and Datagen run's changes, and workers' changes no test event shows, as
+ * Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
  * replayed.
  * @summary Stream Events
  */
@@ -107,8 +107,8 @@ export function useStreamEvents<
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Every test's changes, and workers' changes no test event shows, as Server-Sent
- * Events. Refetch what you show once the stream opens: events carry no IDs and are not
+ * Every test's and Datagen run's changes, and workers' changes no test event shows, as
+ * Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
  * replayed.
  * @summary Stream Events
  */
@@ -131,8 +131,8 @@ export function useStreamEvents<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Every test's changes, and workers' changes no test event shows, as Server-Sent
- * Events. Refetch what you show once the stream opens: events carry no IDs and are not
+ * Every test's and Datagen run's changes, and workers' changes no test event shows, as
+ * Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
  * replayed.
  * @summary Stream Events
  */
@@ -147,8 +147,8 @@ export function useStreamEvents<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
- * Every test's changes, and workers' changes no test event shows, as Server-Sent
- * Events. Refetch what you show once the stream opens: events carry no IDs and are not
+ * Every test's and Datagen run's changes, and workers' changes no test event shows, as
+ * Server-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not
  * replayed.
  * @summary Stream Events
  */

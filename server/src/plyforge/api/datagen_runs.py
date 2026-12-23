@@ -1,19 +1,28 @@
 """Datagen runs: creating them, following them and downloading their Training data."""
 
 import uuid
+from collections import Counter
+from collections.abc import AsyncIterable, Sequence
+from datetime import datetime
 from http import HTTPStatus
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from fastapi.sse import EventSourceResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge import models, network_lifecycle
+from plyforge import models, network_lifecycle, pace
 from plyforge.api.deps import (
     ApproverAuditor,
     CurrentUser,
+    DatagenRunEvents,
     Db,
     ServicesDep,
+    Viewer,
+    datagen_run_not_found,
     find_engine,
+    scheduling_forbidden,
 )
 from plyforge.api.engines import (
     checked_bench,
@@ -22,22 +31,87 @@ from plyforge.api.engines import (
     profile_named,
     refuse_archived,
 )
+from plyforge.api.paging import paged_entities
 from plyforge.api.schemas import (
     DatagenBlock,
     DatagenLog,
     DatagenRun,
     DatagenRunCreate,
+    DatagenRunPage,
+    DatagenRunUpdated,
+    PagingQuery,
     Revision,
     TestNetwork,
 )
 from plyforge.builds import BuildSnapshot
+from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT
+from plyforge.permissions import may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 
 router = APIRouter(prefix="/api/v1/datagen-runs", tags=["datagen"], responses=RESPONSES)
 
 
-def view_of(run: models.DatagenRun) -> DatagenRun:
+async def _block_owners(
+    db: AsyncSession, runs: Sequence[models.DatagenRun]
+) -> dict[uuid.UUID, str]:
+    """The usernames of the owners of the workers Blocked from the runs, by worker."""
+    blocked = {block.worker_id for run in runs for block in run.blocks}
+    if not blocked:
+        return {}
+    rows = await db.execute(
+        select(models.Worker.id, models.User.username)
+        .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
+        .join(models.User, models.User.id == models.WorkerToken.user_id)
+        .where(models.Worker.id.in_(blocked))
+    )
+    return {row.id: row.username for row in rows}
+
+
+async def _views(
+    db: AsyncSession, runs: Sequence[models.DatagenRun], now: datetime, *, public: bool = False
+) -> list[DatagenRun]:
+    """The runs as the API shows them, reading who is playing them and how fast."""
+    owners = await _block_owners(db, runs)
+    running = [run.id for run in runs if run.state == models.TestState.RUNNING]
+    playing = await pace.datagen_batches_playing(db, now, run_ids=running) if running else []
+    rates = await pace.datagen_thread_rates(db, running) if running else {}
+    threads: Counter[int] = Counter()
+    for batch in playing:
+        threads[batch.run_id] += batch.lane_threads
+    workers = Counter(run_id for run_id, _ in {(b.run_id, b.worker_id) for b in playing})
+    views = [
+        _view_of(
+            run,
+            owners,
+            workers=workers[run.id],
+            eta_seconds=pace.datagen_eta_seconds(run, rates.get(run.id), threads[run.id]),
+        )
+        for run in runs
+    ]
+    if not public:
+        return views
+    return [_public_run(view, run) for view, run in zip(views, runs, strict=True)]
+
+
+def _public_run(view: DatagenRun, run: models.DatagenRun) -> DatagenRun:
+    return view.public_view(private=run.engine.credential_set_at is not None)
+
+
+async def _view(
+    db: AsyncSession, services: Services, run: models.DatagenRun, *, public: bool = False
+) -> DatagenRun:
+    [view] = await _views(db, [run], services.clock.now(), public=public)
+    return view
+
+
+def _view_of(
+    run: models.DatagenRun,
+    owners: dict[uuid.UUID, str],
+    *,
+    workers: int,
+    eta_seconds: float | None,
+) -> DatagenRun:
     network = run.network
     return DatagenRun(
         id=run.id,
@@ -56,12 +130,15 @@ def view_of(run: models.DatagenRun) -> DatagenRun:
         games=run.games,
         positions=run.positions,
         data_bytes=run.data_bytes,
+        workers=workers,
+        eta_seconds=eta_seconds,
         created_at=run.created_at,
         finished_at=run.finished_at,
         blocks=[
             DatagenBlock(
                 worker_id=block.worker_id,
                 worker=block.worker.name,
+                owner=owners[block.worker_id],
                 reason=block.reason,
                 expected=block.expected,
                 reported=block.reported,
@@ -77,14 +154,37 @@ def view_of(run: models.DatagenRun) -> DatagenRun:
 async def _find_run(db: AsyncSession, run_id: int) -> models.DatagenRun:
     run = await db.get(models.DatagenRun, run_id)
     if run is None:
-        raise Problem(
-            HTTPStatus.NOT_FOUND, "datagen-run-not-found", f"There is no Datagen run {run_id}."
-        )
+        raise datagen_run_not_found(run_id)
     return run
+
+
+async def publish_datagen_run(db: AsyncSession, services: Services, run_id: int) -> None:
+    """Tell the event streams the Datagen run changed. Call it once the change is
+    committed. It reads the run afresh under its row lock and publishes before letting go,
+    as `publish_test` does, so events go out in the order the changes were committed."""
+    run = await db.get_one(models.DatagenRun, run_id, with_for_update=True, populate_existing=True)
+    view = await _view(db, services, run)
+    services.events.publish(
+        run.work,
+        DatagenRunUpdated(run=view),
+        public_event=DatagenRunUpdated(run=_public_run(view, run)),
+    )
+    await db.commit()
 
 
 def _refused(field: str, type_: str, message: str) -> Invalid:
     return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
+
+
+def check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
+    """Only an approver may choose a priority or throughput other than the default, as for
+    a test."""
+    if may_set_scheduling(user):
+        return
+    if body.priority != DEFAULT_PRIORITY:
+        raise scheduling_forbidden("priority", ["body", "priority"])
+    if body.throughput != DEFAULT_THROUGHPUT:
+        raise scheduling_forbidden("throughput", ["body", "throughput"])
 
 
 async def _network(
@@ -122,6 +222,7 @@ async def create_datagen_run(
     """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
     they saved one that has it, else the Engine's repo's. It keeps the Engine's command
     template and its Build profile's settings as they are now. Approvers only."""
+    check_scheduling(auditor.actor, body)
     engine = await find_engine(db, body.engine)
     refuse_archived(engine)
     if engine.datagen_command is None:
@@ -164,22 +265,57 @@ async def create_datagen_run(
         network_sha256=network,
         target_positions=body.target_positions,
         games_per_chunk=body.games_per_chunk,
+        priority=body.priority,
+        throughput=body.throughput,
     )
     db.add(run)
     await db.flush()
     auditor.datagen_run_change(
         models.AuditAction.DATAGEN_RUN_CREATED,
         run,
-        details={"target_positions": run.target_positions},
+        details={
+            "target_positions": run.target_positions,
+            "priority": run.priority,
+            "throughput": run.throughput,
+        },
+        # A priority other than the default is an approver's call, so the log shows it.
+        always_log=run.priority != DEFAULT_PRIORITY,
     )
     await db.commit()
-    await db.refresh(run)
-    return view_of(run)
+    await publish_datagen_run(db, services, run.id)
+    return await _view(db, services, run)
+
+
+@router.get("")
+async def list_datagen_runs(
+    viewer: Viewer, db: Db, services: ServicesDep, paging: PagingQuery
+) -> DatagenRunPage:
+    """The Datagen runs, newest first."""
+    now = services.clock.now()
+
+    async def _to_items(runs: Sequence[models.DatagenRun]) -> list[DatagenRun]:
+        return await _views(db, runs, now, public=viewer is None)
+
+    query = select(models.DatagenRun).order_by(models.DatagenRun.id.desc())
+    return await paged_entities(db, query, paging, DatagenRunPage, _to_items)
 
 
 @router.get("/{run_id}")
-async def get_datagen_run(run_id: int, _: CurrentUser, db: Db) -> DatagenRun:
-    return view_of(await _find_run(db, run_id))
+async def get_datagen_run(run_id: int, viewer: Viewer, db: Db, services: ServicesDep) -> DatagenRun:
+    return await _view(db, services, await _find_run(db, run_id), public=viewer is None)
+
+
+@router.get("/{run_id}/events", response_class=EventSourceResponse)
+async def stream_datagen_run_events(
+    run_id: int, events: DatagenRunEvents
+) -> AsyncIterable[DatagenRunUpdated]:
+    """One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted
+    among them. Refetch the run once the stream opens: events carry no IDs and are not
+    replayed."""
+    async for event in events:
+        # A run's stream is never sent another's events, or instance-wide ones.
+        if isinstance(event, DatagenRunUpdated):
+            yield event
 
 
 @router.get("/{run_id}/workers/{worker_id}/log")

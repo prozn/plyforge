@@ -581,6 +581,7 @@ export interface DatagenBlock {
   detail: string | null;
   expected: number | null;
   file: string | null;
+  owner: string;
   reason: DatagenBlockReason;
   reported: number[] | null;
   since: string;
@@ -626,6 +627,7 @@ export interface DatagenRun {
   created_at: string;
   data_bytes: number;
   engine: string;
+  eta_seconds: number | null;
   extra_args: string;
   finished_at: string | null;
   games: number;
@@ -638,6 +640,7 @@ export interface DatagenRun {
   state: TestState;
   target_positions: number;
   throughput: number;
+  workers: number;
 }
 
 /**
@@ -656,6 +659,11 @@ export interface DatagenRunCreate {
   games_per_chunk?: number;
   network?: string | null;
   /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
    * @minLength 1
    * @maxLength 255
    * @pattern ^[^\s-]\S*$
@@ -666,6 +674,26 @@ export interface DatagenRunCreate {
    * @maximum 100000000000
    */
   target_positions: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+export interface DatagenRunPage {
+  items: DatagenRun[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+/**
+ * A Datagen run changed, as when a Chunk of it was accepted.
+ */
+export interface DatagenRunUpdated {
+  run: DatagenRun;
+  type: "datagen_run.updated";
 }
 
 /**
@@ -3001,6 +3029,16 @@ export type UploadBookParams = {
   variant: BookVariant;
   plies?: number | null;
   filename?: string | null;
+};
+
+export type ListDatagenRunsParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListEnginesParams = {

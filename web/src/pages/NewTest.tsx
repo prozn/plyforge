@@ -9,7 +9,6 @@ import {
   useCloneTest,
   useGetEligibility,
   useGetEngine,
-  useResolveRevision,
 } from "@/api/generated";
 import type {
   Engine,
@@ -27,7 +26,7 @@ import { inlineLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { benchNote } from "./benchLabels";
+import { BenchField } from "./BenchField";
 import {
   type ClonedEngine,
   changedSince,
@@ -752,64 +751,6 @@ function SideCard({
       />
       <Messages errors={errors[`${side}.bench`]} />
     </fieldset>
-  );
-}
-
-/**
- * A side's optional bench. It wins over the commit's `Bench:` line, which is looked up
- * once the Revision is typed, with a warning when the two differ.
- */
-function BenchField({
-  label,
-  name,
-  engine,
-  gitRef,
-  fork,
-  value,
-  onChange,
-  invalid,
-}: {
-  label: string;
-  name: string;
-  engine: string;
-  gitRef: string;
-  // Looked up as the viewer's Dev Revision: in their fork first.
-  fork: boolean;
-  value: string;
-  onChange: (bench: string) => void;
-  invalid: boolean;
-}) {
-  const [typed, setTyped] = useState(value);
-  const revision = useResolveRevision(
-    engine,
-    { ref: gitRef, fork },
-    { query: { enabled: gitRef !== "", retry: false } },
-  );
-  const looked = gitRef === "" ? null : benchNote(typed, revision.data?.bench);
-  const note =
-    looked && revision.data?.from_fork
-      ? { ...looked, text: `${looked.text} From your fork.` }
-      : looked;
-  return (
-    <Field
-      label={label}
-      hint={note?.warning ? undefined : (note?.text ?? "Optional. Defaults to the commit's.")}
-      warning={note?.warning ? note.text : undefined}
-    >
-      {(id) => (
-        <Input
-          id={id}
-          type="number"
-          step="any"
-          name={name}
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          onBlur={() => onChange(typed)}
-          className="font-mono"
-          aria-invalid={invalid}
-        />
-      )}
-    </Field>
   );
 }
 
