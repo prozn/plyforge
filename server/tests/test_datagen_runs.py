@@ -53,9 +53,8 @@ ONE_GAME = (Path(__file__).parent / "data/viriformat/mudskipper-1-game.vf").read
 THREE_GAMES = (Path(__file__).parent / "data/viriformat/mudskipper-3-games.vf").read_bytes()
 
 
-@pytest.fixture
-async def datagen(instance: Instance, stub_engine: StubEngineRepo) -> Instance:
-    """The instance, signed in as an admin, with the stub engine set up for datagen."""
+async def set_up_datagen(instance: Instance, stub_engine: StubEngineRepo) -> None:
+    """Sign in as an admin, with the stub engine set up for datagen."""
     await instance.create_first_admin()
     await instance.register_engine(stub_engine.url)
     response = await instance.client.patch(
@@ -63,6 +62,12 @@ async def datagen(instance: Instance, stub_engine: StubEngineRepo) -> Instance:
         json={"datagen_command": DATAGEN_COMMAND, "datagen_extra_args": DATAGEN_ARGS},
     )
     assert response.status_code == HTTPStatus.OK, response.text
+
+
+@pytest.fixture
+async def datagen(instance: Instance, stub_engine: StubEngineRepo) -> Instance:
+    """The instance, set up by `set_up_datagen`."""
+    await set_up_datagen(instance, stub_engine)
     return instance
 
 
@@ -357,9 +362,7 @@ async def test_leases_that_ran_out_while_the_instance_was_down_are_extended(
     start_instance: StartInstance, stub_engine: StubEngineRepo
 ) -> None:
     async with start_instance() as before:
-        await before.create_first_admin()
-        await before.register_engine(stub_engine.url)
-        await before.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+        await set_up_datagen(before, stub_engine)
         await create_run(before.client)
         token = (await before.new_worker_token())["token"]
         worker_id = uuid.uuid4()
@@ -430,24 +433,19 @@ async def test_a_run_finishes_at_its_target_and_takes_the_chunks_in_flight(
     assert [path.read_bytes() for path in stored] == [whole.content]
 
 
-@pytest.mark.parametrize(
-    ("content", "reason"),
-    [
-        (ONE_GAME, "It holds 1 game, not the Chunk's 3."),
-        (THREE_GAMES[:-4], "Game 3 has no terminator."),
-    ],
-)
-async def test_a_chunk_that_is_not_its_games_whole_blocks_the_worker_until_a_retry(
-    datagen: Instance, connection: AsyncConnection, content: bytes, reason: str
+async def test_a_malformed_chunk_blocks_the_worker_until_a_retry(
+    datagen: Instance, connection: AsyncConnection
 ) -> None:
-    """Its History is read from the database until #268 shows it."""
+    """It stands for every fault `test_viriformat.py` covers, and for a wrong number of
+    games. The run's History is read from the database until #268 shows it."""
+    reason = "Game 3 has no terminator."
     run = await create_run(datagen.client, games_per_chunk=3)
     approver = await datagen.join("vic", role="approver")
 
     async with datagen_worker(datagen) as worker, datagen_worker(datagen) as other:
         batch = await lease(worker)
         async with datagen.events(f"{RUNS}/{run['id']}/events") as stream:
-            rejected = await send_chunk(worker, batch, 0, content)
+            rejected = await send_chunk(worker, batch, 0, THREE_GAMES[:-4])
             told = await stream.next_event()
         offered = await worker.request_batch(bench=False)
         given_back = await lease(other)
@@ -515,6 +513,7 @@ async def test_a_bad_chunk_blocks_nobody_once_its_lease_ran_out_or_the_run_finis
 
     assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
     assert (in_flight.status_code, in_flight.json()["type"]) == (422, "chunk-invalid")
+    assert "It holds 1 game, not the Chunk's 3." in in_flight.json()["detail"]
     after = (await datagen.client.get(f"{RUNS}/{run['id']}")).json()
     assert (after["state"], after["chunks"], after["blocks"]) == ("finished", 1, [])
 
@@ -749,20 +748,14 @@ async def test_a_chunk_lost_between_its_append_and_its_commit_leaves_no_bytes(
     async def crash(instance: Instance, token: str, batch: dict) -> None:
         await refuse_commits(own_database, "datagen_chunks", refuse=True)
         # A worker that sees the 500 the instance answers, as a real one would.
-        browser = httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=instance.app, raise_app_exceptions=False),
-            base_url=instance.url,
-            headers=worker_client(instance, token, worker_id).headers,
-        )
-        async with browser as client:
+        transport = httpx2.ASGITransport(app=instance.app, raise_app_exceptions=False)
+        async with worker_client(instance, token, worker_id, transport=transport) as client:
             reply = await client.put(f"/worker/batch/{batch['id']}/chunks/1", content=lost)
         assert reply.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
         await refuse_commits(own_database, "datagen_chunks", refuse=False)
 
     async with start_instance(database=Database.connect(own_database)) as before:
-        await before.create_first_admin()
-        await before.register_engine(stub_engine.url)
-        await before.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+        await set_up_datagen(before, stub_engine)
         run = await create_run(before.client, games_per_chunk=3)
         path = TrainingDataStore(before.data_dir / "training-data").path(run["id"])
         token = (await before.new_worker_token())["token"]
@@ -790,9 +783,7 @@ async def test_a_restart_keeps_a_chunk_whose_commit_is_still_landing(
     """The process that sent the commit is gone, but Postgres hasn't finished it when the
     next one starts."""
     async with start_instance(database=Database.connect(own_database)) as before:
-        await before.create_first_admin()
-        await before.register_engine(stub_engine.url)
-        await before.client.patch("/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND})
+        await set_up_datagen(before, stub_engine)
         run = await create_run(before.client, games_per_chunk=3)
         path = TrainingDataStore(before.data_dir / "training-data").path(run["id"])
         path.parent.mkdir(exist_ok=True)
@@ -821,11 +812,7 @@ async def test_a_chunk_sent_twice_at_once_is_appended_once(
     start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
 ) -> None:
     async with start_instance(database=Database.connect(own_database)) as instance:
-        await instance.create_first_admin()
-        await instance.register_engine(stub_engine.url)
-        await instance.client.patch(
-            "/api/v1/engines/stub", json={"datagen_command": DATAGEN_COMMAND}
-        )
+        await set_up_datagen(instance, stub_engine)
         run = await create_run(instance.client, games_per_chunk=3)
         async with datagen_worker(instance) as worker:
             batch = await lease(worker)
@@ -842,6 +829,29 @@ async def test_a_chunk_sent_twice_at_once_is_appended_once(
     assert [reply.status_code for reply in replies] == [HTTPStatus.OK, HTTPStatus.OK]
     assert (after["chunks"], after["games"]) == (1, 3)
     assert whole.content == THREE_GAMES
+
+
+async def test_a_worker_blocked_while_it_asks_for_a_batch_is_not_leased_the_run(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await set_up_datagen(instance, stub_engine)
+        run = await create_run(instance.client, games_per_chunk=3)
+        async with datagen_worker(instance) as worker:
+            batch = await lease(worker)
+            rejected, offer = await race(
+                own_database,
+                "SELECT 1 FROM datagen_runs FOR UPDATE",
+                lambda: send_chunk(worker, batch, 0, ONE_GAME),
+                worker.ask,
+                at="FROM datagen_runs",
+            )
+        blocked = await blocks_of(instance, run)
+
+    assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert [block["reason"] for block in blocked] == ["chunk_invalid"]
+    assert offer.status_code == HTTPStatus.OK, offer.text
+    assert offer.json()["batch"] is None
 
 
 async def send_bench(worker: RawWorker, batch: dict, *nodes: int) -> httpx2.Response:

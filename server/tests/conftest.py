@@ -417,10 +417,12 @@ def worker_client(
     token: str,
     worker_id: uuid.UUID | None = None,
     protocol_version: int = PROTOCOL_VERSION,
+    transport: httpx2.AsyncBaseTransport | None = None,
 ) -> httpx2.AsyncClient:
-    """A bare worker-protocol client, for driving the protocol call by call."""
+    """A bare worker-protocol client, for driving the protocol call by call, over
+    `transport` if given."""
     return httpx2.AsyncClient(
-        transport=instance.transport,
+        transport=transport or instance.transport,
         base_url=instance.url,
         headers={
             "Authorization": f"Bearer {token}",

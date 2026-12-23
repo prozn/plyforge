@@ -181,10 +181,12 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 await _finish_if_done(db, run, now)
             return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
     except (viriformat.ViriformatError, FileTooLarge) as error:
-        return await _reject(db, services, worker, batch_id, index=index, error=error)
+        return await _refuse_unless_accepted(
+            db, services, worker, batch_id, index=index, error=error
+        )
 
 
-async def _reject(  # noqa: PLR0913  # the Chunk, why, and what records it
+async def _refuse_unless_accepted(  # noqa: PLR0913  # the Chunk, why, and what records it
     db: AsyncSession,
     services: Services,
     worker: models.Worker,

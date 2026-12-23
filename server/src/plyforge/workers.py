@@ -766,6 +766,9 @@ async def _offer_chunks(db: AsyncSession, asking: _Asking, run_id: int) -> Batch
     # Again, as for a test: a Chunk's upload may have been ending the worker's leases here.
     if (disabled := await _disabled_offer(db, worker, now)) is not None:
         return disabled
+    # Such an upload, or a bench or failure, may have Blocked the worker meanwhile.
+    if await db.get(models.DatagenBlock, (run.id, worker.id)) is not None:
+        return None
     if lane.threads < asking.capabilities.threads:
         return None
     limit = await chunks.batch_chunks(db, run, worker.id, lane.threads, asking.batch_minutes)
