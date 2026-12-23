@@ -1,13 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mount } from "@/testing/dom";
 import { type ChartColours, eloColours, pentanomialFills, useChartColours } from "./chartColours";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A system colour scheme a test can switch, as `matchMedia` reports it. */
 class FakeScheme {
@@ -27,8 +22,6 @@ class FakeScheme {
 
 let scheme: FakeScheme;
 let seen: ChartColours[];
-let container: HTMLDivElement;
-let root: Root;
 
 function Probe() {
   seen.push(useChartColours());
@@ -49,16 +42,10 @@ beforeEach(() => {
   scheme = new FakeScheme();
   vi.stubGlobal("matchMedia", scheme.matchMedia);
   seen = [];
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
   document.documentElement.removeAttribute("style");
-  vi.unstubAllGlobals();
 });
 
 describe("useChartColours", () => {
@@ -67,7 +54,7 @@ describe("useChartColours", () => {
     setToken("--positive", "#13804f");
     setToken("--negative", "#c53a3a");
 
-    act(() => root.render(<Probe />));
+    mount(<Probe />);
 
     expect(last()).toMatchObject({
       line: "#16181c",
@@ -79,14 +66,14 @@ describe("useChartColours", () => {
   it("draws the Elo band as a faint wash of the line's colour", () => {
     setToken("--foreground", "#C2562A");
 
-    act(() => root.render(<Probe />));
+    mount(<Probe />);
 
     expect(last().band).toBe("rgba(194, 86, 42, 0.08)");
   });
 
   it("reads them again when the system colour scheme changes", () => {
     setToken("--foreground", "#16181c");
-    act(() => root.render(<Probe />));
+    mount(<Probe />);
 
     setToken("--foreground", "#e8eaed");
     act(() => scheme.switch(true));
@@ -97,7 +84,7 @@ describe("useChartColours", () => {
   it("falls back to mid-tones when a token is unset", () => {
     setToken("--foreground", "not a colour");
 
-    act(() => root.render(<Probe />));
+    mount(<Probe />);
 
     expect(last()).toMatchObject({ line: "#8a9099", pass: "#36b981", fail: "#e06464" });
   });

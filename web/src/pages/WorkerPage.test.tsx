@@ -1,8 +1,4 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   LiveBatch,
@@ -13,30 +9,17 @@ import type {
   WorkerTest,
   WorkerTotals,
 } from "@/api/generated/model";
-import { makeRouter } from "@/router";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
+import { container } from "@/testing/dom";
+import { openPath } from "@/testing/page";
 
 const NOW = Date.parse("2026-12-23T10:00:00Z");
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
   localStorage.clear();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -187,21 +170,7 @@ async function openPage(path: string, worker: WorkerDetail) {
       return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
     }),
   );
-  window.history.pushState({}, "", path);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = makeRouter(queryClient);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  );
-  for (let round = 0; round < 10; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
+  await openPath(path);
 }
 
 const find = (testId: string) => container.querySelector(`[data-testid="${testId}"]`);

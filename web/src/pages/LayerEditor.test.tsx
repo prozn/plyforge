@@ -1,29 +1,10 @@
 // @vitest-environment happy-dom
 import { act, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiProblem } from "@/api/fetcher";
+import { container, mount } from "@/testing/dom";
 import { engineInherited, layerRows } from "./defaultsLayers";
 import { LayerEditor } from "./LayerEditor";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let container: HTMLDivElement;
-let root: Root;
-
-beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-});
 
 type Props = ComponentProps<typeof LayerEditor>;
 
@@ -44,7 +25,7 @@ function render(props: Partial<Props> = {}) {
     error: null,
     ...props,
   };
-  act(() => root.render(<LayerEditor {...all} />));
+  mount(<LayerEditor {...all} />);
 }
 
 const line = (path: string) => container.querySelector(`[data-testid="layer-setting-${path}"]`);

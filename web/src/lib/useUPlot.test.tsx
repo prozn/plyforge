@@ -1,14 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import type uPlot from "uplot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { container, mount, unmount } from "@/testing/dom";
 import { type ChartOptions, type PlotLike, useUPlot } from "./useUPlot";
-
-declare global {
-  var IS_REACT_ACT_ENVIRONMENT: boolean;
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Records what the hook asks of uPlot, in place of drawing on a canvas. */
 class FakePlot implements PlotLike {
@@ -57,8 +51,6 @@ const create = (options: uPlot.Options, data: uPlot.AlignedData, target: HTMLEle
 };
 
 let width = 640;
-let container: HTMLDivElement;
-let root: Root;
 
 function Chart({ options, data }: { options: ChartOptions; data: uPlot.AlignedData }) {
   const ref = useUPlot(options, data, create);
@@ -66,7 +58,7 @@ function Chart({ options, data }: { options: ChartOptions; data: uPlot.AlignedDa
 }
 
 function render(options: ChartOptions, data: uPlot.AlignedData) {
-  act(() => root.render(<Chart options={options} data={data} />));
+  mount(<Chart options={options} data={data} />);
 }
 
 function only(): FakePlot {
@@ -83,16 +75,10 @@ beforeEach(() => {
   width = 640;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe("useUPlot", () => {
@@ -149,7 +135,7 @@ describe("useUPlot", () => {
     render(options, [[1], [3]]);
     const plot = only();
 
-    act(() => root.render(null));
+    unmount();
 
     expect(plot.destroyed).toBe(true);
     expect(FakeResizeObserver.observers).toEqual([]);
