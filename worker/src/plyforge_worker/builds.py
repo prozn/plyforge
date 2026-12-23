@@ -85,9 +85,10 @@ def _digest(text: str) -> str:
 
 
 def _unlock(remove: Callable[[str], None], path: str, _error: BaseException) -> None:
-    """Carry on past what `shutil.rmtree` can't remove. Windows removes no read-only
-    file, as git's objects are, so there one is made writable and removed."""
-    if sys.platform == "win32" and remove is os.unlink:
+    """Carry on past what `shutil.rmtree` can't remove. Windows removes nothing
+    read-only, as git's objects are, so there it is made writable and removed, unless it
+    is a link: that would make its target writable."""
+    if sys.platform == "win32" and remove in (os.unlink, os.rmdir) and not os.path.islink(path):
         with contextlib.suppress(OSError):
             os.chmod(path, stat.S_IWRITE)
             remove(path)

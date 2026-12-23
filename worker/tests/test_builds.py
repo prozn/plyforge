@@ -278,6 +278,46 @@ async def test_a_make_that_reads_its_input_finds_none_rather_than_waiting(tmp_pa
     assert binary.read_text() == "engine\n"
 
 
+# Leaves a read-only directory behind, as Windows has them, and fails.
+READ_ONLY_DIRECTORY_MAKEFILE = """\
+default:
+\tmkdir locked
+\tattrib +R locked
+\tfalse
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has read-only directories")
+async def test_on_windows_a_read_only_directory_is_cleared_away_too(tmp_path: Path) -> None:
+    repo, sha = _engine_repo(tmp_path / "engine", READ_ONLY_DIRECTORY_MAKEFILE)
+    home = tmp_path / "worker"
+
+    with pytest.raises(BuildError, match="make -j exited with 2"):
+        await EngineBuilds(home).build(_plain_spec(repo, sha), "gcc 15.2.0", {}, {})
+
+    assert list((home / "builds").iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows starts make suspended")
+async def test_on_windows_a_make_that_cannot_be_resumed_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever stopped it, such as Ctrl-C: waiting for it to end would take for ever."""
+    from plyforge_worker import windows  # noqa: PLC0415  # Windows only
+
+    def interrupted(_pid: int, _cpus: object) -> None:
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(windows, "start_suspended", interrupted)
+    repo, sha = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)
+    home = tmp_path / "worker"
+
+    with anyio.fail_after(10), pytest.raises(RuntimeError, match="interrupted"):
+        await EngineBuilds(home).build(_plain_spec(repo, sha), "gcc 15.2.0", {}, {})
+
+    assert list((home / "builds").iterdir()) == []
+
+
 async def test_two_commits_of_one_repo_build_at_once(tmp_path: Path) -> None:
     """As Dev and Base of one Engine do on two Lanes: they take turns at its mirror."""
     repo, first = _engine_repo(tmp_path / "engine", OPENBENCH_MAKEFILE)

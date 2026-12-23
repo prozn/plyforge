@@ -2,6 +2,7 @@
 it ends them too."""
 
 import contextlib
+import logging
 import os
 import signal
 import subprocess
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from anyio.abc import Process
+
+logger = logging.getLogger(__name__)
 
 # How long to wait for killed processes to be gone. They end at once unless the kernel
 # holds one up, such as on a slow disk.
@@ -37,9 +40,10 @@ async def run_process_tree(
                     output += chunk
             returncode = await process.wait()
         except BaseException:
-            # It fails when all have ended already, or on macOS are zombies.
-            with contextlib.suppress(OSError):
+            try:
                 kill_tree()
+            except OSError as error:
+                logger.warning("Can't end all that %s started: %s", command[0], error)
             # They inherited the output pipe, so it ends when the last of them has. One
             # whose output went elsewhere isn't waited for, but was killed with the rest.
             if process.stdout is not None:
@@ -73,8 +77,10 @@ async def _started_tree(
                     # Before it runs, so that all it starts are in the job too.
                     windows.assign_to_job(job, process.pid)
                     windows.start_suspended(process.pid, None)
-                except OSError:
-                    process.kill()
+                except BaseException:
+                    # Leaving the block waits for it to end, which suspended it never does.
+                    with contextlib.suppress(OSError):
+                        process.kill()
                     raise
                 yield process, partial(windows.terminate_job, job)
     else:
@@ -86,4 +92,11 @@ async def _started_tree(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         ) as process:
-            yield process, partial(os.killpg, process.pid, signal.SIGKILL)
+            yield process, partial(_kill_group, process.pid)
+
+
+def _kill_group(leader: int) -> None:
+    if sys.platform != "win32":
+        # Every process in the group has ended already, or on macOS is a zombie.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(leader, signal.SIGKILL)
