@@ -97,7 +97,8 @@ def disabled_view(worker: models.Worker, by: str | None) -> WorkerDisabled | Non
 class _Activity:
     """What the rows of some workers need beyond the workers themselves."""
 
-    # Each playing worker's Batches, one on each of its Lanes and all of one test.
+    # Each playing worker's Batches, oldest first: one on each of its Lanes, of one test
+    # unless its client names Batches as playing on CPUs it calls free.
     playing: dict[uuid.UUID, list[models.Batch]]
     # The CPU threads each playing worker's games take, on all its Lanes.
     threads_busy: dict[uuid.UUID, int]
@@ -212,7 +213,7 @@ async def _activity(
         playing=playing,
         threads_busy=threads_busy,
         tests=await _worker_tests(
-            db, {batches[0].test_id for batches in playing.values()}, public=public
+            db, {b.test_id for batches in playing.values() for b in batches}, public=public
         ),
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},
@@ -271,7 +272,7 @@ def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
         token_revoked=listed.token.revoked_at is not None,
         state=state,
         current_test=activity.tests[playing[0].test_id] if playing else None,
-        live_batches=len(playing),
+        live_batch_count=len(playing),
         cpu=capabilities.cpu,
         os=capabilities.os,
         arch=capabilities.arch,
@@ -627,7 +628,7 @@ async def detail(
         and worker.disabled_level is not None
         and may_enable(user, token.user_id, worker.disabled_level),
         contribution=await _contribution(db, worker.id, now),
-        playing=_live_batches(playing, activity.tests),
+        live_batches=_live_batches(playing, activity.tests),
         batches=await _recent_batches(db, worker.id, playing, now, public=public),
     )
     return page.public_view() if public else page

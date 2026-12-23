@@ -8125,9 +8125,16 @@
             "title": "Last Seen At",
             "type": "string"
           },
-          "live_batches": {
-            "title": "Live Batches",
+          "live_batch_count": {
+            "title": "Live Batch Count",
             "type": "integer"
+          },
+          "live_batches": {
+            "items": {
+              "$ref": "#/components/schemas/LiveBatch"
+            },
+            "title": "Live Batches",
+            "type": "array"
           },
           "may_disable": {
             "title": "May Disable",
@@ -8155,13 +8162,6 @@
           "owner": {
             "title": "Owner",
             "type": "string"
-          },
-          "playing": {
-            "items": {
-              "$ref": "#/components/schemas/LiveBatch"
-            },
-            "title": "Playing",
-            "type": "array"
           },
           "problems": {
             "items": {
@@ -8255,7 +8255,7 @@
           "token_revoked",
           "state",
           "current_test",
-          "live_batches",
+          "live_batch_count",
           "cpu",
           "os",
           "arch",
@@ -8283,7 +8283,7 @@
           "may_disable",
           "may_enable",
           "contribution",
-          "playing",
+          "live_batches",
           "batches"
         ],
         "title": "WorkerDetail",
@@ -8667,8 +8667,8 @@
             "title": "Last Seen At",
             "type": "string"
           },
-          "live_batches": {
-            "title": "Live Batches",
+          "live_batch_count": {
+            "title": "Live Batch Count",
             "type": "integer"
           },
           "name": {
@@ -8735,7 +8735,7 @@
           "token_revoked",
           "state",
           "current_test",
-          "live_batches",
+          "live_batch_count",
           "cpu",
           "os",
           "arch",

@@ -23,7 +23,10 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let container: HTMLDivElement;
 let root: Root;
 
+const NOW = Date.parse("2026-12-23T10:00:00Z");
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -34,12 +37,13 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const ME: User = { username: "bea", role: "admin", status: "active" };
 const ID = "cafe1234-0000-4000-8000-000000000001";
 
-const TUNE: WorkerTest = {
+const SPSA_TEST: WorkerTest = {
   id: 7,
   type: "spsa",
   state: "running",
@@ -59,7 +63,7 @@ const IDLE: WorkerRow = {
   token_revoked: false,
   state: "idle",
   current_test: null,
-  live_batches: 0,
+  live_batch_count: 0,
   cpu: null,
   os: "linux",
   arch: "x86_64",
@@ -77,25 +81,24 @@ const IDLE: WorkerRow = {
 
 /** The row of a worker playing `batches` Batches of the tuning test. */
 function playing(batches: number): WorkerRow {
-  return { ...IDLE, state: "playing", current_test: TUNE, live_batches: batches };
+  return { ...IDLE, state: "playing", current_test: SPSA_TEST, live_batch_count: batches };
 }
 
 function liveBatch(id: number, overrides: Partial<LiveBatch> = {}): LiveBatch {
   return {
     id,
-    test: TUNE,
+    test: SPSA_TEST,
     pairs: 14,
     finished_pairs: 0,
     wins: 0,
     losses: 0,
     draws: 0,
-    created_at: new Date().toISOString(),
+    created_at: new Date(NOW - 42_000).toISOString(),
     reported_at: null,
     slots: 1,
     threads: 1,
     cpu_list: [id],
-    // Half a minute off a whole one, so a slow run still rounds up to 4.
-    lease_expires_at: new Date(Date.now() + 3.5 * 60_000).toISOString(),
+    lease_expires_at: new Date(NOW + 4 * 60_000).toISOString(),
     ...overrides,
   };
 }
@@ -123,7 +126,7 @@ function detail(row: WorkerRow, overrides: Partial<WorkerDetail> = {}): WorkerDe
       cpu_hours: 0,
       games_per_day: Array.from({ length: 30 }, () => 0),
     },
-    playing: [],
+    live_batches: [],
     batches: [],
     ...overrides,
   };
@@ -239,7 +242,7 @@ describe("the worker page", () => {
     // More than the 10 Batches the history keeps to.
     const batches = Array.from({ length: 12 }, (_, i) => liveBatch(i));
     batches[1] = liveBatch(1, { finished_pairs: 8, wins: 5, losses: 4, draws: 7 });
-    await openPage(`/workers/${ID}`, detail(playing(12), { playing: batches }));
+    await openPage(`/workers/${ID}`, detail(playing(12), { live_batches: batches }));
 
     const rows = cells("worker-live-batches");
     expect(rows.map(([batch]) => batch)).toEqual(batches.map((b) => String(b.id)));
@@ -250,9 +253,20 @@ describe("the worker page", () => {
       "8 / 14",
       "+5 −4 =7",
       "4 min left",
-      expect.stringMatching(/s ago$/),
+      "42s ago",
     ]);
     expect(container.textContent).toContain("12 batches");
+  });
+
+  it("lists the live Batches an offline worker still holds", async () => {
+    const worker: WorkerRow = { ...playing(2), state: "offline" };
+    await openPage(
+      `/workers/${ID}`,
+      detail(worker, { live_batches: [liveBatch(0), liveBatch(1)] }),
+    );
+
+    expect(cells("worker-live-batches").map(([batch]) => batch)).toEqual(["0", "1"]);
+    expect(container.textContent).toContain("offline · last seen");
   });
 
   it("shows no live Batches for an idle worker, and its history", async () => {

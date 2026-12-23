@@ -313,9 +313,9 @@ async def test_the_workers_pages_show_every_lanes_batch(
         [row] = (await get(instance, "workers"))["items"]
         page = await get(instance, f"workers/{worker_id}")
 
-    assert (row["current_test"]["id"], row["live_batches"]) == (test_id, 3)
-    assert page["live_batches"] == 3  # noqa: PLR2004  # a Lane each
-    playing = page["playing"]
+    assert (row["current_test"]["id"], row["live_batch_count"]) == (test_id, 3)
+    assert page["live_batch_count"] == 3  # noqa: PLR2004  # a Lane each
+    playing = page["live_batches"]
     assert [b["id"] for b in playing] == [b["id"] for b in batches]
     assert {b["test"]["id"] for b in playing} == {test_id}
     assert [(b["slots"], b["threads"], b["cpu_list"]) for b in playing] == [
@@ -355,7 +355,7 @@ async def test_the_worker_page_keeps_a_lanes_place_and_lists_what_it_played(
         again = await lease(worker, 0, 1)
         page = await get(instance, f"workers/{worker_id}")
 
-    assert [(b["id"], b["cpu_list"]) for b in page["playing"]] == [
+    assert [(b["id"], b["cpu_list"]) for b in page["live_batches"]] == [
         (again["id"], [0]),
         (third["id"], [2]),
     ]
@@ -389,10 +389,28 @@ async def test_an_offline_worker_still_shows_the_batches_it_holds(
         [row] = (await get(instance, "workers?section=offline"))["items"]
         page = await get(instance, f"workers/{worker_id}")
 
-    assert (row["state"], row["live_batches"]) == ("offline", 2)
+    assert (row["state"], row["live_batch_count"]) == ("offline", 2)
     assert row["current_test"]["id"] == test_id
-    assert [b["id"] for b in page["playing"]] == [b["id"] for b in batches]
+    assert [b["id"] for b in page["live_batches"]] == [b["id"] for b in batches]
     assert page["batches"] == []
+
+
+async def test_a_worker_naming_a_batch_on_cpus_it_calls_free_still_has_a_page(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """No real worker does this: it leaves live Batches of two tests."""
+    token = await start(instance, stub_engine)
+    spsa_id = await new_spsa_test(instance)
+    worker_id = uuid.uuid4()
+
+    async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+        first = await lease(worker, 0, 1)
+        fixed_id = await new_fixed_games_test(instance, priority=1)
+        second = await worker.request_batch(free=cpus(0, 1), playing=[first["id"]])
+        assert second is not None
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert {b["test"]["id"] for b in page["live_batches"]} == {spsa_id, fixed_id}
 
 
 async def test_a_superseded_batch_is_history_not_playing(
@@ -410,7 +428,7 @@ async def test_a_superseded_batch_is_history_not_playing(
         instance.clock.advance(LEASE)
         later = await get(instance, f"workers/{worker_id}")
 
-    assert [b["id"] for b in page["playing"]] == [playing["id"]]
+    assert [b["id"] for b in page["live_batches"]] == [playing["id"]]
     assert [(b["id"], b["status"]) for b in page["batches"]] == [
         (b["id"], "superseded") for b in reversed(left)
     ]

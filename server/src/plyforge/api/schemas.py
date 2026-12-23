@@ -1735,7 +1735,7 @@ class WorkerRow(Model):
     # The test it plays now, and how many live Batches of it: one on each of its Lanes. An
     # Offline worker may still hold some.
     current_test: WorkerTest | None
-    live_batches: int
+    live_batch_count: int
     cpu: str | None
     os: OperatingSystem
     arch: str
@@ -1981,7 +1981,7 @@ class WorkerDetail(WorkerRow):
     may_enable: bool
     contribution: Contribution
     # Every live Batch it holds, in the order of its Lanes' CPUs.
-    playing: list[LiveBatch]
+    live_batches: list[LiveBatch]
     # The 10 newest of its other Batches, newest first.
     batches: list[WorkerBatch]
 

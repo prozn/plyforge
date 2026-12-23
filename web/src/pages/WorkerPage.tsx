@@ -15,6 +15,7 @@ import type {
   LiveBatch,
   SlotSpeeds,
   WorkerBatch,
+  WorkerBatchStatus,
   WorkerBlock,
   WorkerCoreClass,
   WorkerDetail,
@@ -68,7 +69,7 @@ export function WorkerPage() {
   const worker = query.data;
   if (!worker) return null;
   const coreUse = coreUseLabel(worker.core_classes);
-  const liveBatches = liveBatchesLabel(worker.live_batches);
+  const liveBatches = liveBatchesLabel(worker.live_batch_count);
   return (
     <div className="space-y-4">
       <Link to="/workers" className="text-muted-foreground hover:text-foreground text-sm">
@@ -119,9 +120,9 @@ export function WorkerPage() {
           <Blocks worker={worker} />
         </Panel>
       )}
-      {worker.playing.length > 0 && (
-        <Panel title={<CountedTitle label="Live batches" count={worker.playing.length} />}>
-          <LiveBatches batches={worker.playing} />
+      {worker.live_batches.length > 0 && (
+        <Panel title={<CountedTitle label="Live batches" count={worker.live_batches.length} />}>
+          <LiveBatches batches={worker.live_batches} />
         </Panel>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -600,11 +601,15 @@ function winsLossesDraws(batch: Pick<WorkerBatch, "wins" | "losses" | "draws">):
   return `+${batch.wins} −${batch.losses} =${batch.draws}`;
 }
 
+/** What became of a Batch that ended with pairs unfinished. */
+const UNFINISHED_LABELS: Record<Exclude<WorkerBatchStatus, "finished">, string> = {
+  expired: "lease expired, pairs returned",
+  blocked: "stopped by a Block, pairs returned",
+  stopped: "test paused or finished, pairs returned",
+  superseded: "left for a newer batch",
+};
+
 function batchResult(batch: WorkerBatch): string {
   const wld = winsLossesDraws(batch);
-  if (batch.status === "expired") return `lease expired, pairs returned (${wld})`;
-  if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
-  if (batch.status === "stopped") return `test paused or finished, pairs returned (${wld})`;
-  if (batch.status === "superseded") return `left for a newer batch (${wld})`;
-  return wld;
+  return batch.status === "finished" ? wld : `${UNFINISHED_LABELS[batch.status]} (${wld})`;
 }

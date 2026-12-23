@@ -2475,7 +2475,7 @@ export interface WorkerRow {
   games_7d: number;
   id: string;
   last_seen_at: string;
-  live_batches: number;
+  live_batch_count: number;
   name: string;
   os: OperatingSystem;
   out_of_date: boolean;
@@ -2717,7 +2717,8 @@ export interface WorkerDetail {
   games_7d: number;
   id: string;
   last_seen_at: string;
-  live_batches: number;
+  live_batch_count: number;
+  live_batches: LiveBatch[];
   may_disable: boolean;
   may_enable: boolean;
   may_retry_all: boolean;
@@ -2725,7 +2726,6 @@ export interface WorkerDetail {
   os: OperatingSystem;
   out_of_date: boolean;
   owner: string;
-  playing: LiveBatch[];
   problems: WorkerProblem[];
   ram_mb: number | null;
   slot_speeds: SlotSpeeds | null;
