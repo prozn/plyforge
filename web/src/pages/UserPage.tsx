@@ -158,11 +158,9 @@ function Workers({ user, showTokens }: { user: UserProfile; showTokens: boolean 
                     {testName(worker.current_test)}
                   </Link>
                 )}
-                {worker.live_batches > 1 && (
-                  <span className="text-muted-foreground ml-2 text-xs">
-                    {liveBatchesLabel(worker.live_batches)}
-                  </span>
-                )}
+                <span className="text-muted-foreground ml-2 text-xs">
+                  {liveBatchesLabel(worker.live_batches)}
+                </span>
               </td>
               {showTokens && <td className="px-2 py-1">{worker.token_label}</td>}
               <td className="max-w-56 truncate px-2 py-1">{worker.cpu ?? "Unknown CPU"}</td>

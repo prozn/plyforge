@@ -96,7 +96,7 @@ export function WorkerPage() {
         {" · "}
         {worker.cpu ?? "Unknown CPU"}
         {coreUse && ` · ${coreUse}`} ·{" "}
-        {worker.current_test ? (
+        {worker.state === "playing" && worker.current_test ? (
           <>
             playing{" "}
             <Link
@@ -120,7 +120,7 @@ export function WorkerPage() {
         </Panel>
       )}
       {worker.playing.length > 0 && (
-        <Panel title={<CountedTitle label="Playing now" count={worker.playing.length} />}>
+        <Panel title={<CountedTitle label="Live batches" count={worker.playing.length} />}>
           <LiveBatches batches={worker.playing} />
         </Panel>
       )}
@@ -499,7 +499,7 @@ function SlotSpeedBars({ speeds }: { speeds: SlotSpeeds | null }) {
   );
 }
 
-/** Every Batch the worker plays now, a row for each of its Lanes. */
+/** Every live Batch the worker holds, a row for each of its Lanes. */
 function LiveBatches({ batches }: { batches: LiveBatch[] }) {
   return (
     <div className="overflow-x-auto">
@@ -581,7 +581,6 @@ function Batches({ batches }: { batches: WorkerBatch[] }) {
                 className={cn(
                   "pl-4",
                   (batch.status === "expired" || batch.status === "blocked") && "text-warning",
-                  batch.status === "playing" && "text-positive",
                 )}
               >
                 {batchResult(batch)}
@@ -607,6 +606,5 @@ function batchResult(batch: WorkerBatch): string {
   if (batch.status === "blocked") return `stopped by a Block, pairs returned (${wld})`;
   if (batch.status === "stopped") return `test paused or finished, pairs returned (${wld})`;
   if (batch.status === "superseded") return `left for a newer batch (${wld})`;
-  if (batch.status === "playing") return `playing (${wld})`;
   return wld;
 }

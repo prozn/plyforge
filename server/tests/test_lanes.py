@@ -371,6 +371,30 @@ async def test_the_worker_page_keeps_a_lanes_place_and_lists_what_it_played(
     assert contribution["cpu_hours"] == pytest.approx(2 * 3 / 60)
 
 
+async def test_an_offline_worker_still_shows_the_batches_it_holds(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    worker_id = uuid.uuid4()
+    async with start_instance() as instance:
+        token = await start(instance, stub_engine)
+        test_id = await new_spsa_test(instance)
+        async with raw_worker(instance, token, 2, worker_id, hello_body=pinned(2)) as worker:
+            batches = await fill(worker, 2)
+        cookie = instance.client.cookies["plyforge_session"]
+        instance.clock.advance(4 * LEASE)
+
+    # The restart extends the leases that ran out while the instance was down.
+    async with start_instance() as instance:
+        instance.client.cookies["plyforge_session"] = cookie
+        [row] = (await get(instance, "workers?section=offline"))["items"]
+        page = await get(instance, f"workers/{worker_id}")
+
+    assert (row["state"], row["live_batches"]) == ("offline", 2)
+    assert row["current_test"]["id"] == test_id
+    assert [b["id"] for b in page["playing"]] == [b["id"] for b in batches]
+    assert page["batches"] == []
+
+
 async def test_a_superseded_batch_is_history_not_playing(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:

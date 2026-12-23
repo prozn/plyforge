@@ -255,7 +255,7 @@ def _problems(
 def _row(listed: _Listed, activity: _Activity, active: bool) -> WorkerRow:
     worker = listed.worker
     capabilities = Capabilities.model_validate(worker.capabilities)
-    playing = activity.playing.get(worker.id, []) if active else []
+    playing = activity.playing.get(worker.id, [])
     state = WorkerState.OFFLINE
     if active:
         state = WorkerState.PLAYING if playing else WorkerState.IDLE
@@ -470,7 +470,8 @@ _ENDED = {
 }
 
 
-def _batch_status(batch: models.Batch, test: WorkerTest, now: datetime) -> WorkerBatchStatus:
+def _batch_status(batch: models.Batch, now: datetime) -> WorkerBatchStatus:
+    """What became of a Batch no longer played."""
     if pace.finished_pairs(batch) >= batch.pair_count:
         return WorkerBatchStatus.FINISHED
     if batch.ended is not None:
@@ -479,10 +480,8 @@ def _batch_status(batch: models.Batch, test: WorkerTest, now: datetime) -> Worke
         return WorkerBatchStatus.EXPIRED
     if batch.superseded:
         return WorkerBatchStatus.SUPERSEDED
-    if test.state in models.CLOSED_STATES:
-        # Its lease runs on only for the worker's last report.
-        return WorkerBatchStatus.STOPPED
-    return WorkerBatchStatus.PLAYING
+    # Its test closed: the lease runs on only for the worker's last report.
+    return WorkerBatchStatus.STOPPED
 
 
 def _batch_progress(batch: models.Batch, test: WorkerTest) -> WorkerBatchProgress:
@@ -538,7 +537,7 @@ async def _recent_batches(
     return [
         WorkerBatch(
             **_batch_progress(batch, tests[batch.test_id]).model_dump(),
-            status=_batch_status(batch, tests[batch.test_id], now),
+            status=_batch_status(batch, now),
         )
         for batch in batches
     ]
@@ -588,7 +587,7 @@ async def detail(
     activity = await _activity(db, [worker.id], now, public=public)
     active = worker.last_seen_at > await inactive_since(db, now)
     row = _row(listed, activity, active)
-    playing = activity.playing.get(worker.id, []) if active else []
+    playing = activity.playing.get(worker.id, [])
     capabilities = Capabilities.model_validate(worker.capabilities)
     blocked = await blocked_tests(db, worker.id)
     tests = await _worker_tests(db, {test.id for _, test in blocked}, public=public)

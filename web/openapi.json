@@ -3357,7 +3357,7 @@
         "type": "object"
       },
       "LiveBatch": {
-        "description": "A Batch the worker plays now, and the Lane it plays it on.",
+        "description": "A Batch the worker holds a live lease on, and the Lane it plays it on.",
         "properties": {
           "cpu_list": {
             "anyOf": [
@@ -7917,7 +7917,6 @@
       },
       "WorkerBatchStatus": {
         "enum": [
-          "playing",
           "finished",
           "expired",
           "blocked",

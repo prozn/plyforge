@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   LiveBatch,
   User,
+  UserProfile,
   WorkerDetail,
   WorkerRow,
   WorkerTest,
@@ -138,6 +139,24 @@ const TOTALS: WorkerTotals = {
   server_version: "1.0.0",
 };
 
+const ADA: UserProfile = {
+  username: "ada",
+  role: "member",
+  status: "active",
+  active_workers: 1,
+  games: 0,
+  games_7d: 0,
+  games_30d: 0,
+  games_per_day: Array.from({ length: 30 }, () => 0),
+  cpu_hours: 0,
+  engines: 0,
+  owned_engines: [],
+  tests: 0,
+  tokens: [],
+  workers: [],
+  joined_at: "2026-12-01T12:00:00Z",
+};
+
 /** An event stream that never says anything. */
 class SilentStream {
   addEventListener() {}
@@ -154,6 +173,10 @@ async function openPage(path: string, worker: WorkerDetail) {
       if (url.pathname === "/api/v1/me") return Response.json(ME);
       if (url.pathname === "/api/v1/workers/totals") return Response.json(TOTALS);
       if (url.pathname === `/api/v1/workers/${ID}`) return Response.json(worker);
+      if (url.pathname === "/api/v1/users/ada") return Response.json({ ...ADA, workers: [worker] });
+      if (url.pathname === "/api/v1/tests") {
+        return Response.json({ items: [], total: 0, limit: 10, offset: 0 });
+      }
       if (url.pathname === "/api/v1/workers") {
         const items = url.searchParams.get("section") === "active" ? [worker] : [];
         return Response.json({ items, total: items.length, limit: 50, offset: 0 });
@@ -200,6 +223,14 @@ describe("the workers list", () => {
 
     expect(find("worker-row")?.textContent).toContain("#7 Tune LMR");
     expect(find("worker-row")?.textContent).not.toContain("batch");
+  });
+});
+
+describe("a user page", () => {
+  it("counts the Batches each worker plays", async () => {
+    await openPage("/users/ada", detail(playing(8)));
+
+    expect(container.textContent).toContain("#7 Tune LMR8 batches");
   });
 });
 

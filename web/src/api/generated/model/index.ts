@@ -1527,7 +1527,7 @@ export interface WorkerTest {
 }
 
 /**
- * A Batch the worker plays now, and the Lane it plays it on.
+ * A Batch the worker holds a live lease on, and the Lane it plays it on.
  */
 export interface LiveBatch {
   cpu_list: number[] | null;
@@ -2661,7 +2661,6 @@ export interface WebhookUpdate {
 export type WorkerBatchStatus = (typeof WorkerBatchStatus)[keyof typeof WorkerBatchStatus];
 
 export const WorkerBatchStatus = {
-  playing: "playing",
   finished: "finished",
   expired: "expired",
   blocked: "blocked",

@@ -1732,7 +1732,8 @@ class WorkerRow(Model):
     token_label: str | None
     token_revoked: bool | None
     state: WorkerState
-    # The test it plays now, and how many Batches of it: one on each of its Lanes.
+    # The test it plays now, and how many live Batches of it: one on each of its Lanes. An
+    # Offline worker may still hold some.
     current_test: WorkerTest | None
     live_batches: int
     cpu: str | None
@@ -1808,8 +1809,6 @@ class WorkerBlock(Model):
 
 
 class WorkerBatchStatus(enum.StrEnum):
-    # Its lease is live, but its worker is Offline: otherwise it is a LiveBatch.
-    PLAYING = "playing"
     # Every pair finished.
     FINISHED = "finished"
     # Its lease ran out before every pair finished, and the rest went back to the test.
@@ -1844,7 +1843,7 @@ class WorkerBatch(WorkerBatchProgress):
 
 
 class LiveBatch(WorkerBatchProgress):
-    """A Batch the worker plays now, and the Lane it plays it on."""
+    """A Batch the worker holds a live lease on, and the Lane it plays it on."""
 
     # The Lane's game slots, the CPU threads it takes, idle ones included, and which CPUs
     # they are; None where the worker can't pin.
@@ -1981,7 +1980,7 @@ class WorkerDetail(WorkerRow):
     may_disable: bool
     may_enable: bool
     contribution: Contribution
-    # Every Batch it plays now, in the order of its Lanes' CPUs.
+    # Every live Batch it holds, in the order of its Lanes' CPUs.
     playing: list[LiveBatch]
     # The 10 newest of its other Batches, newest first.
     batches: list[WorkerBatch]
