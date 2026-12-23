@@ -13,9 +13,9 @@ import re
 import secrets
 import uuid
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
@@ -29,7 +29,7 @@ from argon2 import PasswordHasher
 from asgi_lifespan import LifespanManager
 from fake_fastchess import SIX_PAIRS_DEV_AHEAD, Staging, fake_fastchess
 from fake_github import FakeGitHub
-from fake_toolchain import BASICS, GCC_DUMP, FakeTools, c_compiler
+from fake_toolchain import BASICS, DUMP, GCC_DUMP, FakeTools, c_compiler
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -548,17 +548,52 @@ async def connection(database_url: str) -> AsyncGenerator[AsyncConnection]:
 class RawWorker:
     client: httpx2.AsyncClient
     hello: dict[str, object]
+    # The CPUs each Batch it was leased takes, by ID.
+    leased: dict[int, list[int]] = field(default_factory=dict)
 
     async def restart(self) -> None:
         """Say hello again, as the worker does when it starts."""
         response = await self.client.post("/worker/hello", json=self.hello)
         assert response.status_code == HTTPStatus.OK, response.text
 
-    async def request_batch(self, *, bench: bool = True) -> dict | None:
-        """Ask for a Batch and, unless `bench` is False, bench it as a worker does before
-        playing: at the stub engine's bench of each side's Revision, `patch` or `main`,
-        and 1M nps."""
-        response = await self.client.post("/worker/batch")
+    def all_cpus(self) -> dict[str, object]:
+        """Every CPU it plays on, as a request says they are free."""
+        capabilities = self.hello["capabilities"]
+        assert isinstance(capabilities, dict)
+        return {"threads": capabilities["threads"], "cpu_list": capabilities.get("cpu_list")}
+
+    def _playing_beside(self, free: dict[str, object]) -> list[int]:
+        """The Batches it was leased on none of the CPUs `free`."""
+        named = free.get("cpu_list")
+        if not isinstance(named, list):
+            assert free == self.all_cpus(), "say what plays: the free CPUs are only counted"
+            return []
+        return [batch for batch, lane in self.leased.items() if set(lane).isdisjoint(named)]
+
+    async def ask(
+        self, free: dict[str, object] | None = None, playing: list[int] | None = None
+    ) -> httpx2.Response:
+        """Ask for a Batch on the `free` CPUs, by default all of them, while it plays the
+        Batches `playing`, by default those it was leased on the other CPUs."""
+        free = free or self.all_cpus()
+        if playing is None:
+            playing = self._playing_beside(free)
+        response = await self.client.post("/worker/batch", json={"free": free, "playing": playing})
+        if response.is_success and (batch := response.json()["batch"]) is not None:
+            self.leased[batch["id"]] = batch["lane"]["cpu_list"] or []
+        return response
+
+    async def request_batch(
+        self,
+        *,
+        bench: bool = True,
+        free: dict[str, object] | None = None,
+        playing: list[int] | None = None,
+    ) -> dict | None:
+        """`ask` for a Batch on the `free` CPUs while it plays `playing` and, unless `bench`
+        is False, bench it as a worker does before playing: at the stub engine's bench of
+        each side's Revision, `patch` or `main`, and 1M nps."""
+        response = await self.ask(free, playing)
         assert response.status_code == HTTPStatus.OK, response.text
         batch = response.json()["batch"]
         if batch is not None and bench:
@@ -789,13 +824,15 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
         relaunch: Relaunch = _no_relaunch,
         relative_home: bool = False,
         uploading: bool = True,
+        cpus: Sequence[int] | None = None,
     ) -> AsyncGenerator[Worker]:
         """The worker probes `tools`, which answer the probe's commands from recorded
-        output, as it would the real ones. By default they find the host's `cc` and `c++`
-        as gcc 15.2, pinned with `--cc` and `--cxx`. It relaunches as another version
+        output, as it would the real ones. By default they are `host_cc_as_gcc`, whose
+        compilers it is pinned to with `--cc` and `--cxx`. It relaunches as another version
         with `relaunch`, which by default fails the test. With `relative_home`, it is
         given its home relative to the current directory, as `--home` can be. Without
-        `uploading`, a Lane uploads PGNs itself rather than in the background."""
+        `uploading`, a Lane uploads PGNs itself rather than in the background. With
+        `cpus`, one per thread, it pins its games and benches to them."""
         config = WorkerConfig(
             url=instance.url,
             token=token,
@@ -803,10 +840,15 @@ def start_worker(instance: Instance, tmp_path: Path, shared_builds: Path) -> Sta
             name="box-1",
             auto_update=auto_update,
         )
-        options = ProbeOptions(threads=threads)
-        if tools is None:
-            tools = host_cc_as_gcc()
-            options = ProbeOptions(threads=threads, cc="cc", cxx="c++")
+        pinned = None if cpus is None else tuple(cpus)
+        tools = tools or host_cc_as_gcc()
+        host_cc = ("cc", *DUMP) in tools.outputs
+        options = ProbeOptions(
+            threads=threads,
+            cpus=pinned,
+            cc="cc" if host_cc else None,
+            cxx="c++" if host_cc else None,
+        )
         async with httpx2.AsyncClient(
             transport=transport or instance.transport, base_url=instance.url
         ) as http:

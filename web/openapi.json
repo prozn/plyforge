@@ -14460,7 +14460,7 @@
     },
     "/api/v1/workers/{worker_id}/disable": {
       "post": {
-        "description": "Disable the worker instance-wide, with a reason: it gets no more work until it is\nre-enabled, and stops its Batch at its next report, keeping the pairs it reported.\nIts results are untouched. Approvers disable any worker, at their level, even one its\nowner disabled; its owner, their own. Returns the worker page.",
+        "description": "Disable the worker instance-wide, with a reason: it gets no more work until it is\nre-enabled, and stops its Batches at its next report, keeping the pairs it reported.\nIts results are untouched. Approvers disable any worker, at their level, even one its\nowner disabled; its owner, their own. Returns the worker page.",
         "operationId": "disable_worker",
         "parameters": [
           {

@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import distinct_on
 
 from plyforge import models
 from plyforge.time_control import planned_pair_seconds
@@ -16,25 +15,11 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
     from datetime import datetime
 
-    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def finished_pairs(batch: models.Batch) -> int:
     return sum(len(pairs) for pairs in parse_pair_ranges(batch.finished))
-
-
-def _newest() -> Select[models.Batch]:
-    """Each worker's newest Batch, on any test: the only one it plays."""
-    return (
-        select(models.Batch)
-        .order_by(models.Batch.worker_id, models.Batch.id.desc())
-        .ext(distinct_on(models.Batch.worker_id))
-    )
-
-
-def _being_played(batch: models.Batch, now: datetime) -> bool:
-    return now < batch.lease_expires_at and finished_pairs(batch) < batch.pair_count
 
 
 async def batches_playing(
@@ -44,29 +29,29 @@ async def batches_playing(
     test_ids: Collection[int] | None = None,
     worker_ids: Collection[uuid.UUID] | None = None,
 ) -> list[models.Batch]:
-    """The Batches being played now, of `test_ids` and by `worker_ids` when given: each
-    worker's newest Batch, on any test, while its lease is live and it has pairs to
-    finish. A worker that restarts or moves on leaves its older Batch for a newer one,
-    so the older one no longer counts even while its lease is live."""
-    # Only workers holding a live lease can be playing.
-    live = select(models.Batch.worker_id).where(models.Batch.lease_expires_at > now)
+    """The Batches being played now, oldest first, of `test_ids` and by `worker_ids` when
+    given: each worker's newest Batch on each of its Lanes, while its lease is live and
+    it has pairs to finish. A worker that restarts or moves on leaves its older Batches
+    for newer ones, which supersede them, so the older ones no longer count even while
+    their leases are live."""
+    live = select(models.Batch).where(models.Batch.lease_expires_at > now, ~models.Batch.superseded)
     if test_ids is not None:
         live = live.where(models.Batch.test_id.in_(test_ids))
     if worker_ids is not None:
         live = live.where(models.Batch.worker_id.in_(worker_ids))
-    newest = await db.scalars(_newest().where(models.Batch.worker_id.in_(live)))
-    return [
-        batch
-        for batch in newest
-        if _being_played(batch, now) and (test_ids is None or batch.test_id in test_ids)
-    ]
+    batches = await db.scalars(live.order_by(models.Batch.id))
+    return [batch for batch in batches if finished_pairs(batch) < batch.pair_count]
 
 
 async def current_test(db: AsyncSession, worker_id: uuid.UUID) -> int | None:
     """The test of the worker's newest Batch, which it may still be playing or have just
     finished; None before its first."""
-    newest = await db.scalar(_newest().where(models.Batch.worker_id == worker_id))
-    return None if newest is None else newest.test_id
+    return await db.scalar(
+        select(models.Batch.test_id)
+        .where(models.Batch.worker_id == worker_id)
+        .order_by(models.Batch.id.desc())
+        .limit(1)
+    )
 
 
 def by_test(batches: Iterable[models.Batch]) -> dict[int, list[models.Batch]]:

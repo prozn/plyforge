@@ -100,7 +100,7 @@ export const SEVERE_PROBLEMS: ReadonlySet<WorkerProblem> = new Set<WorkerProblem
 /** What each problem badge means, for its tooltip. */
 export const PROBLEM_HINTS: Record<WorkerProblem, string> = {
   out_of_date:
-    "On another version than the instance's; it gets work while the instance accepts its protocol. With auto-update on, it relaunches as the instance's version after its Batch",
+    "On another version than the instance's; it gets work while the instance accepts its protocol. With auto-update on, it relaunches as the instance's version once its Batches are done",
   needs_upgrade:
     "Its protocol version is no longer accepted, so it gets no work until it is upgraded",
   blocked: "Blocked from tests until it restarts or someone retries",

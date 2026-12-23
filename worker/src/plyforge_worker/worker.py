@@ -1,7 +1,8 @@
-"""The worker loop: say hello, then ask for a Batch, build, play and report, forever.
+"""The worker loop: say hello, then ask for Batches, build, play and report, forever.
 
-A Lane of the worker's game slots leases and plays each Batch. What the worker's Lanes
-share, such as engine builds, the fastchess binary and the file cache, lives outside them.
+Each Batch is played by a Lane, on the CPUs its lease names; several play at once on an
+SPSA test. What the worker's Lanes share, such as engine builds, the fastchess binary and
+the file cache, lives outside them, and `lanes` shares the CPUs out.
 """
 
 import contextlib
@@ -18,6 +19,7 @@ import httpx2
 
 from plyforge_protocol import (
     BuildFailure,
+    CpuSet,
     Failure,
     FileFailure,
     Hello,
@@ -34,15 +36,24 @@ from plyforge_worker.fastchess import FastchessBinary
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, Part, fastchess_command, play, tally_for
 from plyforge_worker.instance import InstanceClient, InstanceProblem
+from plyforge_worker.lanes import Lanes
 from plyforge_worker.pgns import kept_games
 from plyforge_worker.update import RelaunchError, relaunch
 from plyforge_worker.uploads import PgnUploader
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
     from pathlib import Path
 
-    from plyforge_protocol import Batch, BuildSpec, Disabled, Perturbation, ReportReply, Side
+    from plyforge_protocol import (
+        Batch,
+        BatchOffer,
+        BuildSpec,
+        Disabled,
+        Perturbation,
+        ReportReply,
+        Side,
+    )
     from plyforge_worker.capabilities import Machine
     from plyforge_worker.config import WorkerConfig
     from plyforge_worker.games import BatchTally, RunTime
@@ -53,8 +64,8 @@ WORKER_VERSION = version("plyforge-worker")
 # Seconds between progress reports while fastchess plays. A Perturbation of an SPSA
 # Batch is reported as soon as it is whole, as the reply gives the next one.
 REPORT_INTERVAL = 30.0
-# How often the worker probes its machine again between Batches, saying hello again
-# when its Capabilities changed.
+# How often the worker probes its machine again, before its next lease, saying hello
+# again once no Lane plays when its Capabilities changed.
 REPROBE_SECONDS = 600.0
 # Waits after a failure, before asking for work again.
 _RETRY_SECONDS = 30.0
@@ -275,30 +286,18 @@ class Shared:
 
 
 class Lane:
-    """A set of the worker's game slots that plays one Batch at a time: it leases a
-    Batch, fetches its files, builds and benches both engines, plays its games and
-    reports them. Its slots are `threads` CPU threads, its games and benches pinned to
-    `cpus` when given. What the worker's Lanes share is in `shared`."""
+    """The CPUs one Batch is leased to: it fetches the Batch's files, builds and benches
+    both engines, plays its games and reports them. Its games and benches are pinned to
+    `cpus`, or only counted by them where the worker can't pin. It runs on `machine`, as
+    last probed when it was leased. What the worker's Lanes share is in `shared`."""
 
-    def __init__(self, shared: Shared, threads: int, cpus: Sequence[int] | None) -> None:
+    def __init__(self, shared: Shared, machine: Machine, cpus: CpuSet) -> None:
         self._shared = shared
-        self.threads = threads
-        self.cpus = cpus
+        self._machine = machine
+        self._cpus = cpus
 
-    async def work_once(self, machine: Machine, retry_after: float) -> float | None:
-        """Lease and play one Batch on `machine`, as last probed. With no work, returns
-        how long to wait before asking again: as long as the instance says, or else
-        `retry_after`."""
-        offer = await self._shared.instance.request_batch()
-        if offer.batch is None:
-            wait = offer.retry_after or retry_after
-            if offer.disabled is not None:
-                _log_disabled(offer.disabled, wait)
-            return wait
-        await self._play(offer.batch, machine)
-        return None
-
-    async def _play(self, batch: Batch, machine: Machine) -> None:
+    async def play(self, batch: Batch) -> None:
+        """Play a Batch and report it, until it is done or the instance says stop."""
         logger.info(
             "Batch %d: test %d, pairs %d-%d",
             batch.id,
@@ -337,7 +336,7 @@ class Lane:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(report_regularly)
             try:
-                if not await self._build_and_play(playing, machine):
+                if not await self._build_and_play(playing):
                     dropped = True
             except Exception as error:  # raised below, outside the task group
                 failure = error
@@ -390,7 +389,7 @@ class Lane:
             return None
         return path
 
-    async def _build_and_play(self, playing: _BatchInPlay, machine: Machine) -> bool:
+    async def _build_and_play(self, playing: _BatchInPlay) -> bool:
         """Fetch the Batch's files, build both engines, bench them and play the Batch at
         the time control the instance scales to the bench. Returns False when the Batch
         is no longer this worker's: it is Blocked from the test, or the lease ran out.
@@ -406,29 +405,27 @@ class Lane:
                 if stop.is_set():  # a report during the download said stop
                     return True
                 files = fetched
-            return await self._build_bench_and_play(playing, machine, files)
+            return await self._build_bench_and_play(playing, files)
 
-    async def _build_bench_and_play(
-        self, playing: _BatchInPlay, machine: Machine, files: Mapping[str, Path]
-    ) -> bool:
+    async def _build_bench_and_play(self, playing: _BatchInPlay, files: Mapping[str, Path]) -> bool:
         """`_build_and_play` once the Batch's files are in the cache, at `files` by
         SHA-256."""
         batch, stop = playing.batch, playing.stop
         fastchess = await self._shared.fastchess()
         compilers: dict[Side, UsedCompiler] = {}
-        engines = await self._build_both(batch, machine, compilers, files)
+        engines = await self._build_both(batch, compilers, files)
         if engines is None:
             return False
         dev, base = engines
         if stop.is_set():
             return True
-        cpus = self.cpus
-        if cpus is not None and batch.concurrency > len(cpus):
+        cpus = self._cpus.cpu_list
+        if batch.concurrency > self._cpus.threads:
             logger.warning(
                 "Batch %d: %d game slots on %d CPUs; slots will share CPUs",
                 batch.id,
                 batch.concurrency,
-                len(cpus),
+                self._cpus.threads,
             )
         report = (await bench_engines(dev, base, batch.concurrency, cpus)).model_copy(
             update=_compiled(compilers)
@@ -464,7 +461,7 @@ class Lane:
                 batch,
                 (dev, base),
                 reply.tc,
-                machine.syzygy,
+                self._machine.syzygy,
                 book=None if batch.book is None else files[batch.book.sha256],
                 affinity=cpus,
                 part=part,
@@ -495,24 +492,22 @@ class Lane:
     async def _build_both(
         self,
         batch: Batch,
-        machine: Machine,
         compilers: dict[Side, UsedCompiler],
         files: Mapping[str, Path],
     ) -> tuple[Path, Path] | None:
         """Dev's and Base's engines, each with its Network from `files`, or None if either
         failed to build. `compilers` gets the compiler each side was built, or tried to
         be built, with."""
-        dev = await self._build(batch, "dev", machine, compilers, files)
+        dev = await self._build(batch, "dev", compilers, files)
         if dev is None:
             return None
-        base = await self._build(batch, "base", machine, compilers, files)
+        base = await self._build(batch, "base", compilers, files)
         return None if base is None else (dev, base)
 
     async def _build(
         self,
         batch: Batch,
         side: Side,
-        machine: Machine,
         compilers: dict[Side, UsedCompiler],
         files: Mapping[str, Path],
     ) -> Path | None:
@@ -520,6 +515,7 @@ class Lane:
         this worker has. When the build fails, tell the instance, which Blocks this worker
         from the test, and return None: the build is never retried here."""
         spec = batch.dev if side == "dev" else batch.base
+        machine = self._machine
         compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
         try:
             if compiler is None:
@@ -618,7 +614,7 @@ class Worker:
         """`probe` finds what the machine can do. `fastchess` is a binary to use in place
         of the pinned release. The file cache holds at most `file_cache_bytes`. With
         auto-update on in `config`, the worker uses `relaunch` to become the
-        instance's version whenever that differs from its own, between Batches. It
+        instance's version whenever that differs from its own, once no Lane plays. It
         times each fastchess run by `run_clock`, in seconds."""
         self._config = config
         self._instance = InstanceClient(http, config)
@@ -628,7 +624,9 @@ class Worker:
         self._probe = probe
         self._machine: Machine | None = None
         self._probed_at = 0.0
-        # How often to probe the machine again between Batches.
+        # The machine as probed with new Capabilities, until the worker says hello with them.
+        self._changed_machine: Machine | None = None
+        # How often to probe the machine again, before the next lease.
         self.reprobe_seconds = REPROBE_SECONDS
         pgn_dir = self._home / "pgns"
         self._uploader = PgnUploader(self._instance, pgn_dir / "pending", config.url)
@@ -682,48 +680,61 @@ class Worker:
             Hello(name=self._config.name, version=WORKER_VERSION, capabilities=machine.capabilities)
         )
         self._machine = machine
+        self._changed_machine = None
         self._uploader.wake()
         self._retry_after = welcome.retry_after
-        # A hello is a restart, with no Batch in play: any directory fastchess played
+        # A hello is a restart, with no Lane playing: any directory fastchess played
         # in was left by a worker killed mid-Batch.
         _clear_fastchess_dirs(_games_root(self._home))
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
+    async def _capabilities_changed(self) -> bool:
+        """Whether the machine has other Capabilities than the worker said hello with,
+        probing it again when that is due. Lanes may play meanwhile."""
+        due = time.monotonic() - self._probed_at >= self.reprobe_seconds
+        if due and self._machine is not None and self._changed_machine is None:
+            machine = await self._probe_machine()
+            if machine.capabilities == self._machine.capabilities:
+                self._machine = machine
+            else:
+                logger.info("The machine's Capabilities changed; saying hello again when free")
+                self._changed_machine = machine
+        return self._changed_machine is not None
+
     async def _current_machine(self) -> Machine:
         """The machine as last probed, probing again when that is due and saying hello
-        again if its Capabilities changed. Only between Batches: a hello is a restart,
-        which clears the worker's Blocks."""
+        again if its Capabilities changed. Only while no Lane plays: a hello is a restart,
+        which clears the worker's Blocks and the directories fastchess plays in."""
         if self._machine is None:
             await self.hello()
-        elif time.monotonic() - self._probed_at >= self.reprobe_seconds:
-            machine = await self._probe_machine()
-            if machine.capabilities != self._machine.capabilities:
-                logger.info("The machine's Capabilities changed; saying hello again")
-                await self.hello(machine)
-            else:
-                self._machine = machine
+        elif await self._capabilities_changed():
+            await self.hello(self._changed_machine)
         if self._machine is None:  # hello sets it
             raise RuntimeError("no Capabilities after hello")
         return self._machine
+
+    def _update_due(self) -> str | None:
+        """The instance's version, if the worker should relaunch as it now."""
+        version = self._instance.server_version
+        if version == WORKER_VERSION or not self._config.auto_update:
+            return None
+        return version if time.monotonic() >= self._next_update else None
 
     def _update_if_due(self) -> None:
         """Relaunch as the instance's version if it differs from this worker's, unless
         auto-update is off, which it says once. A relaunch that fails leaves the worker
         as it is, to try again in an hour."""
-        version = self._instance.server_version
-        if version is None or version == WORKER_VERSION:
-            return
-        if not self._config.auto_update:
-            if version != self._said_behind:
-                self._said_behind = version
-                logger.warning(
-                    "The instance is on version %s and this worker on %s; auto-update is off",
-                    version,
-                    WORKER_VERSION,
-                )
-            return
-        if time.monotonic() < self._next_update:
+        latest = self._instance.server_version
+        if not self._config.auto_update and latest not in {None, WORKER_VERSION, self._said_behind}:
+            self._said_behind = latest
+            logger.warning(
+                "The instance is on version %s and this worker on %s; auto-update is off",
+                latest,
+                WORKER_VERSION,
+            )
+        version = self._update_due()
+        if version is None:
             return
         logger.info("The instance is on version %s; relaunching as that version", version)
         try:
@@ -737,15 +748,40 @@ class Worker:
                 UPDATE_RETRY_SECONDS / 60,
             )
 
+    async def _request_batch(self, free: CpuSet, playing: list[int]) -> BatchOffer:
+        offer = await self._instance.request_batch(free, playing)
+        if offer.disabled is not None:
+            _log_disabled(offer.disabled, offer.retry_after)
+        return offer
+
     async def work_once(self) -> float | None:
-        """Play one Batch. With no work, returns how long to wait before asking again.
-        Between Batches, the worker relaunches as the instance's version when that
-        differs from its own and auto-update is on."""
+        """Play Batches until every Lane is free: one on a Lane that takes every CPU, and
+        on an SPSA test as many as its Lanes go on being leased. With no work, returns how
+        long to wait before asking again.
+
+        First, while no Lane plays, the worker says hello again if its Capabilities
+        changed, and relaunches as the instance's version when that differs from its own
+        and auto-update is on. Once either is due, its Lanes lease no more, so that they
+        are all free at once. Probing the machine again only holds up the next lease, not
+        the Lanes that play."""
         machine = await self._current_machine()
         self._update_if_due()
-        # One Lane covers every slot.
-        lane = Lane(self._shared, machine.capabilities.threads, machine.capabilities.cpu_list)
-        return await lane.work_once(machine, self._retry_after)
+
+        async def play(batch: Batch) -> None:
+            # As last probed, which may be since the first Lane was leased.
+            await Lane(self._shared, self._machine or machine, batch.lane).play(batch)
+
+        async def step_due() -> bool:
+            return self._update_due() is not None or await self._capabilities_changed()
+
+        lanes = Lanes(
+            machine.capabilities.all_cpus,
+            request=self._request_batch,
+            play=play,
+            step_due=step_due,
+            rest_seconds=self._retry_after,
+        )
+        return await lanes.work()
 
     async def run(self) -> None:
         """Work until the instance refuses the worker's token, or it relaunches as the

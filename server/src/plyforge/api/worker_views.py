@@ -95,8 +95,9 @@ def disabled_view(worker: models.Worker, by: str | None) -> WorkerDisabled | Non
 class _Activity:
     """What the rows of some workers need beyond the workers themselves."""
 
+    # Each playing worker's newest Batch: any others it plays are of the same test.
     playing: dict[uuid.UUID, models.Batch]
-    # The CPU threads each playing worker's games take.
+    # The CPU threads each playing worker's games take, on all its Lanes.
     threads_busy: dict[uuid.UUID, int]
     tests: dict[int, WorkerTest]
     blocks: dict[uuid.UUID, int]
@@ -178,11 +179,13 @@ async def _activity(
     )
     tests = {test_id: (state, max(dev, base)) for test_id, state, dev, base in rows}
     # Unless the instance told it to stop or its test has closed since.
-    playing = {
-        batch.worker_id: batch
-        for batch in batches
-        if batch.ended is None and tests[batch.test_id][0] not in models.CLOSED_STATES
-    }
+    playing: dict[uuid.UUID, models.Batch] = {}
+    threads_busy: Counter[uuid.UUID] = Counter()
+    for batch in batches:
+        state, game_threads = tests[batch.test_id]
+        if batch.ended is None and state not in models.CLOSED_STATES:
+            playing[batch.worker_id] = batch
+            threads_busy[batch.worker_id] += batch.concurrency * game_threads
     blocks = await db.execute(
         select(models.TestBlock.worker_id, func.count())
         .where(models.TestBlock.worker_id.in_(ids))
@@ -205,10 +208,7 @@ async def _activity(
     settings = await db.get_one(models.InstanceSettings, 1)
     return _Activity(
         playing=playing,
-        threads_busy={
-            worker_id: batch.concurrency * tests[batch.test_id][1]
-            for worker_id, batch in playing.items()
-        },
+        threads_busy=threads_busy,
         tests=await _worker_tests(db, {batch.test_id for batch in playing.values()}, public=public),
         blocks={worker_id: int(count) for worker_id, count in blocks},
         games_7d={worker_id: int(total or 0) for worker_id, total in games},

@@ -97,11 +97,11 @@ async def test_fastchess_leaves_nothing_where_the_worker_was_started(
     assert list(started_from.iterdir()) == []
 
 
-async def test_a_batch_clears_what_fastchess_left_from_a_killed_worker(
+async def test_a_restart_clears_what_fastchess_left_from_a_killed_worker(
     instance: Instance, stub_engine: StubEngineRepo, start_worker: StartWorker, tmp_path: Path
 ) -> None:
-    """A worker killed mid-Batch never removes fastchess's directory, so the next Batch
-    clears every one it finds: a worker plays one Batch at a time."""
+    """A worker killed mid-Batch never removes fastchess's directory, so it is
+    cleared when the worker next starts, before any Lane plays."""
     left = tmp_path / "worker" / "games" / "7"
     left.mkdir(parents=True)
     (left / "config.json").write_text("{}")

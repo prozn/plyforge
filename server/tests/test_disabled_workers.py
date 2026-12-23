@@ -46,7 +46,7 @@ async def _enable(browser: httpx2.AsyncClient, worker_id: str) -> httpx2.Respons
 
 
 async def _offer(worker: RawWorker) -> dict:
-    response = await worker.client.post("/worker/batch")
+    response = await worker.ask()
     assert response.status_code == HTTPStatus.OK, response.text
     return response.json()
 
@@ -435,7 +435,7 @@ async def test_a_batch_request_waiting_its_turn_sees_a_disable_made_meanwhile(
             offer, disabled = await race(
                 own_database,
                 OFFER_TURN,
-                lambda: worker.client.post("/worker/batch"),
+                worker.ask,
                 lambda: _disable(instance.client, worker_id),
             )
 

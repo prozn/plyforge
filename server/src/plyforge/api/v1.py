@@ -1,5 +1,7 @@
 """The public, scriptable API. The SPA uses only this, apart from browser flows."""
 
+import uuid
+from collections import Counter
 from collections.abc import AsyncIterable
 from http import HTTPStatus
 
@@ -239,15 +241,17 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
     by_id = {test.id: test for test in tests.all()}
     playing = [(batch, by_id[batch.test_id]) for batch in batches if batch.test_id in by_id]
     pairs_per_second = sum(pace.batch_rate(test, batch) for batch, test in playing)
+    busy: Counter[uuid.UUID] = Counter()
+    for batch, test in playing:
+        busy[batch.worker_id] += batch.concurrency * test.game_threads
     return InstanceTotals(
         workers_connected=len(connected),
-        workers_playing=len({batch.worker_id for batch, _ in playing}),
+        workers_playing=len(busy),
         # No more than each worker offers now: one that restarted with fewer threads
         # keeps its earlier Batch until it asks for another, and a disabled one until
         # its next report.
         threads_busy=sum(
-            min(batch.concurrency * test.game_threads, offered.get(batch.worker_id, 0))
-            for batch, test in playing
+            min(threads, offered.get(worker_id, 0)) for worker_id, threads in busy.items()
         ),
         threads_total=sum(offered.values()),
         games_per_minute=pairs_per_second * GAMES_PER_PAIR * 60,

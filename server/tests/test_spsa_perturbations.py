@@ -55,15 +55,19 @@ def parameter_settings(parameters: Iterable[spsa.Parameter]) -> list[dict[str, o
 
 
 async def create_spsa_test(
-    client: httpx2.AsyncClient, iterations: int, pairs_per_perturbation: int | None = None
+    client: httpx2.AsyncClient,
+    iterations: int,
+    pairs_per_perturbation: int | None = None,
+    **settings: object,
 ) -> int:
     """Create an SPSA test of PARAMETERS on the stub engine, `patch` against `main`,
-    over `iterations`, with the instance's other SPSA defaults, as `client`'s account;
-    returns its ID."""
+    over `iterations`, with the instance's SPSA defaults for all but `settings`, as
+    `client`'s account; returns its ID."""
     body = spsa_draft(
         parameters=parameter_settings(PARAMETERS),
         iterations=iterations,
         pairs_per_perturbation=pairs_per_perturbation,
+        **settings,
     )
     created = await client.post("/api/v1/tests", json=body)
     assert created.status_code == HTTPStatus.CREATED, created.text
@@ -74,12 +78,14 @@ async def start_spsa_test(
     instance: Instance,
     stub_engine: StubEngineRepo,
     iterations: int,
-    pairs_per_perturbation: int | None = None,
+    pairs_per_perturbation: int | None = 4,
 ) -> tuple[int, str]:
     """An SPSA test of PARAMETERS over `iterations` and a worker token; returns the
-    test's ID and the token. Its Batches are 10+0.1, the instance's SPSA default."""
+    test's ID and the token. Its Batches, on a Lane's one slot, are 28 pairs at 5+0.05."""
     await instance.register_stub_engine(stub_engine)
-    test_id = await create_spsa_test(instance.client, iterations, pairs_per_perturbation)
+    test_id = await create_spsa_test(
+        instance.client, iterations, pairs_per_perturbation, tc="5+0.05"
+    )
     token = (await instance.new_worker_token())["token"]
     return test_id, token
 
@@ -185,17 +191,19 @@ def drawn_at(perturbation: dict, k: int, theta: tuple[float, ...] = (100.0, 1.0)
 async def test_a_batch_carries_its_first_perturbation_of_twice_its_concurrency_drawn_at_k_1(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await start_spsa_test(instance, stub_engine, iterations=1000)
+    _, token = await start_spsa_test(
+        instance, stub_engine, iterations=1000, pairs_per_perturbation=None
+    )
 
     async with raw_worker(instance, token, threads=THREADS) as worker:
         batch = await worker.request_batch()
 
     assert batch is not None
-    # 14 pairs per slot fill 15 minutes at 10+0.1: 28 pairs. Two slots play four a
+    # 28 pairs fill 15 minutes at 5+0.05 on the Lane's one slot, which plays two a
     # Perturbation, and only the first is drawn.
     assert (batch["pair_start"], batch["pair_count"]) == (0, 28)
     first = batch["perturbation"]
-    assert (first["pair_start"], first["pair_count"]) == (0, 4)
+    assert (first["pair_start"], first["pair_count"]) == (0, 2)
     assert [p["name"] for p in first["parameters"]] == ["Aggression", "Scale"]
     drawn_at(first, k=1)
 
@@ -495,7 +503,7 @@ async def test_reports_and_leases_at_once_each_draw_from_every_result_before_the
                 own_database,
                 lock,
                 lambda: one.report(a["id"], **report_of((pa, played(pa)), (pa2, played(pa2)))),
-                lambda: three.client.post("/worker/batch"),
+                three.ask,
             )
 
     # Every pair is drawn, so θ stays at its start and only k moves.
@@ -544,37 +552,39 @@ async def test_expiry_after_partial_play_frees_every_pair_of_the_unfinished_pert
     drawn_at(again, k=5, theta=theta)
 
 
-async def test_a_gap_left_by_an_expired_lease_goes_out_as_a_shortened_perturbation(
+async def test_a_gap_left_by_an_expired_lease_goes_out_on_its_own(
     instance: Instance, stub_engine: StubEngineRepo
 ) -> None:
-    _, token = await start_spsa_test(instance, stub_engine, iterations=1000)
+    _, token = await start_spsa_test(
+        instance, stub_engine, iterations=1000, pairs_per_perturbation=8
+    )
 
     async with (
         raw_worker(instance, token, threads=THREADS) as dies,
         raw_worker(instance, token, threads=THREADS) as plays,
-        raw_worker(instance, token, threads=2 * THREADS) as bigger,
+        raw_worker(instance, token, threads=THREADS) as fills,
     ):
         lost = await dies.request_batch()
         after = await plays.request_batch()
         assert lost is not None
         assert after is not None
-        assert after["pair_start"] == 28  # noqa: PLR2004  # right after the lost Batch
+        assert after["pair_start"] == 24  # noqa: PLR2004  # right after the lost Batch
         results = []
         upcoming = lost["perturbation"]
-        while upcoming["pair_start"] < 24:  # noqa: PLR2004  # all but its last four pairs
+        while upcoming["pair_start"] < 16:  # noqa: PLR2004  # all but its last Perturbation
             results.append((upcoming, played(upcoming)))
             reply = await dies.report(lost["id"], **report_of(*results))
             upcoming = reply.json()["perturbation"]
         instance.clock.advance(LEASE / 2)
         await plays.report(after["id"], **report_of())
         instance.clock.advance(LEASE / 2)
-        gap = await bigger.request_batch()
+        gap = await fills.request_batch()
 
-    # The bigger worker's Perturbations are 8 pairs, but only pairs 24-27 are free there.
+    # A Batch usually has three Perturbations of 8, but only pairs 16-23 are free there.
     assert gap is not None
-    assert (gap["pair_start"], gap["pair_count"]) == (24, 4)
+    assert (gap["pair_start"], gap["pair_count"]) == (16, 8)
     perturbation = gap["perturbation"]
-    assert (perturbation["pair_start"], perturbation["pair_count"]) == (24, 4)
+    assert (perturbation["pair_start"], perturbation["pair_count"]) == (16, 8)
 
 
 async def test_an_spsa_test_finishes_at_exactly_its_iteration_budget(

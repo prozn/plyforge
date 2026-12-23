@@ -29,7 +29,7 @@ async function fakeWorker(baseURL: string, token: string): Promise<APIRequestCon
       Authorization: `Bearer ${token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
       // PROTOCOL_VERSION in protocol/src/plyforge_protocol/__init__.py.
-      "X-Plyforge-Protocol-Version": "19",
+      "X-Plyforge-Protocol-Version": "20",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -78,7 +78,10 @@ function report(batch: Batch, pairs: number) {
  */
 async function batchOf(worker: APIRequestContext, testId: number): Promise<Batch> {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const batch: Batch | null = (await (await worker.post("/worker/batch")).json()).batch;
+    const offer = await worker.post("/worker/batch", {
+      data: { free: { threads: 1 }, playing: [] },
+    });
+    const batch: Batch | null = (await offer.json()).batch;
     if (batch === null) break;
     if (batch.test_id === testId) return batch;
   }

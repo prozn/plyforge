@@ -17,8 +17,8 @@ arguments. To build engines the worker needs git, `make` and a C/C++ compiler.
 The worker keeps its config, caches and pending uploads in its home directory,
 `~/.plyforge-worker`. `--home` or `PLYFORGE_WORKER_HOME` puts it elsewhere. fastchess
 plays each Batch in a directory under `games/` there, so the worker writes nothing where
-it was started. The directory goes when the Batch ends, and the next Batch clears any
-that a worker killed mid-Batch left.
+it was started. The directory goes when the Batch ends, and the worker clears
+any that it left when killed mid-Batch as it next starts.
 
 ## Installing
 
@@ -220,7 +220,7 @@ background or low-priority process can be moved to the slow cores.
 ## Versions
 
 A worker keeps to its instance's version by itself. When the instance is on another
-version, the worker finishes its Batch and relaunches as
+version, the worker finishes the Batches it is playing and relaunches as
 `uvx plyforge-worker@<instance version>` with the same arguments.
 `plyforge-worker --no-auto-update` turns this off, and the worker saves the setting;
 `--auto-update` turns it back on. A worker that stays behind keeps getting work for as

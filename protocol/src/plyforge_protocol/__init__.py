@@ -4,7 +4,9 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
 
 1. `POST /worker/hello` with a `Hello`; the reply is a `Welcome`. Saying hello again
    counts as a restart: it clears every Block the worker had.
-2. `POST /worker/batch`; the reply is a `BatchOffer`, holding a `Batch` or a `retry_after`.
+2. `POST /worker/batch` with a `BatchRequest` naming the CPUs no Lane is playing on
+   and the Batches the others play; the reply is a `BatchOffer`, holding
+   a `Batch` or a `retry_after`. See "Lanes" below.
    Before building, fetch each of the Batch's `files` the worker doesn't have from
    `GET /worker/files/{sha256}`. The instance sends the file gzip-encoded when the
    request accepts gzip, and honours one `Range` such as `bytes=1024-`. A range is
@@ -20,9 +22,10 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    `BuildSpec` names a `network` builds with its `make_variable` set to the absolute
    path of that Network in the worker's file cache.
 3. `POST /worker/batch/{id}/bench` with a `BenchReport` holding one result per game
-   slot, once both engines are built, or a `BenchFailure` when a bench failed. The reply
-   is a `BenchReply`: `PlayBatch` with the time control scaled to the worker's speed, or
-   `StopBatch` because it is now Blocked from the test or the test is paused or ended.
+   slot of the Batch, once both engines are built, or a `BenchFailure` when a bench
+   failed. The reply is a `BenchReply`: `PlayBatch` with the time control scaled to the
+   worker's speed, or `StopBatch` because it is now Blocked from the test or the test
+   is paused or ended.
    If building an engine fails instead, `POST /worker/batch/{id}/failure` with a
    `BuildFailure` holding the end of the build log; the reply is a `StopBatch`. The
    worker is Blocked from the test, and never retries the build on its own. This call
@@ -42,13 +45,28 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    the instance accepted as finished, and no others. When the final report is refused,
    as when the test was paused, send the games of the pairs earlier reports finished.
    The reply is 204. Sending it again replaces
-   what was sent. Retry it in the background, while the next Batch plays, for as long
+   what was sent. Retry it in the background, while other Batches play, for as long
    as the instance is busy or out of reach; a lost upload only leaves a gap in the
    test's PGNs, since results never depend on them. A body that isn't gzip, or holds
    other than two games per reported pair, gets `pgn-invalid`, and one over 256 MB
    `pgn-too-large`; a Batch with no pairs reported gets `pairs-not-reported`; a test
    that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
    `pgns-deleted`.
+
+**Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
+Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one
+game's CPUs and plays one game at a time, so while CPUs are left the worker asks again at
+once, and plays each Batch on its own Lane. When a Lane's Batch is done, its CPUs are free
+and the worker asks again without waiting for the others. Any other Batch takes every CPU.
+The worker is believed about what it plays: a lease supersedes the Batches the instance
+still counted that the request doesn't name, as after a restart. A worker plays one
+test at a time, so while a Lane plays, a request gets another Batch of that test or none:
+none once another test should come next, or once the worker has as many Lanes on it as its
+memory allows for Hash. Ask again after `retry_after`, or as soon as a Lane is done; once
+every CPU is free any test may be offered. A pause, disabling the worker or a Block ends
+every Batch it holds on the test, so its other Lanes' next reports get `lease-expired`.
+Say hello only while no Lane plays. A request naming CPUs the latest hello didn't gets
+`hello-required`.
 
 A worker disabled on the instance gets no work until someone re-enables it there. Its
 next report, bench or Batch request tells it, with a `Disabled` saying who disabled it
@@ -104,7 +122,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 19
+PROTOCOL_VERSION = 20
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -323,6 +341,11 @@ class CoreLayout(Message):
     known: bool
 
 
+def _check_one_cpu_per_thread(threads: int, cpu_list: list[int] | None) -> None:
+    if cpu_list is not None and not len(cpu_list) == len(set(cpu_list)) == threads:
+        raise ValueError("cpu_list must name one distinct CPU for each thread")
+
+
 class Capabilities(Message):
     """What the worker can do, used to decide which tests it may be given."""
 
@@ -353,11 +376,34 @@ class Capabilities(Message):
 
     @model_validator(mode="after")
     def _one_cpu_per_thread(self) -> Capabilities:
-        if self.cpu_list is not None and (
-            len(self.cpu_list) != self.threads or len(set(self.cpu_list)) != self.threads
-        ):
-            raise ValueError("cpu_list must name one distinct CPU for each thread")
+        _check_one_cpu_per_thread(self.threads, self.cpu_list)
         return self
+
+    @property
+    def all_cpus(self) -> CpuSet:
+        """Every CPU thread it plays on."""
+        return CpuSet(threads=self.threads, cpu_list=self.cpu_list)
+
+
+class CpuSet(Message):
+    """Some of the CPU threads a worker plays on: which CPUs they are, or only how many
+    where the worker can't pin (macOS)."""
+
+    threads: Annotated[int, Field(ge=1)]
+    # One logical CPU per thread, in the order of the worker's `Capabilities.cpu_list`.
+    cpu_list: (
+        Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1024)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _one_cpu_per_thread(self) -> CpuSet:
+        _check_one_cpu_per_thread(self.threads, self.cpu_list)
+        return self
+
+    def first(self, threads: int) -> CpuSet:
+        """The first `threads` of them."""
+        cpus = None if self.cpu_list is None else self.cpu_list[:threads]
+        return CpuSet(threads=threads, cpu_list=cpus)
 
 
 class AcceptedCompiler(Message):
@@ -482,8 +528,17 @@ class BookSpec(Message):
     plies: Annotated[int, Field(ge=1)] | None = None
 
 
+class BatchRequest(Message):
+    """Asks for a Batch to play on the worker's free CPUs: all those no Lane plays on."""
+
+    free: CpuSet
+    # The IDs of the Batches its Lanes play on the other CPUs. A new lease supersedes the
+    # rest of the worker's Batches: it never got them, or it left them.
+    playing: Annotated[list[int], Field(max_length=1024)]
+
+
 class Batch(Message):
-    """A contiguous run of game pairs from one test, leased to one worker.
+    """A contiguous run of game pairs from one test, leased to one Lane of a worker.
 
     A pair's number fixes its opening: pair n plays position n of the test's `book`
     shuffled with `opening_seed`, wrapping round when the Book runs out, and both games
@@ -498,8 +553,10 @@ class Batch(Message):
     pair_start: Count
     pair_count: Annotated[int, Field(ge=1)]
     opening_seed: Count
-    # Games played at once: the worker's threads over the most threads a side's engine
-    # uses per game.
+    # The CPUs the Batch plays and benches on, out of the request's free ones.
+    lane: CpuSet
+    # Games played at once: one for an SPSA test, otherwise the worker's threads over the
+    # most threads a side's engine uses per game, or fewer if its memory for Hash is short.
     concurrency: Annotated[int, Field(ge=1)]
     # Each side's engine's `Threads` UCI option.
     dev_threads: Annotated[int, Field(ge=1)]
@@ -607,8 +664,8 @@ class BatchOffer(Message):
 
 
 class BenchResult(Message):
-    """One engine's `<binary> bench`, run on every game slot at once: each slot's node
-    count and nodes per second, in slot order."""
+    """One engine's `<binary> bench`, run on every game slot of the Batch at once: each
+    slot's node count and nodes per second, in slot order."""
 
     nodes: Annotated[list[Bench], Field(min_length=1, max_length=1024)]
     nps: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=1, max_length=1024)]
@@ -871,6 +928,7 @@ __all__ = [
     "AcceptedCompiler",
     "Batch",
     "BatchOffer",
+    "BatchRequest",
     "BenchFailure",
     "BenchReply",
     "BenchReport",
@@ -888,6 +946,7 @@ __all__ = [
     "CoreClassUse",
     "CoreLayout",
     "CpuFlag",
+    "CpuSet",
     "Disabled",
     "DrawAdjudication",
     "Failure",

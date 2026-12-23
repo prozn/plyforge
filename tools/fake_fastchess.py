@@ -50,7 +50,8 @@ there: the file a real fastchess 1.8.3 left after `-rounds 2 -games 2 -repeat
 
 `fake_fastchess(dir, stream)` writes a launcher that a worker runs like the real
 binary. `recorded_args(dir)` is what the last run was given, and `recorded_runs(dir)`
-what each run was given, in order. To stage what a worker must survive, `pause_after`
+what each run was given, in order. On Linux, `recorded_masks(dir)` is the CPUs each run
+and its engines could run on. To stage what a worker must survive, `pause_after`
 pauses for `pause_seconds` once that many games have finished, as a long game would,
 and `exit_after` makes fastchess fail with exit status 1 once that many games have
 finished. Games count from each run's start, and `run` limits the staging to that run,
@@ -58,6 +59,7 @@ counting from 1, such as one Perturbation of an SPSA Batch.
 """
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -65,6 +67,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 from plyforge_protocol.pgn import GAME_ID_TAG, game_id, games
 
@@ -80,6 +83,8 @@ AUTOSAVE_FILE = "config.json"
 ARGS_FILE = "fastchess.args"
 # Where it appends them on every run, each run's ending with a blank line.
 RUNS_FILE = "fastchess.runs"
+# Where the fake appends each run's `Masks`, one JSON object a line.
+MASKS_FILE = "fastchess.masks"
 VARIANTS = frozenset({"standard", "fischerandom"})
 
 
@@ -139,6 +144,18 @@ def recorded_runs(directory: Path) -> list[list[str]]:
     return [run.splitlines() for run in runs.read_text().split("\n\n") if run]
 
 
+class Masks(TypedDict):
+    """The CPUs one run could use, and those each of its engines could, Dev's first."""
+
+    fastchess: list[int]
+    engines: list[list[int]]
+
+
+def recorded_masks(directory: Path) -> list[Masks]:
+    """Each run's CPUs, in the order the runs started their engines (Linux only)."""
+    return [json.loads(line) for line in (directory / MASKS_FILE).read_text().splitlines()]
+
+
 def _fail(message: str) -> None:
     sys.stderr.write(f"fake fastchess: {message}\n")
     raise SystemExit(1)
@@ -164,16 +181,28 @@ def _single_value(args: list[str], flag: str) -> str | None:
     return args[args.index(flag) + 1] if flag in args else None
 
 
-def _handshake(cmd: str) -> None:
+def _cpus_of(pid: int) -> list[int]:
+    return sorted(os.sched_getaffinity(pid)) if sys.platform == "linux" else []
+
+
+def _handshake(cmd: str) -> list[int]:
+    """Check the engine answers `uci`; returns the CPUs it may run on (Linux only)."""
     try:
-        result = subprocess.run(  # noqa: S603  # the engine the worker built, as fastchess would run it
-            [cmd], input="uci\nquit\n", capture_output=True, text=True, timeout=10, check=False
-        )
+        with subprocess.Popen(  # noqa: S603  # the engine the worker built, as fastchess would run it
+            [cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as engine:
+            cpus = _cpus_of(engine.pid)
+            try:
+                output, _ = engine.communicate("uci\nquit\n", timeout=10)
+            except subprocess.TimeoutExpired:
+                engine.kill()  # or leaving the block waits for it for ever
+                raise
     except OSError as error:
         _fail(f"cannot start engine {cmd}: {error}")
-        return
-    if "uciok" not in result.stdout:
+        return []
+    if "uciok" not in output:
         _fail(f"engine {cmd} did not answer uciok")
+    return cpus
 
 
 def _check_openings(openings: dict[str, str], args: list[str]) -> None:
@@ -257,10 +286,13 @@ def main(argv: list[str]) -> None:
     engines = {g.get("name"): g.get("cmd", "") for g in engine_groups}
     events = [json.loads(line) for line in lines if line.startswith('{"event":')]
     started = next(e for e in events if e["event"] == "tournament_started")
+    masks: Masks = {"fastchess": _cpus_of(0), "engines": []}
     for name in started["engines"]:
         if name not in engines:
             _fail(f"no -engine with name={name}")
-        _handshake(engines[name])
+        masks["engines"].append(_handshake(engines[name]))
+    with Path(argv[7]).with_name(MASKS_FILE).open("a") as file:
+        file.write(json.dumps(masks) + "\n")
 
     pgnout = _pgnout(args, Path(argv[1]))
     rounds_text = _single_value(args, "-rounds")

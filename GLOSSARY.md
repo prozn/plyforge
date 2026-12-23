@@ -175,7 +175,7 @@ Game pairs from one Test, or Chunks from one Datagen run, leased to one Lane of 
 _Avoid_: Job, task, workload
 
 **Lane**:
-The set of a worker's game slots that plays one Batch at a time: one game's slots for an SPSA Batch, all of the worker's slots for any other.
+The set of a worker's game slots, with the CPUs they run on, that plays one Batch at a time: one game's slots for an SPSA Batch, all of the worker's slots for any other.
 _Avoid_: Slot group, sub-worker
 
 **Iteration**:
