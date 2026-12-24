@@ -318,6 +318,7 @@ async def create_datagen_run(
         priority=body.priority,
         throughput=body.throughput,
     )
+    capped = await training_data_limits.at_cap(db)
     db.add(run)
     await db.flush()
     auditor.datagen_run_change(
@@ -331,10 +332,10 @@ async def create_datagen_run(
         # A priority other than the default is an approver's call, so the log shows it.
         always_log=run.priority != DEFAULT_PRIORITY,
     )
-    await _commit_change(db, services, run)
-    # At the cap, it is paused before a worker plays it.
-    await apply_training_data_limits(db, services)
-    return await _view(db, services, run)
+    if capped:
+        await db.flush()  # so the History has the creation before the pause
+        training_data_limits.pause(db, run, services.clock.now())
+    return await _commit_change(db, services, run)
 
 
 @router.get("")

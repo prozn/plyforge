@@ -139,7 +139,7 @@ Of a Test or Datagen run, waiting for a worker to take a Batch of it: newly crea
 _Avoid_: Waiting, pending (in the UI)
 
 **Paused**:
-Of a Test or Datagen run, held until someone resumes it, by a person or, for a Datagen run, by the Training data cap: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
+Of a Test or Datagen run, held by someone, or for a Datagen run by the Training data cap, until someone resumes it: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
 _Avoid_: Suspended, on hold
 
 **Cancelled**:

@@ -17,6 +17,7 @@ from plyforge.training_data import mark_deleted
 
 if TYPE_CHECKING:
     from collections.abc import Collection
+    from datetime import datetime
     from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,15 +34,16 @@ def default_cap_mb(data_dir: Path) -> int:
 
 
 async def _take_turn(db: AsyncSession) -> models.InstanceSettings:
-    """Wait for whoever else is applying the limits or resuming a run to commit, and read
-    the settings as they are then. Call it before locking any run."""
+    """Wait for whoever else is applying the limits, or creating or resuming a run, to
+    commit, and read the settings as they are then. Call it before locking any run."""
     await db.execute(select(func.pg_advisory_xact_lock(_LIMITS_LOCK)))
     return await db.get_one(models.InstanceSettings, 1, populate_existing=True)
 
 
 async def at_cap(db: AsyncSession) -> bool:
     """Whether Training data has reached the cap. Until the transaction ends the limits
-    aren't applied, so a run it resumes is paused if a Chunk reaches the cap meanwhile."""
+    aren't applied, so a run it creates or resumes is paused if a Chunk reaches the cap
+    meanwhile."""
     settings = await _take_turn(db)
     total = await db.scalar(select(func.sum(models.DatagenRun.data_bytes)))
     return (total or 0) >= settings.training_data_cap_mb * MB
@@ -131,14 +133,16 @@ async def _pause_open_runs(db: AsyncSession, services: Services) -> list[int]:
     )
     paused = []
     for run in runs:
-        run.state = models.TestState.PAUSED
-        run.pause_reason = models.DatagenPauseReason.TRAINING_DATA_CAP
-        audit.record_datagen_run_event(
-            db,
-            now,
-            models.AuditAction.DATAGEN_RUN_PAUSED,
-            run,
-            {"reason": run.pause_reason},
-        )
+        pause(db, run, now)
         paused.append(run.id)
     return paused
+
+
+def pause(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
+    """Pause the run for the cap, noting it in the run's History. The caller holds the run's
+    lock, and commits."""
+    run.state = models.TestState.PAUSED
+    run.pause_reason = models.DatagenPauseReason.TRAINING_DATA_CAP
+    audit.record_datagen_run_event(
+        db, now, models.AuditAction.DATAGEN_RUN_PAUSED, run, {"reason": run.pause_reason}
+    )

@@ -14,8 +14,8 @@ export interface DiskShare {
 
 /**
  * The used space on the disk, by what uses it: each kind of file Plyforge counts, then
- * everything else, which includes Training data, orphaned files, the operating system and anything else
- * on that disk.
+ * everything else, which includes Training data, orphaned files, the operating system and
+ * anything else on that disk.
  */
 export function diskShares(storage: InstanceStorage): DiskShare[] {
   const { books, networks, pgns, disk } = storage;

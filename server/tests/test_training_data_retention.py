@@ -17,6 +17,7 @@ from test_datagen_runs import (
     datagen_worker,
     download,
     lease,
+    run_body,
     send_chunk,
     set_up_datagen,
 )
@@ -150,6 +151,7 @@ async def test_reaching_the_cap_pauses_queued_and_running_runs_and_deletes_nothi
     # A new one waits as well.
     late = await create_run(datagen.client)
     assert (late["state"], late["pause_reason"]) == ("paused", "training_data_cap")
+    assert [what for what, _, _ in await happened(datagen, late)] == ["created", "paused"]
 
 
 @pytest.mark.parametrize("freed_by", ["a deletion", "a higher cap"])
@@ -214,6 +216,30 @@ async def test_a_run_resumed_as_a_chunk_reaches_the_cap_is_paused(
 
     assert (resumed.status_code, accepted.status_code) == (HTTPStatus.OK, HTTPStatus.OK)
     assert [each["pause_reason"] for each in after] == ["training_data_cap"] * 2
+
+
+async def test_a_run_created_as_a_chunk_reaches_the_cap_is_paused(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """The creation reads the total before the Chunk counts, and commits after."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        await set_up_datagen(instance, stub_engine)
+        await set_limits(instance, training_data_cap_mb=1)
+        await create_run(instance.client, games_per_chunk=BIG_GAMES * 2)
+        async with datagen_worker(instance) as worker:
+            batch = await lease(worker)
+            created, accepted = await race(
+                own_database,
+                # The new run's author, which its foreign key checks.
+                "SELECT 1 FROM users FOR UPDATE",
+                lambda: instance.client.post(RUNS, json=run_body()),
+                lambda: send_chunk(worker, batch, 0, BIG * 2),
+                at="INSERT INTO datagen_runs",
+            )
+        after = await view(instance, created.json())
+
+    assert (created.status_code, accepted.status_code) == (HTTPStatus.CREATED, HTTPStatus.OK)
+    assert after["pause_reason"] == "training_data_cap"
 
 
 async def test_the_cap_starts_at_half_the_free_space_and_stays_when_that_changes(
