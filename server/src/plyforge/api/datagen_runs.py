@@ -182,6 +182,16 @@ async def publish_datagen_run(db: AsyncSession, services: Services, run_id: int)
     await db.commit()
 
 
+async def _commit_change(
+    db: AsyncSession, services: Services, run: models.DatagenRun
+) -> DatagenRun:
+    """Commit what someone changed and tell the event streams. Workers learn of it at their
+    next call."""
+    await db.commit()
+    await publish_datagen_run(db, services, run.id)
+    return await _view(db, services, run)
+
+
 def _refused(field: str, type_: str, message: str) -> Invalid:
     return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
 
@@ -291,9 +301,7 @@ async def create_datagen_run(
         # A priority other than the default is an approver's call, so the log shows it.
         always_log=run.priority != DEFAULT_PRIORITY,
     )
-    await db.commit()
-    await publish_datagen_run(db, services, run.id)
-    return await _view(db, services, run)
+    return await _commit_change(db, services, run)
 
 
 @router.get("")
@@ -349,16 +357,6 @@ async def _controlled(
     check_control(auditor.actor, run)
     check_state(run, models.states_allowing_datagen(action))
     return run
-
-
-async def _commit_change(
-    db: AsyncSession, services: Services, run: models.DatagenRun
-) -> DatagenRun:
-    """Commit what someone changed and tell the event streams. Workers learn of it at their
-    next call."""
-    await db.commit()
-    await publish_datagen_run(db, services, run.id)
-    return await _view(db, services, run)
 
 
 @router.post("/{run_id}/pause")
@@ -465,9 +463,7 @@ async def retry_datagen_worker(
             "Only the run's author, an Owner of its Engine or an approver may retry it.",
         )
     await datagen_batches.retry_block(db, auditor, run, worker_id)
-    await db.commit()
-    await publish_datagen_run(db, services, run_id)
-    return await _view(db, services, run)
+    return await _commit_change(db, services, run)
 
 
 @router.get("/{run_id}/workers/{worker_id}/log")
