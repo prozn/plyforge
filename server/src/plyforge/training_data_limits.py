@@ -87,19 +87,18 @@ async def apply(db: AsyncSession, services: Services) -> list[int]:
             break
         doomed.append(row.id)
         total -= row.data_bytes
-    deleted = await _delete(db, services, doomed) if doomed else []
+    deleted = await _delete(db, doomed, now) if doomed else []
     reached = total >= settings.training_data_cap_mb * MB
-    paused = await _pause_open_runs(db, services) if reached else []
+    paused = await _pause_open_runs(db, now) if reached else []
     await db.commit()
     for run_id in deleted:
         await anyio.to_thread.run_sync(services.training_data.remove, run_id)
     return deleted + paused
 
 
-async def _delete(db: AsyncSession, services: Services, run_ids: Collection[int]) -> list[int]:
+async def _delete(db: AsyncSession, run_ids: Collection[int], now: datetime) -> list[int]:
     """Mark the Training data of the ended runs deleted, but for any whose was since they
     were listed. The caller commits, then removes the files."""
-    now = services.clock.now()
     runs = await db.scalars(
         select(models.DatagenRun)
         .where(models.DatagenRun.id.in_(run_ids), models.DatagenRun.data_bytes > 0)
@@ -121,9 +120,8 @@ async def _delete(db: AsyncSession, services: Services, run_ids: Collection[int]
     return deleted
 
 
-async def _pause_open_runs(db: AsyncSession, services: Services) -> list[int]:
+async def _pause_open_runs(db: AsyncSession, now: datetime) -> list[int]:
     """Pause the queued and running runs for the cap. Their workers stop as at any pause."""
-    now = services.clock.now()
     runs = await db.scalars(
         select(models.DatagenRun)
         .where(models.DatagenRun.state.in_(models.OPEN_STATES))
