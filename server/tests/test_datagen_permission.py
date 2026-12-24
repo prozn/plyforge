@@ -40,13 +40,38 @@ async def test_a_member_creates_runs_only_while_granted_the_permission(datagen: 
     run = await create_run(bob)
     revoked = await permit(datagen, "bob", granted=False)
     after = await refusal(bob)
-    # The run is still its author's to control.
-    paused = await bob.post(f"{RUNS}/{run['id']}/pause")
 
     assert (before, after) == ("datagen-permission-required",) * 2
     assert (granted["datagen_permission"], revoked["datagen_permission"]) == (True, False)
     assert run["author"] == "bob"
-    assert paused.status_code == HTTPStatus.OK, paused.text
+
+
+async def test_an_author_without_the_permission_may_only_wind_a_run_down(
+    datagen: Instance,
+) -> None:
+    bob = await datagen.join("bob", datagen_permission=True)
+    path = f"{RUNS}/{(await create_run(bob))['id']}"
+    await permit(datagen, "bob", granted=False)
+
+    paused = await bob.post(f"{path}/pause")
+    resumed = await bob.post(f"{path}/resume")
+    raised = await bob.patch(path, json={"target_positions": 1_000_001})
+    kept = await bob.patch(path, json={"target_positions": 1_000_000, "extra_args": "--fast"})
+    lowered = await bob.patch(path, json={"target_positions": 999_999})
+    # An approver, who has the permission, may do both to the same run.
+    by_admin = [
+        await datagen.client.patch(path, json={"target_positions": 2_000_000}),
+        await datagen.client.post(f"{path}/resume"),
+    ]
+    cancelled = await bob.post(f"{path}/cancel")
+
+    for refused in (resumed, raised):
+        assert refused.status_code == HTTPStatus.FORBIDDEN
+        assert refused.json()["type"] == "datagen-permission-required"
+    # Located, so the form shows it beside the target.
+    assert [e["loc"] for e in raised.json()["errors"]] == [["body", "target_positions"]]
+    for allowed in (paused, kept, lowered, *by_admin, cancelled):
+        assert allowed.status_code == HTTPStatus.OK, allowed.text
 
 
 @pytest.mark.parametrize("role", ["approver", "admin"])

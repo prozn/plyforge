@@ -10351,7 +10351,7 @@
         ]
       },
       "patch": {
-        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Only approvers may\nchange the priority or throughput.",
+        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Raising\nthe target needs the datagen permission, and only approvers may change the priority or\nthroughput.",
         "operationId": "update_datagen_run",
         "parameters": [
           {
@@ -10724,7 +10724,7 @@
     },
     "/api/v1/datagen-runs/{run_id}/resume": {
       "post": {
-        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is.",
+        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is. Needs the datagen\npermission, as creating one does.",
         "operationId": "resume_datagen_run",
         "parameters": [
           {

@@ -250,7 +250,7 @@ Work that has workers play an Engine's own self-play games with one Network and 
 _Avoid_: Datagen test, data job
 
 **Datagen permission**:
-What a member needs to create Datagen runs: an admin grants or revokes it on their account, or includes it in their Invite; approvers and admins always have it. Losing it leaves the author's existing runs theirs to control.
+What a member needs to create Datagen runs, resume them and raise their targets: an admin grants or revokes it on their account, or includes it in their Invite; approvers and admins always have it. An author who loses it may still wind their runs down: pause, finish or cancel them, or lower their targets.
 _Avoid_: Datagen role, trainer
 
 **Training data**:

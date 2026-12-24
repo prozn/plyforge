@@ -21,9 +21,10 @@ def may_set_scheduling(user: User) -> bool:
     return has_role(user, Role.APPROVER)
 
 
-def may_create_datagen_runs(user: User) -> bool:
-    """The datagen permission: approvers and admins always have it, and a member while an
-    admin grants it."""
+def may_generate_data(user: User) -> bool:
+    """The datagen permission, to create Datagen runs, resume them and raise their targets,
+    beside `may_control` for a run that exists. Approvers and admins always have it, and
+    a member while an admin grants it."""
     return user.datagen_permission or has_role(user, Role.APPROVER)
 
 

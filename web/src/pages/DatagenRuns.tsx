@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/table";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { mayCreateDatagenRuns, progressLabel } from "./datagenLabels";
+import { mayGenerateData, progressLabel } from "./datagenLabels";
 import { PageHeader } from "./Field";
 import { sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
@@ -41,7 +41,7 @@ export function DatagenRuns() {
   return (
     <>
       <PageHeader title="Datagen">
-        {me && mayCreateDatagenRuns(me) && (
+        {me && mayGenerateData(me) && (
           <Link to="/datagen/new" className={buttonVariants()}>
             New Datagen run
           </Link>

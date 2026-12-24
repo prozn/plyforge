@@ -165,7 +165,7 @@ class User(Base):
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     status: Mapped[UserStatus] = mapped_column(_enum(UserStatus, "user_status"))
     # Whether an admin granted it the datagen permission. Approvers and admins have the
-    # permission without it: see `permissions.may_create_datagen_runs`.
+    # permission without it: see `permissions.may_generate_data`.
     datagen_permission: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_at: Mapped[datetime]
 

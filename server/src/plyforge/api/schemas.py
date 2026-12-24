@@ -119,8 +119,8 @@ class User(Model):
     role: Role
     # A pending account awaits an admin's approval and may do nothing else.
     status: UserStatus
-    # Whether an admin granted it the datagen permission, to create Datagen runs.
-    # Approvers and admins may create them without it.
+    # Whether an admin granted it the datagen permission, to create Datagen runs,
+    # resume them and raise their targets. Approvers and admins may without it.
     datagen_permission: bool
 
 

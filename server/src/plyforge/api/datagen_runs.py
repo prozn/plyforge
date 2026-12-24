@@ -25,6 +25,7 @@ from plyforge.api.deps import (
     ServicesDep,
     Viewer,
     check_control,
+    check_datagen_permission,
     check_state,
     datagen_run_not_found,
     find_engine,
@@ -391,6 +392,8 @@ async def _control(
 ) -> DatagenRun:
     """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
     run = await _locked_for(db, auditor, run_id, action)
+    if action == models.DatagenAction.RESUME:
+        check_datagen_permission(auditor.actor)
     state, audited = _CONTROLS[action]
     if state in models.CLOSED_STATES:
         await datagen_batches.end_run(db, run, state, services.clock.now())
@@ -414,7 +417,8 @@ async def resume_datagen_run(
     run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> DatagenRun:
     """Put a paused Datagen run back in the queue, so workers are offered it again. It is
-    pending until a worker takes a Batch of it, as a new run is."""
+    pending until a worker takes a Batch of it, as a new run is. Needs the datagen
+    permission, as creating one does."""
     return await _control(db, services, auditor, run_id, models.DatagenAction.RESUME)
 
 
@@ -447,8 +451,9 @@ async def update_datagen_run(
 ) -> DatagenRun:
     """Change a pending, running or paused Datagen run's target, extra arguments, priority
     or throughput. Running Batches carry on; the change applies from the run's next Batch.
-    A run that already has as many positions as its new target finishes. Only approvers may
-    change the priority or throughput."""
+    A run that already has as many positions as its new target finishes. Raising
+    the target needs the datagen permission, and only approvers may change the priority or
+    throughput."""
     run = await _locked_for(db, auditor, run_id, models.DatagenAction.EDIT)
     # A setting sent back as it was is no change, nor a choice only approvers may make.
     edited = {
@@ -460,6 +465,8 @@ async def update_datagen_run(
         for setting in SCHEDULING_SETTINGS:
             if setting in edited:
                 raise scheduling_forbidden(setting, ["body", setting])
+    if edited.get("target_positions", 0) > run.target_positions:
+        check_datagen_permission(auditor.actor, ["body", "target_positions"])
     changes: dict[str, JsonValue] = {}
     for setting, value in edited.items():
         changes[setting] = {"from": getattr(run, setting), "to": value}
