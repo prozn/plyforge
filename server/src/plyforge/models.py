@@ -1318,9 +1318,11 @@ class DatagenBatch(Base):
     )
     run_id: Mapped[int] = mapped_column(ForeignKey("datagen_runs.id"), index=True)
     worker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workers.id"), index=True)
-    # The indexes of the Chunks leased, and how many of them it had accepted.
+    # The indexes of the Chunks leased, how many of them it had accepted, and the positions
+    # in those: a user page adds them up, and a run may have tens of thousands of Chunks.
     chunks: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     chunks_accepted: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    positions: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     # As a Test's Batch has them.
     lane_threads: Mapped[int]
     lane_cpus: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))

@@ -245,6 +245,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                     )
                 )
                 batch.chunks_accepted += 1
+                batch.positions += positions
                 batch.reported_at = now
                 run.chunks += 1
                 run.games += run.games_per_chunk

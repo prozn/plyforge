@@ -81,13 +81,12 @@ def contribution_by[K](key: InstrumentedAttribute[K], now: datetime) -> Select:
 async def positions_generated(db: AsyncSession, user_id: int) -> int:
     """The positions in the accepted Chunks that the member's workers played."""
     positions = await db.scalar(
-        select(func.sum(models.DatagenChunk.positions))
-        .join(models.DatagenBatch, models.DatagenBatch.id == models.DatagenChunk.batch_id)
+        select(func.sum(models.DatagenBatch.positions))
         .join(models.Worker, models.Worker.id == models.DatagenBatch.worker_id)
         .join(models.WorkerToken, models.WorkerToken.id == models.Worker.token_id)
         .where(models.WorkerToken.user_id == user_id)
     )
-    return positions or 0
+    return int(positions or 0)
 
 
 async def games_per_day(

@@ -238,3 +238,30 @@ async def test_0040_keeps_each_earlier_tests_settings_as_its_clones_compared_the
         "base.ref": "v2",
         **sided,
     }
+
+
+async def test_0051_adds_up_the_positions_of_each_earlier_datagen_batch(
+    empty_database: str,
+) -> None:
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config(empty_database), "0050")
+    engine = create_async_engine(empty_database, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in (
+            # Leaves out the run and worker the rows name, which the migration never reads.
+            "SET LOCAL session_replication_role = replica",
+            "INSERT INTO datagen_batches (id, run_id, worker_id, chunks, chunks_accepted, "
+            "lane_threads, created_at, lease_expires_at) "
+            "SELECT id, 1, gen_random_uuid(), ARRAY[0, 1], 0, 2, now(), now() "
+            "FROM generate_series(1, 3) AS id",
+            'INSERT INTO datagen_chunks (run_id, "index", batch_id, positions, bytes, accepted_at) '
+            "VALUES (1, 0, 1, 484, 1, now()), (1, 1, 1, 411, 1, now()), (1, 2, 2, 137, 1, now())",
+        ):
+            await connection.execute(text(statement))
+
+    await anyio.to_thread.run_sync(run_migrations, empty_database)
+
+    async with engine.connect() as connection:
+        rows = await connection.execute(text("SELECT positions FROM datagen_batches ORDER BY id"))
+        positions = list(rows.scalars())
+    await engine.dispose()
+    assert positions == [895, 137, 0]
