@@ -1673,6 +1673,28 @@
         "title": "DatagenRun",
         "type": "object"
       },
+      "DatagenRunControlData": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by"
+        ],
+        "title": "DatagenRunControlData",
+        "type": "object"
+      },
       "DatagenRunCreate": {
         "additionalProperties": false,
         "description": "A Datagen run to create: an Engine, by slug, one Revision of it, and how many\npositions its Training data should reach.",
@@ -1775,6 +1797,94 @@
         "title": "DatagenRunCreate",
         "type": "object"
       },
+      "DatagenRunCreatedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.created",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunCreatedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunEventData": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url"
+        ],
+        "title": "DatagenRunEventData",
+        "type": "object"
+      },
+      "DatagenRunFinishedEnvelope": {
+        "description": "It reached its target.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.finished",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunFinishedEnvelope",
+        "type": "object"
+      },
       "DatagenRunPage": {
         "properties": {
           "items": {
@@ -1804,6 +1914,288 @@
           "offset"
         ],
         "title": "DatagenRunPage",
+        "type": "object"
+      },
+      "DatagenRunPausedData": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatagenPauseReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by",
+          "reason"
+        ],
+        "title": "DatagenRunPausedData",
+        "type": "object"
+      },
+      "DatagenRunPausedEnvelope": {
+        "description": "Someone paused it, or the instance did.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunPausedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.paused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunPausedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunProblemData": {
+        "description": "A worker was Blocked from the run.",
+        "properties": {
+          "problem": {
+            "const": "worker_blocked",
+            "title": "Problem",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DatagenBlockReason"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "problem",
+          "worker",
+          "reason"
+        ],
+        "title": "DatagenRunProblemData",
+        "type": "object"
+      },
+      "DatagenRunProblemEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunProblemData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.problem",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunProblemEnvelope",
+        "type": "object"
+      },
+      "DatagenRunResumedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunControlData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.resumed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunResumedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunStartedEnvelope": {
+        "description": "Its first Chunk was accepted.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.started",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunStartedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunStoppedData": {
+        "properties": {
+          "action": {
+            "enum": [
+              "finish",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by",
+          "action"
+        ],
+        "title": "DatagenRunStoppedData",
+        "type": "object"
+      },
+      "DatagenRunStoppedEnvelope": {
+        "description": "Someone finished it short of its target or cancelled it.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunStoppedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.stopped",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunStoppedEnvelope",
         "type": "object"
       },
       "DatagenRunUpdate": {
@@ -8032,7 +8424,7 @@
         "type": "string"
       },
       "Webhook": {
-        "description": "An instance-wide webhook. Its filters on Engines and test types apply to `test.*`\nevents only; empty means any.",
+        "description": "An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`\nevents, and its test-type filter to `test.*` events only; empty means any.",
         "properties": {
           "auto_disabled_at": {
             "anyOf": [
@@ -8323,6 +8715,13 @@
           "test.paused",
           "test.resumed",
           "test.problem",
+          "datagen_run.created",
+          "datagen_run.started",
+          "datagen_run.finished",
+          "datagen_run.stopped",
+          "datagen_run.paused",
+          "datagen_run.resumed",
+          "datagen_run.problem",
           "worker.disabled",
           "worker.enabled",
           "worker.offline",
@@ -16954,6 +17353,286 @@
     }
   },
   "webhooks": {
+    "datagen_run.created": {
+      "post": {
+        "description": "A Datagen run was created.",
+        "operationId": "datagen_run_created_webhookdatagen_run_created_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunCreatedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Created Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.finished": {
+      "post": {
+        "description": "A Datagen run reached its target.",
+        "operationId": "datagen_run_finished_webhookdatagen_run_finished_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunFinishedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Finished Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.paused": {
+      "post": {
+        "description": "Someone paused a Datagen run, or the instance did as Training data reached its cap.",
+        "operationId": "datagen_run_paused_webhookdatagen_run_paused_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunPausedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Paused Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.problem": {
+      "post": {
+        "description": "A worker was Blocked from a Datagen run.",
+        "operationId": "datagen_run_problem_webhookdatagen_run_problem_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunProblemEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Problem Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.resumed": {
+      "post": {
+        "description": "Someone resumed a Datagen run.",
+        "operationId": "datagen_run_resumed_webhookdatagen_run_resumed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunResumedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Resumed Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.started": {
+      "post": {
+        "description": "A Datagen run's first Chunk was accepted.",
+        "operationId": "datagen_run_started_webhookdatagen_run_started_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunStartedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Started Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.stopped": {
+      "post": {
+        "description": "Someone finished a Datagen run short of its target or cancelled it.",
+        "operationId": "datagen_run_stopped_webhookdatagen_run_stopped_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunStoppedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Stopped Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
     "test.created": {
       "post": {
         "description": "A test was created.",

@@ -34,6 +34,7 @@ from sqlalchemy import delete, exists, select
 from plyforge import audit
 from plyforge.models import (
     AuditAction,
+    DatagenRun,
     DeliveryState,
     Test,
     Webhook,
@@ -108,6 +109,7 @@ class Occurrence:
     type: WebhookEventType
     at: datetime
     test_id: int | None = None
+    run_id: int | None = None
     worker_id: uuid.UUID | None = None
     # What only the moment knew, such as who stopped a test.
     details: dict[str, JsonValue] = field(default_factory=dict)
@@ -126,17 +128,20 @@ class Rendered:
 type Render = Callable[[AsyncSession, Occurrence], Awaitable[Rendered | None]]
 
 
-def matches(webhook: Webhook, type_: WebhookEventType, test: Test | None) -> bool:
-    """Whether an enabled webhook is told of an event: its types include it, and for a
-    test's event, the test passes its Engine and test-type filters."""
+def matches(webhook: Webhook, type_: WebhookEventType, work: Test | DatagenRun | None) -> bool:
+    """Whether an enabled webhook is told of an event: its types include it, and the test or
+    Datagen run it is about, if any, passes its Engine filter, and a test its test-type
+    filter too."""
     if not webhook.enabled or type_.value not in webhook.event_types:
         return False
-    if test is None:
+    if work is None:
         return True
-    engines = {test.dev_engine_id, test.base_engine_id}
+    if isinstance(work, DatagenRun):
+        return not webhook.engine_ids or work.engine_id in webhook.engine_ids
+    engines = {work.dev_engine_id, work.base_engine_id}
     if webhook.engine_ids and not engines.intersection(webhook.engine_ids):
         return False
-    return not webhook.test_types or test.type.value in webhook.test_types
+    return not webhook.test_types or work.type.value in webhook.test_types
 
 
 @dataclass(frozen=True)
@@ -179,7 +184,7 @@ class Webhooks:
         db: AsyncSession,
         type_: WebhookEventType,
         *,
-        test: Test | None = None,
+        work: Test | DatagenRun | None = None,
         worker: Worker | None = None,
         details: dict[str, JsonValue] | None = None,
     ) -> None:
@@ -187,14 +192,15 @@ class Webhooks:
         transaction, to be committed with the change it tells of. It is delivered once
         that commits."""
         webhooks = await db.scalars(select(Webhook).where(Webhook.enabled))
-        matched = [w for w in webhooks if matches(w, type_, test)]
+        matched = [w for w in webhooks if matches(w, type_, work)]
         if not matched:
             return
         occurrence = Occurrence(
             id=uuid.uuid4(),
             type=type_,
             at=self._clock.now(),
-            test_id=None if test is None else test.id,
+            test_id=work.id if isinstance(work, Test) else None,
+            run_id=work.id if isinstance(work, DatagenRun) else None,
             worker_id=None if worker is None else worker.id,
             details=details or {},
         )

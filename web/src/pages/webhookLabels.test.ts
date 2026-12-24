@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Webhook, WebhookDelivery } from "@/api/generated/model";
 import { testTypeLabel } from "./testLabels";
-import { deliveryLabel, filterSummary, webhookStatus } from "./webhookLabels";
+import {
+  DEFAULT_EVENTS,
+  deliveryLabel,
+  filterSummary,
+  SUBSCRIBABLE_EVENTS,
+  webhookStatus,
+} from "./webhookLabels";
 
 const WEBHOOK: Webhook = {
   id: 1,
@@ -59,7 +65,19 @@ describe("deliveryLabel", () => {
 });
 
 describe("filterSummary", () => {
-  it("names the default events, then the Engine and test-type filters", () => {
+  it("names all the events of a kind, or counts them", () => {
+    const summary = (event_types: Webhook["event_types"]) =>
+      filterSummary({ ...WEBHOOK, event_types }, testTypeLabel);
+    const datagen = SUBSCRIBABLE_EVENTS.filter((type) => type.startsWith("datagen_run."));
+
+    expect(summary(SUBSCRIBABLE_EVENTS)).toBe("All events");
+    expect(summary(DEFAULT_EVENTS)).toBe("Test and Datagen run events");
+    expect(datagen).toHaveLength(7);
+    expect(summary(datagen)).toBe("Datagen run events");
+    expect(summary(["test.created", ...datagen])).toBe("8 events");
+  });
+
+  it("names the test events, then the Engine and test-type filters", () => {
     expect(filterSummary(WEBHOOK, testTypeLabel)).toBe("Test events");
     expect(
       filterSummary({ ...WEBHOOK, engines: ["stub"], test_types: ["sprt"] }, testTypeLabel),

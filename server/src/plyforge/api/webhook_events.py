@@ -5,7 +5,20 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 
+from plyforge.api.datagen_runs import find_datagen_run_view
 from plyforge.api.schemas import (
+    DatagenRunControlData,
+    DatagenRunCreatedEnvelope,
+    DatagenRunEventData,
+    DatagenRunFinishedEnvelope,
+    DatagenRunPausedData,
+    DatagenRunPausedEnvelope,
+    DatagenRunProblemData,
+    DatagenRunProblemEnvelope,
+    DatagenRunResumedEnvelope,
+    DatagenRunStartedEnvelope,
+    DatagenRunStoppedData,
+    DatagenRunStoppedEnvelope,
     Envelope,
     TestControlData,
     TestCreatedEnvelope,
@@ -30,15 +43,23 @@ from plyforge.api.schemas import (
 )
 from plyforge.api.tests import find_test_view
 from plyforge.api.worker_views import public_worker_row
-from plyforge.models import BlockReason, TestType, WebhookEventType
+from plyforge.models import (
+    BlockReason,
+    DatagenBlockReason,
+    DatagenPauseReason,
+    TestType,
+    WebhookEventType,
+)
 from plyforge.webhooks import Message, Rendered
 from plyforge.workers import announce_offline
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from pydantic import BaseModel, JsonValue
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from plyforge.api.schemas import Test, WorkerRow
+    from plyforge.api.schemas import DatagenRun, Test, WorkerRow
     from plyforge.clock import Clock
     from plyforge.models import Webhook
     from plyforge.services import Services
@@ -53,6 +74,15 @@ _BLOCK_REASONS = {
     BlockReason.TIME_LOSSES: "time losses",
     BlockReason.FILE_FAILED: "file failed",
 }
+_DATAGEN_BLOCK_REASONS = {
+    DatagenBlockReason.BUILD_FAILED: "build failed",
+    DatagenBlockReason.BENCH_FAILED: "bench failed",
+    DatagenBlockReason.BENCH_MISMATCH: "wrong bench",
+    DatagenBlockReason.DATAGEN_FAILED: "datagen failed",
+    DatagenBlockReason.CHUNK_INVALID: "Chunk failed the checks",
+    DatagenBlockReason.FILE_FAILED: "file failed",
+}
+_PAUSE_REASONS = {DatagenPauseReason.TRAINING_DATA_CAP: "Training data cap reached"}
 # How many tuned parameters an SPSA result line names.
 _SPSA_PARAMETERS = 4
 # The published envelope of each event type, which every Generic JSON delivery is.
@@ -64,6 +94,13 @@ _ENVELOPES: dict[WebhookEventType, type[Envelope]] = {
     WebhookEventType.TEST_PAUSED: TestPausedEnvelope,
     WebhookEventType.TEST_RESUMED: TestResumedEnvelope,
     WebhookEventType.TEST_PROBLEM: TestProblemEnvelope,
+    WebhookEventType.DATAGEN_RUN_CREATED: DatagenRunCreatedEnvelope,
+    WebhookEventType.DATAGEN_RUN_STARTED: DatagenRunStartedEnvelope,
+    WebhookEventType.DATAGEN_RUN_FINISHED: DatagenRunFinishedEnvelope,
+    WebhookEventType.DATAGEN_RUN_STOPPED: DatagenRunStoppedEnvelope,
+    WebhookEventType.DATAGEN_RUN_PAUSED: DatagenRunPausedEnvelope,
+    WebhookEventType.DATAGEN_RUN_RESUMED: DatagenRunResumedEnvelope,
+    WebhookEventType.DATAGEN_RUN_PROBLEM: DatagenRunProblemEnvelope,
     WebhookEventType.WORKER_DISABLED: WorkerDisabledEnvelope,
     WebhookEventType.WORKER_ENABLED: WorkerEnabledEnvelope,
     WebhookEventType.WORKER_OFFLINE: WorkerOfflineEnvelope,
@@ -154,6 +191,58 @@ def _test_rendered(
     return data, Message(title=title, line=result, url=url)
 
 
+def _run_rendered(
+    occurrence: Occurrence, run: DatagenRun, url: str, worker_label: str | None
+) -> tuple[BaseModel, Message]:
+    """A Datagen run's event: its envelope's data, and its chat message."""
+    details = occurrence.details
+    by = str(details.get("by", ""))
+    name = f"Datagen run {run.id} ({run.engine}): {run.revision.ref}"
+    result = f"{run.positions:,} of {run.target_positions:,} positions"
+    data: BaseModel
+    match occurrence.type:
+        case WebhookEventType.DATAGEN_RUN_CREATED:
+            data = DatagenRunEventData(run=run, url=url)
+            title = f"{name} created"
+            result = f"{run.target_positions:,} positions · by {run.author}"
+        case WebhookEventType.DATAGEN_RUN_STARTED:
+            data = DatagenRunEventData(run=run, url=url)
+            title = f"{name} started"
+        case WebhookEventType.DATAGEN_RUN_FINISHED:
+            data = DatagenRunEventData(run=run, url=url)
+            title = f"{name} finished"
+        case WebhookEventType.DATAGEN_RUN_STOPPED:
+            cancelled = details.get("action") == "cancel"
+            action = "cancel" if cancelled else "finish"
+            data = DatagenRunStoppedData(run=run, url=url, by=by, action=action)
+            title = f"{name} {'cancelled' if cancelled else 'finished'} by {by}"
+        case WebhookEventType.DATAGEN_RUN_PAUSED:
+            why = run.pause_reason
+            data = DatagenRunPausedData(run=run, url=url, by=by or None, reason=why)
+            title = f"{name} paused by {by}" if why is None else f"{name} paused"
+            if why is not None:
+                result = f"{_PAUSE_REASONS[why]} · {result}"
+        case WebhookEventType.DATAGEN_RUN_RESUMED:
+            data = DatagenRunControlData(run=run, url=url, by=by)
+            title = f"{name} resumed by {by}"
+        case _:
+            reason = DatagenBlockReason(str(details["reason"]))
+            worker = worker_label or "Worker"
+            data = DatagenRunProblemData(
+                run=run, url=url, problem="worker_blocked", worker=worker, reason=reason
+            )
+            title = f"{name}: {worker} Blocked ({_DATAGEN_BLOCK_REASONS[reason]})"
+    return data, Message(title=title, line=result, url=url)
+
+
+async def _worker_label(db: AsyncSession, occurrence: Occurrence, now: datetime) -> str | None:
+    """The public name of the worker a test's or Datagen run's event involves, if any."""
+    if occurrence.worker_id is None:
+        return None
+    worker = await public_worker_row(db, occurrence.worker_id, now)
+    return None if worker is None else worker.name
+
+
 def _worker_rendered(
     occurrence: Occurrence, worker: WorkerRow, url: str
 ) -> tuple[BaseModel, Message]:
@@ -204,13 +293,15 @@ def renderer(clock: Clock, public_url: str) -> Render:
             if test is None:
                 return None
             url = f"{public_url}/tests/{test.id}"
-            worker = (
-                None
-                if occurrence.worker_id is None
-                else await public_worker_row(db, occurrence.worker_id, now)
-            )
-            label = None if worker is None else worker.name
+            label = await _worker_label(db, occurrence, now)
             data, message = _test_rendered(occurrence, test, url, label)
+        elif occurrence.run_id is not None:
+            run = await find_datagen_run_view(db, occurrence.run_id, now, public=True)
+            if run is None:
+                return None
+            url = f"{public_url}/datagen/{run.id}"
+            label = await _worker_label(db, occurrence, now)
+            data, message = _run_rendered(occurrence, run, url, label)
         elif occurrence.worker_id is not None:
             worker = await public_worker_row(db, occurrence.worker_id, now)
             if worker is None:
@@ -283,6 +374,41 @@ def test_resumed_webhook(body: TestResumedEnvelope) -> None:
 @schemas.post("test.problem")
 def test_problem_webhook(body: TestProblemEnvelope) -> None:
     """A worker was Blocked from a test."""
+
+
+@schemas.post("datagen_run.created")
+def datagen_run_created_webhook(body: DatagenRunCreatedEnvelope) -> None:
+    """A Datagen run was created."""
+
+
+@schemas.post("datagen_run.started")
+def datagen_run_started_webhook(body: DatagenRunStartedEnvelope) -> None:
+    """A Datagen run's first Chunk was accepted."""
+
+
+@schemas.post("datagen_run.finished")
+def datagen_run_finished_webhook(body: DatagenRunFinishedEnvelope) -> None:
+    """A Datagen run reached its target."""
+
+
+@schemas.post("datagen_run.stopped")
+def datagen_run_stopped_webhook(body: DatagenRunStoppedEnvelope) -> None:
+    """Someone finished a Datagen run short of its target or cancelled it."""
+
+
+@schemas.post("datagen_run.paused")
+def datagen_run_paused_webhook(body: DatagenRunPausedEnvelope) -> None:
+    """Someone paused a Datagen run, or the instance did as Training data reached its cap."""
+
+
+@schemas.post("datagen_run.resumed")
+def datagen_run_resumed_webhook(body: DatagenRunResumedEnvelope) -> None:
+    """Someone resumed a Datagen run."""
+
+
+@schemas.post("datagen_run.problem")
+def datagen_run_problem_webhook(body: DatagenRunProblemEnvelope) -> None:
+    """A worker was Blocked from a Datagen run."""
 
 
 @schemas.post("worker.disabled")

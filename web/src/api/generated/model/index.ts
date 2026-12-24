@@ -680,6 +680,12 @@ export interface DatagenRun {
   workers: number;
 }
 
+export interface DatagenRunControlData {
+  by: string;
+  run: DatagenRun;
+  url: string;
+}
+
 /**
  * A Datagen run to create: an Engine, by slug, one Revision of it, and how many
  * positions its Training data should reach.
@@ -718,11 +724,117 @@ export interface DatagenRunCreate {
   throughput?: number;
 }
 
+export interface DatagenRunEventData {
+  run: DatagenRun;
+  url: string;
+}
+
+export interface DatagenRunCreatedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.created";
+}
+
+/**
+ * It reached its target.
+ */
+export interface DatagenRunFinishedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.finished";
+}
+
 export interface DatagenRunPage {
   items: DatagenRun[];
   limit: number;
   offset: number;
   total: number;
+}
+
+export interface DatagenRunPausedData {
+  by: string | null;
+  reason: DatagenPauseReason | null;
+  run: DatagenRun;
+  url: string;
+}
+
+/**
+ * Someone paused it, or the instance did.
+ */
+export interface DatagenRunPausedEnvelope {
+  data: DatagenRunPausedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.paused";
+}
+
+/**
+ * A worker was Blocked from the run.
+ */
+export interface DatagenRunProblemData {
+  problem: "worker_blocked";
+  reason: DatagenBlockReason;
+  run: DatagenRun;
+  url: string;
+  worker: string;
+}
+
+export interface DatagenRunProblemEnvelope {
+  data: DatagenRunProblemData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.problem";
+}
+
+export interface DatagenRunResumedEnvelope {
+  data: DatagenRunControlData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.resumed";
+}
+
+/**
+ * Its first Chunk was accepted.
+ */
+export interface DatagenRunStartedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.started";
+}
+
+export type DatagenRunStoppedDataAction =
+  (typeof DatagenRunStoppedDataAction)[keyof typeof DatagenRunStoppedDataAction];
+
+export const DatagenRunStoppedDataAction = {
+  finish: "finish",
+  cancel: "cancel",
+} as const;
+
+export interface DatagenRunStoppedData {
+  action: DatagenRunStoppedDataAction;
+  by: string;
+  run: DatagenRun;
+  url: string;
+}
+
+/**
+ * Someone finished it short of its target or cancelled it.
+ */
+export interface DatagenRunStoppedEnvelope {
+  data: DatagenRunStoppedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.stopped";
 }
 
 /**
@@ -1805,6 +1917,13 @@ export const WebhookEventType = {
   testpaused: "test.paused",
   testresumed: "test.resumed",
   testproblem: "test.problem",
+  datagen_runcreated: "datagen_run.created",
+  datagen_runstarted: "datagen_run.started",
+  datagen_runfinished: "datagen_run.finished",
+  datagen_runstopped: "datagen_run.stopped",
+  datagen_runpaused: "datagen_run.paused",
+  datagen_runresumed: "datagen_run.resumed",
+  datagen_runproblem: "datagen_run.problem",
   workerdisabled: "worker.disabled",
   workerenabled: "worker.enabled",
   workeroffline: "worker.offline",
@@ -2737,8 +2856,8 @@ export const VerdictFilter = {
 } as const;
 
 /**
- * An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
- * events only; empty means any.
+ * An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`
+ * events, and its test-type filter to `test.*` events only; empty means any.
  */
 export interface Webhook {
   auto_disabled_at: string | null;

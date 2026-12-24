@@ -251,7 +251,14 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.games += run.games_per_chunk
                 run.positions += positions
                 run.data_bytes = length
-                await datagen_batches.finish_if_done(db, run, now)
+                if run.state == models.TestState.PENDING:
+                    # Paused and resumed before the worker heard of the pause: it is playing.
+                    run.state = models.TestState.RUNNING
+                if run.chunks == 1:
+                    await services.webhooks.emit(
+                        db, models.WebhookEventType.DATAGEN_RUN_STARTED, work=run
+                    )
+                await datagen_batches.finish_if_done(db, services, run, now)
             return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
     except (viriformat.ViriformatError, FileTooLarge) as error:
         return await _refuse_unless_accepted(
@@ -279,7 +286,7 @@ async def _refuse_unless_accepted(  # noqa: PLR0913  # the Chunk, why, and what 
         block = models.DatagenBlock(
             reason=models.DatagenBlockReason.CHUNK_INVALID, detail=f"Chunk {index}: {error}"
         )
-        await datagen_batches.block_worker(db, worker, run, block, now)
+        await datagen_batches.block_worker(db, services, worker, run, block, now=now)
     await db.commit()
     if isinstance(error, FileTooLarge):
         raise ChunkRejected(

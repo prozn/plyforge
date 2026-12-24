@@ -125,6 +125,18 @@ async def _view(
     return view
 
 
+async def find_datagen_run_view(
+    db: AsyncSession, run_id: int, now: datetime, *, public: bool = False
+) -> DatagenRun | None:
+    """The run as the API shows it at `now`, if it exists, with this transaction's changes."""
+    await db.flush()  # what it reads afresh would otherwise undo them
+    run = await db.get(models.DatagenRun, run_id, populate_existing=True)
+    if run is None:
+        return None
+    [view] = await _views(db, [run], now, public=public)
+    return view
+
+
 def _view_of(
     run: models.DatagenRun,
     owners: dict[uuid.UUID, str],
@@ -332,9 +344,10 @@ async def create_datagen_run(
         # A priority other than the default is an approver's call, so the log shows it.
         always_log=run.priority != DEFAULT_PRIORITY,
     )
+    await services.webhooks.emit(db, models.WebhookEventType.DATAGEN_RUN_CREATED, work=run)
     if capped:
         await db.flush()  # so the History has the creation before the pause
-        training_data_limits.pause(db, run, services.clock.now())
+        await training_data_limits.pause(db, services, run, services.clock.now())
     return await _commit_change(db, services, run)
 
 
@@ -394,24 +407,29 @@ async def _locked_for(
     return run
 
 
-# The state each action leaves a run in, and the entry it leaves in its History. An edit
-# records what it changed.
+# The state each action leaves a run in, the entry it leaves in its History and the webhook
+# event it sends. Someone finishing or cancelling a run stops it; `datagen_run.finished` is
+# for one that reaches its target. An edit records what it changed.
 _CONTROLS = {
     models.DatagenAction.PAUSE: (
         models.TestState.PAUSED,
         models.AuditAction.DATAGEN_RUN_PAUSED,
+        models.WebhookEventType.DATAGEN_RUN_PAUSED,
     ),
     models.DatagenAction.RESUME: (
         models.TestState.PENDING,
         models.AuditAction.DATAGEN_RUN_RESUMED,
+        models.WebhookEventType.DATAGEN_RUN_RESUMED,
     ),
     models.DatagenAction.FINISH: (
         models.TestState.FINISHED,
         models.AuditAction.DATAGEN_RUN_FINISHED,
+        models.WebhookEventType.DATAGEN_RUN_STOPPED,
     ),
     models.DatagenAction.CANCEL: (
         models.TestState.CANCELLED,
         models.AuditAction.DATAGEN_RUN_CANCELLED,
+        models.WebhookEventType.DATAGEN_RUN_STOPPED,
     ),
 }
 
@@ -423,7 +441,8 @@ async def _control(
     run_id: int,
     action: models.DatagenAction,
 ) -> DatagenRun:
-    """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
+    """Take one of the `_CONTROLS` on the run, noting it in the run's History and telling
+    webhooks."""
     resuming = action == models.DatagenAction.RESUME
     capped = resuming and await training_data_limits.at_cap(db)
     run = await _locked_for(db, auditor, run_id, action)
@@ -431,13 +450,16 @@ async def _control(
         check_datagen_permission(auditor.actor)
     if capped:
         raise training_data_limits.cap_reached()
-    state, audited = _CONTROLS[action]
+    state, audited, event = _CONTROLS[action]
     if state in models.CLOSED_STATES:
         await datagen_batches.end_run(db, run, state, services.clock.now())
     else:
         run.state = state
         run.pause_reason = None
     auditor.datagen_run_change(audited, run)
+    await services.webhooks.emit(
+        db, event, work=run, details={"by": auditor.actor.username, "action": action.value}
+    )
     return await _commit_change(db, services, run)
 
 
@@ -519,7 +541,7 @@ async def update_datagen_run(
         )
     if "target_positions" in changes:
         await db.flush()  # so the History has the edit before the finish
-        await datagen_batches.finish_if_done(db, run, services.clock.now())
+        await datagen_batches.finish_if_done(db, services, run, services.clock.now())
     return await _commit_change(db, services, run)
 
 

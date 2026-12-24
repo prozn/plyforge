@@ -1606,6 +1606,18 @@ class WebhookEventType(enum.StrEnum):
     TEST_RESUMED = "test.resumed"
     # A worker was Blocked from it, which may show its "Build failing" badge.
     TEST_PROBLEM = "test.problem"
+    DATAGEN_RUN_CREATED = "datagen_run.created"
+    # Its first Chunk was accepted.
+    DATAGEN_RUN_STARTED = "datagen_run.started"
+    # It reached its target, also by an edit that lowered it.
+    DATAGEN_RUN_FINISHED = "datagen_run.finished"
+    # Someone finished it short of its target or cancelled it.
+    DATAGEN_RUN_STOPPED = "datagen_run.stopped"
+    # By someone, or by the instance when Training data reached its cap.
+    DATAGEN_RUN_PAUSED = "datagen_run.paused"
+    DATAGEN_RUN_RESUMED = "datagen_run.resumed"
+    # A worker was Blocked from it.
+    DATAGEN_RUN_PROBLEM = "datagen_run.problem"
     WORKER_DISABLED = "worker.disabled"
     WORKER_ENABLED = "worker.enabled"
     # Not seen past the instance's inactive threshold.
@@ -1617,7 +1629,9 @@ class WebhookEventType(enum.StrEnum):
 # The types a webhook may subscribe to: all but the test event.
 SUBSCRIBABLE_EVENTS = tuple(t for t in WebhookEventType if t != WebhookEventType.WEBHOOK_TEST)
 # What a new webhook is told of unless it says otherwise.
-DEFAULT_EVENTS = tuple(t for t in SUBSCRIBABLE_EVENTS if t.value.startswith("test."))
+DEFAULT_EVENTS = tuple(
+    t for t in SUBSCRIBABLE_EVENTS if t.value.startswith(("test.", "datagen_run."))
+)
 
 
 class WebhookFormat(enum.StrEnum):
@@ -1647,8 +1661,8 @@ class Webhook(Base):
     # `whsec_` and the base64 of the signing key. Kept as is: signing needs it.
     secret: Mapped[str] = mapped_column(String(100))
     event_types: Mapped[list[str]] = mapped_column(JSONB)
-    # Filters on `test.*` events, empty for any: the Engines (by ID) either side of the
-    # test uses, and the test types.
+    # Filters, empty for any: the Engines (by ID) that either side of a test, or a Datagen
+    # run, uses, and for `test.*` events only, the test types.
     engine_ids: Mapped[list[int]] = mapped_column(JSONB)
     test_types: Mapped[list[str]] = mapped_column(JSONB)
     enabled: Mapped[bool]
