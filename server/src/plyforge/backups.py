@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 from importlib.metadata import version
 from io import BytesIO
 from typing import IO, TYPE_CHECKING
@@ -20,13 +21,14 @@ from typing import IO, TYPE_CHECKING
 import anyio
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, create_engine, make_url, text
+from sqlalchemy import URL, create_engine, make_url, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
-from plyforge import pgns
+from plyforge import models, pgns, training_data
 from plyforge.db import Database, alembic_config, run_migrations, wait_for_database
 from plyforge.pgns import PgnStore
+from plyforge.training_data import TRAINING_DATA, TrainingDataStore
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -180,19 +182,32 @@ def _dump_before_migrating(settings: Settings, revision: str, now: datetime) -> 
         old.unlink()
 
 
-def backup(settings: Settings, out: IO[bytes], now: datetime, *, with_pgns: bool = True) -> None:
+def backup(
+    settings: Settings,
+    out: IO[bytes],
+    now: datetime,
+    *,
+    with_pgns: bool = True,
+    with_training_data: bool = False,
+) -> None:
     """Write one tar archive of the instance to `out`: a manifest, the database dump and
-    `/data`, without what LEFT_OUT names, and without Saved PGNs unless `with_pgns`. The
-    database is dumped first, so a PGN uploaded meanwhile is at worst a file no row
-    names. Blocking."""
+    `/data`, without what LEFT_OUT names, without Saved PGNs unless
+    `with_pgns`, and without Training data unless `with_training_data`. The database is
+    dumped first, so a PGN uploaded meanwhile is at worst a file no row names, and a Chunk
+    is at worst bytes no run counts, which a start cuts off. Blocking."""
     manifest = {
         "format": ARCHIVE_FORMAT,
         "plyforge": version("plyforge"),
         "revision": schema_revision(settings.database_url),
         "created_at": now.isoformat(),
         "pgns": with_pgns,
+        "training_data": with_training_data,
     }
-    left_out = LEFT_OUT if with_pgns else LEFT_OUT | {PGNS}
+    left_out = set(LEFT_OUT)
+    if not with_pgns:
+        left_out.add(PGNS)
+    if not with_training_data:
+        left_out.add(TRAINING_DATA)
     with tempfile.TemporaryFile() as dump:
         PgTools(settings).dump(dump)
         size = dump.tell()
@@ -224,10 +239,11 @@ def _without_scratch(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 def restore(settings: Settings, archive_in: IO[bytes], now: datetime) -> None:
     """Replace the instance's database and `/data` with an archive `backup` wrote, then
-    migrate it, and mark "PGNs deleted" the tests whose PGNs it doesn't hold. Run it
-    with the instance stopped. An archive this code can't restore changes nothing; if
-    loading its database fails, the one it would replace stays. The dumps taken before
-    migrations stay too. Blocking."""
+    migrate it, and mark "PGNs deleted" the tests whose PGNs it doesn't hold, and
+    "Training data deleted" the Datagen runs whose Training data it doesn't. Run it with
+    the instance stopped. An archive this code can't restore changes nothing; if loading
+    its database fails, the one it would replace stays. The dumps taken before migrations
+    stay too. Blocking."""
     url = settings.database_url
     data_dir = settings.data_dir
     # After a Postgres upgrade the database has only just been started.
@@ -244,7 +260,7 @@ def restore(settings: Settings, archive_in: IO[bytes], now: datetime) -> None:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     run_migrations(url)
-    anyio.run(_forget_missing_pgns, settings, now)
+    anyio.run(_settle, settings, now)
 
 
 def _unpack(archive_in: IO[bytes], dump: IO[bytes], staging: Path, known: set[str]) -> None:
@@ -351,12 +367,19 @@ def _replace_data(data_dir: Path, unpacked: Path) -> None:
             child.replace(data_dir / child.name)
 
 
-async def _forget_missing_pgns(settings: Settings, now: datetime) -> None:
+async def _settle(settings: Settings, now: datetime) -> None:
+    """Note the restore in the restored database, and what files the backup left out."""
     database = Database.connect(settings.database_url)
     try:
         async with database.session() as db:
+            await db.execute(update(models.InstanceState).values(restore_id=uuid.uuid4()))
+            await db.commit()
             forgotten = await pgns.forget_missing(db, PgnStore(settings.data_dir / PGNS), now)
+            store = TrainingDataStore(settings.data_dir / TRAINING_DATA)
+            lost = await training_data.forget_missing(db, store, now)
         if forgotten:
             logger.info("Marked %d tests whose PGNs the backup left out", len(forgotten))
+        if lost:
+            logger.info("Marked %d Datagen runs whose Training data the backup left out", len(lost))
     finally:
         await database.dispose()

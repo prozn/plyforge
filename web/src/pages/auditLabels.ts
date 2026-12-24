@@ -353,6 +353,10 @@ export function entryDetail(entry: AuditEntry): string {
       return entry.actor === null ? `At its target, with ${text(details.positions)} positions` : "";
     case "datagen_run.paused":
       return isPauseReason(details.reason) ? PAUSE_REASON_LABELS[details.reason] : "";
+    case "datagen_run.cancelled":
+      return details.reason === "training_data_not_restored"
+        ? "Its Training data wasn't in the restored backup"
+        : "";
     case "datagen_run.training_data_deleted":
       return typeof details.bytes === "number" ? sizeLabel(details.bytes) : "";
     case "test.worker_blocked":

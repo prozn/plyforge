@@ -1367,7 +1367,9 @@ export const getDownloadTrainingDataUrl = (runId: number) => {
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
  * while the run is going, and the file only ever grows at its end. So `Range:
  * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
- * fetches just what was added since; it answers 416 when nothing was.
+ * fetches just what was added since; it answers 416 when nothing was. Only restoring a
+ * backup of the instance breaks that, and changes the `ETag`: send the one you got as
+ * `If-Range` to get the whole file then.
  * @summary Download Training Data
  */
 export const downloadTrainingData = async (
@@ -1422,7 +1424,9 @@ export type DownloadTrainingDataQueryError = ValidationProblemDetail | ProblemDe
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
  * while the run is going, and the file only ever grows at its end. So `Range:
  * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
- * fetches just what was added since; it answers 416 when nothing was.
+ * fetches just what was added since; it answers 416 when nothing was. Only restoring a
+ * backup of the instance breaks that, and changes the `ETag`: send the one you got as
+ * `If-Range` to get the whole file then.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1450,7 +1454,9 @@ export function useDownloadTrainingData<
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
  * while the run is going, and the file only ever grows at its end. So `Range:
  * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
- * fetches just what was added since; it answers 416 when nothing was.
+ * fetches just what was added since; it answers 416 when nothing was. Only restoring a
+ * backup of the instance breaks that, and changes the `ETag`: send the one you got as
+ * `If-Range` to get the whole file then.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1478,7 +1484,9 @@ export function useDownloadTrainingData<
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
  * while the run is going, and the file only ever grows at its end. So `Range:
  * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
- * fetches just what was added since; it answers 416 when nothing was.
+ * fetches just what was added since; it answers 416 when nothing was. Only restoring a
+ * backup of the instance breaks that, and changes the `ETag`: send the one you got as
+ * `If-Range` to get the whole file then.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1498,7 +1506,9 @@ export function useDownloadTrainingData<
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
  * while the run is going, and the file only ever grows at its end. So `Range:
  * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
- * fetches just what was added since; it answers 416 when nothing was.
+ * fetches just what was added since; it answers 416 when nothing was. Only restoring a
+ * backup of the instance breaks that, and changes the `ETag`: send the one you got as
+ * `If-Range` to get the whole file then.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<

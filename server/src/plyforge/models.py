@@ -103,6 +103,9 @@ class InstanceState(Base):
     session_secret: Mapped[bytes] = mapped_column(LargeBinary)
     # Keyed hash of the current one-time setup token; None once an admin exists.
     setup_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # A new one at each restore of a backup, None before the first. Training data that grows
+    # on after a restore may differ from what it grew into before.
+    restore_id: Mapped[uuid.UUID | None]
 
 
 class InstanceSettings(Base):

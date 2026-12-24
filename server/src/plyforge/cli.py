@@ -25,6 +25,12 @@ def main() -> None:
     backup.add_argument(
         "--no-pgns", action="store_true", help="leave out Saved PGNs, to keep the backup small"
     )
+    backup.add_argument(
+        "--with-training-data",
+        action="store_true",
+        help="include Datagen runs' Training data, which can be many GB. Restoring a backup "
+        "without it marks theirs deleted and cancels the runs still going that had some",
+    )
     commands.add_parser(
         "restore",
         help="replace the instance with a backup read from standard input",
@@ -40,7 +46,7 @@ def main() -> None:
         case "openapi":
             print_openapi()
         case "backup":
-            backup_instance(with_pgns=not args.no_pgns)
+            backup_instance(with_pgns=not args.no_pgns, with_training_data=args.with_training_data)
         case "restore":
             restore_instance()
         case "access":
@@ -77,7 +83,7 @@ def print_openapi() -> None:
     sys.stdout.write(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n")
 
 
-def backup_instance(*, with_pgns: bool) -> None:
+def backup_instance(*, with_pgns: bool, with_training_data: bool) -> None:
     """The archive goes to standard output, so everything else goes to standard error."""
     from plyforge import backups  # noqa: PLC0415  # imported only by the command that needs it
     from plyforge.clock import SystemClock  # noqa: PLC0415  # imported only by the command that needs it
@@ -87,7 +93,13 @@ def backup_instance(*, with_pgns: bool) -> None:
     if sys.stdout.isatty():
         sys.exit("plyforge backup writes the archive to standard output: redirect it to a file.")
     try:
-        backups.backup(Settings(), sys.stdout.buffer, SystemClock().now(), with_pgns=with_pgns)
+        backups.backup(
+            Settings(),
+            sys.stdout.buffer,
+            SystemClock().now(),
+            with_pgns=with_pgns,
+            with_training_data=with_training_data,
+        )
     except backups.PgToolFailed as error:
         sys.exit(f"The backup failed. {error}")
     sys.stdout.buffer.flush()

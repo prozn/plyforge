@@ -41,7 +41,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
-from plyforge.training_data import TrainingDataStore, cut_back_uncommitted
+from plyforge.training_data import TRAINING_DATA, TrainingDataStore, cut_back_uncommitted
 from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
@@ -117,7 +117,7 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         books=BookStore(settings.data_dir / "books"),
         networks=NetworkStore(settings.data_dir / "networks"),
         pgns=PgnStore(settings.data_dir / "pgns"),
-        training_data=TrainingDataStore(settings.data_dir / "training-data"),
+        training_data=TrainingDataStore(settings.data_dir / TRAINING_DATA),
         passwords=passwords or Passwords(),
         webhooks=Webhooks(
             clock,

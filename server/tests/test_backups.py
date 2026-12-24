@@ -18,6 +18,16 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
+from test_datagen_controls import act, happened, view
+from test_datagen_runs import (
+    THREE_GAMES,
+    create_run,
+    datagen_worker,
+    download,
+    lease,
+    send_chunk,
+    set_up_datagen,
+)
 from test_pgns import pgn_of, saving_test, upload
 
 from conftest import drawn_pairs, raw_worker
@@ -26,7 +36,7 @@ from plyforge.db import Database, run_migrations
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
-    from conftest import NewDatabase, StartInstance
+    from conftest import Instance, NewDatabase, StartInstance
 
 PLYFORGE = Path(sys.executable).parent / "plyforge"
 
@@ -123,6 +133,85 @@ async def test_a_backup_brings_a_whole_instance_back_in_place_of_another(
             HTTPStatus.GONE,
             "pgns-deleted",
         )
+
+
+async def _run_with_a_chunk(instance: Instance) -> dict:
+    """A paused Datagen run with one Chunk, so the next run is the one a worker is offered."""
+    run = await create_run(instance.client, games_per_chunk=3)
+    async with datagen_worker(instance) as worker:
+        accepted = await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
+        assert accepted.status_code == HTTPStatus.OK, accepted.text
+    return await act(instance.client, run, "pause")
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["default", "with Training data"])
+async def test_a_backup_holds_training_data_only_if_asked_and_a_restore_marks_what_is_gone(
+    start_instance: StartInstance,
+    new_database: NewDatabase,
+    pg_tools: Path,
+    stub_engine: StubEngineRepo,
+    kept: bool,
+) -> None:
+    """Restored over itself, as when going back to an earlier point in time. Every run keeps
+    its record. Without its Training data, one that was still going is cancelled, as its
+    counts are of positions that are gone, and one that had none yet carries on."""
+    url = await _migrated(new_database)
+    async with start_instance(database=Database.connect(url), database_url=url) as old:
+        await set_up_datagen(old, stub_engine)
+        ended = await _run_with_a_chunk(old)
+        await act(old.client, ended, "finish")
+        going = await _run_with_a_chunk(old)
+        await act(old.client, going, "resume")
+        fresh = await create_run(old.client)
+        runs = [ended, going, fresh]
+        before = [await view(old, run) for run in runs]
+        begun = await download(old, going)
+        cookies = dict(old.client.cookies)
+
+    backup = await plyforge(
+        "backup",
+        *(["--with-training-data"] if kept else []),
+        database_url=url,
+        data_dir=old.data_dir,
+        pg_tools=pg_tools,
+    )
+    assert backup.returncode == 0, backup.stderr.decode()
+    restore = await plyforge(
+        "restore", database_url=url, data_dir=old.data_dir, pg_tools=pg_tools, stdin=backup.stdout
+    )
+    assert restore.returncode == 0, restore.stderr.decode()
+
+    async with start_instance(database=Database.connect(url), database_url=url) as new:
+        new.client.cookies.update(cookies)
+        after = [await view(new, run) for run in runs]
+        downloads = [await download(new, run) for run in (ended, going)]
+        resumed = await download(new, going, range="bytes=50-", if_range=begun.headers["etag"])
+        histories = [await happened(new, run) for run in (ended, going)]
+
+    if kept:
+        assert after == before
+        assert [each.content for each in downloads] == [THREE_GAMES] * 2
+        # Chunks accepted since the backup may come back in another order, so a copy begun
+        # before the restore starts again.
+        assert (resumed.status_code, resumed.content) == (HTTPStatus.OK, THREE_GAMES)
+        return
+    gone = {"data_bytes": 0, "data_deleted": True, "actions": []}
+    cancelled_at = after[1]["finished_at"]
+    assert cancelled_at is not None
+    assert after == [
+        {**before[0], **gone},
+        {**before[1], **gone, "state": "cancelled", "finished_at": cancelled_at},
+        before[2],
+    ]
+    assert [(each.status_code, each.json()["type"]) for each in downloads] == [
+        (HTTPStatus.GONE, "training-data-deleted")
+    ] * 2
+    deleted = ("training_data_deleted", None, {"bytes": len(THREE_GAMES)})
+    assert histories[0][-1] == deleted
+    assert histories[1][-2:] == [
+        ("cancelled", None, {"reason": "training_data_not_restored"}),
+        deleted,
+    ]
 
 
 async def test_restoring_a_backup_from_a_newer_plyforge_changes_nothing(

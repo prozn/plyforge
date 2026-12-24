@@ -53,6 +53,12 @@ describe("entryDetail", () => {
     });
     expect(ACTION_LABELS[dataDeleted.action]).toBe("Training data deleted");
     expect(entryDetail(dataDeleted)).toBe("288 KB");
+    const notRestored = entry({
+      action: "datagen_run.cancelled",
+      actor: null,
+      details: { reason: "training_data_not_restored" },
+    });
+    expect(entryDetail(notRestored)).toBe("Its Training data wasn't in the restored backup");
     const atCap = entry({
       action: "datagen_run.paused",
       actor: null,
