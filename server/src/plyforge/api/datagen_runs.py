@@ -16,7 +16,14 @@ from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge import byte_ranges, datagen_batches, models, network_lifecycle, pace
+from plyforge import (
+    byte_ranges,
+    datagen_batches,
+    models,
+    network_lifecycle,
+    pace,
+    training_data_limits,
+)
 from plyforge.api.audit import entries_page
 from plyforge.api.deps import (
     CurrentAuditor,
@@ -60,6 +67,7 @@ from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT, SCHEDULING_S
 from plyforge.permissions import may_retry, may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
+from plyforge.training_data import mark_deleted
 
 router = APIRouter(prefix="/api/v1/datagen-runs", tags=["datagen"], responses=RESPONSES)
 
@@ -143,6 +151,7 @@ def _view_of(
         positions=run.positions,
         data_bytes=run.data_bytes,
         data_deleted=run.data_deleted_at is not None,
+        pause_reason=run.pause_reason,
         workers=workers,
         eta_seconds=eta_seconds,
         created_at=run.created_at,
@@ -192,6 +201,13 @@ async def publish_datagen_run(db: AsyncSession, services: Services, run_id: int)
         public_event=DatagenRunUpdated(run=_public_run(view, run)),
     )
     await db.commit()
+
+
+async def apply_training_data_limits(db: AsyncSession, services: Services) -> None:
+    """Apply the limits on Training data, and tell the event streams of each run whose data
+    they deleted or that they paused."""
+    for run_id in await training_data_limits.apply(db, services):
+        await publish_datagen_run(db, services, run_id)
 
 
 async def _commit_change(
@@ -254,7 +270,8 @@ async def create_datagen_run(
     """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
     they saved one that has it, else the Engine's repo's. It keeps the Engine's command
     template and its Build profile's settings as they are now. Only members with the
-    datagen permission, which approvers and admins always have."""
+    datagen permission, which approvers and admins always have. One created while Training
+    data is at its cap is paused at once."""
     _check_scheduling(auditor.actor, body)
     engine = await find_engine(db, body.engine)
     refuse_archived(engine)
@@ -314,7 +331,10 @@ async def create_datagen_run(
         # A priority other than the default is an approver's call, so the log shows it.
         always_log=run.priority != DEFAULT_PRIORITY,
     )
-    return await _commit_change(db, services, run)
+    await _commit_change(db, services, run)
+    # At the cap, it is paused before a worker plays it.
+    await apply_training_data_limits(db, services)
+    return await _view(db, services, run)
 
 
 @router.get("")
@@ -403,14 +423,19 @@ async def _control(
     action: models.DatagenAction,
 ) -> DatagenRun:
     """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
+    resuming = action == models.DatagenAction.RESUME
+    capped = resuming and await training_data_limits.at_cap(db)
     run = await _locked_for(db, auditor, run_id, action)
-    if action == models.DatagenAction.RESUME:
+    if resuming:
         check_datagen_permission(auditor.actor)
+    if capped:
+        raise training_data_limits.cap_reached()
     state, audited = _CONTROLS[action]
     if state in models.CLOSED_STATES:
         await datagen_batches.end_run(db, run, state, services.clock.now())
     else:
         run.state = state
+        run.pause_reason = None
     auditor.datagen_run_change(audited, run)
     return await _commit_change(db, services, run)
 
@@ -430,7 +455,7 @@ async def resume_datagen_run(
 ) -> DatagenRun:
     """Put a paused Datagen run back in the queue, so workers are offered it again. It is
     pending until a worker takes a Batch of it, as a new run is. Needs the datagen
-    permission, as creating one does."""
+    permission, as creating one does, and is refused while Training data is at its cap."""
     return await _control(db, services, auditor, run_id, models.DatagenAction.RESUME)
 
 
@@ -611,9 +636,7 @@ async def delete_training_data(
         run,
         details={"bytes": run.data_bytes},
     )
-    run.data_bytes = 0
-    run.data_deleted_at = services.clock.now()
-    # The file goes only once that is committed: a start removes one this doesn't get to.
+    mark_deleted(run, services.clock.now())
     await db.commit()
     await anyio.to_thread.run_sync(services.training_data.remove, run_id)
     await publish_datagen_run(db, services, run_id)

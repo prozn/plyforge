@@ -139,7 +139,7 @@ Of a Test or Datagen run, waiting for a worker to take a Batch of it: newly crea
 _Avoid_: Waiting, pending (in the UI)
 
 **Paused**:
-Of a Test or Datagen run, held by someone until resumed: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
+Of a Test or Datagen run, held until someone resumes it, by a person or, for a Datagen run, by the Training data cap: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
@@ -258,7 +258,7 @@ The positions, with their search scores and game results, that a Datagen run pro
 _Avoid_: Dataset, FENs
 
 **Training data deleted**:
-Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended.
+Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended, or Training data retention does.
 _Avoid_: Pruned, purged
 
 **Chunk**:
@@ -266,5 +266,5 @@ A set number of games of a Datagen run, played by one engine thread from one see
 _Avoid_: Shard, part
 
 **Training data retention**:
-The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data that, once reached, pauses Datagen runs instead of deleting anything. A Datagen run that is still going never loses its data.
+The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data, always set, that once reached pauses Datagen runs instead of deleting anything, until space is freed or the cap raised and someone resumes them. A Datagen run that is still going never loses its data.
 _Avoid_: Data quota, cleanup

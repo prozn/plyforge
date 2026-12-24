@@ -112,6 +112,7 @@ async def test_an_approver_creates_a_datagen_run_with_the_engines_settings(
         "positions": 0,
         "data_bytes": 0,
         "data_deleted": False,
+        "pause_reason": None,
         "workers": 0,
         "eta_seconds": None,
         "blocks": [],

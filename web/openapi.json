@@ -1504,6 +1504,14 @@
         "title": "DatagenLog",
         "type": "object"
       },
+      "DatagenPauseReason": {
+        "description": "Why the instance paused a Datagen run by itself. Stored as text, so a new reason\nneeds no migration.",
+        "enum": [
+          "training_data_cap"
+        ],
+        "title": "DatagenPauseReason",
+        "type": "string"
+      },
       "DatagenRun": {
         "description": "Work that has workers play an Engine's own self-play games, in Chunks, and keeps\ntheir positions as Training data. It is scheduled like a Test but is not one.",
         "properties": {
@@ -1599,6 +1607,16 @@
               }
             ]
           },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatagenPauseReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "positions": {
             "title": "Positions",
             "type": "integer"
@@ -1644,6 +1662,7 @@
           "positions",
           "data_bytes",
           "data_deleted",
+          "pause_reason",
           "workers",
           "eta_seconds",
           "blocks",
@@ -3475,6 +3494,32 @@
           "public_view": {
             "title": "Public View",
             "type": "boolean"
+          },
+          "training_data_cap_mb": {
+            "title": "Training Data Cap Mb",
+            "type": "integer"
+          },
+          "training_data_max_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Max Mb"
+          },
+          "training_data_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Retention Days"
           }
         },
         "required": [
@@ -3488,7 +3533,10 @@
           "max_book_mb",
           "max_network_mb",
           "pgn_retention_days",
-          "pgn_max_mb"
+          "pgn_max_mb",
+          "training_data_retention_days",
+          "training_data_max_mb",
+          "training_data_cap_mb"
         ],
         "title": "InstanceSettings",
         "type": "object"
@@ -3617,6 +3665,45 @@
               }
             ],
             "title": "Public View"
+          },
+          "training_data_cap_mb": {
+            "anyOf": [
+              {
+                "maximum": 1073741824.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Cap Mb"
+          },
+          "training_data_max_mb": {
+            "anyOf": [
+              {
+                "maximum": 1073741824.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Max Mb"
+          },
+          "training_data_retention_days": {
+            "anyOf": [
+              {
+                "maximum": 36500.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Retention Days"
           }
         },
         "title": "InstanceSettingsUpdate",
@@ -10256,7 +10343,7 @@
         ]
       },
       "post": {
-        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Only members with the\ndatagen permission, which approvers and admins always have.",
+        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Only members with the\ndatagen permission, which approvers and admins always have. One created while Training\ndata is at its cap is paused at once.",
         "operationId": "create_datagen_run",
         "requestBody": {
           "content": {
@@ -10731,7 +10818,7 @@
     },
     "/api/v1/datagen-runs/{run_id}/resume": {
       "post": {
-        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is. Needs the datagen\npermission, as creating one does.",
+        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is. Needs the datagen\npermission, as creating one does, and is refused while Training data is at its cap.",
         "operationId": "resume_datagen_run",
         "parameters": [
           {

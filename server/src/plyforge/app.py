@@ -167,7 +167,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 logger.info("Cut uncommitted bytes off the Training data of %d Datagen runs", cut)
         logger.info("Plyforge is ready at %s", settings.public_url)
         async with anyio.create_task_group() as tasks:
-            tasks.start_soon(_prune_pgns_regularly, services)
+            tasks.start_soon(_apply_retention_regularly, services)
             tasks.start_soon(_run_webhooks, services)
             try:
                 yield
@@ -178,19 +178,23 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await services.database.dispose()
 
 
-# How often the PGN retention settings are applied, besides after each upload and each
-# change to them: often enough for an age counted in days.
-PGN_PRUNE_SECONDS = 3600.0
+# How often the PGN and Training data retention settings are applied, besides after each
+# upload and each change to them: often enough for an age counted in days.
+RETENTION_SECONDS = 3600.0
 
 
-async def _prune_pgns_regularly(services: Services) -> None:
+async def _apply_retention_regularly(services: Services) -> None:
     while True:
-        await anyio.sleep(PGN_PRUNE_SECONDS)
-        try:
-            async with services.database.session() as db:
-                await tests.prune_pgns(db, services)
-        except Exception:
-            logger.exception("Applying the PGN retention settings failed; retrying later")
+        await anyio.sleep(RETENTION_SECONDS)
+        for kind, apply in (
+            ("PGN", tests.prune_pgns),
+            ("Training data", datagen_runs.apply_training_data_limits),
+        ):
+            try:
+                async with services.database.session() as db:
+                    await apply(db, services)
+            except Exception:
+                logger.exception("Applying the %s retention settings failed; retrying later", kind)
 
 
 async def _run_webhooks(services: Services) -> None:

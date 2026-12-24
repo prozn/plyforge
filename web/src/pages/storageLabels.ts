@@ -14,7 +14,7 @@ export interface DiskShare {
 
 /**
  * The used space on the disk, by what uses it: each kind of file Plyforge counts, then
- * everything else, which includes orphaned files, the operating system and anything else
+ * everything else, which includes Training data, orphaned files, the operating system and anything else
  * on that disk.
  */
 export function diskShares(storage: InstanceStorage): DiskShare[] {
@@ -27,7 +27,7 @@ export function diskShares(storage: InstanceStorage): DiskShare[] {
     {
       part: "other",
       label: "Other",
-      note: "Orphaned files, the database and anything else on this disk",
+      note: "Training data, orphaned files, the database and anything else on this disk",
       // Never below zero, should the disk be measured as files are added.
       bytes: Math.max(0, disk.total_bytes - disk.free_bytes - counted),
     },
@@ -60,18 +60,15 @@ export function mbEquivalent(text: string): string | null {
   return `= ${sizeLabel(mb * 1024 * 1024)}`;
 }
 
-/** The two PGN retention limits, each null when off. */
+/** The two limits that delete PGNs or Training data, each null when off. */
 export interface Retention {
-  pgn_retention_days: number | null;
-  pgn_max_mb: number | null;
+  days: number | null;
+  maxMb: number | null;
 }
 
-/** Whether saving `after` may delete PGNs `before` kept: a limit added or lowered. */
+/** Whether saving `after` may delete what `before` kept: a limit added or lowered. */
 export function tightensRetention(before: Retention, after: Retention): boolean {
   const tighter = (was: number | null, now: number | null) =>
     now !== null && (was === null || now < was);
-  return (
-    tighter(before.pgn_retention_days, after.pgn_retention_days) ||
-    tighter(before.pgn_max_mb, after.pgn_max_mb)
-  );
+  return tighter(before.days, after.days) || tighter(before.maxMb, after.maxMb);
 }

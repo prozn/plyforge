@@ -19,7 +19,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from plyforge import datagen_batches, models
-from plyforge.api.datagen_runs import publish_datagen_run
+from plyforge.api.datagen_runs import apply_training_data_limits, publish_datagen_run
 from plyforge.api.deps import (
     CurrentWorker,
     CurrentWorkerToken,
@@ -234,7 +234,8 @@ async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
     db: Db,
     services: ServicesDep,
 ) -> ReportReply:
-    """A finished Chunk of a datagen Batch, as one viriformat file."""
+    """A finished Chunk of a datagen Batch, as one viriformat file. The limits on Training
+    data then apply, as it grew."""
     try:
         reply = await record_chunk(
             db,
@@ -249,6 +250,7 @@ async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
         await _publish_batch_run(db, services, batch_id)
         raise
     await _publish_batch_run(db, services, batch_id)
+    await apply_training_data_limits(db, services)
     return reply
 
 

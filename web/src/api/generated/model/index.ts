@@ -621,6 +621,16 @@ export interface DatagenLog {
 }
 
 /**
+ * Why the instance paused a Datagen run by itself. Stored as text, so a new reason
+ * needs no migration.
+ */
+export type DatagenPauseReason = (typeof DatagenPauseReason)[keyof typeof DatagenPauseReason];
+
+export const DatagenPauseReason = {
+  training_data_cap: "training_data_cap",
+} as const;
+
+/**
  * A side's Network, or a Datagen run's, by the hash the test or run was created with.
  * Its name is the Network's own, from its Engine.
  */
@@ -660,6 +670,7 @@ export interface DatagenRun {
   games_per_chunk: number;
   id: number;
   network: TestNetwork | null;
+  pause_reason: DatagenPauseReason | null;
   positions: number;
   priority: number;
   revision: Revision;
@@ -1554,6 +1565,9 @@ export interface InstanceSettings {
   pgn_max_mb: number | null;
   pgn_retention_days: number | null;
   public_view: boolean;
+  training_data_cap_mb: number;
+  training_data_max_mb: number | null;
+  training_data_retention_days: number | null;
 }
 
 export interface InstanceSettingsUpdate {
@@ -1567,6 +1581,9 @@ export interface InstanceSettingsUpdate {
   pgn_max_mb?: number | null;
   pgn_retention_days?: number | null;
   public_view?: boolean | null;
+  training_data_cap_mb?: number | null;
+  training_data_max_mb?: number | null;
+  training_data_retention_days?: number | null;
 }
 
 /**

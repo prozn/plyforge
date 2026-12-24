@@ -139,6 +139,13 @@ class InstanceSettings(Base):
     # oldest closed tests' first.
     pgn_retention_days: Mapped[int | None]
     pgn_max_mb: Mapped[int | None]
+    # Training data retention, as for PGNs: the days an ended Datagen run's is kept, and
+    # the MB (MiB) that all of it is kept within by deleting the oldest ended runs' first.
+    training_data_retention_days: Mapped[int | None]
+    training_data_max_mb: Mapped[int | None]
+    # The MB (MiB) of Training data at which Datagen runs are paused. A start sets it from
+    # the disk's free space if it isn't set yet, which 0 stands for.
+    training_data_cap_mb: Mapped[int] = mapped_column(default=0, server_default=text("0"))
 
 
 # The name NAMING_CONVENTION gives the unique constraint on `User.github_id`.
@@ -1205,6 +1212,13 @@ class SpsaSample(Base):
     theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
 
 
+class DatagenPauseReason(enum.StrEnum):
+    """Why the instance paused a Datagen run by itself. Stored as text, so a new reason
+    needs no migration."""
+
+    TRAINING_DATA_CAP = "training_data_cap"
+
+
 class DatagenRun(Base):
     """A Datagen run. Like a Test it shares workers by priority and throughput, and it goes
     through the same states, but it plays Chunks of the Engine's own self-play games.
@@ -1264,6 +1278,8 @@ class DatagenRun(Base):
     data_bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     # When its Training data was deleted, after which it takes no more Chunks.
     data_deleted_at: Mapped[datetime | None]
+    # Why the instance paused it; None when someone did, and once it is resumed or ends.
+    pause_reason: Mapped[DatagenPauseReason | None] = mapped_column(_text_enum(DatagenPauseReason))
 
     author: Mapped[User] = relationship(lazy="selectin")
     engine: Mapped[Engine] = relationship(lazy="selectin")

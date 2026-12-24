@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from plyforge import models, pace
 from plyforge.api.books import layer_book_issues
+from plyforge.api.datagen_runs import apply_training_data_limits
 from plyforge.api.deps import (
     AdminAuditor,
     AdminUser,
@@ -66,6 +67,9 @@ def _instance_settings(settings: models.InstanceSettings, config: Settings) -> I
         max_network_mb=settings.max_network_mb,
         pgn_retention_days=settings.pgn_retention_days,
         pgn_max_mb=settings.pgn_max_mb,
+        training_data_retention_days=settings.training_data_retention_days,
+        training_data_max_mb=settings.training_data_max_mb,
+        training_data_cap_mb=settings.training_data_cap_mb,
     )
 
 
@@ -129,6 +133,12 @@ async def update_instance_settings(
         settings.pgn_retention_days = body.pgn_retention_days
     if "pgn_max_mb" in body.model_fields_set:
         settings.pgn_max_mb = body.pgn_max_mb
+    if "training_data_retention_days" in body.model_fields_set:
+        settings.training_data_retention_days = body.training_data_retention_days
+    if "training_data_max_mb" in body.model_fields_set:
+        settings.training_data_max_mb = body.training_data_max_mb
+    if body.training_data_cap_mb is not None:
+        settings.training_data_cap_mb = body.training_data_cap_mb
     after = _instance_settings(settings, services.settings)
     details: dict[str, JsonValue] = {
         name: {"from": was, "to": now}
@@ -142,6 +152,13 @@ async def update_instance_settings(
             ("max_network_mb", before.max_network_mb, after.max_network_mb),
             ("pgn_retention_days", before.pgn_retention_days, after.pgn_retention_days),
             ("pgn_max_mb", before.pgn_max_mb, after.pgn_max_mb),
+            (
+                "training_data_retention_days",
+                before.training_data_retention_days,
+                after.training_data_retention_days,
+            ),
+            ("training_data_max_mb", before.training_data_max_mb, after.training_data_max_mb),
+            ("training_data_cap_mb", before.training_data_cap_mb, after.training_data_cap_mb),
         ]
         if was != now
     }
@@ -153,6 +170,7 @@ async def update_instance_settings(
     if before.public_view and not after.public_view:
         services.events.end_public_streams()
     await prune_pgns(db, services)
+    await apply_training_data_limits(db, services)
     return after
 
 

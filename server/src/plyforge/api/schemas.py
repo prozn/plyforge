@@ -49,6 +49,7 @@ from plyforge.models import (
     BookVariant,
     DatagenAction,
     DatagenBlockReason,
+    DatagenPauseReason,
     DeliveryState,
     DisableLevel,
     NetworkState,
@@ -291,6 +292,13 @@ class InstanceSettings(Model):
     # oldest closed tests' first. A running test's PGNs are never deleted.
     pgn_retention_days: int | None
     pgn_max_mb: int | None
+    # Training data retention, each off when None: the same for ended Datagen runs' Training
+    # data. A run that is still going never loses any.
+    training_data_retention_days: int | None
+    training_data_max_mb: int | None
+    # Once all Training data takes this many MB (MiB), queued and running Datagen runs are
+    # paused, and none is resumed. It starts at half the disk's free space.
+    training_data_cap_mb: int
 
 
 class InstanceSettingsUpdate(Model):
@@ -308,6 +316,10 @@ class InstanceSettingsUpdate(Model):
     # Null switches that retention rule off; leaving it out keeps it as it is.
     pgn_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
     pgn_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
+    training_data_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
+    training_data_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
+    # The cap has no off: null keeps it as it is.
+    training_data_cap_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
 
 
 class VerdictFilter(enum.StrEnum):
@@ -1053,6 +1065,8 @@ class DatagenRun(Model):
     positions: int
     data_bytes: int
     data_deleted: bool
+    # Why the instance paused it; None unless it is paused, or when someone paused it.
+    pause_reason: DatagenPauseReason | None
     # The workers playing it now.
     workers: int
     # About how long until its positions reach the target, at its positions per game so
