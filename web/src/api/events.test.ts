@@ -20,6 +20,7 @@ import {
   getGetTestWorkersQueryKey,
   getGetWorkerQueryKey,
   getGetWorkerTotalsQueryKey,
+  getListDatagenRunAuditEntriesQueryKey,
   getListDatagenRunsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
@@ -796,6 +797,18 @@ describe("followDatagenRun", () => {
     source().send(runUpdated(later));
 
     expect(queryClient.getQueryData(getGetDatagenRunQueryKey(7))).toEqual(later);
+  });
+
+  it("refetches the run's History as the run changes", () => {
+    const queryClient = new QueryClient();
+    const key = getListDatagenRunAuditEntriesQueryKey(7, { limit: 25, offset: 0 });
+    queryClient.setQueryData(key, { items: [], total: 0, limit: 25, offset: 0 });
+    const stop = followDatagenRun(queryClient, 7, connect);
+
+    source().send(runUpdated(makeRun({ state: "paused" })));
+
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    stop();
   });
 });
 

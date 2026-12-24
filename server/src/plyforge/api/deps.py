@@ -29,13 +29,14 @@ from plyforge.models import (
     InstanceSettings,
     Role,
     Test,
+    TestState,
     TokenScope,
     User,
     UserStatus,
     Worker,
     WorkerToken,
 )
-from plyforge.permissions import has_role
+from plyforge.permissions import has_role, may_control
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import note_refused_protocol, worker_token_hash
@@ -349,6 +350,43 @@ def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Pr
         type_,
         detail,
         errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+def check_control(user: User, work: Test | DatagenRun) -> None:
+    """Refuse someone who may not control the test or Datagen run."""
+    if may_control(user, work):
+        return
+    if isinstance(work, DatagenRun):
+        type_, noun, name = "datagen-run-forbidden", "run", f"Datagen run {work.id}"
+    else:
+        type_, noun, name = "test-forbidden", "test", f"test {work.id}"
+    raise Problem(
+        HTTPStatus.FORBIDDEN,
+        type_,
+        f"Only the {noun}'s author or an approver may control {name}.",
+    )
+
+
+def _state_word(state: TestState) -> str:
+    """The state as people read it: a pending test is Queued (GLOSSARY)."""
+    return "queued" if state == TestState.PENDING else state.value
+
+
+def check_state(work: Test | DatagenRun, allowed: frozenset[TestState]) -> None:
+    """Refuse an action that only the `allowed` states take, unless the test or Datagen run
+    is in one."""
+    if work.state in allowed:
+        return
+    needed = " or ".join(_state_word(state) for state in TestState if state in allowed)
+    if isinstance(work, DatagenRun):
+        type_, noun, name = "datagen-run-state-conflict", "run", f"Datagen run {work.id}"
+    else:
+        type_, noun, name = "test-state-conflict", "test", f"Test {work.id}"
+    raise Problem(
+        HTTPStatus.CONFLICT,
+        type_,
+        f"{name} is {_state_word(work.state)}; only a {needed} {noun} allows that.",
     )
 
 

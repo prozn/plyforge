@@ -31,6 +31,8 @@ from plyforge.api.deps import (
     ServicesDep,
     TestEvents,
     Viewer,
+    check_control,
+    check_state,
     find_engine,
     scheduling_forbidden,
     test_not_found,
@@ -124,7 +126,7 @@ from plyforge.defaults import (
 )
 from plyforge.fairness import WorkId, WorkKind
 from plyforge.models import AuditAction
-from plyforge.permissions import may_control, may_retry, may_set_scheduling
+from plyforge.permissions import may_retry, may_set_scheduling
 from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
@@ -1204,7 +1206,7 @@ async def list_test_audit_entries(
     ended it, the workers Blocked from it and let back, and its verdict."""
     if await db.get(models.Test, test_id) is None:
         raise test_not_found(test_id)
-    return await entries_page(db, history_of(test_id), paging)
+    return await entries_page(db, history_of(WorkId(WorkKind.TEST, test_id)), paging)
 
 
 @router.get("/{test_id}/events", response_class=EventSourceResponse)
@@ -1228,29 +1230,6 @@ async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
     if test is None:
         raise test_not_found(test_id)
     return test
-
-
-def _state_word(state: models.TestState) -> str:
-    """The state as people read it: a pending test is Queued (GLOSSARY)."""
-    return "queued" if state == models.TestState.PENDING else state.value
-
-
-def _state_conflict(test: models.Test, allowed: frozenset[models.TestState]) -> Problem:
-    needed = " or ".join(_state_word(state) for state in models.TestState if state in allowed)
-    return Problem(
-        HTTPStatus.CONFLICT,
-        "test-state-conflict",
-        f"Test {test.id} is {_state_word(test.state)}; only a {needed} test allows that.",
-    )
-
-
-def _check_control(user: models.User, test: models.Test) -> None:
-    if not may_control(user, test):
-        raise Problem(
-            HTTPStatus.FORBIDDEN,
-            "test-forbidden",
-            f"Only the test's author or an approver may control test {test.id}.",
-        )
 
 
 # The entry each action leaves in the test's History. Deleting records its own.
@@ -1297,10 +1276,8 @@ async def _controlled(
     History and committed, and the event streams told; workers learn of it at their
     next report."""
     test = await _locked_test(db, test_id)
-    _check_control(auditor.actor, test)
-    allowed = models.states_allowing(action)
-    if test.state not in allowed:
-        raise _state_conflict(test, allowed)
+    check_control(auditor.actor, test)
+    check_state(test, models.states_allowing(action))
     priority, throughput = test.priority, test.throughput
     yield test
     if action == models.TestAction.EDIT:
@@ -1436,7 +1413,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
         .with_for_update()
     )
     test = await _locked_test(db, test_id)
-    _check_control(auditor.actor, test)
+    check_control(auditor.actor, test)
     snapshot = (await _test_view(db, services, test_id)).model_dump(
         mode="json", include=_DELETED_SNAPSHOT
     )
@@ -1446,7 +1423,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
     await db.execute(delete(models.Test).where(models.Test.id == test_id))
     # The entries only its History showed go with it; the log keeps its own.
     await db.execute(
-        delete(models.AuditEntry).where(*history_of(test_id), ~models.AuditEntry.in_log)
+        delete(models.AuditEntry).where(*history_of(test.work), ~models.AuditEntry.in_log)
     )
     await db.commit()
     await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)

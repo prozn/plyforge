@@ -22,6 +22,7 @@ export function makeRun(overrides: Partial<DatagenRun> = {}): DatagenRun {
     workers: 1,
     eta_seconds: 7300,
     blocks: [],
+    actions: ["pause", "edit", "finish", "cancel"],
     created_at: "2026-01-01T12:00:00Z",
     finished_at: null,
     ...overrides,

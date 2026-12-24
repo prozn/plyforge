@@ -80,7 +80,7 @@ The instance-wide record of who changed what and when, which approvers and admin
 _Avoid_: Activity feed, event log
 
 **History**:
-The collapsed section of a test's page listing that test's audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and its Verdict. It includes what the test's author and the instance did, which the audit log leaves out.
+The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and how it Ended, such as with a Verdict. It includes what its author and the instance did, which the audit log leaves out.
 _Avoid_: Timeline, changelog (and not the results history behind the charts)
 
 ### Engines
@@ -143,7 +143,7 @@ Of a Test or Datagen run, held by someone until resumed: its workers stop at the
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
-Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing it by hand, it marks it as stopped short.
+Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
 _Avoid_: Aborted, killed
 
 **Ended**:

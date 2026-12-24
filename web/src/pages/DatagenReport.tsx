@@ -6,6 +6,7 @@ import { ApiProblem } from "@/api/fetcher";
 import {
   getDownloadTrainingDataUrl,
   getGetDatagenRunQueryKey,
+  getListDatagenRunAuditEntriesQueryOptions,
   retryDatagenWorker,
   useGetDatagenRun,
   useGetEngine,
@@ -26,9 +27,11 @@ import {
 import { count, dateTime } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
+import { DatagenActions } from "./DatagenActions";
 import { datagenBlockLabel, positionsPerGame, progressLabel } from "./datagenLabels";
 import { shortSha } from "./Field";
 import { sizeLabel } from "./fileLabels";
+import { History } from "./History";
 import { StateBadge } from "./TestReport";
 import { formatDuration, mayRetry, networkLabel } from "./testLabels";
 
@@ -79,6 +82,7 @@ export function DatagenReport() {
             Download Training data ({sizeLabel(run.data_bytes)})
           </a>
         )}
+        {me && <DatagenActions run={run} me={me} />}
       </header>
 
       <Stats run={run} />
@@ -95,6 +99,14 @@ export function DatagenReport() {
       </Panel>
 
       {run.blocks.length > 0 && <Blocked run={run} />}
+
+      {me && (
+        <History
+          of="Datagen run"
+          entries={(params) => getListDatagenRunAuditEntriesQueryOptions(run.id, params)}
+          testId="datagen-history"
+        />
+      )}
     </div>
   );
 }

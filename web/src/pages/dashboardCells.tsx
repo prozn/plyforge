@@ -11,6 +11,7 @@ import { problemMessages } from "@/lib/problems";
 import { type Significance, significance } from "@/lib/significance";
 import { useDismiss } from "@/lib/useDismiss";
 import { cn } from "@/lib/utils";
+import { WORK_ACTION_LABELS } from "./ActionBar";
 import {
   type Comparison,
   comparison,
@@ -22,7 +23,7 @@ import {
   progress,
   relativeTime,
 } from "./dashboardLabels";
-import { CALLS, CONFIRMATIONS, type StateAction, TEST_ACTION_LABELS } from "./TestActions";
+import { CALLS, CONFIRMATIONS, type StateAction } from "./TestActions";
 import { controlActions, showsProgress, TEST_TYPE_LABELS } from "./testLabels";
 
 const route = getRouteApi("/_app");
@@ -508,7 +509,7 @@ export function RowActions({ test }: { test: Test }) {
                 change.mutate(action);
               }}
             >
-              {TEST_ACTION_LABELS[action]}
+              {WORK_ACTION_LABELS[action]}
             </button>
           ))}
           {change.error && (

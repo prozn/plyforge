@@ -599,6 +599,29 @@ def states_allowing(action: TestAction) -> frozenset[TestState]:
     return frozenset(state for state, actions in ACTIONS.items() if action in actions)
 
 
+class DatagenAction(enum.StrEnum):
+    """What someone may do to a Datagen run from its page, as `TestAction` for a test.
+    `edit` changes its target and extra arguments too."""
+
+    PAUSE = "pause"
+    RESUME = "resume"
+    EDIT = "edit"
+    FINISH = "finish"
+    CANCEL = "cancel"
+
+
+# The actions each state allows a run, in the order its page shows them: a test's, but for
+# deleting it.
+DATAGEN_ACTIONS: dict[TestState, tuple[DatagenAction, ...]] = {
+    state: tuple(DatagenAction(action.value) for action in actions if action != TestAction.DELETE)
+    for state, actions in ACTIONS.items()
+}
+
+
+def states_allowing_datagen(action: DatagenAction) -> frozenset[TestState]:
+    return frozenset(state for state, actions in DATAGEN_ACTIONS.items() if action in actions)
+
+
 class Verdict(enum.StrEnum):
     """How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed)."""
 
@@ -1401,6 +1424,12 @@ class AuditAction(enum.StrEnum):
     TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
     TEST_PGNS_DELETED = "test.pgns_deleted"
     DATAGEN_RUN_CREATED = "datagen_run.created"
+    DATAGEN_RUN_PAUSED = "datagen_run.paused"
+    DATAGEN_RUN_RESUMED = "datagen_run.resumed"
+    DATAGEN_RUN_EDITED = "datagen_run.edited"
+    # By someone, or at its target by the instance.
+    DATAGEN_RUN_FINISHED = "datagen_run.finished"
+    DATAGEN_RUN_CANCELLED = "datagen_run.cancelled"
     DATAGEN_RUN_WORKER_BLOCKED = "datagen_run.worker_blocked"
     DATAGEN_RUN_WORKER_UNBLOCKED = "datagen_run.worker_unblocked"
     ENGINE_CREATED = "engine.created"

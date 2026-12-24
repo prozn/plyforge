@@ -81,7 +81,7 @@ export function showsProgress(test: {
   return test.state !== "pending" || test.results.games > 0;
 }
 
-type Viewer = Pick<User, "username" | "role">;
+export type Viewer = Pick<User, "username" | "role">;
 
 /**
  * Approvers and admins moderate the instance's work, and alone set its `approversOnly`
@@ -89,6 +89,11 @@ type Viewer = Pick<User, "username" | "role">;
  */
 export function moderates(viewer: Pick<User, "role">): boolean {
   return viewer.role === "approver" || viewer.role === "admin";
+}
+
+/** Whether the viewer may control the test or Datagen run: its author, or an approver. */
+export function mayControl(work: { author: string }, viewer: Viewer): boolean {
+  return work.author === viewer.username || moderates(viewer);
 }
 
 /**
@@ -101,7 +106,7 @@ export function controlActions(
   test: Pick<Test, "author" | "actions">,
   viewer: Viewer,
 ): TestAction[] {
-  if (test.author !== viewer.username && !moderates(viewer)) return [];
+  if (!mayControl(test, viewer)) return [];
   return moderates(viewer) ? test.actions : test.actions.filter((a) => a !== "edit");
 }
 
@@ -110,7 +115,7 @@ export function controlActions(
  * an Owner of its Engine, or an approver.
  */
 export function mayRetry(work: { author: string }, owners: string[], viewer: Viewer): boolean {
-  return work.author === viewer.username || owners.includes(viewer.username) || moderates(viewer);
+  return mayControl(work, viewer) || owners.includes(viewer.username);
 }
 
 /**

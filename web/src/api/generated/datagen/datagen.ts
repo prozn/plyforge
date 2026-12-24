@@ -22,10 +22,13 @@ import type {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../../fetcher";
 import type {
+  AuditPage,
   DatagenLog,
   DatagenRun,
   DatagenRunCreate,
   DatagenRunPage,
+  DatagenRunUpdate,
+  ListDatagenRunAuditEntriesParams,
   ListDatagenRunsParams,
   ProblemDetail,
   ValidationProblemDetail,
@@ -448,6 +451,376 @@ export function useGetDatagenRun<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getUpdateDatagenRunUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}`;
+};
+
+/**
+ * Change a pending, running or paused Datagen run's target, extra arguments, priority
+ * or throughput. Running Batches carry on; the change applies from the run's next Batch.
+ * A run that already has as many positions as its new target finishes. Only approvers may
+ * change the priority or throughput.
+ * @summary Update Datagen Run
+ */
+export const updateDatagenRun = async (
+  runId: number,
+  datagenRunUpdate: DatagenRunUpdate,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getUpdateDatagenRunUrl(runId), {
+    ...options,
+    method: "PATCH",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(datagenRunUpdate),
+  });
+};
+
+export const getUpdateDatagenRunMutationKey = () => ["updateDatagenRun"] as const;
+
+export const getUpdateDatagenRunMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateDatagenRun>>,
+    TError,
+    UpdateDatagenRunMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateDatagenRun>>,
+  TError,
+  UpdateDatagenRunMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUpdateDatagenRunMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateDatagenRun>>,
+    UpdateDatagenRunMutationVariables
+  > = (props) => {
+    const { runId, data } = props ?? {};
+
+    return updateDatagenRun(runId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateDatagenRunMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateDatagenRun>>
+>;
+export type UpdateDatagenRunMutationBody = DatagenRunUpdate;
+export type UpdateDatagenRunMutationError = ValidationProblemDetail | ProblemDetail;
+export type UpdateDatagenRunMutationVariables = { runId: number; data: DatagenRunUpdate };
+
+/**
+ * Change a pending, running or paused Datagen run's target, extra arguments, priority
+ * or throughput. Running Batches carry on; the change applies from the run's next Batch.
+ * A run that already has as many positions as its new target finishes. Only approvers may
+ * change the priority or throughput.
+ * @summary Update Datagen Run
+ */
+export const useUpdateDatagenRun = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof updateDatagenRun>>,
+      TError,
+      UpdateDatagenRunMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof updateDatagenRun>>,
+  TError,
+  UpdateDatagenRunMutationVariables,
+  TContext
+> => {
+  return useMutation(getUpdateDatagenRunMutationOptions(options), queryClient);
+};
+export const getListDatagenRunAuditEntriesUrl = (
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/datagen-runs/${runId}/audit?${stringifiedParams}`
+    : `/api/v1/datagen-runs/${runId}/audit`;
+};
+
+/**
+ * The run's History, newest first: its creation, who paused, resumed, edited or ended
+ * it, the workers Blocked from it and let back, and when it reached its target.
+ * @summary List Datagen Run Audit Entries
+ */
+export const listDatagenRunAuditEntries = async (
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<AuditPage> => {
+  return apiFetch<AuditPage>(getListDatagenRunAuditEntriesUrl(runId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListDatagenRunAuditEntriesQueryKey = (
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+) => {
+  return [`/api/v1/datagen-runs/${runId}/audit`, ...(params ? [params] : [])] as const;
+};
+
+export const getListDatagenRunAuditEntriesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListDatagenRunAuditEntriesQueryKey(runId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>> = ({
+    signal,
+  }) => listDatagenRunAuditEntries(runId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: runId !== null && runId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type ListDatagenRunAuditEntriesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listDatagenRunAuditEntries>>
+>;
+export type ListDatagenRunAuditEntriesQueryError = ValidationProblemDetail | ProblemDetail;
+
+/**
+ * The run's History, newest first: its creation, who paused, resumed, edited or ended
+ * it, the workers Blocked from it and let back, and when it reached its target.
+ * @summary List Datagen Run Audit Entries
+ */
+export function useListDatagenRunAuditEntries<
+  TData = Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  params: undefined | ListDatagenRunAuditEntriesParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listDatagenRunAuditEntries>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The run's History, newest first: its creation, who paused, resumed, edited or ended
+ * it, the workers Blocked from it and let back, and when it reached its target.
+ * @summary List Datagen Run Audit Entries
+ */
+export function useListDatagenRunAuditEntries<
+  TData = Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listDatagenRunAuditEntries>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The run's History, newest first: its creation, who paused, resumed, edited or ended
+ * it, the workers Blocked from it and let back, and when it reached its target.
+ * @summary List Datagen Run Audit Entries
+ */
+export function useListDatagenRunAuditEntries<
+  TData = Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/**
+ * The run's History, newest first: its creation, who paused, resumed, edited or ended
+ * it, the workers Blocked from it and let back, and when it reached its target.
+ * @summary List Datagen Run Audit Entries
+ */
+export function useListDatagenRunAuditEntries<
+  TData = Awaited<ReturnType<typeof listDatagenRunAuditEntries>>,
+  TError = ValidationProblemDetail | ProblemDetail,
+>(
+  runId: number,
+  params?: ListDatagenRunAuditEntriesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listDatagenRunAuditEntries>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getListDatagenRunAuditEntriesQueryOptions(runId, params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCancelDatagenRunUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/cancel`;
+};
+
+/**
+ * Cancel a Datagen run: it ends marked as stopped short, and its workers drop the
+ * Chunks they are playing. It keeps the Training data it has, and finished Chunks already
+ * on their way still count.
+ * @summary Cancel Datagen Run
+ */
+export const cancelDatagenRun = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getCancelDatagenRunUrl(runId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getCancelDatagenRunMutationKey = () => ["cancelDatagenRun"] as const;
+
+export const getCancelDatagenRunMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelDatagenRun>>,
+    TError,
+    CancelDatagenRunMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelDatagenRun>>,
+  TError,
+  CancelDatagenRunMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCancelDatagenRunMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelDatagenRun>>,
+    CancelDatagenRunMutationVariables
+  > = (props) => {
+    const { runId } = props ?? {};
+
+    return cancelDatagenRun(runId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelDatagenRunMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelDatagenRun>>
+>;
+
+export type CancelDatagenRunMutationError = ValidationProblemDetail | ProblemDetail;
+export type CancelDatagenRunMutationVariables = { runId: number };
+
+/**
+ * Cancel a Datagen run: it ends marked as stopped short, and its workers drop the
+ * Chunks they are playing. It keeps the Training data it has, and finished Chunks already
+ * on their way still count.
+ * @summary Cancel Datagen Run
+ */
+export const useCancelDatagenRun = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof cancelDatagenRun>>,
+      TError,
+      CancelDatagenRunMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof cancelDatagenRun>>,
+  TError,
+  CancelDatagenRunMutationVariables,
+  TContext
+> => {
+  return useMutation(getCancelDatagenRunMutationOptions(options), queryClient);
+};
 export const getStreamDatagenRunEventsUrl = (runId: number) => {
   return `/api/v1/datagen-runs/${runId}/events`;
 };
@@ -607,6 +980,279 @@ export function useStreamDatagenRunEvents<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getFinishDatagenRunUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/finish`;
+};
+
+/**
+ * Finish a Datagen run now, short of its target. As when it reaches the target, its
+ * workers finish the Chunks they are playing, which still count, and begin no more.
+ * @summary Finish Datagen Run
+ */
+export const finishDatagenRun = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getFinishDatagenRunUrl(runId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getFinishDatagenRunMutationKey = () => ["finishDatagenRun"] as const;
+
+export const getFinishDatagenRunMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof finishDatagenRun>>,
+    TError,
+    FinishDatagenRunMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof finishDatagenRun>>,
+  TError,
+  FinishDatagenRunMutationVariables,
+  TContext
+> => {
+  const mutationKey = getFinishDatagenRunMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof finishDatagenRun>>,
+    FinishDatagenRunMutationVariables
+  > = (props) => {
+    const { runId } = props ?? {};
+
+    return finishDatagenRun(runId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type FinishDatagenRunMutationResult = NonNullable<
+  Awaited<ReturnType<typeof finishDatagenRun>>
+>;
+
+export type FinishDatagenRunMutationError = ValidationProblemDetail | ProblemDetail;
+export type FinishDatagenRunMutationVariables = { runId: number };
+
+/**
+ * Finish a Datagen run now, short of its target. As when it reaches the target, its
+ * workers finish the Chunks they are playing, which still count, and begin no more.
+ * @summary Finish Datagen Run
+ */
+export const useFinishDatagenRun = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof finishDatagenRun>>,
+      TError,
+      FinishDatagenRunMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof finishDatagenRun>>,
+  TError,
+  FinishDatagenRunMutationVariables,
+  TContext
+> => {
+  return useMutation(getFinishDatagenRunMutationOptions(options), queryClient);
+};
+export const getPauseDatagenRunUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/pause`;
+};
+
+/**
+ * Pause a pending or running Datagen run. Its workers stop at their next report or
+ * Chunk, which still counts; the Chunks they don't finish go back to the run.
+ * @summary Pause Datagen Run
+ */
+export const pauseDatagenRun = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getPauseDatagenRunUrl(runId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getPauseDatagenRunMutationKey = () => ["pauseDatagenRun"] as const;
+
+export const getPauseDatagenRunMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof pauseDatagenRun>>,
+    TError,
+    PauseDatagenRunMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof pauseDatagenRun>>,
+  TError,
+  PauseDatagenRunMutationVariables,
+  TContext
+> => {
+  const mutationKey = getPauseDatagenRunMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof pauseDatagenRun>>,
+    PauseDatagenRunMutationVariables
+  > = (props) => {
+    const { runId } = props ?? {};
+
+    return pauseDatagenRun(runId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PauseDatagenRunMutationResult = NonNullable<
+  Awaited<ReturnType<typeof pauseDatagenRun>>
+>;
+
+export type PauseDatagenRunMutationError = ValidationProblemDetail | ProblemDetail;
+export type PauseDatagenRunMutationVariables = { runId: number };
+
+/**
+ * Pause a pending or running Datagen run. Its workers stop at their next report or
+ * Chunk, which still counts; the Chunks they don't finish go back to the run.
+ * @summary Pause Datagen Run
+ */
+export const usePauseDatagenRun = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof pauseDatagenRun>>,
+      TError,
+      PauseDatagenRunMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof pauseDatagenRun>>,
+  TError,
+  PauseDatagenRunMutationVariables,
+  TContext
+> => {
+  return useMutation(getPauseDatagenRunMutationOptions(options), queryClient);
+};
+export const getResumeDatagenRunUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/resume`;
+};
+
+/**
+ * Put a paused Datagen run back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new run is.
+ * @summary Resume Datagen Run
+ */
+export const resumeDatagenRun = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getResumeDatagenRunUrl(runId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getResumeDatagenRunMutationKey = () => ["resumeDatagenRun"] as const;
+
+export const getResumeDatagenRunMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof resumeDatagenRun>>,
+    TError,
+    ResumeDatagenRunMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof resumeDatagenRun>>,
+  TError,
+  ResumeDatagenRunMutationVariables,
+  TContext
+> => {
+  const mutationKey = getResumeDatagenRunMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof resumeDatagenRun>>,
+    ResumeDatagenRunMutationVariables
+  > = (props) => {
+    const { runId } = props ?? {};
+
+    return resumeDatagenRun(runId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ResumeDatagenRunMutationResult = NonNullable<
+  Awaited<ReturnType<typeof resumeDatagenRun>>
+>;
+
+export type ResumeDatagenRunMutationError = ValidationProblemDetail | ProblemDetail;
+export type ResumeDatagenRunMutationVariables = { runId: number };
+
+/**
+ * Put a paused Datagen run back in the queue, so workers are offered it again. It is
+ * pending until a worker takes a Batch of it, as a new run is.
+ * @summary Resume Datagen Run
+ */
+export const useResumeDatagenRun = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof resumeDatagenRun>>,
+      TError,
+      ResumeDatagenRunMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof resumeDatagenRun>>,
+  TError,
+  ResumeDatagenRunMutationVariables,
+  TContext
+> => {
+  return useMutation(getResumeDatagenRunMutationOptions(options), queryClient);
+};
 export const getDownloadTrainingDataUrl = (runId: number) => {
   return `/api/v1/datagen-runs/${runId}/training-data`;
 };

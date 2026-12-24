@@ -91,6 +91,11 @@ export const AuditAction = {
   testworker_unblocked: "test.worker_unblocked",
   testpgns_deleted: "test.pgns_deleted",
   datagen_runcreated: "datagen_run.created",
+  datagen_runpaused: "datagen_run.paused",
+  datagen_runresumed: "datagen_run.resumed",
+  datagen_runedited: "datagen_run.edited",
+  datagen_runfinished: "datagen_run.finished",
+  datagen_runcancelled: "datagen_run.cancelled",
   datagen_runworker_blocked: "datagen_run.worker_blocked",
   datagen_runworker_unblocked: "datagen_run.worker_unblocked",
   enginecreated: "engine.created",
@@ -561,6 +566,20 @@ export interface CredentialSet {
 }
 
 /**
+ * What someone may do to a Datagen run from its page, as `TestAction` for a test.
+ * `edit` changes its target and extra arguments too.
+ */
+export type DatagenAction = (typeof DatagenAction)[keyof typeof DatagenAction];
+
+export const DatagenAction = {
+  pause: "pause",
+  resume: "resume",
+  edit: "edit",
+  finish: "finish",
+  cancel: "cancel",
+} as const;
+
+/**
  * Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no
  * migration.
  */
@@ -621,6 +640,7 @@ export interface Revision {
  * their positions as Training data. It is scheduled like a Test but is not one.
  */
 export interface DatagenRun {
+  actions: DatagenAction[];
   author: string;
   blocks: DatagenBlock[];
   build_profile: string;
@@ -687,6 +707,18 @@ export interface DatagenRunPage {
   limit: number;
   offset: number;
   total: number;
+}
+
+/**
+ * The settings a Datagen run may change until it ends. Its games per Chunk never do.
+ * Each applies from the run's next Batch, but the target at once: a run that already has
+ * that many positions finishes. Only approvers may change its priority or throughput.
+ */
+export interface DatagenRunUpdate {
+  extra_args?: string | null;
+  priority?: number | null;
+  target_positions?: number | null;
+  throughput?: number | null;
 }
 
 /**
@@ -3033,6 +3065,16 @@ export type UploadBookParams = {
 };
 
 export type ListDatagenRunsParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type ListDatagenRunAuditEntriesParams = {
   /**
    * @minimum 1
    * @maximum 200

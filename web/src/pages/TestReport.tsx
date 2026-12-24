@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useLiveTest } from "@/api/events";
@@ -6,12 +6,12 @@ import { ApiProblem } from "@/api/fetcher";
 import {
   getDownloadTestPgnsUrl,
   getGetTestWorkersQueryKey,
+  getListTestAuditEntriesQueryOptions,
   retryWorker,
   useGetEngine,
   useGetTest,
   useGetTestHistory,
   useGetTestWorkers,
-  useListTestAuditEntries,
 } from "@/api/generated";
 import type {
   SpsaProgress,
@@ -34,11 +34,10 @@ import {
 import { copyText } from "@/lib/clipboard";
 import { dateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { AuditTable } from "./AuditEntries";
 import { type ConfigPath, type SideValue, sideRows } from "./configurationRows";
 import { overriddenPaths } from "./defaultsLayers";
 import { gameEndingRows } from "./gameEndings";
-import { Pager } from "./Pager";
+import { History } from "./History";
 import { parameterRows } from "./spsaProgress";
 import { TestActions } from "./TestActions";
 import { EloChart, LlrChart, PENTANOMIAL_LABELS, PentanomialChart, SpsaChart } from "./TestCharts";
@@ -189,40 +188,14 @@ export function TestReport() {
         <WorkersTable test={test} />
       </Panel>
 
-      {me && <History testId={test.id} />}
+      {me && (
+        <History
+          of="test"
+          entries={(params) => getListTestAuditEntriesQueryOptions(test.id, params)}
+          testId="test-history"
+        />
+      )}
     </div>
-  );
-}
-
-const HISTORY_PAGE = 25;
-
-/** Who did what to the test, and when. Collapsed until opened, and fetched only then. */
-function History({ testId }: { testId: number }) {
-  const [open, setOpen] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const page = useListTestAuditEntries(
-    testId,
-    { limit: HISTORY_PAGE, offset },
-    { query: { enabled: open, placeholderData: keepPreviousData } },
-  ).data;
-  return (
-    <details
-      className="bg-card group min-w-0 rounded-lg border"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-      data-testid="test-history"
-    >
-      <summary
-        className="cursor-pointer px-3 py-2 select-none group-open:border-b"
-        title="Who did what to this test, newest first"
-      >
-        <h2 className="inline text-sm font-semibold">History</h2>
-      </summary>
-      <div className="p-3">
-        <AuditTable entries={page?.items ?? []} />
-        <Pager page={page} size={HISTORY_PAGE} onOffset={setOffset} newestFirst />
-      </div>
-    </details>
   );
 }
 

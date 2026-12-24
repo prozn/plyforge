@@ -14,6 +14,7 @@ import {
   getGetTestWorkersQueryKey,
   getGetWorkerQueryKey,
   getGetWorkerTotalsQueryKey,
+  getListDatagenRunAuditEntriesQueryKey,
   getListDatagenRunsQueryKey,
   getListTestAuditEntriesQueryKey,
   getListTestsQueryKey,
@@ -364,22 +365,35 @@ export function followInstance(queryClient: QueryClient, connect?: Connect): () 
   };
 }
 
-/** Keeps the cached Datagen run current while its stream is open. */
+/** Keeps the cached Datagen run current while its stream is open, and its History, which
+ * events don't carry, refetched as the run changes. */
 export function followDatagenRun(
   queryClient: QueryClient,
   runId: number,
   connect?: Connect,
 ): () => void {
   const key = getGetDatagenRunQueryKey(runId);
-  return subscribe(
+  const entriesKey = getListDatagenRunAuditEntriesQueryKey(runId);
+  const entries = throttledRefetch(queryClient, entriesKey);
+  const unsubscribe = subscribe(
     getStreamDatagenRunEventsUrl(runId),
     {
       isEvent: isDatagenRunUpdated,
-      refresh: () => refetch(queryClient, key),
-      onEvent: ({ run }) => patch<DatagenRun>(queryClient, key, () => run),
+      refresh: () => {
+        refetch(queryClient, key);
+        refetch(queryClient, entriesKey);
+      },
+      onEvent: ({ run }) => {
+        entries.request();
+        patch<DatagenRun>(queryClient, key, () => run);
+      },
     },
     connect,
   );
+  return () => {
+    entries.stop();
+    unsubscribe();
+  };
 }
 
 /** Keeps every cached page of the Datagen list current while the stream is open. */

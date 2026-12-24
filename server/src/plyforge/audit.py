@@ -1,4 +1,5 @@
-"""The audit log: who changed what across the instance, and each test's History.
+"""The audit log: who changed what across the instance, and the History of each test and
+Datagen run.
 
 Changes people make through the API are recorded with an `Auditor`, which knows who
 made them and with which write token. Changes made outside a signed-in request (joining,
@@ -10,6 +11,7 @@ transaction, so it is kept exactly when the change is.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from plyforge.fairness import WorkKind
 from plyforge.models import AuditAction, AuditEntry, AuditSubject
 
 if TYPE_CHECKING:
@@ -20,6 +22,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from plyforge.clock import Clock
+    from plyforge.fairness import WorkId
     from plyforge.models import (
         ApiToken,
         Book,
@@ -159,9 +162,16 @@ def record_datagen_run_event(
     record(db, at, action, of_datagen_run(run), details=details, in_log=False)
 
 
-def history_of(test_id: int) -> list[ColumnElement[bool]]:
-    """The conditions on the entries of a test's History."""
-    return [AuditEntry.subject_type == AuditSubject.TEST, AuditEntry.subject_id == str(test_id)]
+def history_of(work: WorkId) -> list[ColumnElement[bool]]:
+    """The conditions on the entries of a test's or Datagen run's History."""
+    kind = _WORK_SUBJECTS[work.kind]
+    return [AuditEntry.subject_type == kind, AuditEntry.subject_id == str(work.id)]
+
+
+_WORK_SUBJECTS = {
+    WorkKind.TEST: AuditSubject.TEST,
+    WorkKind.DATAGEN: AuditSubject.DATAGEN_RUN,
+}
 
 
 @dataclass(frozen=True)

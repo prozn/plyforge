@@ -41,6 +41,17 @@ test("a Datagen run is created, played to its target and downloaded", async ({ p
   await expect(state).toHaveText("Queued");
   const runId = Number(page.url().split("/").at(-1));
 
+  // Its author holds it, edits it and lets it go on.
+  const actions = page.getByTestId("datagen-actions");
+  await actions.getByRole("button", { name: "Pause" }).click();
+  await expect(state).toHaveText("Paused");
+  await actions.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Extra arguments").fill("--soft-nodes 5000");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("--soft-nodes 5000", { exact: true })).toBeVisible();
+  await actions.getByRole("button", { name: "Resume" }).click();
+  await expect(state).toHaveText("Queued");
+
   const worker = await fakeWorker(page, { name: "e2e-datagen" });
   const visitorContext = await browser.newContext();
   try {
@@ -59,6 +70,18 @@ test("a Datagen run is created, played to its target and downloaded", async ({ p
     await upload(1);
     await expect(state).toHaveText("Finished");
     await expect(page.getByTestId("datagen-positions")).toContainText("100% of 968");
+
+    // It has ended, so nothing is left to control, and its History says how it went.
+    await expect(actions).toHaveCount(0);
+    const history = page.getByTestId("datagen-history");
+    await history.getByRole("heading", { name: "History" }).click();
+    await expect(history.getByTestId("audit-entry")).toContainText([
+      "At its target, with 968 positions",
+      "Datagen run resumed",
+      "Extra arguments none → --soft-nodes 5000",
+      "Datagen run paused",
+      "Datagen run created",
+    ]);
 
     const downloading = page.waitForEvent("download");
     await page.getByTestId("download-training-data").click();
@@ -89,6 +112,7 @@ test("a Datagen run is created, played to its target and downloaded", async ({ p
     await visitor.getByRole("link", { name: `#${runId}`, exact: true }).click();
     await expect(visitor.getByTestId("datagen-positions")).toContainText("968");
     await expect(visitor.getByTestId("download-training-data")).toHaveCount(0);
+    await expect(visitor.getByTestId("datagen-history")).toHaveCount(0);
   } finally {
     await visitorContext.close();
     await worker.dispose();

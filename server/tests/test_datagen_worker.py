@@ -16,8 +16,8 @@ import anyio
 import httpx2
 import pytest
 from report_hook import ReportHook, lose, too_many_requests
-from sqlalchemy import text
 from stub_engine import BUILD_ERROR, DATAGEN_ARGS, DATAGEN_COMMAND, DATAGEN_ERROR
+from test_datagen_controls import act
 from test_datagen_runs import RUNS, create_run, download
 from test_networks import upload
 
@@ -135,20 +135,22 @@ async def test_a_worker_builds_with_the_network_and_plays_a_run_to_its_target(
     assert leftovers(tmp_path) == []
 
 
-async def pause(datagen: Instance, connection: AsyncConnection) -> None:
-    """Pause every run. #268 adds the control; until then only the database can."""
-    await connection.execute(text("UPDATE datagen_runs SET state = 'paused'"))
+async def pause(datagen: Instance, run: dict) -> None:
+    await act(datagen.client, run, "pause")
 
 
-async def lose_leases(datagen: Instance, connection: AsyncConnection) -> None:
+async def cancel(datagen: Instance, run: dict) -> None:
+    await act(datagen.client, run, "cancel")
+
+
+async def lose_leases(datagen: Instance, _run: dict) -> None:
     datagen.clock.advance(LEASE)
 
 
-@pytest.mark.parametrize("stop", [pause, lose_leases])
-async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(  # noqa: PLR0913  # fixtures
+@pytest.mark.parametrize("stop", [pause, cancel, lose_leases])
+async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(
     *,
     datagen: Instance,
-    connection: AsyncConnection,
     start_worker: StartWorker,
     held: Held,
     tmp_path: Path,
@@ -174,7 +176,7 @@ async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(  # 
                 await held.until_begun(3)
                 partway = await run_now(datagen, run)
                 assert len(held.playing()) == 2
-                await stop(datagen, connection)
+                await stop(datagen, run)
 
     assert (partway["state"], partway["chunks"], partway["games"]) == ("running", 1, 2)
     assert held.playing() == set()
@@ -325,7 +327,7 @@ async def test_a_stop_during_the_network_download_ends_the_batch_quietly(
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(worker.work_once)
                 await asked.wait()
-                await pause(datagen, connection)
+                await pause(datagen, run)
 
     assert await blocks(datagen, run) == []
 

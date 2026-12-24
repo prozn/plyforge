@@ -1,6 +1,12 @@
-import type { DatagenBlock, DatagenBlockReason, DatagenRun } from "@/api/generated/model";
+import type {
+  DatagenAction,
+  DatagenBlock,
+  DatagenBlockReason,
+  DatagenRun,
+} from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { shortHash } from "./fileLabels";
+import { mayControl, type Viewer } from "./testLabels";
 
 const SCALES: Record<string, number> = { "": 1, k: 1e3, m: 1e6, b: 1e9 };
 
@@ -16,6 +22,18 @@ export function parsePositions(typed: string): number | null {
   const positions = Math.round(scaled);
   // Allows for what floating point leaves of a product such as 1.1 × 1,000,000.
   return positions >= 1 && Math.abs(scaled - positions) < 1e-3 ? positions : null;
+}
+
+/**
+ * The actions the viewer may take from the run's page: those its state allows, which the
+ * server lists, if they created it or are an approver. Unlike a test's, its author may edit
+ * it whatever their role, but for its priority and throughput.
+ */
+export function datagenActions(
+  run: Pick<DatagenRun, "author" | "actions">,
+  viewer: Viewer,
+): DatagenAction[] {
+  return mayControl(run, viewer) ? run.actions : [];
 }
 
 /** The average positions a game has held so far, such as `136.8`; "–" before the first. */
