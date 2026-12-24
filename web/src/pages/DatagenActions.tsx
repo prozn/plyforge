@@ -38,7 +38,7 @@ const CONFIRMATIONS: Partial<Record<DatagenAction, string>> = {
   cancel:
     "Cancel this Datagen run? Chunks being played are dropped, and its Training data so far is kept. It can't be resumed.",
   delete_training_data:
-    "Delete this Datagen run's Training data? Its settings, counts and History stay, but nobody can download the data again. This can't be undone.",
+    "Delete this Datagen run's Training data? Its settings, counts and History stay, but nobody can download the data again, and any Chunks still being played are dropped. This can't be undone.",
 };
 
 /**

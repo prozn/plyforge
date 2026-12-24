@@ -157,7 +157,8 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
 
     A Chunk already accepted is not appended again, whatever is sent. One whose lease ran
     out is refused, unless its Batch was still being played when the run finished: nobody
-    plays it again, so work that was done by then is kept. One that fails the checks Blocks
+    plays it again, so work that was done by then is kept, until the run's Training data is
+    deleted. One that fails the checks Blocks
     the worker from the run and raises ChunkRejected."""
     batch = await datagen_batches.batch_of(db, worker, batch_id)
     if index not in batch.chunks:

@@ -80,7 +80,7 @@ The instance-wide record of who changed what and when, which approvers and admin
 _Avoid_: Activity feed, event log
 
 **History**:
-The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and how it Ended, such as with a Verdict. It includes what its author and the instance did, which the audit log leaves out.
+The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, how it Ended, such as with a Verdict, and its PGNs or Training data being deleted. It includes what its author and the instance did, which the audit log leaves out.
 _Avoid_: Timeline, changelog (and not the results history behind the charts)
 
 ### Engines

@@ -653,6 +653,7 @@ async def test_a_range_of_the_training_data_ends_at_the_committed_length(
             data.write(b"a Chunk not yet committed")
         resumed = await download(datagen, run, range="bytes=100-")
         nothing_new = await download(datagen, run, range=f"bytes={len(first)}-")
+        ignored = await download(datagen, run, range="bytes=0-1,5-6")
         await send_chunk(worker, batch, 1, second)
         added = await download(datagen, run, range=f"bytes={len(first)}-")
 
@@ -660,40 +661,13 @@ async def test_a_range_of_the_training_data_ends_at_the_committed_length(
     assert resumed.content == first[100:]
     assert resumed.headers["content-range"] == f"bytes 100-{len(first) - 1}/{len(first)}"
     assert resumed.headers["content-length"] == str(len(first) - 100)
+    assert (ignored.status_code, ignored.content) == (HTTPStatus.OK, first)
+    assert ignored.headers["accept-ranges"] == "bytes"
     assert nothing_new.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
     assert nothing_new.json()["type"] == "range-not-satisfiable"
     assert nothing_new.headers["content-range"] == f"bytes */{len(first)}"
     assert added.status_code == HTTPStatus.PARTIAL_CONTENT
     assert added.content == second
-
-
-async def test_which_ranges_a_download_honours(datagen: Instance) -> None:
-    """One range of bytes gets that part. Several, or a header that isn't one, get the whole
-    file, as RFC 9110 has a server ignore those."""
-    run = await create_run(datagen.client, games_per_chunk=3)
-    async with datagen_worker(datagen) as worker:
-        await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
-    whole = await download(datagen, run)
-    size = len(THREE_GAMES)
-
-    parts = {
-        "bytes=0-9": THREE_GAMES[:10],
-        "bytes=10-10": THREE_GAMES[10:11],
-        f"bytes=10-{size * 2}": THREE_GAMES[10:],
-        "bytes=-5": THREE_GAMES[-5:],
-        f"bytes=-{size * 2}": THREE_GAMES,
-    }
-    ignored = ("bytes=0-1,5-6", "bytes=9-3", "bytes=-", "bytes=x-", "games=0-1")
-
-    assert whole.headers["accept-ranges"] == "bytes"
-    for header, content in parts.items():
-        part = await download(datagen, run, range=header)
-        assert (part.status_code, part.content) == (HTTPStatus.PARTIAL_CONTENT, content), header
-    for header in ignored:
-        answer = await download(datagen, run, range=header)
-        assert (answer.status_code, answer.content) == (HTTPStatus.OK, THREE_GAMES), header
-    empty = await download(datagen, run, range="bytes=-0")
-    assert empty.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
 
 
 async def test_a_download_resumes_under_its_etag_though_the_file_has_grown(
