@@ -616,4 +616,5 @@ async def delete_training_data(
     # The file goes only once that is committed: a start removes one this doesn't get to.
     await db.commit()
     await anyio.to_thread.run_sync(services.training_data.remove, run_id)
-    return await _commit_change(db, services, run)
+    await publish_datagen_run(db, services, run_id)
+    return await _view(db, services, run)
