@@ -951,7 +951,7 @@ async def create_test(
         details=details,
         always_log=test.priority != DEFAULT_PRIORITY,
     )
-    await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, test=test)
+    await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, work=test)
     await db.commit()
     await publish_test(db, services, test.id)
     return await load_view(db, test, user.username, services.clock.now())
@@ -1287,7 +1287,7 @@ async def _controlled(
         await services.webhooks.emit(
             db,
             _WEBHOOK_EVENTS[action],
-            test=test,
+            work=test,
             details={"by": auditor.actor.username, "action": action.value},
         )
     await db.commit()

@@ -1125,7 +1125,7 @@ async def _block(  # noqa: PLR0913  # the services, then what the Block is of
     await services.webhooks.emit(
         db,
         models.WebhookEventType.TEST_PROBLEM,
-        test=test,
+        work=test,
         worker=worker,
         details={"reason": block.reason},
     )
@@ -1311,7 +1311,7 @@ async def _announce_start(
 ) -> None:
     """Tell webhooks the test started, if its first pairs were just reported."""
     if pairs_before == 0 and test.reported_results.pairs > 0:
-        await services.webhooks.emit(db, models.WebhookEventType.TEST_STARTED, test=test)
+        await services.webhooks.emit(db, models.WebhookEventType.TEST_STARTED, work=test)
 
 
 async def record_report(
@@ -1375,7 +1375,7 @@ async def record_report(
             _finish_if_done(test, point, now)
             if test.state == models.TestState.FINISHED:
                 _record_end(db, test, point, now)
-                await services.webhooks.emit(db, models.WebhookEventType.TEST_FINISHED, test=test)
+                await services.webhooks.emit(db, models.WebhookEventType.TEST_FINISHED, work=test)
     disabled = await disabled_notice(db, worker)
     stop = test.state not in models.OPEN_STATES or disabled is not None
     perturbation = None

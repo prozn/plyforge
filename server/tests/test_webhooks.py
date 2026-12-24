@@ -90,6 +90,13 @@ async def test_filters_choose_which_webhooks_hear_of_a_test(
         "test.paused",
         "test.resumed",
         "test.problem",
+        "datagen_run.created",
+        "datagen_run.started",
+        "datagen_run.finished",
+        "datagen_run.stopped",
+        "datagen_run.paused",
+        "datagen_run.resumed",
+        "datagen_run.problem",
     ]
 
 
@@ -547,6 +554,13 @@ async def test_event_schemas_are_published_in_the_openapi_webhooks_section(
         "test.paused",
         "test.resumed",
         "test.problem",
+        "datagen_run.created",
+        "datagen_run.started",
+        "datagen_run.finished",
+        "datagen_run.stopped",
+        "datagen_run.paused",
+        "datagen_run.resumed",
+        "datagen_run.problem",
         "worker.disabled",
         "worker.enabled",
         "worker.offline",

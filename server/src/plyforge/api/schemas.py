@@ -2194,8 +2194,8 @@ def _subscribable(types: list[WebhookEventType] | None) -> list[WebhookEventType
 
 
 class Webhook(Model):
-    """An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
-    events only; empty means any."""
+    """An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`
+    events, and its test-type filter to `test.*` events only; empty means any."""
 
     id: int
     name: str
@@ -2231,7 +2231,7 @@ class WebhookCreate(Model):
     name: WebhookName
     url: WebhookUrl
     format: WebhookFormat = WebhookFormat.JSON
-    # Every `test.*` event if not given.
+    # Every `test.*` and `datagen_run.*` event if not given.
     event_types: list[WebhookEventType] | None = None
     engines: list[Slug] = []
     test_types: list[TestType] = []
@@ -2324,6 +2324,36 @@ class TestProblemData(TestEventData):
     reason: BlockReason
 
 
+class DatagenRunEventData(Model):
+    run: DatagenRun
+    # The run's page.
+    url: str
+
+
+class DatagenRunControlData(DatagenRunEventData):
+    # Who resumed or stopped it.
+    by: str
+
+
+class DatagenRunStoppedData(DatagenRunControlData):
+    # How it was stopped: finished by hand or cancelled.
+    action: Literal["finish", "cancel"]
+
+
+class DatagenRunPausedData(DatagenRunEventData):
+    # Who paused it; None when the instance did, for `reason`.
+    by: str | None
+    reason: DatagenPauseReason | None
+
+
+class DatagenRunProblemData(DatagenRunEventData):
+    """A worker was Blocked from the run."""
+
+    problem: Literal["worker_blocked"]
+    worker: str
+    reason: DatagenBlockReason
+
+
 class WorkerEventData(Model):
     worker: WorkerRow
     # The worker's page.
@@ -2392,6 +2422,49 @@ class TestResumedEnvelope(Envelope):
 class TestProblemEnvelope(Envelope):
     type: Literal["test.problem"]
     data: TestProblemData
+
+
+class DatagenRunCreatedEnvelope(Envelope):
+    type: Literal["datagen_run.created"]
+    data: DatagenRunEventData
+
+
+class DatagenRunStartedEnvelope(Envelope):
+    """Its first Chunk was accepted."""
+
+    type: Literal["datagen_run.started"]
+    data: DatagenRunEventData
+
+
+class DatagenRunFinishedEnvelope(Envelope):
+    """It reached its target."""
+
+    type: Literal["datagen_run.finished"]
+    data: DatagenRunEventData
+
+
+class DatagenRunStoppedEnvelope(Envelope):
+    """Someone finished it short of its target or cancelled it."""
+
+    type: Literal["datagen_run.stopped"]
+    data: DatagenRunStoppedData
+
+
+class DatagenRunPausedEnvelope(Envelope):
+    """Someone paused it, or the instance did."""
+
+    type: Literal["datagen_run.paused"]
+    data: DatagenRunPausedData
+
+
+class DatagenRunResumedEnvelope(Envelope):
+    type: Literal["datagen_run.resumed"]
+    data: DatagenRunControlData
+
+
+class DatagenRunProblemEnvelope(Envelope):
+    type: Literal["datagen_run.problem"]
+    data: DatagenRunProblemData
 
 
 class WorkerDisabledEnvelope(Envelope):

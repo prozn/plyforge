@@ -169,15 +169,18 @@ async def end_run(
     await end_leases(db, run, now, models.BatchEnd.STOPPED)
 
 
-async def finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
+async def finish_if_done(
+    db: AsyncSession, services: Services, run: models.DatagenRun, now: datetime
+) -> None:
     """Finish the run once its counted positions reach the target, noting it in the run's
-    History. The caller holds the run's lock, and commits."""
+    History and telling webhooks. The caller holds the run's lock, and commits."""
     if run.state in models.CLOSED_STATES or run.positions < run.target_positions:
         return
     await end_run(db, run, models.TestState.FINISHED, now)
     audit.record_datagen_run_event(
         db, now, models.AuditAction.DATAGEN_RUN_FINISHED, run, {"positions": run.positions}
     )
+    await services.webhooks.emit(db, models.WebhookEventType.DATAGEN_RUN_FINISHED, work=run)
 
 
 async def renew_lease(
@@ -221,7 +224,7 @@ async def record_bench(
                 expected=run.bench,
                 reported=list(nodes),
             )
-            await block_worker(db, worker, run, mismatch, now)
+            await block_worker(db, services, worker, run, mismatch, now=now)
             await db.refresh(batch)
     return await commit_and_reply(db, worker, batch, run, now)
 
@@ -257,22 +260,25 @@ async def record_failure(
             reason=_FAILED[failure.failed], detail=failure.error, log=failure.log
         )
     if run.state not in models.CLOSED_STATES:
-        await block_worker(db, worker, run, block, now)
+        await block_worker(db, services, worker, run, block, now=now)
     await db.commit()
     return StopBatch()
 
 
-async def block_worker(
+async def block_worker(  # noqa: PLR0913  # the services, then what the Block is of
     db: AsyncSession,
+    services: Services,
     worker: models.Worker,
     run: models.DatagenRun,
     block: models.DatagenBlock,
+    *,
     now: datetime,
 ) -> None:
-    """Block the worker from the run, noting it in the run's History, and end its leases
-    there. One already Blocked, as when it sends a failure again, stays so for the first
-    reason. The caller holds the run's lock, and commits."""
-    if await db.get(models.DatagenBlock, (run.id, worker.id)) is None:
+    """Block the worker from the run, noting it in the run's History, end its leases there
+    and tell webhooks. One already Blocked, as when it sends a failure again, stays so for
+    the first reason. The caller holds the run's lock, and commits."""
+    new = await db.get(models.DatagenBlock, (run.id, worker.id)) is None
+    if new:
         block.run_id, block.worker_id, block.created_at = run.id, worker.id, now
         db.add(block)
         details: dict[str, JsonValue] = {
@@ -291,6 +297,15 @@ async def block_worker(
             details,
         )
     await end_leases(db, run, now, models.BatchEnd.BLOCKED, worker)
+    if new:
+        # After its leases end, so the event's snapshot doesn't count it as playing.
+        await services.webhooks.emit(
+            db,
+            models.WebhookEventType.DATAGEN_RUN_PROBLEM,
+            work=run,
+            worker=worker,
+            details={"reason": block.reason},
+        )
 
 
 async def retry_block(

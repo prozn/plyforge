@@ -16,6 +16,13 @@ export const EVENT_LABELS: Record<Exclude<WebhookEventType, "webhook.test">, str
   "test.paused": "Test paused",
   "test.resumed": "Test resumed",
   "test.problem": "Test problem",
+  "datagen_run.created": "Datagen run created",
+  "datagen_run.started": "Datagen run started",
+  "datagen_run.finished": "Datagen run finished",
+  "datagen_run.stopped": "Datagen run stopped",
+  "datagen_run.paused": "Datagen run paused",
+  "datagen_run.resumed": "Datagen run resumed",
+  "datagen_run.problem": "Datagen run problem",
   "worker.disabled": "Worker disabled",
   "worker.enabled": "Worker re-enabled",
   "worker.offline": "Worker offline",
@@ -27,8 +34,10 @@ export const SUBSCRIBABLE_EVENTS = Object.keys(EVENT_LABELS).filter(
   (type): type is SubscribableEvent => Object.hasOwn(EVENT_LABELS, type),
 );
 
-/** What a new webhook is told of unless the admin chooses: every test event. */
-export const DEFAULT_EVENTS = SUBSCRIBABLE_EVENTS.filter((type) => type.startsWith("test."));
+/** What a new webhook is told of unless the admin chooses: every test and Datagen run event. */
+export const DEFAULT_EVENTS = SUBSCRIBABLE_EVENTS.filter(
+  (type) => type.startsWith("test.") || type.startsWith("datagen_run."),
+);
 
 /** An event type's label, the test event's included. */
 export function eventLabel(type: WebhookEventType): string {
@@ -69,18 +78,22 @@ export function deliveryLabel(delivery: WebhookDelivery): string {
   return tries > 1 ? `${label} after ${tries} attempts` : label;
 }
 
+/** Which events a webhook is told of: a name for all of one kind, or how many it chose. */
+function eventsSummary(events: WebhookEventType[]): string {
+  const chosen = SUBSCRIBABLE_EVENTS.filter((type) => events.includes(type));
+  const isAll = (types: SubscribableEvent[]) =>
+    chosen.length === types.length && types.every((type) => chosen.includes(type));
+  const ofKind = (prefix: string) => SUBSCRIBABLE_EVENTS.filter((t) => t.startsWith(prefix));
+  if (isAll(SUBSCRIBABLE_EVENTS)) return "All events";
+  if (isAll(DEFAULT_EVENTS)) return "Test and Datagen run events";
+  if (isAll(ofKind("test."))) return "Test events";
+  if (isAll(ofKind("datagen_run."))) return "Datagen run events";
+  return `${chosen.length} event${chosen.length === 1 ? "" : "s"}`;
+}
+
 /** What a webhook's filters let through, in a line: `Test events · stub · SPRT`. */
 export function filterSummary(webhook: Webhook, typeLabel: (type: TestType) => string): string {
-  const events = webhook.event_types;
-  const all = (prefix: string) =>
-    SUBSCRIBABLE_EVENTS.filter((t) => t.startsWith(prefix)).every((t) => events.includes(t));
-  const parts = [
-    all("test.") && all("worker.")
-      ? "All events"
-      : all("test.") && events.every((t) => t.startsWith("test."))
-        ? "Test events"
-        : `${events.length} event${events.length === 1 ? "" : "s"}`,
-  ];
+  const parts = [eventsSummary(webhook.event_types)];
   if (webhook.engines.length > 0) parts.push(webhook.engines.join(", "));
   if (webhook.test_types.length > 0) parts.push(webhook.test_types.map(typeLabel).join(", "));
   return parts.join(" · ");

@@ -162,7 +162,7 @@ export function WebhookFields({
           ))}
         </div>
         <p className="text-muted-foreground text-xs">
-          Test events only. None ticked allows any Engine.
+          Test and Datagen run events only. None ticked allows any Engine.
         </p>
         <Messages errors={problems.fields.engines} />
       </fieldset>

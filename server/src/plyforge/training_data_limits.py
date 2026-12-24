@@ -89,7 +89,7 @@ async def apply(db: AsyncSession, services: Services) -> list[int]:
         total -= row.data_bytes
     deleted = await _delete(db, doomed, now) if doomed else []
     reached = total >= settings.training_data_cap_mb * MB
-    paused = await _pause_open_runs(db, now) if reached else []
+    paused = await _pause_open_runs(db, services, now) if reached else []
     await db.commit()
     for run_id in deleted:
         await anyio.to_thread.run_sync(services.training_data.remove, run_id)
@@ -113,7 +113,7 @@ async def _delete(db: AsyncSession, run_ids: Collection[int], now: datetime) -> 
     return deleted
 
 
-async def _pause_open_runs(db: AsyncSession, now: datetime) -> list[int]:
+async def _pause_open_runs(db: AsyncSession, services: Services, now: datetime) -> list[int]:
     """Pause the queued and running runs for the cap. Their workers stop as at any pause."""
     runs = await db.scalars(
         select(models.DatagenRun)
@@ -124,16 +124,19 @@ async def _pause_open_runs(db: AsyncSession, now: datetime) -> list[int]:
     )
     paused = []
     for run in runs:
-        pause(db, run, now)
+        await pause(db, services, run, now)
         paused.append(run.id)
     return paused
 
 
-def pause(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
-    """Pause the run for the cap, noting it in the run's History. The caller holds the run's
-    lock, and commits."""
+async def pause(
+    db: AsyncSession, services: Services, run: models.DatagenRun, now: datetime
+) -> None:
+    """Pause the run for the cap, noting it in the run's History and telling webhooks. The
+    caller holds the run's lock, and commits."""
     run.state = models.TestState.PAUSED
     run.pause_reason = models.DatagenPauseReason.TRAINING_DATA_CAP
     audit.record_datagen_run_event(
         db, now, models.AuditAction.DATAGEN_RUN_PAUSED, run, {"reason": run.pause_reason}
     )
+    await services.webhooks.emit(db, models.WebhookEventType.DATAGEN_RUN_PAUSED, work=run)
