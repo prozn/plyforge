@@ -17,14 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from plyforge import datagen_batches, models, network_lifecycle, pace
 from plyforge.api.audit import entries_page
 from plyforge.api.deps import (
-    ApproverAuditor,
     CurrentAuditor,
     CurrentUser,
+    DatagenAuditor,
     DatagenRunEvents,
     Db,
     ServicesDep,
     Viewer,
     check_control,
+    check_datagen_permission,
     check_state,
     datagen_run_not_found,
     find_engine,
@@ -196,7 +197,7 @@ def _refused(field: str, type_: str, message: str) -> Invalid:
     return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
 
 
-def check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
+def _check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
     """Only an approver may choose a priority or throughput other than the default, as for
     a test."""
     if may_set_scheduling(user):
@@ -237,12 +238,13 @@ async def create_datagen_run(
     body: DatagenRunCreate,
     db: Db,
     services: ServicesDep,
-    auditor: ApproverAuditor,
+    auditor: DatagenAuditor,
 ) -> DatagenRun:
     """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
     they saved one that has it, else the Engine's repo's. It keeps the Engine's command
-    template and its Build profile's settings as they are now. Approvers only."""
-    check_scheduling(auditor.actor, body)
+    template and its Build profile's settings as they are now. Only members with the
+    datagen permission, which approvers and admins always have."""
+    _check_scheduling(auditor.actor, body)
     engine = await find_engine(db, body.engine)
     refuse_archived(engine)
     if engine.datagen_command is None:
@@ -390,6 +392,8 @@ async def _control(
 ) -> DatagenRun:
     """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
     run = await _locked_for(db, auditor, run_id, action)
+    if action == models.DatagenAction.RESUME:
+        check_datagen_permission(auditor.actor)
     state, audited = _CONTROLS[action]
     if state in models.CLOSED_STATES:
         await datagen_batches.end_run(db, run, state, services.clock.now())
@@ -413,7 +417,8 @@ async def resume_datagen_run(
     run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> DatagenRun:
     """Put a paused Datagen run back in the queue, so workers are offered it again. It is
-    pending until a worker takes a Batch of it, as a new run is."""
+    pending until a worker takes a Batch of it, as a new run is. Needs the datagen
+    permission, as creating one does."""
     return await _control(db, services, auditor, run_id, models.DatagenAction.RESUME)
 
 
@@ -446,8 +451,9 @@ async def update_datagen_run(
 ) -> DatagenRun:
     """Change a pending, running or paused Datagen run's target, extra arguments, priority
     or throughput. Running Batches carry on; the change applies from the run's next Batch.
-    A run that already has as many positions as its new target finishes. Only approvers may
-    change the priority or throughput."""
+    A run that already has as many positions as its new target finishes. Raising
+    the target needs the datagen permission, and only approvers may change the priority or
+    throughput."""
     run = await _locked_for(db, auditor, run_id, models.DatagenAction.EDIT)
     # A setting sent back as it was is no change, nor a choice only approvers may make.
     edited = {
@@ -459,6 +465,8 @@ async def update_datagen_run(
         for setting in SCHEDULING_SETTINGS:
             if setting in edited:
                 raise scheduling_forbidden(setting, ["body", setting])
+    if edited.get("target_positions", 0) > run.target_positions:
+        check_datagen_permission(auditor.actor, ["body", "target_positions"])
     changes: dict[str, JsonValue] = {}
     for setting, value in edited.items():
         changes[setting] = {"from": getattr(run, setting), "to": value}

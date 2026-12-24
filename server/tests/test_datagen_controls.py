@@ -281,13 +281,9 @@ async def test_a_pause_behind_the_chunk_that_reaches_the_target_is_refused(
 
 
 async def authored(instance: Instance) -> tuple[httpx2.AsyncClient, dict]:
-    """A run whose author, bob, is a member. An approver when he made it: members may not
-    create runs until #269."""
-    bob = await instance.join("bob", role="approver")
-    run = await create_run(bob)
-    demoted = await instance.client.patch("/api/v1/users/bob", json={"role": "member"})
-    assert demoted.status_code == HTTPStatus.OK, demoted.text
-    return bob, run
+    """A run whose author, bob, is a member with the datagen permission."""
+    bob = await instance.join("bob", datagen_permission=True)
+    return bob, await create_run(bob)
 
 
 async def test_only_the_author_and_approvers_control_a_run(datagen: Instance) -> None:

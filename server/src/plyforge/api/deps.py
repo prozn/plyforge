@@ -36,7 +36,7 @@ from plyforge.models import (
     Worker,
     WorkerToken,
 )
-from plyforge.permissions import has_role, may_control
+from plyforge.permissions import has_role, may_control, may_generate_data
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import note_refused_protocol, worker_token_hash
@@ -242,12 +242,28 @@ async def get_approver(user: CurrentUser) -> User:
 ApproverUser = Annotated[User, Depends(get_approver)]
 
 
-async def get_approver_auditor(_: ApproverUser, auditor: CurrentAuditor) -> Auditor:
-    """Records an approver's changes in the audit log, refusing other members."""
+def check_datagen_permission(user: User, loc: list[str | int] | None = None) -> None:
+    """Refuse someone without the datagen permission, at the field `loc` that asked for
+    what needs it, if one did."""
+    if may_generate_data(user):
+        return
+    type_ = "datagen-permission-required"
+    detail = "Only members with the datagen permission may do that. An admin can grant it."
+    raise Problem(
+        HTTPStatus.FORBIDDEN,
+        type_,
+        detail,
+        errors=None if loc is None else [ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+async def get_datagen_auditor(auditor: CurrentAuditor) -> Auditor:
+    """Records the changes of a member with the datagen permission, refusing others."""
+    check_datagen_permission(auditor.actor)
     return auditor
 
 
-ApproverAuditor = Annotated[Auditor, Depends(get_approver_auditor)]
+DatagenAuditor = Annotated[Auditor, Depends(get_datagen_auditor)]
 
 
 async def get_admin(user: CurrentUser) -> User:

@@ -7,7 +7,12 @@ import { makeProfile, makeRun } from "@/testing/datagen";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const APPROVER: User = { username: "vic", role: "approver", status: "active" };
+const APPROVER: User = {
+  username: "vic",
+  role: "approver",
+  status: "active",
+  datagen_permission: false,
+};
 
 const ENGINE: Engine = {
   slug: "stub",
@@ -211,6 +216,27 @@ describe("the new Datagen run form", () => {
     const old = container.querySelector<HTMLOptionElement>('option[value="old"]');
     expect(old?.disabled).toBe(true);
     expect(old?.textContent).toBe("Old (no datagen command)");
+  });
+
+  it("is open to a member with the permission, but not its scheduling", async () => {
+    const member: User = { ...APPROVER, role: "member", datagen_permission: true };
+    const posted = serve([ENGINE], member);
+    await openPath("/datagen");
+    const link = [...container.querySelectorAll("a")].find(
+      (a) => a.textContent === "New Datagen run",
+    );
+    await act(async () => link?.click());
+    await settle();
+    expect(container.textContent).not.toContain("Priority");
+    expect(container.textContent).not.toContain("Throughput");
+
+    await fill("Revision", "main");
+    await fill("Target positions", "1000");
+    await submit();
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).not.toHaveProperty("priority");
+    expect(posted[0]).not.toHaveProperty("throughput");
   });
 
   it("is closed to members who may not create one, who see no link to it", async () => {

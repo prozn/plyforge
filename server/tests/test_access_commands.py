@@ -275,7 +275,7 @@ async def test_report_shows_who_has_access_and_how(stopped: Stopped) -> None:
         await old.create_first_admin()
         await old.enable_github()
         await old.github_link(old.client, "ada-gh")
-        bob = await old.join("bob")
+        bob = await old.join("bob", datagen_permission=True)
         await old.open_registration()
         carol = await old.browser()
         await carol.post("/auth/register", json={"username": "carol", "password": PASSWORD})
@@ -285,6 +285,7 @@ async def test_report_shows_who_has_access_and_how(stopped: Stopped) -> None:
         gone = (await bob.post("/api/v1/api-tokens", json={"label": "old", "scope": "read"})).json()
         await bob.delete(f"/api/v1/api-tokens/{gone['id']}")
         await old.invite("approver")
+        await old.invite(datagen_permission=True)
         await old.client.post("/api/v1/users/bob/password-reset")
 
     printed = await stopped.access("report")
@@ -295,7 +296,7 @@ async def test_report_shows_who_has_access_and_how(stopped: Stopped) -> None:
         "\n"
         "Accounts\n"
         "  ada: admin, active, password and GitHub ada-gh, 1 session\n"
-        "  bob: member, active, password, 1 session\n"
+        "  bob: member with the datagen permission, active, password, 1 session\n"
         "  carol: member, pending, password, 1 session\n"
         "\n"
         "API tokens not revoked\n"
@@ -306,6 +307,7 @@ async def test_report_shows_who_has_access_and_how(stopped: Stopped) -> None:
         "\n"
         "Unused Invites\n"
         "  approver, by ada, expires 2026-01-08 13:00 UTC\n"
+        "  member with the datagen permission, by ada, expires 2026-01-08 13:00 UTC\n"
         "\n"
         "Password-reset links\n"
         "  bob, by ada, expires 2026-01-02 13:00 UTC\n"

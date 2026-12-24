@@ -235,6 +235,7 @@ ADMIN_ONLY = [
     ("POST", "/api/v1/invites", {"role": "member"}),
     ("DELETE", "/api/v1/invites/1", None),
     ("PATCH", "/api/v1/users/carol", {"role": "approver"}),
+    ("PATCH", "/api/v1/users/carol", {"datagen_permission": True}),
     ("DELETE", "/api/v1/users/carol", None),
     ("POST", "/api/v1/users/carol/password-reset", None),
     ("GET", "/api/v1/instance/settings", None),

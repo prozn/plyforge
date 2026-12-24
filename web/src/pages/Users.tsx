@@ -23,6 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { itemLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -34,6 +35,7 @@ import {
 import { FormError } from "./AuthCard";
 import { Field, PageHeader } from "./Field";
 import { Pager } from "./Pager";
+import { moderates } from "./testLabels";
 import { ROLE_LABELS, ROLES, roleOf } from "./userLabels";
 
 const route = getRouteApi("/_app/settings/users");
@@ -85,6 +87,35 @@ function RoleSelect({
         </option>
       ))}
     </NativeSelect>
+  );
+}
+
+/** Grants the datagen permission. Fixed on for approvers and admins, who always have it. */
+function DatagenSwitch({
+  id,
+  label,
+  role,
+  granted,
+  disabled = false,
+  onChange,
+}: {
+  id?: string;
+  label?: string;
+  role: User["role"];
+  granted: boolean;
+  disabled?: boolean;
+  onChange: (granted: boolean) => void;
+}) {
+  const always = moderates({ role });
+  return (
+    <Switch
+      id={id}
+      aria-label={label}
+      checked={always || granted}
+      disabled={always || disabled}
+      title={always ? "Approvers and admins always have it" : "May create Datagen runs"}
+      onCheckedChange={onChange}
+    />
   );
 }
 
@@ -233,6 +264,7 @@ function Accounts() {
           <TableRow>
             <TableHead>Username</TableHead>
             <TableHead>Role</TableHead>
+            <TableHead>Datagen</TableHead>
             <TableHead>Status</TableHead>
             <TableHead />
           </TableRow>
@@ -259,6 +291,17 @@ function Accounts() {
                     label={`Role of ${user.username}`}
                     value={user.role}
                     onChange={(role) => change.mutate({ username: user.username, body: { role } })}
+                  />
+                </TableCell>
+                <TableCell>
+                  <DatagenSwitch
+                    label={`Datagen permission of ${user.username}`}
+                    role={user.role}
+                    granted={user.datagen_permission}
+                    disabled={change.isPending}
+                    onChange={(datagen_permission) =>
+                      change.mutate({ username: user.username, body: { datagen_permission } })
+                    }
                   />
                 </TableCell>
                 <TableCell>{active ? "Active" : "Deactivated"}</TableCell>
@@ -302,18 +345,23 @@ function Accounts() {
   );
 }
 
-/** Creating an Invite: the role it joins with and how long it works. The page shows the
- * link once it is made. */
+/** Creating an Invite: the role it joins with, whether with the datagen permission, and
+ * how long it works. The page shows the link once it is made. */
 function InviteForm({
   create,
 }: {
   create: UseMutationResult<Awaited<ReturnType<typeof createInvite>>, Error, InviteCreate>;
 }) {
+  const [role, setRole] = useState<User["role"]>("member");
+  const [datagen, setDatagen] = useState(false);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     create.mutate({
-      role: roleOf(form.get("role")),
+      role,
+      // Other roles have it anyway, and shouldn't keep it if they are lowered later.
+      datagen_permission: datagen && !moderates({ role }),
       expires_in_days: Number(form.get("expires_in_days")),
     });
   }
@@ -331,7 +379,16 @@ function InviteForm({
       </CardHeader>
       <CardContent className="grid gap-4">
         <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-          <Field label="Role">{(id) => <RoleSelect id={id} name="role" />}</Field>
+          <Field label="Role">
+            {(id) => <RoleSelect id={id} value={role} onChange={setRole} />}
+          </Field>
+          <Field label="Datagen permission">
+            {(id) => (
+              <div className="flex h-9 items-center">
+                <DatagenSwitch id={id} role={role} granted={datagen} onChange={setDatagen} />
+              </div>
+            )}
+          </Field>
           <Field label="Expires after (days)">
             {(id) => (
               <Input
@@ -380,7 +437,10 @@ function Invites({ offset, onOffset }: { offset: number; onOffset: (offset: numb
           return (
             <li key={invite.id} className="flex items-center gap-2 p-3">
               <div className="mr-auto">
-                <p>{ROLE_LABELS[invite.role]}</p>
+                <p>
+                  {ROLE_LABELS[invite.role]}
+                  {invite.datagen_permission && ", with the datagen permission"}
+                </p>
                 <p className="text-muted-foreground text-xs">
                   {expired ? "Expired" : `Expires ${formatTime(invite.expires_at)}`} · by{" "}
                   {invite.created_by}

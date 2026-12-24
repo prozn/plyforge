@@ -1522,8 +1522,9 @@ export const getUpdateUserUrl = (username: string) => {
 };
 
 /**
- * Change an account's role, approve it, deactivate it or reactivate it. Admins only;
- * the instance always keeps at least one active admin.
+ * Change an account's role, grant or revoke its datagen permission, approve it,
+ * deactivate it or reactivate it. Admins only; the instance always keeps at least one
+ * active admin.
  * @summary Update User
  */
 export const updateUser = async (
@@ -1583,8 +1584,9 @@ export type UpdateUserMutationError = ValidationProblemDetail | ProblemDetail;
 export type UpdateUserMutationVariables = { username: string; data: UserUpdate };
 
 /**
- * Change an account's role, approve it, deactivate it or reactivate it. Admins only;
- * the instance always keeps at least one active admin.
+ * Change an account's role, grant or revoke its datagen permission, approve it,
+ * deactivate it or reactivate it. Admins only; the instance always keeps at least one
+ * active admin.
  * @summary Update User
  */
 export const useUpdateUser = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(

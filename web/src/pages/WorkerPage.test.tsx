@@ -24,7 +24,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const ME: User = { username: "bea", role: "admin", status: "active" };
+const ME: User = { username: "bea", role: "admin", status: "active", datagen_permission: false };
 const ID = "cafe1234-0000-4000-8000-000000000001";
 
 const SPSA_TEST: WorkerTest = {

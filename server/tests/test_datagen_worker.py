@@ -79,6 +79,13 @@ class Held:
         """The seeds whose process is still there."""
         return {seed for seed in self.seeds() if _alive(self._pid(seed))}
 
+    async def until_none_plays(self) -> None:
+        """Waits for killed processes to be gone. One killed as it starts may outlast the
+        call that killed it a moment; one that wasn't killed is held, so never goes."""
+        with anyio.fail_after(TIMEOUT):
+            while self.playing():  # noqa: ASYNC110  # other processes end
+                await anyio.sleep(0.01)
+
     def _pid(self, seed: int) -> int:
         return int((self._directory / f"{seed}.pid").read_text())
 
@@ -174,7 +181,7 @@ async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(
                 await stop(datagen, run)
 
     assert (partway["state"], partway["chunks"], partway["games"]) == ("running", 1, 2)
-    assert held.playing() == set()
+    await held.until_none_plays()
     assert len(held.seeds()) == 3
     assert (await run_now(datagen, run))["chunks"] == 1
     assert leftovers(tmp_path) == []
@@ -224,7 +231,7 @@ async def test_a_worker_shutting_down_kills_its_chunks(
                 await held.until_begun(2)
                 tasks.cancel_scope.cancel()
 
-    assert held.playing() == set()
+    await held.until_none_plays()
     assert (await run_now(datagen, run))["chunks"] == 0
     assert leftovers(tmp_path) == []
 

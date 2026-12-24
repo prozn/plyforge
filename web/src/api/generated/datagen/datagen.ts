@@ -239,7 +239,8 @@ export const getCreateDatagenRunUrl = () => {
 /**
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
- * template and its Build profile's settings as they are now. Approvers only.
+ * template and its Build profile's settings as they are now. Only members with the
+ * datagen permission, which approvers and admins always have.
  * @summary Create Datagen Run
  */
 export const createDatagenRun = async (
@@ -302,7 +303,8 @@ export type CreateDatagenRunMutationVariables = { data: DatagenRunCreate };
 /**
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
- * template and its Build profile's settings as they are now. Approvers only.
+ * template and its Build profile's settings as they are now. Only members with the
+ * datagen permission, which approvers and admins always have.
  * @summary Create Datagen Run
  */
 export const useCreateDatagenRun = <
@@ -458,8 +460,9 @@ export const getUpdateDatagenRunUrl = (runId: number) => {
 /**
  * Change a pending, running or paused Datagen run's target, extra arguments, priority
  * or throughput. Running Batches carry on; the change applies from the run's next Batch.
- * A run that already has as many positions as its new target finishes. Only approvers may
- * change the priority or throughput.
+ * A run that already has as many positions as its new target finishes. Raising
+ * the target needs the datagen permission, and only approvers may change the priority or
+ * throughput.
  * @summary Update Datagen Run
  */
 export const updateDatagenRun = async (
@@ -523,8 +526,9 @@ export type UpdateDatagenRunMutationVariables = { runId: number; data: DatagenRu
 /**
  * Change a pending, running or paused Datagen run's target, extra arguments, priority
  * or throughput. Running Batches carry on; the change applies from the run's next Batch.
- * A run that already has as many positions as its new target finishes. Only approvers may
- * change the priority or throughput.
+ * A run that already has as many positions as its new target finishes. Raising
+ * the target needs the datagen permission, and only approvers may change the priority or
+ * throughput.
  * @summary Update Datagen Run
  */
 export const useUpdateDatagenRun = <
@@ -1168,7 +1172,8 @@ export const getResumeDatagenRunUrl = (runId: number) => {
 
 /**
  * Put a paused Datagen run back in the queue, so workers are offered it again. It is
- * pending until a worker takes a Batch of it, as a new run is.
+ * pending until a worker takes a Batch of it, as a new run is. Needs the datagen
+ * permission, as creating one does.
  * @summary Resume Datagen Run
  */
 export const resumeDatagenRun = async (
@@ -1228,7 +1233,8 @@ export type ResumeDatagenRunMutationVariables = { runId: number };
 
 /**
  * Put a paused Datagen run back in the queue, so workers are offered it again. It is
- * pending until a worker takes a Batch of it, as a new run is.
+ * pending until a worker takes a Batch of it, as a new run is. Needs the datagen
+ * permission, as creating one does.
  * @summary Resume Datagen Run
  */
 export const useResumeDatagenRun = <

@@ -6,7 +6,7 @@ import { pagedResponse } from "@/api/pagedResponse";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const ADMIN: User = { username: "ada", role: "admin", status: "active" };
+const ADMIN: User = { username: "ada", role: "admin", status: "active", datagen_permission: false };
 
 const CREATED: NewWebhook = {
   id: 7,

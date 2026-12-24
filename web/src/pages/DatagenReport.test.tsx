@@ -3,10 +3,15 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { AuditEntry, DatagenBlock, DatagenRun, User } from "@/api/generated/model";
 import { makeRun } from "@/testing/datagen";
-import { container } from "@/testing/dom";
+import { container, unmount } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const MEMBER: User = { username: "bea", role: "member", status: "active" };
+const MEMBER: User = {
+  username: "bea",
+  role: "member",
+  status: "active",
+  datagen_permission: false,
+};
 
 const BLOCK: DatagenBlock = {
   worker_id: "0b7c9a52-5d0e-4c8e-9a43-0f1d2b3c4d5e",
@@ -105,7 +110,7 @@ async function press(label: string) {
 
 describe("a Datagen run's controls", () => {
   it("let its author pause it", async () => {
-    serve(makeRun({ author: "bea" }));
+    serve(makeRun({ author: "bea" }), { ...MEMBER, datagen_permission: true });
     await openPath("/datagen/7");
     expect(labels()).toEqual(["Pause", "Edit", "Finish", "Cancel"]);
 
@@ -125,6 +130,22 @@ describe("a Datagen run's controls", () => {
     await openPath("/datagen/7");
     expect(actions()).toEqual([]);
     expect(history()).toBeNull();
+  });
+
+  it("let an author without the datagen permission lower the target but not resume", async () => {
+    const paused = makeRun({ author: "bea", state: "paused", actions: ["resume", "edit"] });
+    serve(paused);
+    await openPath("/datagen/7");
+    expect(labels()).toEqual(["Edit"]);
+    await press("Edit");
+    expect(form()?.textContent).toContain("Raising it needs the datagen permission");
+
+    unmount();
+    serve(paused, { ...MEMBER, datagen_permission: true });
+    await openPath("/datagen/7");
+    expect(labels()).toEqual(["Resume", "Edit"]);
+    await press("Edit");
+    expect(form()?.textContent).not.toContain("Raising it needs");
   });
 
   it("let only approvers edit the scheduling", async () => {

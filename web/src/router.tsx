@@ -21,6 +21,7 @@ import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
 import { DatagenReport } from "@/pages/DatagenReport";
 import { DatagenRuns } from "@/pages/DatagenRuns";
+import { mayGenerateData } from "@/pages/datagenLabels";
 import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
 import { type EngineTab, engineTabParam } from "@/pages/engineTabs";
@@ -41,7 +42,6 @@ import {
 } from "@/pages/settingsSections";
 import { TestDefaults } from "@/pages/TestDefaults";
 import { TestReport } from "@/pages/TestReport";
-import { moderates } from "@/pages/testLabels";
 import { UserPage } from "@/pages/UserPage";
 import { Users } from "@/pages/Users";
 import { atLeast } from "@/pages/userLabels";
@@ -256,7 +256,7 @@ const newDatagenRunRoute = createRoute({
   path: "/datagen/new",
   beforeLoad: (opened) => {
     const { me } = requireMember(opened);
-    if (!moderates(me)) throw redirect({ to: "/datagen" });
+    if (!mayGenerateData(me)) throw redirect({ to: "/datagen" });
     return { me };
   },
   component: NewDatagenRun,

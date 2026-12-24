@@ -12,6 +12,7 @@ function user(n: number): User {
     username: `user-${n}`,
     role: "member",
     status: "active",
+    datagen_permission: false,
   };
 }
 

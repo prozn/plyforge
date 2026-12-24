@@ -137,7 +137,8 @@ count too.
   such as a test's history, is one object rather than a list of resources.
 - The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
 - Record every change people make in the audit log (`plyforge.audit`). A route takes
-  `CurrentAuditor`, or `AdminAuditor` for admins only, in place of the signed-in user,
+  `CurrentAuditor`, or `AdminAuditor` for admins only and `DatagenAuditor` for the
+  datagen permission, in place of the signed-in user,
   or `SessionAuditor` for what no API token may do: managing tokens, and setting a
   password or an Engine credential (`AdminSessionAuditor` for webhooks, admins only).
   It calls `auditor.record(action, subject, details=…)` before it commits, so the

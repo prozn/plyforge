@@ -3,10 +3,17 @@ import type {
   DatagenBlock,
   DatagenBlockReason,
   DatagenRun,
+  User,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { shortHash } from "./fileLabels";
-import { mayControl, type Viewer } from "./testLabels";
+import { mayControl, moderates, type Viewer } from "./testLabels";
+
+/** Whether the viewer has the datagen permission, to create Datagen runs, resume them and
+ * raise their targets: granted by an admin, or as an approver. */
+export function mayGenerateData(viewer: Pick<User, "role" | "datagen_permission">): boolean {
+  return viewer.datagen_permission || moderates(viewer);
+}
 
 const SCALES: Record<string, number> = { "": 1, k: 1e3, m: 1e6, b: 1e9 };
 
@@ -27,13 +34,15 @@ export function parsePositions(typed: string): number | null {
 /**
  * The actions the viewer may take from the run's page: those its state allows, which the
  * server lists, if they created it or are an approver. Unlike a test's, its author may edit
- * it whatever their role, but for its priority and throughput.
+ * it whatever their role, but for its priority and throughput. Resuming it takes the
+ * datagen permission too.
  */
 export function datagenActions(
   run: Pick<DatagenRun, "author" | "actions">,
-  viewer: Viewer,
+  viewer: Viewer & Pick<User, "datagen_permission">,
 ): DatagenAction[] {
-  return mayControl(run, viewer) ? run.actions : [];
+  if (!mayControl(run, viewer)) return [];
+  return mayGenerateData(viewer) ? run.actions : run.actions.filter((a) => a !== "resume");
 }
 
 /** The average positions a game has held so far, such as `136.8`; "–" before the first. */

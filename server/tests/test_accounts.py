@@ -62,7 +62,12 @@ async def test_an_admin_changes_a_role(instance: Instance) -> None:
 
     response = await instance.client.patch("/api/v1/users/bob", json={"role": "approver"})
 
-    assert response.json() == {"username": "bob", "role": "approver", "status": "active"}
+    assert response.json() == {
+        "username": "bob",
+        "role": "approver",
+        "status": "active",
+        "datagen_permission": False,
+    }
     assert (await bob.get("/api/v1/me")).json()["role"] == "approver"
 
 

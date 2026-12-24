@@ -148,9 +148,10 @@ async def register(
     body: RegisterRequest, request: Request, response: Response, db: Db, services: ServicesDep
 ) -> User:
     """Create an account and sign it in. An Invite makes it active with the Invite's
-    role; without one, while registration is open, it is a pending account until an
-    admin approves it as a member or with another role. With `github`, the account
-    signs in with the GitHub account this browser just signed in with."""
+    role and datagen permission; without one, while registration is open, it is a
+    pending account until an admin approves it as a member or with another role. With
+    `github`, the account signs in with the GitHub account this browser just signed in
+    with."""
     settings = await db.get_one(models.InstanceSettings, 1)
     github = None
     if body.github:
@@ -186,6 +187,7 @@ async def register(
         github_id=None if github is None else github.id,
         github_login=None if github is None else github.login,
         role=Role.MEMBER if invite is None else invite.role,
+        datagen_permission=invite is not None and invite.datagen_permission,
         status=UserStatus.PENDING if invite is None else UserStatus.ACTIVE,
         created_at=now,
     )
@@ -220,7 +222,12 @@ def _audit_registered(db: Db, user: models.User, how: dict[str, JsonValue]) -> N
         models.AuditAction.USER_REGISTERED,
         audit.of_user(user),
         actor=user,
-        details={**how, "role": user.role, "github": user.github_id is not None},
+        details={
+            **how,
+            "role": user.role,
+            "datagen_permission": user.datagen_permission,
+            "github": user.github_id is not None,
+        },
     )
 
 

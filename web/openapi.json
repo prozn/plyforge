@@ -200,6 +200,8 @@
           "user.approved",
           "user.rejected",
           "user.role_changed",
+          "user.datagen_granted",
+          "user.datagen_revoked",
           "user.deactivated",
           "user.reactivated",
           "user.password_reset_created",
@@ -3725,6 +3727,10 @@
             "title": "Created By",
             "type": "string"
           },
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -3741,6 +3747,7 @@
         "required": [
           "id",
           "role",
+          "datagen_permission",
           "created_by",
           "created_at",
           "expires_at"
@@ -3750,6 +3757,11 @@
       },
       "InviteCreate": {
         "properties": {
+          "datagen_permission": {
+            "default": false,
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_in_days": {
             "default": 7,
             "maximum": 365.0,
@@ -4249,6 +4261,10 @@
             "title": "Created By",
             "type": "string"
           },
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -4269,6 +4285,7 @@
         "required": [
           "id",
           "role",
+          "datagen_permission",
           "created_by",
           "created_at",
           "expires_at",
@@ -7578,6 +7595,10 @@
       },
       "User": {
         "properties": {
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -7592,7 +7613,8 @@
         "required": [
           "username",
           "role",
-          "status"
+          "status",
+          "datagen_permission"
         ],
         "title": "User",
         "type": "object"
@@ -7736,6 +7758,17 @@
         "additionalProperties": false,
         "description": "An admin's change to an account. Approving a pending account makes it active,\nwith `role` if given. Deactivating one signs it out everywhere and revokes its\nworker and API tokens; its running tests carry on.",
         "properties": {
+          "datagen_permission": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Permission"
+          },
           "role": {
             "anyOf": [
               {
@@ -10216,7 +10249,7 @@
         ]
       },
       "post": {
-        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Approvers only.",
+        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Only members with the\ndatagen permission, which approvers and admins always have.",
         "operationId": "create_datagen_run",
         "requestBody": {
           "content": {
@@ -10318,7 +10351,7 @@
         ]
       },
       "patch": {
-        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Only approvers may\nchange the priority or throughput.",
+        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Raising\nthe target needs the datagen permission, and only approvers may change the priority or\nthroughput.",
         "operationId": "update_datagen_run",
         "parameters": [
           {
@@ -10691,7 +10724,7 @@
     },
     "/api/v1/datagen-runs/{run_id}/resume": {
       "post": {
-        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is.",
+        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is. Needs the datagen\npermission, as creating one does.",
         "operationId": "resume_datagen_run",
         "parameters": [
           {
@@ -14682,7 +14715,7 @@
         ]
       },
       "patch": {
-        "description": "Change an account's role, approve it, deactivate it or reactivate it. Admins only;\nthe instance always keeps at least one active admin.",
+        "description": "Change an account's role, grant or revoke its datagen permission, approve it,\ndeactivate it or reactivate it. Admins only; the instance always keeps at least one\nactive admin.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -16467,7 +16500,7 @@
     },
     "/auth/register": {
       "post": {
-        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole; without one, while registration is open, it is a pending account until an\nadmin approves it as a member or with another role. With `github`, the account\nsigns in with the GitHub account this browser just signed in with.",
+        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole and datagen permission; without one, while registration is open, it is a\npending account until an admin approves it as a member or with another role. With\n`github`, the account signs in with the GitHub account this browser just signed in\nwith.",
         "operationId": "register",
         "requestBody": {
           "content": {

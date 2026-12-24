@@ -61,6 +61,7 @@ async def test_an_unlinked_github_sign_in_registers_a_pending_account(
         "username": "octo",
         "role": "member",
         "status": "pending",
+        "datagen_permission": False,
     }
     methods = await browser.get("/api/v1/me/sign-in-methods")
     assert methods.json() == {"password": False, "github": "octocat"}
@@ -82,6 +83,7 @@ async def test_a_linked_github_account_signs_in(instance: Instance) -> None:
         "username": "octo",
         "role": "approver",
         "status": "active",
+        "datagen_permission": False,
     }
 
 
@@ -122,7 +124,12 @@ async def test_an_invite_offers_github_and_skips_approval(instance: Instance) ->
     )
 
     assert landed == f"/register?github=1&invite={token}"
-    assert joined.json() == {"username": "octo", "role": "approver", "status": "active"}
+    assert joined.json() == {
+        "username": "octo",
+        "role": "approver",
+        "status": "active",
+        "datagen_permission": False,
+    }
     assert (await browser.get(f"/auth/invites/{token}")).status_code == HTTPStatus.NOT_FOUND
 
 

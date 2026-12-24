@@ -16,12 +16,12 @@ import {
 } from "@/components/ui/table";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { progressLabel } from "./datagenLabels";
+import { mayGenerateData, progressLabel } from "./datagenLabels";
 import { PageHeader } from "./Field";
 import { sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
 import { StateBadge } from "./TestReport";
-import { formatDuration, moderates } from "./testLabels";
+import { formatDuration } from "./testLabels";
 
 const appRoute = getRouteApi("/_app");
 const PAGE = 50;
@@ -41,7 +41,7 @@ export function DatagenRuns() {
   return (
     <>
       <PageHeader title="Datagen">
-        {me && moderates(me) && (
+        {me && mayGenerateData(me) && (
           <Link to="/datagen/new" className={buttonVariants()}>
             New Datagen run
           </Link>

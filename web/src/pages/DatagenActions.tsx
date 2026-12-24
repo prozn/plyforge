@@ -14,7 +14,7 @@ import { count } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { ActionBar } from "./ActionBar";
 import { ExtraArgsField, TargetField } from "./DatagenFields";
-import { datagenActions, parsePositions } from "./datagenLabels";
+import { datagenActions, mayGenerateData, parsePositions } from "./datagenLabels";
 import { fieldErrors } from "./newTestForm";
 import { SchedulingFields } from "./SchedulingFields";
 import { Messages } from "./SettingLine";
@@ -79,6 +79,7 @@ export function DatagenActions({ run, me }: { run: DatagenRun; me: User }) {
         <EditForm
           run={run}
           scheduling={moderates(me)}
+          raising={mayGenerateData(me)}
           onDone={() => setEditing(false)}
           onSaved={show}
         />
@@ -90,15 +91,18 @@ export function DatagenActions({ run, me }: { run: DatagenRun; me: User }) {
 const FIELDS = ["target_positions", "extra_args", "priority", "throughput"];
 
 /** The settings a run may change until it ends; its priority and throughput only with
- * `scheduling`, for approvers. */
+ * `scheduling`, for approvers, and a higher target only with `raising`, for those with the
+ * datagen permission. */
 function EditForm({
   run,
   scheduling,
+  raising,
   onDone,
   onSaved,
 }: {
   run: DatagenRun;
   scheduling: boolean;
+  raising: boolean;
   onDone: () => void;
   onSaved: (run: DatagenRun) => void;
 }) {
@@ -142,6 +146,11 @@ function EditForm({
         hint="The run finishes once it has this many."
         errors={problems.fields.target_positions}
       />
+      {!raising && (
+        <p className="text-muted-foreground text-xs">
+          Raising it needs the datagen permission, which an admin can grant.
+        </p>
+      )}
       {targetPositions !== null && targetPositions <= run.positions && (
         <p className="text-warning text-xs" role="status">
           The run already has {count(run.positions)} positions, so saving finishes it.
