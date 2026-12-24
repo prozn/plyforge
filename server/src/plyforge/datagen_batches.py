@@ -92,30 +92,45 @@ async def commit_and_reply(
     run: models.DatagenRun,
     now: datetime,
 ) -> ReportReply:
-    """Commit, and tell the worker what to do: go on, on a renewed lease; finish the Chunks
-    it is playing, when the run finished meanwhile; or stop, because the run takes no more
-    Chunks, the worker is disabled or the Batch's lease is over. The worker's leases on a
-    paused run end, and a disabled worker's, so its Chunks go back.
-
-    A pending run with a live lease was paused and resumed before the worker heard of the
-    pause, so it is running again."""
+    """Settle the Batch's lease, commit, and tell the worker what to do next."""
     disabled = await disabled_notice(db, worker)
-    if disabled is not None or run.state == models.TestState.PAUSED:
-        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
-    action: ReportAction = "stop"
     if disabled is None:
-        if run.state in models.OPEN_STATES and now < batch.lease_expires_at:
-            action = "continue"
-            run.state = models.TestState.RUNNING
-            batch.lease_expires_at = now + LEASE
-        elif run.state == models.TestState.FINISHED and in_flight(batch, run):
-            action = "finish"
+        action = await _settle_lease(db, worker, batch, run, now)
+    else:
+        # Its Chunks go back to the run.
+        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
+        action = "stop"
     await db.commit()
     return ReportReply(
         action=action,
         lease_seconds=LEASE.total_seconds(),
         disabled=disabled,
     )
+
+
+async def _settle_lease(
+    db: AsyncSession,
+    worker: models.Worker,
+    batch: models.DatagenBatch,
+    run: models.DatagenRun,
+    now: datetime,
+) -> ReportAction:
+    """Renew the Batch's lease, or end the worker's leases on a paused run so its Chunks go
+    back. Returns what the worker should do: go on; finish the Chunks it is playing, when the
+    run finished meanwhile; or stop, because the run takes no more Chunks or the lease is
+    over.
+
+    A pending run with a live lease was paused and resumed before the worker heard of the
+    pause, so it is running again."""
+    if run.state == models.TestState.PAUSED:
+        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
+    elif run.state in models.OPEN_STATES and now < batch.lease_expires_at:
+        run.state = models.TestState.RUNNING
+        batch.lease_expires_at = now + LEASE
+        return "continue"
+    elif run.state == models.TestState.FINISHED and in_flight(batch, run):
+        return "finish"
+    return "stop"
 
 
 async def end_leases(

@@ -346,7 +346,7 @@ async def list_datagen_run_audit_entries(
     return await entries_page(db, history_of(run.work), paging)
 
 
-async def _controlled(
+async def _locked_for(
     db: AsyncSession, auditor: Auditor, run_id: int, action: models.DatagenAction
 ) -> models.DatagenRun:
     """The run, under the row lock that offers and workers' calls take, for `action` to
@@ -359,16 +359,53 @@ async def _controlled(
     return run
 
 
+# The state each action leaves a run in, and the entry it leaves in its History. An edit
+# records what it changed.
+_CONTROLS = {
+    models.DatagenAction.PAUSE: (
+        models.TestState.PAUSED,
+        models.AuditAction.DATAGEN_RUN_PAUSED,
+    ),
+    models.DatagenAction.RESUME: (
+        models.TestState.PENDING,
+        models.AuditAction.DATAGEN_RUN_RESUMED,
+    ),
+    models.DatagenAction.FINISH: (
+        models.TestState.FINISHED,
+        models.AuditAction.DATAGEN_RUN_FINISHED,
+    ),
+    models.DatagenAction.CANCEL: (
+        models.TestState.CANCELLED,
+        models.AuditAction.DATAGEN_RUN_CANCELLED,
+    ),
+}
+
+
+async def _control(
+    db: AsyncSession,
+    services: Services,
+    auditor: Auditor,
+    run_id: int,
+    action: models.DatagenAction,
+) -> DatagenRun:
+    """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
+    run = await _locked_for(db, auditor, run_id, action)
+    state, audited = _CONTROLS[action]
+    if state in models.CLOSED_STATES:
+        await datagen_batches.end_run(db, run, state, services.clock.now())
+    else:
+        run.state = state
+    auditor.datagen_run_change(audited, run)
+    return await _commit_change(db, services, run)
+
+
 @router.post("/{run_id}/pause")
 async def pause_datagen_run(
     run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
 ) -> DatagenRun:
     """Pause a pending or running Datagen run. Its workers stop at their next report or
     Chunk, which still counts; the Chunks they don't finish go back to the run."""
-    run = await _controlled(db, auditor, run_id, models.DatagenAction.PAUSE)
-    run.state = models.TestState.PAUSED
-    auditor.datagen_run_change(models.AuditAction.DATAGEN_RUN_PAUSED, run)
-    return await _commit_change(db, services, run)
+    return await _control(db, services, auditor, run_id, models.DatagenAction.PAUSE)
 
 
 @router.post("/{run_id}/resume")
@@ -377,10 +414,7 @@ async def resume_datagen_run(
 ) -> DatagenRun:
     """Put a paused Datagen run back in the queue, so workers are offered it again. It is
     pending until a worker takes a Batch of it, as a new run is."""
-    run = await _controlled(db, auditor, run_id, models.DatagenAction.RESUME)
-    run.state = models.TestState.PENDING
-    auditor.datagen_run_change(models.AuditAction.DATAGEN_RUN_RESUMED, run)
-    return await _commit_change(db, services, run)
+    return await _control(db, services, auditor, run_id, models.DatagenAction.RESUME)
 
 
 @router.post("/{run_id}/finish")
@@ -389,10 +423,7 @@ async def finish_datagen_run(
 ) -> DatagenRun:
     """Finish a Datagen run now, short of its target. As when it reaches the target, its
     workers finish the Chunks they are playing, which still count, and begin no more."""
-    run = await _controlled(db, auditor, run_id, models.DatagenAction.FINISH)
-    await datagen_batches.end_run(db, run, models.TestState.FINISHED, services.clock.now())
-    auditor.datagen_run_change(models.AuditAction.DATAGEN_RUN_FINISHED, run)
-    return await _commit_change(db, services, run)
+    return await _control(db, services, auditor, run_id, models.DatagenAction.FINISH)
 
 
 @router.post("/{run_id}/cancel")
@@ -402,10 +433,7 @@ async def cancel_datagen_run(
     """Cancel a Datagen run: it ends marked as stopped short, and its workers drop the
     Chunks they are playing. It keeps the Training data it has, and finished Chunks already
     on their way still count."""
-    run = await _controlled(db, auditor, run_id, models.DatagenAction.CANCEL)
-    await datagen_batches.end_run(db, run, models.TestState.CANCELLED, services.clock.now())
-    auditor.datagen_run_change(models.AuditAction.DATAGEN_RUN_CANCELLED, run)
-    return await _commit_change(db, services, run)
+    return await _control(db, services, auditor, run_id, models.DatagenAction.CANCEL)
 
 
 @router.patch("/{run_id}")
@@ -420,7 +448,7 @@ async def update_datagen_run(
     or throughput. Running Batches carry on; the change applies from the run's next Batch.
     A run that already has as many positions as its new target finishes. Only approvers may
     change the priority or throughput."""
-    run = await _controlled(db, auditor, run_id, models.DatagenAction.EDIT)
+    run = await _locked_for(db, auditor, run_id, models.DatagenAction.EDIT)
     # A setting sent back as it was is no change, nor a choice only approvers may make.
     edited = {
         setting: value
