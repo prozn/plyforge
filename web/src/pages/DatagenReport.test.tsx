@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { DatagenBlock, DatagenRun, User } from "@/api/generated/model";
+import type { AuditEntry, DatagenBlock, DatagenRun, User } from "@/api/generated/model";
 import { makeRun } from "@/testing/datagen";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
@@ -18,6 +18,18 @@ const BLOCK: DatagenBlock = {
   detail: "Chunk 0: The file is empty.",
   file: null,
   since: "2026-01-01T12:00:00Z",
+};
+
+const CREATED: AuditEntry = {
+  id: 1,
+  at: "2026-01-01T12:00:00Z",
+  actor: "ada",
+  token_label: null,
+  action: "datagen_run.created",
+  subject_type: "datagen_run",
+  subject_id: "7",
+  subject_label: "stub main",
+  details: { target_positions: 1_000_000, priority: 0, throughput: 100 },
 };
 
 /** The instance as the run's page sees it, to a visitor when `me` is null. Returns what
@@ -52,6 +64,15 @@ function serve(run: DatagenRun, me: User | null = MEMBER) {
       ) {
         return Response.json({ ...run, blocks: [] });
       }
+      if (init?.method === "POST" && url.pathname === "/api/v1/datagen-runs/7/pause") {
+        return Response.json({ ...run, state: "paused", actions: ["resume"] });
+      }
+      if (init?.method === "PATCH" && url.pathname === "/api/v1/datagen-runs/7") {
+        return Response.json({ ...run, ...JSON.parse(String(init.body)) });
+      }
+      if (url.pathname === "/api/v1/datagen-runs/7/audit") {
+        return Response.json({ items: [CREATED], total: 1, limit: 25, offset: 0 });
+      }
       return Response.json({ title: "Not Found", status: 404 }, { status: 404 });
     }),
   );
@@ -66,7 +87,104 @@ const stat = (name: string) =>
 const blocks = () => container.querySelector('[data-testid="datagen-blocks"]');
 const download = () => container.querySelector('[data-testid="download-training-data"]');
 
+const actions = () => [
+  ...container.querySelectorAll<HTMLButtonElement>('[data-testid="datagen-actions"] button'),
+];
+const labels = () => actions().map((button) => button.textContent);
+const history = () =>
+  container.querySelector<HTMLDetailsElement>('[data-testid="datagen-history"]');
+const form = () => container.querySelector<HTMLFormElement>('[aria-label="Edit Datagen run"]');
+async function press(label: string) {
+  await act(async () =>
+    actions()
+      .find((button) => button.textContent === label)
+      ?.click(),
+  );
+  await settle();
+}
+
+describe("a Datagen run's controls", () => {
+  it("let its author pause it", async () => {
+    serve(makeRun({ author: "bea" }));
+    await openPath("/datagen/7");
+    expect(labels()).toEqual(["Pause", "Edit", "Finish", "Cancel"]);
+
+    await press("Pause");
+
+    expect(container.querySelector('[data-testid="test-state"]')?.textContent).toBe("Paused");
+    expect(labels()).toEqual(["Resume"]);
+  });
+
+  it("are hidden from a member with no say over the run, and from visitors", async () => {
+    serve(makeRun());
+    await openPath("/datagen/7");
+    expect(actions()).toEqual([]);
+    expect(history()).not.toBeNull();
+
+    serve(makeRun({ actions: [] }), null);
+    await openPath("/datagen/7");
+    expect(actions()).toEqual([]);
+    expect(history()).toBeNull();
+  });
+
+  it("let only approvers edit the scheduling", async () => {
+    serve(makeRun({ author: "bea" }));
+    await openPath("/datagen/7");
+    await press("Edit");
+    expect(form()?.querySelector('[name="extra_args"]')).not.toBeNull();
+    expect(form()?.querySelector('[name="priority"]')).toBeNull();
+
+    serve(makeRun(), { ...MEMBER, role: "approver" });
+    await openPath("/datagen/7");
+    await press("Edit");
+    expect(form()?.querySelector('[name="priority"]')).not.toBeNull();
+  });
+
+  it("save an edit without the scheduling its author may not set", async () => {
+    serve(makeRun({ author: "bea", extra_args: "--nodes 5000" }));
+    await openPath("/datagen/7");
+    await press("Edit");
+
+    await act(async () => form()?.requestSubmit());
+    await settle();
+
+    const sent = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({
+      target_positions: 1_000_000,
+      extra_args: "--nodes 5000",
+    });
+    expect(form()).toBeNull();
+  });
+
+  it("warn that a target the run has already reached finishes it", async () => {
+    serve(makeRun({ author: "bea", target_positions: 68_000 }));
+    await openPath("/datagen/7");
+
+    await press("Edit");
+
+    expect(form()?.textContent).toContain(
+      "The run already has 68,400 positions, so saving finishes it.",
+    );
+  });
+});
+
 describe("a Datagen run's page", () => {
+  it("shows the run's History once opened", async () => {
+    serve(makeRun());
+    await openPath("/datagen/7");
+    expect(history()?.textContent).not.toContain("Datagen run created");
+
+    await act(async () => {
+      const details = history();
+      if (details) details.open = true;
+      details?.dispatchEvent(new Event("toggle"));
+    });
+    await settle();
+
+    expect(history()?.textContent).toContain("Datagen run created");
+    expect(history()?.textContent).toContain("Target 1,000,000 positions");
+  });
+
   it("shows how far the run is and offers its Training data", async () => {
     serve(makeRun());
 

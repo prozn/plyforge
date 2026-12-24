@@ -1,4 +1,5 @@
-"""Datagen runs: creating them, following them and downloading their Training data."""
+"""Datagen runs: creating, following and controlling them, and downloading their Training
+data."""
 
 import uuid
 from collections import Counter
@@ -9,10 +10,12 @@ from http import HTTPStatus
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plyforge import datagen_batches, models, network_lifecycle, pace
+from plyforge.api.audit import entries_page
 from plyforge.api.deps import (
     ApproverAuditor,
     CurrentAuditor,
@@ -21,6 +24,8 @@ from plyforge.api.deps import (
     Db,
     ServicesDep,
     Viewer,
+    check_control,
+    check_state,
     datagen_run_not_found,
     find_engine,
     scheduling_forbidden,
@@ -34,18 +39,21 @@ from plyforge.api.engines import (
 )
 from plyforge.api.paging import paged_entities
 from plyforge.api.schemas import (
+    AuditPage,
     DatagenBlock,
     DatagenLog,
     DatagenRun,
     DatagenRunCreate,
     DatagenRunPage,
+    DatagenRunUpdate,
     DatagenRunUpdated,
     PagingQuery,
     Revision,
     TestNetwork,
 )
+from plyforge.audit import Auditor, history_of
 from plyforge.builds import BuildSnapshot
-from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT
+from plyforge.defaults import DEFAULT_PRIORITY, DEFAULT_THROUGHPUT, SCHEDULING_SETTINGS
 from plyforge.permissions import may_retry, may_set_scheduling
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
@@ -149,6 +157,7 @@ def _view_of(
             )
             for block in run.blocks
         ],
+        actions=list(models.DATAGEN_ACTIONS[run.state]),
     )
 
 
@@ -171,6 +180,16 @@ async def publish_datagen_run(db: AsyncSession, services: Services, run_id: int)
         public_event=DatagenRunUpdated(run=_public_run(view, run)),
     )
     await db.commit()
+
+
+async def _commit_change(
+    db: AsyncSession, services: Services, run: models.DatagenRun
+) -> DatagenRun:
+    """Commit what someone changed and tell the event streams. Workers learn of it at their
+    next call."""
+    await db.commit()
+    await publish_datagen_run(db, services, run.id)
+    return await _view(db, services, run)
 
 
 def _refused(field: str, type_: str, message: str) -> Invalid:
@@ -282,9 +301,7 @@ async def create_datagen_run(
         # A priority other than the default is an approver's call, so the log shows it.
         always_log=run.priority != DEFAULT_PRIORITY,
     )
-    await db.commit()
-    await publish_datagen_run(db, services, run.id)
-    return await _view(db, services, run)
+    return await _commit_change(db, services, run)
 
 
 @router.get("")
@@ -319,6 +336,147 @@ async def stream_datagen_run_events(
             yield event
 
 
+@router.get("/{run_id}/audit")
+async def list_datagen_run_audit_entries(
+    run_id: int, _: CurrentUser, db: Db, paging: PagingQuery
+) -> AuditPage:
+    """The run's History, newest first: its creation, who paused, resumed, edited or ended
+    it, the workers Blocked from it and let back, and when it reached its target."""
+    run = await _find_run(db, run_id)
+    return await entries_page(db, history_of(run.work), paging)
+
+
+async def _locked_for(
+    db: AsyncSession, auditor: Auditor, run_id: int, action: models.DatagenAction
+) -> models.DatagenRun:
+    """The run, under the row lock that offers and workers' calls take, for `action` to
+    change, once the user is found to be allowed to and its state to take the action."""
+    run = await db.get(models.DatagenRun, run_id, with_for_update=True, populate_existing=True)
+    if run is None:
+        raise datagen_run_not_found(run_id)
+    check_control(auditor.actor, run)
+    check_state(run, models.states_allowing_datagen(action))
+    return run
+
+
+# The state each action leaves a run in, and the entry it leaves in its History. An edit
+# records what it changed.
+_CONTROLS = {
+    models.DatagenAction.PAUSE: (
+        models.TestState.PAUSED,
+        models.AuditAction.DATAGEN_RUN_PAUSED,
+    ),
+    models.DatagenAction.RESUME: (
+        models.TestState.PENDING,
+        models.AuditAction.DATAGEN_RUN_RESUMED,
+    ),
+    models.DatagenAction.FINISH: (
+        models.TestState.FINISHED,
+        models.AuditAction.DATAGEN_RUN_FINISHED,
+    ),
+    models.DatagenAction.CANCEL: (
+        models.TestState.CANCELLED,
+        models.AuditAction.DATAGEN_RUN_CANCELLED,
+    ),
+}
+
+
+async def _control(
+    db: AsyncSession,
+    services: Services,
+    auditor: Auditor,
+    run_id: int,
+    action: models.DatagenAction,
+) -> DatagenRun:
+    """Take one of the `_CONTROLS` on the run, noting it in the run's History."""
+    run = await _locked_for(db, auditor, run_id, action)
+    state, audited = _CONTROLS[action]
+    if state in models.CLOSED_STATES:
+        await datagen_batches.end_run(db, run, state, services.clock.now())
+    else:
+        run.state = state
+    auditor.datagen_run_change(audited, run)
+    return await _commit_change(db, services, run)
+
+
+@router.post("/{run_id}/pause")
+async def pause_datagen_run(
+    run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Pause a pending or running Datagen run. Its workers stop at their next report or
+    Chunk, which still counts; the Chunks they don't finish go back to the run."""
+    return await _control(db, services, auditor, run_id, models.DatagenAction.PAUSE)
+
+
+@router.post("/{run_id}/resume")
+async def resume_datagen_run(
+    run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Put a paused Datagen run back in the queue, so workers are offered it again. It is
+    pending until a worker takes a Batch of it, as a new run is."""
+    return await _control(db, services, auditor, run_id, models.DatagenAction.RESUME)
+
+
+@router.post("/{run_id}/finish")
+async def finish_datagen_run(
+    run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Finish a Datagen run now, short of its target. As when it reaches the target, its
+    workers finish the Chunks they are playing, which still count, and begin no more."""
+    return await _control(db, services, auditor, run_id, models.DatagenAction.FINISH)
+
+
+@router.post("/{run_id}/cancel")
+async def cancel_datagen_run(
+    run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Cancel a Datagen run: it ends marked as stopped short, and its workers drop the
+    Chunks they are playing. It keeps the Training data it has, and finished Chunks already
+    on their way still count."""
+    return await _control(db, services, auditor, run_id, models.DatagenAction.CANCEL)
+
+
+@router.patch("/{run_id}")
+async def update_datagen_run(
+    run_id: int,
+    body: DatagenRunUpdate,
+    db: Db,
+    services: ServicesDep,
+    auditor: CurrentAuditor,
+) -> DatagenRun:
+    """Change a pending, running or paused Datagen run's target, extra arguments, priority
+    or throughput. Running Batches carry on; the change applies from the run's next Batch.
+    A run that already has as many positions as its new target finishes. Only approvers may
+    change the priority or throughput."""
+    run = await _locked_for(db, auditor, run_id, models.DatagenAction.EDIT)
+    # A setting sent back as it was is no change, nor a choice only approvers may make.
+    edited = {
+        setting: value
+        for setting, value in body.model_dump(exclude_none=True).items()
+        if getattr(run, setting) != value
+    }
+    if not may_set_scheduling(auditor.actor):
+        for setting in SCHEDULING_SETTINGS:
+            if setting in edited:
+                raise scheduling_forbidden(setting, ["body", setting])
+    changes: dict[str, JsonValue] = {}
+    for setting, value in edited.items():
+        changes[setting] = {"from": getattr(run, setting), "to": value}
+        setattr(run, setting, value)
+    if changes:
+        auditor.datagen_run_change(
+            models.AuditAction.DATAGEN_RUN_EDITED,
+            run,
+            details=changes,
+            # As at its creation, a priority is an approver's call, so the log shows it.
+            always_log="priority" in changes,
+        )
+    if "target_positions" in changes:
+        await db.flush()  # so the History has the edit before the finish
+        await datagen_batches.finish_if_done(db, run, services.clock.now())
+    return await _commit_change(db, services, run)
+
+
 @router.post("/{run_id}/workers/{worker_id}/retry")
 async def retry_datagen_worker(
     run_id: int, worker_id: uuid.UUID, db: Db, services: ServicesDep, auditor: CurrentAuditor
@@ -333,9 +491,7 @@ async def retry_datagen_worker(
             "Only the run's author, an Owner of its Engine or an approver may retry it.",
         )
     await datagen_batches.retry_block(db, auditor, run, worker_id)
-    await db.commit()
-    await publish_datagen_run(db, services, run_id)
-    return await _view(db, services, run)
+    return await _commit_change(db, services, run)
 
 
 @router.get("/{run_id}/workers/{worker_id}/log")

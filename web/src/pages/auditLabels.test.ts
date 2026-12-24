@@ -28,6 +28,28 @@ describe("entryDetail", () => {
     expect(entryDetail(revoked)).toBe("1 API token, 2 worker tokens");
   });
 
+  it("says what a Datagen run's edit changed and what finished it", () => {
+    const edited = entry({
+      action: "datagen_run.edited",
+      details: {
+        target_positions: { from: 1_000_000, to: 2_000_000 },
+        extra_args: { from: "", to: "--nodes 5000" },
+        priority: { from: 0, to: 5 },
+      },
+    });
+    const atTarget = entry({
+      action: "datagen_run.finished",
+      actor: null,
+      details: { positions: 2_000_123 },
+    });
+
+    expect(entryDetail(edited)).toBe(
+      "Target positions 1,000,000 → 2,000,000, extra arguments none → --nodes 5000, priority 0 → 5",
+    );
+    expect(entryDetail(atTarget)).toBe("At its target, with 2,000,123 positions");
+    expect(entryDetail({ ...atTarget, actor: "ada", details: {} })).toBe("");
+  });
+
   it("quotes a created test's title, if it has one", () => {
     const titled = entry({ details: { priority: 0, throughput: 100, title: "Faster movegen" } });
     expect(entryDetail(titled)).toBe("“Faster movegen”");

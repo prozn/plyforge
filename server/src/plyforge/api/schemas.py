@@ -47,6 +47,7 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    DatagenAction,
     DatagenBlockReason,
     DeliveryState,
     DisableLevel,
@@ -974,6 +975,20 @@ class DatagenRunCreate(Model):
     throughput: Throughput = DEFAULT_THROUGHPUT
 
 
+class DatagenRunUpdate(Model):
+    """The settings a Datagen run may change until it ends. Its games per Chunk never do.
+    Each applies from the run's next Batch, but the target at once: a run that already has
+    that many positions finishes. Only approvers may change its priority or throughput."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    priority: Priority | None = None
+    throughput: Throughput | None = None
+    target_positions: TargetPositions | None = None
+    # Empty for none.
+    extra_args: DatagenArguments | None = None
+
+
 class DatagenBlock(Model):
     """Why a worker is shut out of a Datagen run, until it restarts or someone retries it."""
 
@@ -1038,6 +1053,8 @@ class DatagenRun(Model):
     eta_seconds: float | None
     # The workers Blocked from it, the first Blocked first.
     blocks: list[DatagenBlock]
+    # What its state lets its author and approvers do to it.
+    actions: list[DatagenAction]
     created_at: datetime
     finished_at: datetime | None
 
@@ -1047,6 +1064,7 @@ class DatagenRun(Model):
             update={
                 "revision": self.revision.public_view() if private else self.revision,
                 "blocks": [block.public_view() for block in self.blocks],
+                "actions": [],
             }
         )
 

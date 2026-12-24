@@ -40,7 +40,6 @@ from plyforge.workers import LEASE
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartInstance
@@ -119,6 +118,7 @@ async def test_an_approver_creates_a_datagen_run_with_the_engines_settings(
         "workers": 0,
         "eta_seconds": None,
         "blocks": [],
+        "actions": ["pause", "edit", "finish", "cancel"],
         "created_at": "2026-01-01T12:00:00Z",
         "finished_at": None,
     }
@@ -433,11 +433,9 @@ async def test_a_run_finishes_at_its_target_and_takes_the_chunks_in_flight(
     assert [path.read_bytes() for path in stored] == [whole.content]
 
 
-async def test_a_malformed_chunk_blocks_the_worker_until_a_retry(
-    datagen: Instance, connection: AsyncConnection
-) -> None:
+async def test_a_malformed_chunk_blocks_the_worker_until_a_retry(datagen: Instance) -> None:
     """It stands for every fault `test_viriformat.py` covers, and for a wrong number of
-    games. The run's History is read from the database until #268 shows it."""
+    games."""
     reason = "Game 3 has no terminator."
     run = await create_run(datagen.client, games_per_chunk=3)
     approver = await datagen.join("vic", role="approver")
@@ -463,16 +461,19 @@ async def test_a_malformed_chunk_blocks_the_worker_until_a_retry(
     assert given_back["chunks"] == batch["chunks"]
     assert (retried.status_code, retried.json()["blocks"]) == (HTTPStatus.OK, [])
     assert again is not None
-    entries = await connection.execute(
-        text(
-            "SELECT action, details->>'reason', details->>'detail', details->>'by' "
-            "FROM audit_entries WHERE action LIKE 'datagen_run.worker%' ORDER BY id"
-        )
-    )
-    assert [tuple(entry) for entry in entries] == [
-        ("datagen_run.worker_blocked", "chunk_invalid", f"Chunk 0: {reason}", None),
-        ("datagen_run.worker_unblocked", None, None, "retry"),
-    ]
+    unblocked, blocked, _created = await history(datagen, run)
+    assert (blocked["action"], blocked["actor"]) == ("datagen_run.worker_blocked", None)
+    assert blocked["details"]["reason"] == "chunk_invalid"
+    assert blocked["details"]["detail"] == f"Chunk 0: {reason}"
+    assert (unblocked["action"], unblocked["actor"]) == ("datagen_run.worker_unblocked", "vic")
+    assert unblocked["details"]["by"] == "retry"
+
+
+async def history(instance: Instance, run: dict) -> list[dict]:
+    """The run's History, newest first."""
+    response = await instance.client.get(f"{RUNS}/{run['id']}/audit")
+    assert response.status_code == HTTPStatus.OK, response.text
+    return response.json()["items"]
 
 
 async def retry(browser: httpx2.AsyncClient, run: dict, block: dict) -> httpx2.Response:
@@ -983,25 +984,3 @@ async def test_messages_for_a_tests_batch_are_refused_on_a_datagen_one(datagen: 
     for reply in (bench, build, file):
         assert (reply.status_code, reply.json()["type"]) == (422, "report-invalid")
     assert await blocks_of(datagen, run) == []
-
-
-async def test_a_runs_history_notes_a_block_and_the_restart_that_clears_it(
-    datagen: Instance, connection: AsyncConnection
-) -> None:
-    """Read from the database until #268 shows a Datagen run's History."""
-    await create_run(datagen.client)
-
-    async with datagen_worker(datagen) as worker:
-        await send_failure(worker, await lease(worker), **CRASH)
-        await worker.restart()
-
-    entries = await connection.execute(
-        text(
-            "SELECT action, details->>'reason', details->>'by', in_log FROM audit_entries "
-            "WHERE action LIKE 'datagen_run.worker%' ORDER BY id"
-        )
-    )
-    assert [tuple(entry) for entry in entries] == [
-        ("datagen_run.worker_blocked", "datagen_failed", None, False),
-        ("datagen_run.worker_unblocked", None, "restart", False),
-    ]

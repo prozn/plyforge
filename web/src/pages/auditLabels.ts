@@ -13,7 +13,7 @@ import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { formatAuditSettingValue, isRecord, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
-/** What each entry records, as the audit log and a test's History name it. */
+/** What each entry records, as the audit log and a test's or Datagen run's History name it. */
 export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.created": "Test created",
   "test.paused": "Test paused",
@@ -27,6 +27,11 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_unblocked": "Worker let back",
   "test.pgns_deleted": "PGNs deleted",
   "datagen_run.created": "Datagen run created",
+  "datagen_run.paused": "Datagen run paused",
+  "datagen_run.resumed": "Datagen run resumed",
+  "datagen_run.edited": "Datagen run edited",
+  "datagen_run.finished": "Datagen run finished",
+  "datagen_run.cancelled": "Datagen run cancelled",
   "datagen_run.worker_blocked": "Worker Blocked",
   "datagen_run.worker_unblocked": "Worker let back",
   "engine.created": "Engine registered",
@@ -146,6 +151,8 @@ const SETTING_LABELS: Record<string, string> = {
   is_default: "default",
   default_profile: "default profile",
   default_network: "default Network",
+  target_positions: "target positions",
+  extra_args: "extra arguments",
   datagen_command: "datagen command",
   datagen_extra_args: "datagen extra arguments",
   datagen_build_profile: "datagen Build profile",
@@ -160,7 +167,7 @@ export function actorLabel(entry: AuditEntry): string {
 }
 
 function text(value: unknown): string {
-  if (value === null || value === undefined) return "none";
+  if (value === null || value === undefined || value === "") return "none";
   if (typeof value === "boolean") return value ? "on" : "off";
   if (typeof value === "number") return count(value);
   return String(value);
@@ -320,6 +327,7 @@ export function entryDetail(entry: AuditEntry): string {
   const details: Record<string, unknown> = entry.details;
   switch (entry.action) {
     case "test.edited":
+    case "datagen_run.edited":
     case "instance.settings_changed":
     case "user.role_changed":
     case "worker.pins_changed":
@@ -328,6 +336,8 @@ export function entryDetail(entry: AuditEntry): string {
       return `${capitalised(text(details.verdict))} after ${text(details.pairs)} pairs`;
     case "test.finished":
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
+    case "datagen_run.finished":
+      return entry.actor === null ? `At its target, with ${text(details.positions)} positions` : "";
     case "test.worker_blocked":
     case "datagen_run.worker_blocked": {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);

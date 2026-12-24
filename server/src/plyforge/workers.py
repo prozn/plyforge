@@ -363,10 +363,15 @@ async def extend_leases_after_downtime(db: AsyncSession, services: Services) -> 
     if last_up is None:
         return 0
     count = 0
-    for batch in (models.Batch, models.DatagenBatch):
+    # A datagen lease that was ended didn't run out: someone may have ended its run since a
+    # worker last called. A closed test's leases are marked ended but run on.
+    for batch, ran_out in (
+        (models.Batch, []),
+        (models.DatagenBatch, [models.DatagenBatch.ended.is_(None)]),
+    ):
         extended = await db.scalars(
             update(batch)
-            .where(batch.lease_expires_at > last_up, batch.lease_expires_at < now)
+            .where(batch.lease_expires_at > last_up, batch.lease_expires_at < now, *ran_out)
             .values(lease_expires_at=now + LEASE)
             .returning(batch.id)
         )

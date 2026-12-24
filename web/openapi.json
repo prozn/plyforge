@@ -165,6 +165,11 @@
           "test.worker_unblocked",
           "test.pgns_deleted",
           "datagen_run.created",
+          "datagen_run.paused",
+          "datagen_run.resumed",
+          "datagen_run.edited",
+          "datagen_run.finished",
+          "datagen_run.cancelled",
           "datagen_run.worker_blocked",
           "datagen_run.worker_unblocked",
           "engine.created",
@@ -1370,6 +1375,18 @@
         "title": "CredentialSet",
         "type": "object"
       },
+      "DatagenAction": {
+        "description": "What someone may do to a Datagen run from its page, as `TestAction` for a test.\n`edit` changes its target and extra arguments too.",
+        "enum": [
+          "pause",
+          "resume",
+          "edit",
+          "finish",
+          "cancel"
+        ],
+        "title": "DatagenAction",
+        "type": "string"
+      },
       "DatagenBlock": {
         "description": "Why a worker is shut out of a Datagen run, until it restarts or someone retries it.",
         "properties": {
@@ -1486,6 +1503,13 @@
       "DatagenRun": {
         "description": "Work that has workers play an Engine's own self-play games, in Chunks, and keeps\ntheir positions as Training data. It is scheduled like a Test but is not one.",
         "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "author": {
             "title": "Author",
             "type": "string"
@@ -1614,6 +1638,7 @@
           "workers",
           "eta_seconds",
           "blocks",
+          "actions",
           "created_at",
           "finished_at"
         ],
@@ -1751,6 +1776,65 @@
           "offset"
         ],
         "title": "DatagenRunPage",
+        "type": "object"
+      },
+      "DatagenRunUpdate": {
+        "additionalProperties": false,
+        "description": "The settings a Datagen run may change until it ends. Its games per Chunk never do.\nEach applies from the run's next Batch, but the target at once: a run that already has\nthat many positions finishes. Only approvers may change its priority or throughput.",
+        "properties": {
+          "extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "target_positions": {
+            "anyOf": [
+              {
+                "maximum": 100000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Positions"
+          },
+          "throughput": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throughput"
+          }
+        },
+        "title": "DatagenRunUpdate",
         "type": "object"
       },
       "DatagenRunUpdated": {
@@ -10232,6 +10316,196 @@
         "tags": [
           "datagen"
         ]
+      },
+      "patch": {
+        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Only approvers may\nchange the priority or throughput.",
+        "operationId": "update_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/audit": {
+      "get": {
+        "description": "The run's History, newest first: its creation, who paused, resumed, edited or ended\nit, the workers Blocked from it and let back, and when it reached its target.",
+        "operationId": "list_datagen_run_audit_entries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Datagen Run Audit Entries",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a Datagen run: it ends marked as stopped short, and its workers drop the\nChunks they are playing. It keeps the Training data it has, and finished Chunks already\non their way still count.",
+        "operationId": "cancel_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Cancel Datagen Run",
+        "tags": [
+          "datagen"
+        ]
       }
     },
     "/api/v1/datagen-runs/{run_id}/events": {
@@ -10304,6 +10578,165 @@
           }
         },
         "summary": "Stream Datagen Run Events",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/finish": {
+      "post": {
+        "description": "Finish a Datagen run now, short of its target. As when it reaches the target, its\nworkers finish the Chunks they are playing, which still count, and begin no more.",
+        "operationId": "finish_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Finish Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/pause": {
+      "post": {
+        "description": "Pause a pending or running Datagen run. Its workers stop at their next report or\nChunk, which still counts; the Chunks they don't finish go back to the run.",
+        "operationId": "pause_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Pause Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/resume": {
+      "post": {
+        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is.",
+        "operationId": "resume_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Resume Datagen Run",
         "tags": [
           "datagen"
         ]

@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { inlineLink } from "@/components/ui/link";
 import { NativeSelect } from "@/components/ui/native-select";
-import { count } from "@/lib/format";
 import { BenchField } from "./BenchField";
+import { ExtraArgsField, TargetField } from "./DatagenFields";
 import { parsePositions } from "./datagenLabels";
 import { datagenProfile, profileNamed } from "./engineSettings";
 import { Field, PageHeader } from "./Field";
@@ -213,27 +213,12 @@ function RunForm({
       <Messages
         errors={networksQuery.isError ? ["Couldn't load the Engine's Networks."] : undefined}
       />
-      <Field
-        label="Target positions"
-        hint={
-          targetPositions === null
-            ? "Such as 500M or 1.5B. The run finishes once it has this many."
-            : `${count(targetPositions)} positions.`
-        }
-        {...(target.trim() !== "" &&
-          targetPositions === null && { warning: "Type a number, such as 500M or 2,000,000." })}
-      >
-        {(id) => (
-          <Input
-            id={id}
-            required
-            value={target}
-            onChange={(event) => setTarget(event.target.value)}
-            aria-invalid={invalid("target_positions")}
-          />
-        )}
-      </Field>
-      <Messages errors={problems.fields.target_positions} />
+      <TargetField
+        value={target}
+        onChange={setTarget}
+        hint="The run finishes once it has this many."
+        errors={problems.fields.target_positions}
+      />
       <Field
         label="Games per Chunk"
         hint="What a worker's thread plays and uploads at a time. Aim for a few minutes; it can't be changed later."
@@ -252,18 +237,11 @@ function RunForm({
         )}
       </Field>
       <Messages errors={problems.fields.games_per_chunk} />
-      <Field label="Extra arguments" hint="For the Engine's datagen command. Starts as its own.">
-        {(id) => (
-          <Input
-            id={id}
-            name="extra_args"
-            defaultValue={engine.datagen_extra_args}
-            className="font-mono"
-            aria-invalid={invalid("extra_args")}
-          />
-        )}
-      </Field>
-      <Messages errors={problems.fields.extra_args} />
+      <ExtraArgsField
+        value={engine.datagen_extra_args}
+        hint="For the Engine's datagen command. Starts as its own."
+        errors={problems.fields.extra_args}
+      />
       <SchedulingFields priority={PRIORITY} throughput={THROUGHPUT} errors={problems.fields} />
       <Messages errors={[...problems.rest, ...elsewhere]} />
       <Button

@@ -25,7 +25,6 @@ from plyforge_protocol import ProblemType, ReportReply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
-    from datetime import datetime
 
     from anyio import AsyncFile
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,7 +177,7 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.games += run.games_per_chunk
                 run.positions += positions
                 run.data_bytes = length
-                await _finish_if_done(db, run, now)
+                await datagen_batches.finish_if_done(db, run, now)
             return await datagen_batches.commit_and_reply(db, worker, batch, run, now)
     except (viriformat.ViriformatError, FileTooLarge) as error:
         return await _refuse_unless_accepted(
@@ -230,12 +229,3 @@ def _check(upload: Path, games: int) -> int:
             f"It holds {counts.games} {noun}, not the Chunk's {games}."
         )
     return counts.positions
-
-
-async def _finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
-    """Finish the run, ending its leases, once its counted positions reach the target."""
-    if run.state in models.CLOSED_STATES or run.positions < run.target_positions:
-        return
-    run.state = models.TestState.FINISHED
-    run.finished_at = now
-    await datagen_batches.end_leases(db, run, now, models.BatchEnd.STOPPED)

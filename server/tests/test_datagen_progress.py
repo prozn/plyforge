@@ -189,8 +189,10 @@ async def test_the_public_view_shows_runs_without_private_details(
     assert known["detail"] == "exited with 1"
     assert block["worker"] == f"ada · {known['worker_id'][:8]}"
     assert block["detail"] is None
-    # Everything else is what members see, as for a test of a public repository.
-    assert {**shown, "blocks": []} == {**member, "blocks": []}
+    # Everything else is what members see, as for a test of a public repository, but for
+    # the controls.
+    assert shown["actions"] == []
+    assert {**shown, "blocks": [], "actions": []} == {**member, "blocks": [], "actions": []}
     assert event["run"] == shown
     assert (await visitor.get(RUNS)).json()["items"] == [shown]
     for private in ("training-data", f"workers/{known['worker_id']}/log"):

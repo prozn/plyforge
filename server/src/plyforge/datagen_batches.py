@@ -1,6 +1,6 @@
 """What a worker tells the instance about a datagen Batch, apart from its Chunks
 (`plyforge.training_data`): its engine's bench, reports that keep the lease alive, and
-failures, which Block it from the Datagen run. And retrying such a Block.
+failures, which Block it from the Datagen run. And retrying such a Block, and ending a run.
 """
 
 from http import HTTPStatus
@@ -92,26 +92,45 @@ async def commit_and_reply(
     run: models.DatagenRun,
     now: datetime,
 ) -> ReportReply:
-    """Commit, and tell the worker what to do: go on, on a renewed lease; finish the Chunks
-    it is playing, when the run finished meanwhile; or stop, because the run takes no more
-    Chunks, the worker is disabled or the Batch's lease is over. A disabled worker's leases
-    on the run end, so its Chunks go back."""
+    """Settle the Batch's lease, commit, and tell the worker what to do next."""
     disabled = await disabled_notice(db, worker)
-    if disabled is not None:
-        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
-    action: ReportAction = "stop"
     if disabled is None:
-        if run.state in models.OPEN_STATES and now < batch.lease_expires_at:
-            action = "continue"
-            batch.lease_expires_at = now + LEASE
-        elif run.state == models.TestState.FINISHED and in_flight(batch, run):
-            action = "finish"
+        action = await _settle_lease(db, worker, batch, run, now)
+    else:
+        # Its Chunks go back to the run.
+        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
+        action = "stop"
     await db.commit()
     return ReportReply(
         action=action,
         lease_seconds=LEASE.total_seconds(),
         disabled=disabled,
     )
+
+
+async def _settle_lease(
+    db: AsyncSession,
+    worker: models.Worker,
+    batch: models.DatagenBatch,
+    run: models.DatagenRun,
+    now: datetime,
+) -> ReportAction:
+    """Renew the Batch's lease, or end the worker's leases on a paused run so its Chunks go
+    back. Returns what the worker should do: go on; finish the Chunks it is playing, when the
+    run finished meanwhile; or stop, because the run takes no more Chunks or the lease is
+    over.
+
+    A pending run with a live lease was paused and resumed before the worker heard of the
+    pause, so it is running again."""
+    if run.state == models.TestState.PAUSED:
+        await end_leases(db, run, now, models.BatchEnd.STOPPED, worker)
+    elif run.state in models.OPEN_STATES and now < batch.lease_expires_at:
+        run.state = models.TestState.RUNNING
+        batch.lease_expires_at = now + LEASE
+        return "continue"
+    elif run.state == models.TestState.FINISHED and in_flight(batch, run):
+        return "finish"
+    return "stop"
 
 
 async def end_leases(
@@ -128,6 +147,27 @@ async def end_leases(
     if worker is not None:
         live.append(batch.worker_id == worker.id)
     await db.execute(update(batch).where(*live).values(lease_expires_at=now, ended=why))
+
+
+async def end_run(
+    db: AsyncSession, run: models.DatagenRun, state: models.TestState, now: datetime
+) -> None:
+    """Close the run as `state`, ending its leases. The Chunks of the Batches being played
+    are still taken (`in_flight`). The caller holds the run's lock, and commits."""
+    run.state = state
+    run.finished_at = now
+    await end_leases(db, run, now, models.BatchEnd.STOPPED)
+
+
+async def finish_if_done(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
+    """Finish the run once its counted positions reach the target, noting it in the run's
+    History. The caller holds the run's lock, and commits."""
+    if run.state in models.CLOSED_STATES or run.positions < run.target_positions:
+        return
+    await end_run(db, run, models.TestState.FINISHED, now)
+    audit.record_datagen_run_event(
+        db, now, models.AuditAction.DATAGEN_RUN_FINISHED, run, {"positions": run.positions}
+    )
 
 
 async def renew_lease(

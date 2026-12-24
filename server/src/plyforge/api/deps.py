@@ -29,13 +29,14 @@ from plyforge.models import (
     InstanceSettings,
     Role,
     Test,
+    TestState,
     TokenScope,
     User,
     UserStatus,
     Worker,
     WorkerToken,
 )
-from plyforge.permissions import has_role
+from plyforge.permissions import has_role, may_control
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import note_refused_protocol, worker_token_hash
@@ -349,6 +350,46 @@ def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Pr
         type_,
         detail,
         errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+def _named(work: Test | DatagenRun) -> tuple[str, str, str]:
+    """How problems name a test or Datagen run: the start of their `type`, its noun, and
+    which one it is."""
+    if isinstance(work, DatagenRun):
+        return "datagen-run", "run", f"Datagen run {work.id}"
+    return "test", "test", f"test {work.id}"
+
+
+def check_control(user: User, work: Test | DatagenRun) -> None:
+    """Refuse someone who may not control the test or Datagen run."""
+    if may_control(user, work):
+        return
+    prefix, noun, name = _named(work)
+    raise Problem(
+        HTTPStatus.FORBIDDEN,
+        f"{prefix}-forbidden",
+        f"Only the {noun}'s author or an approver may control {name}.",
+    )
+
+
+def _state_word(state: TestState) -> str:
+    """The state as people read it: a pending test is Queued (GLOSSARY)."""
+    return "queued" if state == TestState.PENDING else state.value
+
+
+def check_state(work: Test | DatagenRun, allowed: frozenset[TestState]) -> None:
+    """Refuse an action that only the `allowed` states take, unless the test or Datagen run
+    is in one."""
+    if work.state in allowed:
+        return
+    needed = " or ".join(_state_word(state) for state in TestState if state in allowed)
+    prefix, noun, name = _named(work)
+    raise Problem(
+        HTTPStatus.CONFLICT,
+        f"{prefix}-state-conflict",
+        f"{name[0].upper()}{name[1:]} is {_state_word(work.state)}; "
+        f"only a {needed} {noun} allows that.",
     )
 
 
