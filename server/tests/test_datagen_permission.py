@@ -52,7 +52,6 @@ async def test_a_member_creates_runs_only_while_granted_the_permission(datagen: 
 @pytest.mark.parametrize("role", ["approver", "admin"])
 async def test_approvers_and_admins_need_no_grant(datagen: Instance, role: str) -> None:
     vic = await datagen.join("vic", role=role)
-    await permit(datagen, "vic", granted=False)
 
     assert (await create_run(vic))["author"] == "vic"
 

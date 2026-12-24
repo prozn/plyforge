@@ -81,7 +81,7 @@ async def update_user(
             "last-admin",
             f"{user.username} is the only active admin. Make someone else an admin first.",
         )
-    role, status, permitted = user.role, user.status, user.datagen_permission
+    role, status, had_permission = user.role, user.status, user.datagen_permission
     if body.role is not None:
         user.role = body.role
     if body.datagen_permission is not None:
@@ -90,7 +90,7 @@ async def update_user(
         user.status = models.UserStatus.ACTIVE
     elif body.status == models.UserStatus.DEACTIVATED and user.status != body.status:
         await deactivate(db, services, user)
-    _audit_update(auditor, user, role, status, permitted=permitted)
+    _audit_update(auditor, user, role, status, had_permission=had_permission)
     await db.commit()
     return User.model_validate(user)
 
@@ -101,10 +101,10 @@ def _audit_update(
     role: models.Role,
     status: models.UserStatus,
     *,
-    permitted: bool,
+    had_permission: bool,
 ) -> None:
     """Record how an update changed the account, which was `role` and `status` before, and
-    was granted the datagen permission if `permitted`."""
+    was granted the datagen permission if `had_permission`."""
     subject = of_user(user)
     if user.status != status:
         action = {
@@ -121,7 +121,7 @@ def _audit_update(
             subject,
             details={"role": {"from": role, "to": user.role}},
         )
-    if user.datagen_permission != permitted:
+    if user.datagen_permission != had_permission:
         auditor.record(
             models.AuditAction.USER_DATAGEN_GRANTED
             if user.datagen_permission

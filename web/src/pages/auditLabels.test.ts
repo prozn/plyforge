@@ -302,13 +302,13 @@ describe("entryDetail", () => {
 
     const permitted = { role: "member", datagen_permission: true };
     const invited = entry({ action: "invite.created", details: permitted });
-    const trainer = entry({
+    const joinedPermitted = entry({
       action: "user.registered",
       details: { via: "invite", github: false, ...permitted },
     });
 
     expect(entryDetail(invited)).toBe("As Member, with the datagen permission");
-    expect(entryDetail(trainer)).toBe("By Invite as Member, with the datagen permission");
+    expect(entryDetail(joinedPermitted)).toBe("By Invite as Member, with the datagen permission");
     expect(entryDetail(joined)).toBe("By Invite as Approver, with GitHub");
     expect(entryDetail(pending)).toBe("Awaiting approval");
     expect(entryDetail(role)).toBe("Role Member → Admin");

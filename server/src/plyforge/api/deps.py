@@ -242,14 +242,6 @@ async def get_approver(user: CurrentUser) -> User:
 ApproverUser = Annotated[User, Depends(get_approver)]
 
 
-async def get_approver_auditor(_: ApproverUser, auditor: CurrentAuditor) -> Auditor:
-    """Records an approver's changes in the audit log, refusing other members."""
-    return auditor
-
-
-ApproverAuditor = Annotated[Auditor, Depends(get_approver_auditor)]
-
-
 async def get_datagen_auditor(auditor: CurrentAuditor) -> Auditor:
     """Records the changes of a member with the datagen permission, refusing others."""
     if not may_create_datagen_runs(auditor.actor):
