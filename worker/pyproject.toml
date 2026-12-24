@@ -1,6 +1,6 @@
 [project]
 name = "plyforge-worker"
-version = "1.0.0"
+version = "1.1.0"
 description = "Plays engine-testing games for a Plyforge instance."
 requires-python = ">=3.14"
 license = "GPL-3.0-or-later"
@@ -9,7 +9,7 @@ dependencies = [
   "anyio==4.16.0",
   "httpx2==2.18.1",
   # Its own version: a worker relaunched as an older one speaks that one's protocol.
-  "plyforge-protocol==1.0.0",
+  "plyforge-protocol==1.1.0",
   "pydantic==2.14.4",
 ]
 
