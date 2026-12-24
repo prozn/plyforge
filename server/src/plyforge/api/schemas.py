@@ -2037,20 +2037,20 @@ class LiveBatch(WorkerBatchProgress):
 
 
 class Contribution(Model):
-    """The games a worker finished, by the time of each Batch's latest report."""
+    """The Test games a worker finished, by the time of each Batch's latest report."""
 
     games: int
     games_7d: int
     games_30d: int
-    # Each Batch's games at once, times the threads one takes, times the time from
-    # handing it out to its latest report.
+    # The threads playing each Batch, a Datagen run's too, times the time from handing it
+    # out to its latest report.
     cpu_hours: float
     # The last 30 days', oldest first, ending today (UTC).
     games_per_day: list[int]
 
 
 class LeaderboardRow(Model):
-    """A member's contribution: the games their workers finished, by the time of each
+    """A member's contribution: the Test games their workers finished, by the time of each
     Batch's latest report, and what they made."""
 
     username: str
@@ -2061,8 +2061,7 @@ class LeaderboardRow(Model):
     games: int
     games_7d: int
     games_30d: int
-    # As a worker's: each Batch's games at once, times the threads one takes, times the
-    # time from handing it out to its latest report.
+    # As a worker's, Datagen runs included.
     cpu_hours: float
     # The tests they wrote and the Engines they own, archived ones included.
     tests: int
@@ -2105,11 +2104,13 @@ class OwnedEngine(Model):
 
 
 class UserProfile(LeaderboardRow):
-    """A user page: their Leaderboard row, contribution per worker token, their workers
-    and the Engines they own."""
+    """A user page: their Leaderboard row, positions generated, contribution per worker
+    token, their workers and the Engines they own."""
 
     # Their games on each of the last 30 days, oldest first, ending today (UTC).
     games_per_day: list[int]
+    # In the accepted Chunks their workers played, Training data since deleted included.
+    positions: int
     # Their tokens not revoked, and revoked ones that connected workers; most games first.
     tokens: list[TokenContribution]
     # Active workers first, as the Workers table sorts them, then the others by when they

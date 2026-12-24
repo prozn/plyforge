@@ -548,7 +548,7 @@ export interface ClonedSide {
 }
 
 /**
- * The games a worker finished, by the time of each Batch's latest report.
+ * The Test games a worker finished, by the time of each Batch's latest report.
  */
 export interface Contribution {
   cpu_hours: number;
@@ -1681,7 +1681,7 @@ export const UserStatus = {
 } as const;
 
 /**
- * A member's contribution: the games their workers finished, by the time of each
+ * A member's contribution: the Test games their workers finished, by the time of each
  * Batch's latest report, and what they made.
  */
 export interface LeaderboardRow {
@@ -2677,8 +2677,8 @@ export interface WorkerRow {
 }
 
 /**
- * A user page: their Leaderboard row, contribution per worker token, their workers
- * and the Engines they own.
+ * A user page: their Leaderboard row, positions generated, contribution per worker
+ * token, their workers and the Engines they own.
  */
 export interface UserProfile {
   active_workers: number;
@@ -2690,6 +2690,7 @@ export interface UserProfile {
   games_per_day: number[];
   joined_at: string;
   owned_engines: OwnedEngine[];
+  positions: number;
   role: Role;
   status: UserStatus;
   tests: number;

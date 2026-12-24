@@ -10,7 +10,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from plyforge import models
 from plyforge.accounts import named
-from plyforge.api.contribution import contribution_by, cpu_hours, games_per_day
+from plyforge.api.contribution import contribution_by, cpu_hours, games_per_day, positions_generated
 from plyforge.api.schemas import (
     LeaderboardFilters,
     LeaderboardPage,
@@ -182,6 +182,7 @@ async def profile(
         games_per_day=await games_per_day(
             db, now, PROFILE_DAYS, models.WorkerToken.user_id == user.id
         ),
+        positions=await positions_generated(db, user.id),
         tokens=[] if public else await _tokens(db, user.id, now),
         workers=await member_workers(db, user.id, now, public=public),
         owned_engines=[
