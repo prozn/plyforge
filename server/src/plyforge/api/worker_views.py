@@ -455,15 +455,20 @@ def publish_worker(services: Services, worker_id: uuid.UUID) -> None:
 
 
 async def _contribution(db: AsyncSession, worker_id: uuid.UUID, now: datetime) -> Contribution:
-    mine = models.Batch.worker_id == worker_id
-    totals = (await db.execute(contribution_by(models.Batch.worker_id, now).where(mine))).first()
+    totals = (
+        await db.execute(
+            contribution_by(models.Worker.id, now).where(models.Worker.id == worker_id)
+        )
+    ).first()
     _, total, games_7d, games_30d, cpu_seconds = totals or (worker_id, 0, 0, 0, 0)
     return Contribution(
         games=int(total),
         games_7d=int(games_7d or 0),
         games_30d=int(games_30d or 0),
         cpu_hours=cpu_hours(cpu_seconds),
-        games_per_day=await games_per_day(db, now, CONTRIBUTION_DAYS, mine),
+        games_per_day=await games_per_day(
+            db, now, CONTRIBUTION_DAYS, models.Batch.worker_id == worker_id
+        ),
     )
 
 

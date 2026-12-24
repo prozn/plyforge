@@ -19,9 +19,9 @@ const appRoute = getRouteApi("/_app");
 
 const RECENT_TESTS = 10;
 
-/** A member's public page: their contribution, with a bar for each of the last 30 days
- * and per worker token too, their workers, recent tests and the Engines they own. Tokens
- * show only by label. */
+/** A member's public page: their contribution, with a bar for each of the last 30 days, the
+ * positions their workers generated and totals per worker token, their workers, recent tests
+ * and the Engines they own. Tokens show only by label. */
 export function UserPage() {
   const { username } = route.useParams();
   const { me } = appRoute.useRouteContext();
@@ -57,7 +57,7 @@ export function UserPage() {
           </Link>
         )}
       </div>
-      <ContributionTotals totals={user} />
+      <ContributionTotals totals={user} positions={user.positions} />
       <Panel
         title={
           <>

@@ -1295,7 +1295,7 @@
         "type": "string"
       },
       "Contribution": {
-        "description": "The games a worker finished, by the time of each Batch's latest report.",
+        "description": "The Test games a worker finished, by the time of each Batch's latest report.",
         "properties": {
           "cpu_hours": {
             "title": "Cpu Hours",
@@ -3959,7 +3959,7 @@
         "type": "object"
       },
       "LeaderboardRow": {
-        "description": "A member's contribution: the games their workers finished, by the time of each\nBatch's latest report, and what they made.",
+        "description": "A member's contribution: the Test games their workers finished, by the time of each\nBatch's latest report, and what they made.",
         "properties": {
           "active_workers": {
             "title": "Active Workers",
@@ -7745,7 +7745,7 @@
         "type": "object"
       },
       "UserProfile": {
-        "description": "A user page: their Leaderboard row, contribution per worker token, their workers\nand the Engines they own.",
+        "description": "A user page: their Leaderboard row, positions generated, contribution per worker\ntoken, their workers and the Engines they own.",
         "properties": {
           "active_workers": {
             "title": "Active Workers",
@@ -7790,6 +7790,10 @@
             "title": "Owned Engines",
             "type": "array"
           },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -7832,6 +7836,7 @@
           "engines",
           "joined_at",
           "games_per_day",
+          "positions",
           "tokens",
           "workers",
           "owned_engines"

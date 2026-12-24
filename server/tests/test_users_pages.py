@@ -2,8 +2,9 @@
 
 The Leaderboard lists every member who isn't awaiting approval, by games over the last 30
 days, with deactivated members behind a switch. A user page shows a member's games per
-day over that window, their contribution per worker token, their workers and the Engines
-they own.
+day over that window, the positions their workers generated, their contribution per worker
+token, their workers and the Engines they own. Datagen runs count towards CPU-hours and
+positions, never games.
 """
 
 from datetime import timedelta
@@ -11,8 +12,11 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from stub_engine import DATAGEN_ARGS, DATAGEN_COMMAND
+from test_datagen_runs import ONE_GAME, THREE_GAMES, create_run, lease, send_chunk
 
 from conftest import PASSWORD, drawn_pairs, hello, raw_worker
+from plyforge_protocol import WORKER_ID_HEADER
 
 if TYPE_CHECKING:
     import httpx2
@@ -206,6 +210,54 @@ async def test_a_user_page_charts_games_per_day_over_all_their_workers(
     assert adas["games_per_day"] == [0] * 30
     # The first day has left the 30-day window.
     assert month_later["games_per_day"] == [0, 4] + [0] * 28
+
+
+async def test_datagen_counts_towards_cpu_hours_and_positions_but_not_games(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    await instance.create_stub_test(stub_engine, 2000)
+    bob = await instance.join("bob")
+    bobs_token = await new_token(bob, "home lab")
+    adas_token = await new_token(instance.client, "server")
+    await play(instance, bobs_token, 3)
+    tests_only = await leaderboard(instance)
+    set_up = await instance.client.patch(
+        "/api/v1/engines/stub",
+        json={"datagen_command": DATAGEN_COMMAND, "datagen_extra_args": DATAGEN_ARGS},
+    )
+    assert set_up.status_code == HTTPStatus.OK, set_up.text
+    await create_run(instance.client, games_per_chunk=3, priority=1)
+
+    async with (
+        raw_worker(instance, bobs_token, 2) as bobs,
+        raw_worker(instance, adas_token, 1) as adas,
+    ):
+        batch, beside = await lease(bobs), await lease(adas)
+        instance.clock.advance(timedelta(minutes=3))
+        await send_chunk(bobs, batch, batch["chunks"][0]["index"], THREE_GAMES)
+        await send_chunk(adas, beside, beside["chunks"][0]["index"], THREE_GAMES)
+        instance.clock.advance(timedelta(minutes=3))
+        await send_chunk(bobs, batch, batch["chunks"][1]["index"], ONE_GAME * 3)
+        machine = await instance.client.get(
+            f"/api/v1/workers/{bobs.client.headers[WORKER_ID_HEADER]}"
+        )
+        assert machine.status_code == HTTPStatus.OK, machine.text
+
+    board = await leaderboard(instance)
+    pages = [await user_page(instance, name) for name in ("bob", "ada")]
+    games = ("username", "games", "games_7d", "games_30d")
+    assert [[row[k] for k in games] for row in board["items"]] == [
+        [row[k] for k in games] for row in tests_only["items"]
+    ]
+    assert sum(pages[0]["games_per_day"]) == 6
+    # Bob's two threads spent six minutes on datagen, after two slots spent three on the
+    # Test; ada's one thread spent three.
+    assert [row["cpu_hours"] for row in board["items"]] == pytest.approx([0.3, 0.05])
+    assert [page["cpu_hours"] for page in pages] == pytest.approx([0.3, 0.05])
+    assert [page["tokens"][0]["cpu_hours"] for page in pages] == pytest.approx([0.3, 0.05])
+    assert machine.json()["contribution"]["cpu_hours"] == pytest.approx(0.2)
+    # The recordings hold 484 positions in three games and 137 in one.
+    assert [page["positions"] for page in pages] == [484 + 3 * 137, 484]
 
 
 async def test_unknown_and_pending_accounts_have_no_user_page(instance: Instance) -> None:
