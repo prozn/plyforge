@@ -39,6 +39,9 @@ const ENGINE: Engine = {
   repo_url: "https://example.com/stub.git",
   default_base_ref: "main",
   reference_nps: 1_000_000,
+  datagen_command: null,
+  datagen_extra_args: "",
+  datagen_build_profile: null,
   build_profiles: [
     profile("release", { is_default: true }),
     profile("tune", { reference_nps: 400_000, check_bench: false }),

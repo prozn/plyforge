@@ -31,13 +31,15 @@ from plyforge.api.deps import (
     ServicesDep,
     TestEvents,
     Viewer,
+    check_control,
+    check_state,
     find_engine,
     scheduling_forbidden,
     test_not_found,
 )
 from plyforge.api.engines import (
     RepoSource,
-    commit_bench,
+    checked_bench,
     pin_revision,
     profile_named,
     refuse_archived,
@@ -122,13 +124,14 @@ from plyforge.defaults import (
     spsa_parameter,
     stored_overrides,
 )
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.models import AuditAction
-from plyforge.permissions import may_control, may_retry, may_set_scheduling
+from plyforge.permissions import may_retry, may_set_scheduling
 from plyforge.pgns import prune
 from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import block_not_found, retry_blocks
-from plyforge_protocol import MAX_BENCH, Capabilities, Termination
+from plyforge_protocol import Capabilities, Termination
 
 router = APIRouter(prefix="/api/v1/tests", tags=["tests"], responses=RESPONSES)
 
@@ -507,7 +510,7 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
         else [sample_of(s) for s in await tuning.latest_samples(db, test_id)],
     )
     services.events.publish(
-        test_id, event, public_event=event.model_copy(update={"test": _public_test(view, test)})
+        test.work, event, public_event=event.model_copy(update={"test": _public_test(view, test)})
     )
     await db.commit()
 
@@ -517,36 +520,6 @@ async def prune_pgns(db: AsyncSession, services: Services) -> None:
     PGNs they deleted."""
     for test_id in await prune(db, services):
         await publish_test(db, services, test_id)
-
-
-async def _checked_bench(
-    services: Services, engine: models.Engine, at: SideAt, source: RepoSource, sha: str
-) -> int:
-    """The bench of the commit's `Bench:` line, which a side must have when its Build
-    profile checks benches and none was typed. `at` is where the draft gives the side:
-    `dev`, `base`, or `tuned` for an SPSA test's one configuration."""
-    bench = await commit_bench(services, engine, source, sha)
-    commit = f"The commit {sha[:12]}" if at == "tuned" else f"The {at.title()} commit {sha[:12]}"
-    if bench is None:
-        raise _bench_problem(at, "bench-missing", f"{commit} has no Bench: line. Type its bench.")
-    if bench > MAX_BENCH:
-        raise _bench_problem(
-            at,
-            "bench-out-of-range",
-            f"{commit} says Bench: {bench}, more than {MAX_BENCH}. Type its bench.",
-        )
-    return bench
-
-
-def _bench_problem(at: SideAt, type_: str, detail: str) -> Problem:
-    """A problem with a side's bench, located at the draft's Bench of that side."""
-    loc: list[str | int] = ["body", at, "bench"]
-    return Problem(
-        HTTPStatus.UNPROCESSABLE_CONTENT,
-        type_,
-        detail,
-        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
-    )
 
 
 # Where a draft gives a side: Dev or Base, or an SPSA test's Tuned configuration, which
@@ -854,7 +827,10 @@ async def _pin_sides(
         sha, source = await pin_revision(services, engine, ref, fork_of=fork_of)
         bench = typed.bench
         if bench is None and profile.check_bench:
-            bench = await _checked_bench(services, engine, typed.at, source, sha)
+            commit = "The commit" if draft.shared else f"The {typed.at.title()} commit"
+            bench = await checked_bench(
+                services, engine, source, sha, commit=commit, loc=["body", typed.at, "bench"]
+            )
         pinned[side] = _Pinned(ref, sha, source, bench)
     dev = pinned[models.Side.DEV]
     return dev, pinned.get(models.Side.BASE, dev)
@@ -975,7 +951,7 @@ async def create_test(
         details=details,
         always_log=test.priority != DEFAULT_PRIORITY,
     )
-    await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, test=test)
+    await services.webhooks.emit(db, models.WebhookEventType.TEST_CREATED, work=test)
     await db.commit()
     await publish_test(db, services, test.id)
     return await load_view(db, test, user.username, services.clock.now())
@@ -1230,7 +1206,7 @@ async def list_test_audit_entries(
     ended it, the workers Blocked from it and let back, and its verdict."""
     if await db.get(models.Test, test_id) is None:
         raise test_not_found(test_id)
-    return await entries_page(db, history_of(test_id), paging)
+    return await entries_page(db, history_of(WorkId(WorkKind.TEST, test_id)), paging)
 
 
 @router.get("/{test_id}/events", response_class=EventSourceResponse)
@@ -1254,29 +1230,6 @@ async def _locked_test(db: AsyncSession, test_id: int) -> models.Test:
     if test is None:
         raise test_not_found(test_id)
     return test
-
-
-def _state_word(state: models.TestState) -> str:
-    """The state as people read it: a pending test is Queued (GLOSSARY)."""
-    return "queued" if state == models.TestState.PENDING else state.value
-
-
-def _state_conflict(test: models.Test, allowed: frozenset[models.TestState]) -> Problem:
-    needed = " or ".join(_state_word(state) for state in models.TestState if state in allowed)
-    return Problem(
-        HTTPStatus.CONFLICT,
-        "test-state-conflict",
-        f"Test {test.id} is {_state_word(test.state)}; only a {needed} test allows that.",
-    )
-
-
-def _check_control(user: models.User, test: models.Test) -> None:
-    if not may_control(user, test):
-        raise Problem(
-            HTTPStatus.FORBIDDEN,
-            "test-forbidden",
-            f"Only the test's author or an approver may control test {test.id}.",
-        )
 
 
 # The entry each action leaves in the test's History. Deleting records its own.
@@ -1323,10 +1276,8 @@ async def _controlled(
     History and committed, and the event streams told; workers learn of it at their
     next report."""
     test = await _locked_test(db, test_id)
-    _check_control(auditor.actor, test)
-    allowed = models.states_allowing(action)
-    if test.state not in allowed:
-        raise _state_conflict(test, allowed)
+    check_control(auditor.actor, test)
+    check_state(test, models.states_allowing(action))
     priority, throughput = test.priority, test.throughput
     yield test
     if action == models.TestAction.EDIT:
@@ -1336,7 +1287,7 @@ async def _controlled(
         await services.webhooks.emit(
             db,
             _WEBHOOK_EVENTS[action],
-            test=test,
+            work=test,
             details={"by": auditor.actor.username, "action": action.value},
         )
     await db.commit()
@@ -1427,7 +1378,7 @@ async def delete_test(test_id: int, db: Db, services: ServicesDep, auditor: Curr
             if attempt + 1 == _DELETE_ATTEMPTS or not isinstance(error.orig, DeadlockDetected):
                 raise
     event = TestDeleted(test_id=test_id)
-    services.events.publish(test_id, event, public_event=event)
+    services.events.publish(WorkId(WorkKind.TEST, test_id), event, public_event=event)
 
 
 # A Batch handed out between locking the test's Batches and the test itself can still
@@ -1462,7 +1413,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
         .with_for_update()
     )
     test = await _locked_test(db, test_id)
-    _check_control(auditor.actor, test)
+    check_control(auditor.actor, test)
     snapshot = (await _test_view(db, services, test_id)).model_dump(
         mode="json", include=_DELETED_SNAPSHOT
     )
@@ -1472,7 +1423,7 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
     await db.execute(delete(models.Test).where(models.Test.id == test_id))
     # The entries only its History showed go with it; the log keeps its own.
     await db.execute(
-        delete(models.AuditEntry).where(*history_of(test_id), ~models.AuditEntry.in_log)
+        delete(models.AuditEntry).where(*history_of(test.work), ~models.AuditEntry.in_log)
     )
     await db.commit()
     await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)
@@ -1579,7 +1530,7 @@ async def retry_worker(
         )
     block = await db.get(models.TestBlock, (test_id, worker_id))
     if block is None:
-        raise block_not_found(worker_id, test_id)
+        raise block_not_found(worker_id, f"test {test_id}")
     worker = await db.get_one(models.Worker, worker_id)
     await retry_blocks(db, auditor, worker, [(block, test)])
     await db.commit()

@@ -281,10 +281,10 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return httpx2.URL(response.json()["link"]).params["invite"]
 
-    async def join(self, username: str, role: str = "member") -> httpx2.AsyncClient:
+    async def join(self, username: str, role: str = "member", **body: object) -> httpx2.AsyncClient:
         """A new browser signed in as `username`, who joined by an Invite with `role`
         from the signed-in admin."""
-        token = await self.invite(role)
+        token = await self.invite(role, **body)
         browser = await self.browser()
         response = await browser.post(
             "/auth/register",
@@ -417,10 +417,12 @@ def worker_client(
     token: str,
     worker_id: uuid.UUID | None = None,
     protocol_version: int = PROTOCOL_VERSION,
+    transport: httpx2.AsyncBaseTransport | None = None,
 ) -> httpx2.AsyncClient:
-    """A bare worker-protocol client, for driving the protocol call by call."""
+    """A bare worker-protocol client, for driving the protocol call by call, over
+    `transport` if given."""
     return httpx2.AsyncClient(
-        transport=instance.transport,
+        transport=transport or instance.transport,
         base_url=instance.url,
         headers={
             "Authorization": f"Bearer {token}",
@@ -484,7 +486,7 @@ async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
         await engine.dispose()
 
 
-async def _until(url: str, done: Callable[[], bool], waiting: int) -> list[str]:
+async def until_waiting(url: str, done: Callable[[], bool], waiting: int) -> list[str]:
     """Until `done` holds or `waiting` connections wait on a lock, for up to 10 seconds.
     The queries that wait, each on one line, or none once `done` holds."""
     engine = create_async_engine(url, poolclass=NullPool)
@@ -525,12 +527,36 @@ async def race(
 
     async with anyio.create_task_group() as tasks, _holding(url, lock):
         tasks.start_soon(run, "paused", paused)
-        pauses = await _until(url, lambda: "paused" in responses, waiting=1)
+        pauses = await until_waiting(url, lambda: "paused" in responses, waiting=1)
         tasks.start_soon(run, "meanwhile", meanwhile)
-        await _until(url, lambda: "meanwhile" in responses, waiting=2)
+        await until_waiting(url, lambda: "meanwhile" in responses, waiting=2)
     assert pauses, f"the request never paused; expected it to at {at!r}"
     assert any(at in query for query in pauses), f"paused at {pauses}, not at {at!r}"
     return responses["paused"], responses["meanwhile"]
+
+
+async def refuse_commits(url: str, table: str, *, refuse: bool) -> None:
+    """Make Postgres refuse, at COMMIT, any transaction that adds a row to `table`, through
+    a deferred constraint trigger, or stop refusing."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        if refuse:
+            await connection.execute(
+                text(
+                    "CREATE FUNCTION refuse_row() RETURNS trigger LANGUAGE plpgsql AS"
+                    " $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$"
+                )
+            )
+            await connection.execute(
+                text(
+                    f"CREATE CONSTRAINT TRIGGER refuse_row AFTER INSERT ON {table}"
+                    " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_row()"
+                )
+            )
+        else:
+            await connection.execute(text(f"DROP TRIGGER refuse_row ON {table}"))
+            await connection.execute(text("DROP FUNCTION refuse_row()"))
+    await engine.dispose()
 
 
 @pytest.fixture

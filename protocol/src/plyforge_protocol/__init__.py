@@ -53,6 +53,39 @@ The worker protocol is plain JSON over HTTP(S), and the worker makes every call:
    that doesn't save PGNs, or whose PGNs were deleted, gets `pgns-not-saved` or
    `pgns-deleted`.
 
+**Datagen Batches.** A `BatchOffer` may hold a `DatagenBatch` instead of a `Batch`: Chunks
+of a Datagen run, on every CPU the worker has. Fetch its `files` and make its one `build` as
+for a Test, bench it, then have each thread play the leased Chunks one at a time, each by
+running `command` (`plyforge_protocol.datagen`) for `games_per_chunk` games from the Chunk's
+seed:
+- `POST /worker/batch/{id}/bench` with a `DatagenBench`, the engine's bench on every thread
+  of the Lane at once, before any Chunk is played. A bench that doesn't match the run's
+  Blocks the worker from the run, and the reply says `stop`.
+- `POST /worker/batch/{id}/failure` with a `DatagenFailure`, when the engine doesn't build,
+  its bench fails, or its datagen exits with another status than 0 or writes no file; or
+  with a `FileFailure`, as for a Test. It Blocks the worker from the run, even once the
+  lease ran out, and the reply is a `StopBatch`. Retry it until it is answered.
+
+- `PUT /worker/batch/{id}/chunks/{index}`, with a raw `application/octet-stream` body, sends
+  each Chunk's viriformat file as soon as it is finished. That request is what counts the
+  Chunk. A body that isn't whole viriformat of exactly `games_per_chunk` games gets
+  `chunk-invalid`, and one over 64 MB `chunk-too-large`: either Blocks the worker from the
+  run and ends its lease. A Chunk the Batch wasn't leased gets `chunk-not-found`. Retry one
+  that got no answer: a Chunk already accepted counts once.
+- `POST /worker/batch/{id}/report` with a `DatagenReport`, which holds no results, keeps the
+  lease alive while the engine builds and between Chunks.
+
+A bench, a Chunk and a report get a `ReportReply`, and each extends the lease. It says
+`finish` once the run has reached its target or someone finished it: finish and send the
+Chunks being played, start no more, and ask for another Batch. It says `stop` once the
+run is paused or cancelled, or the worker is disabled: kill the Chunks being played, and
+ask for another Batch. Once the lease runs out all three get `lease-expired`, and the
+Chunks not yet accepted go back to the run, to be played again from the same seeds;
+sending one already accepted again gets `stop` instead. A run that ends in any way ends
+its leases, but still takes the Chunks of the Batches being played then. A datagen Batch
+has no PGN call: it answers `batch-not-found`. A bench, failure or report meant for the
+other kind of Batch gets `report-invalid`.
+
 **Lanes.** The CPUs that play one Batch are a Lane, and the instance decides its size: a
 Batch's `lane` says which of the free CPUs it takes. A Batch of an SPSA test takes one
 game's CPUs and plays one game at a time, so while CPUs are left the worker asks again at
@@ -101,6 +134,12 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from plyforge_protocol.datagen import (
+    MAX_GAMES_PER_CHUNK,
+    DatagenArguments,
+    DatagenCommand,
+    chunk_command,
+)
 from plyforge_protocol.toolchain import (
     COMPANIONS,
     CPU_FLAG_MACROS,
@@ -122,7 +161,7 @@ if TYPE_CHECKING:
 __version__ = version("plyforge-protocol")
 
 # Bumped for every change to the worker protocol that an older worker can't follow.
-PROTOCOL_VERSION = 20
+PROTOCOL_VERSION = 21
 
 WORKER_ID_HEADER = "X-Plyforge-Worker-Id"
 # On every file the instance sends, the file's own size in bytes, however it is encoded:
@@ -154,6 +193,9 @@ class ProblemType(enum.StrEnum):
     PGNS_NOT_SAVED = "pgns-not-saved"
     PGNS_DELETED = "pgns-deleted"
     PAIRS_NOT_REPORTED = "pairs-not-reported"
+    CHUNK_NOT_FOUND = "chunk-not-found"
+    CHUNK_INVALID = "chunk-invalid"
+    CHUNK_TOO_LARGE = "chunk-too-large"
 
 
 class Message(BaseModel):
@@ -473,12 +515,12 @@ class NetworkSpec(Message):
 
 
 class BuildSpec(Message):
-    """How to build one side of a test."""
+    """How to build one side of a test, or a Datagen run's engine."""
 
     engine: str
-    # The Engine's repo, or the fork of the test's author that the commit came from.
+    # The Engine's repo, or the fork of the test's or run's author that the commit came from.
     repo_url: str
-    # The Revision as the test's author typed it, and the commit it was pinned to.
+    # The Revision as its author typed it, and the commit it was pinned to.
     ref: str
     sha: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
     build_dir: BuildDir
@@ -548,6 +590,7 @@ class Batch(Message):
     Without a Book, games start from the initial position.
     """
 
+    kind: Literal["test"] = "test"
     id: int
     test_id: int
     pair_start: Count
@@ -646,6 +689,45 @@ class Perturbation(Message):
         return self
 
 
+# A Chunk's seed: an unsigned 64-bit number.
+Seed = Annotated[int, Field(ge=0, lt=2**64)]
+
+
+class LeasedChunk(Message):
+    """A Chunk to play: its number in its Datagen run, and the seed its games follow from."""
+
+    index: Count
+    seed: Seed
+
+
+class DatagenBatch(Message):
+    """Chunks of one Datagen run, leased to a worker to play one per thread of its Lane at a
+    time. Batches of both kinds share their IDs, so an ID names one Batch."""
+
+    kind: Literal["datagen"] = "datagen"
+    id: int
+    run_id: int
+    # Every CPU the worker has.
+    lane: CpuSet
+    build: BuildSpec
+    # The Engine's command template, and what fills its `{extra}`.
+    command: DatagenCommand
+    extra_args: DatagenArguments
+    games_per_chunk: Annotated[int, Field(ge=1, le=MAX_GAMES_PER_CHUNK)]
+    chunks: Annotated[list[LeasedChunk], Field(min_length=1)]
+    lease_seconds: float
+    # The files it builds with, its Network's if it has one, by SHA-256: fetch them from
+    # `GET /worker/files/{sha256}` before building.
+    files: Annotated[list[Sha256], Field(max_length=16)] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _network_is_among_the_files(self) -> DatagenBatch:
+        network = self.build.network
+        if network is not None and network.sha256 not in self.files:
+            raise ValueError("the build's network must be one of the Batch's files")
+        return self
+
+
 class Disabled(Message):
     """Why the worker gets no work: it is disabled on the instance, by `by` (a username),
     until someone re-enables it there."""
@@ -658,7 +740,7 @@ class BatchOffer(Message):
     """A Batch to play, or how long to wait before asking again; with `disabled` when the
     worker is disabled, which gets no Batch."""
 
-    batch: Batch | None = None
+    batch: Annotated[Batch | DatagenBatch, Field(discriminator="kind")] | None = None
     retry_after: float | None = None
     disabled: Disabled | None = None
 
@@ -752,8 +834,36 @@ class FileFailure(Message):
     error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
 
 
-# What `POST /worker/batch/{id}/failure` takes: either Blocks the worker from the test.
-Failure = BuildFailure | FileFailure
+class DatagenBench(Message):
+    """The bench of a Datagen run's engine, on every thread of the Batch's Lane at once."""
+
+    bench: BenchResult
+
+
+# Where a Datagen run's engine failed.
+DatagenStage = Literal["build", "bench", "datagen"]
+
+
+class DatagenFailure(Message):
+    """A Datagen run's engine failed: it didn't build, its bench failed, or its datagen
+    exited with another status than 0 or wrote no file. The worker is Blocked from the run,
+    and doesn't try again on its own."""
+
+    failed: DatagenStage
+    # What went wrong, such as `the datagen of Chunk 7 exited with 1`.
+    error: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_no_nul)]
+    # The end of what the build or the engine printed, as `log_tail` cuts it.
+    log: Annotated[
+        str,
+        Field(max_length=LOG_TAIL_BYTES),
+        AfterValidator(_fits_the_log_tail),
+        AfterValidator(_no_nul),
+    ]
+
+
+# What `POST /worker/batch/{id}/failure` takes: each Blocks the worker from the Batch's test
+# or Datagen run.
+Failure = BuildFailure | FileFailure | DatagenFailure
 
 
 class PlayBatch(Message):
@@ -893,8 +1003,20 @@ class Report(PairResults):
     perturbations: list[PerturbationResult] = Field(default_factory=list)
 
 
+class DatagenReport(Message):
+    """A report on a datagen Batch, which only keeps its lease alive: its Chunks count when
+    they are uploaded."""
+
+
+# What the worker does next. `finish` is only for a datagen Batch: finish the Chunks being
+# played, and start no more.
+ReportAction = Literal["continue", "finish", "stop"]
+
+
 class ReportReply(Message):
-    action: Literal["continue", "stop"]
+    """The reply to a report, and to a Chunk's upload and a datagen Batch's bench."""
+
+    action: ReportAction
     lease_seconds: float
     # Set, with `stop`, when the worker is disabled.
     disabled: Disabled | None = None
@@ -912,6 +1034,7 @@ __all__ = [
     "MAX_ADJUDICATION_MOVES",
     "MAX_ADJUDICATION_SCORE",
     "MAX_BENCH",
+    "MAX_GAMES_PER_CHUNK",
     "MAX_MAKE_TARGETS",
     "MAX_MAKE_VARIABLES",
     "MAX_SYZYGY_PIECES",
@@ -947,11 +1070,19 @@ __all__ = [
     "CoreLayout",
     "CpuFlag",
     "CpuSet",
+    "DatagenArguments",
+    "DatagenBatch",
+    "DatagenBench",
+    "DatagenCommand",
+    "DatagenFailure",
+    "DatagenReport",
+    "DatagenStage",
     "Disabled",
     "DrawAdjudication",
     "Failure",
     "FileFailure",
     "Hello",
+    "LeasedChunk",
     "MakeTarget",
     "MakeVariable",
     "MakeVariableAssignment",
@@ -968,6 +1099,7 @@ __all__ = [
     "PlayBatch",
     "ProblemType",
     "Report",
+    "ReportAction",
     "ReportReply",
     "ResignAdjudication",
     "Sha256",
@@ -982,6 +1114,7 @@ __all__ = [
     "Welcome",
     "at_least",
     "choose_compiler",
+    "chunk_command",
     "credential_env",
     "format_pair_ranges",
     "in_list_order",

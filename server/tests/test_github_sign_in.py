@@ -22,7 +22,8 @@ async def test_an_admin_turns_on_github_sign_in_with_the_callback_at_the_public_
     await instance.enable_github()
 
     settings = await instance.client.get("/api/v1/instance/settings")
-    assert settings.json() == {
+    # Its Training data cap comes from the free space on the disk.
+    assert settings.json() | {"training_data_cap_mb": 0} == {
         "public_view": False,
         "allow_search_engines": False,
         "open_registration": False,
@@ -34,6 +35,9 @@ async def test_an_admin_turns_on_github_sign_in_with_the_callback_at_the_public_
         "max_network_mb": 512,
         "pgn_retention_days": None,
         "pgn_max_mb": None,
+        "training_data_retention_days": None,
+        "training_data_max_mb": None,
+        "training_data_cap_mb": 0,
     }
     assert before.json() == {"open": False, "github": False}
     assert (await instance.client.get("/auth/registration")).json() == {
@@ -61,6 +65,7 @@ async def test_an_unlinked_github_sign_in_registers_a_pending_account(
         "username": "octo",
         "role": "member",
         "status": "pending",
+        "datagen_permission": False,
     }
     methods = await browser.get("/api/v1/me/sign-in-methods")
     assert methods.json() == {"password": False, "github": "octocat"}
@@ -82,6 +87,7 @@ async def test_a_linked_github_account_signs_in(instance: Instance) -> None:
         "username": "octo",
         "role": "approver",
         "status": "active",
+        "datagen_permission": False,
     }
 
 
@@ -122,7 +128,12 @@ async def test_an_invite_offers_github_and_skips_approval(instance: Instance) ->
     )
 
     assert landed == f"/register?github=1&invite={token}"
-    assert joined.json() == {"username": "octo", "role": "approver", "status": "active"}
+    assert joined.json() == {
+        "username": "octo",
+        "role": "approver",
+        "status": "active",
+        "datagen_permission": False,
+    }
     assert (await browser.get(f"/auth/invites/{token}")).status_code == HTTPStatus.NOT_FOUND
 
 

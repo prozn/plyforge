@@ -3,16 +3,18 @@ import type {
   AuditEntry,
   AuditSubject,
   BlockReason,
+  DatagenBlockReason,
   Role,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { isVariant, VARIANT_LABELS } from "./bookLabels";
+import { isPauseReason, PAUSE_REASON_LABELS } from "./datagenLabels";
 import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { formatAuditSettingValue, isRecord, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
 import { ROLE_LABELS, ROLES } from "./userLabels";
 
-/** What each entry records, as the audit log and a test's History name it. */
+/** What each entry records, as the audit log and a test's or Datagen run's History name it. */
 export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.created": "Test created",
   "test.paused": "Test paused",
@@ -25,6 +27,15 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "test.worker_blocked": "Worker Blocked",
   "test.worker_unblocked": "Worker let back",
   "test.pgns_deleted": "PGNs deleted",
+  "datagen_run.created": "Datagen run created",
+  "datagen_run.paused": "Datagen run paused",
+  "datagen_run.resumed": "Datagen run resumed",
+  "datagen_run.edited": "Datagen run edited",
+  "datagen_run.finished": "Datagen run finished",
+  "datagen_run.cancelled": "Datagen run cancelled",
+  "datagen_run.worker_blocked": "Worker Blocked",
+  "datagen_run.worker_unblocked": "Worker let back",
+  "datagen_run.training_data_deleted": "Training data deleted",
   "engine.created": "Engine registered",
   "engine.edited": "Engine edited",
   "engine.archived": "Engine archived",
@@ -53,6 +64,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "user.approved": "Account approved",
   "user.rejected": "Account rejected",
   "user.role_changed": "Role changed",
+  "user.datagen_granted": "Datagen permission granted",
+  "user.datagen_revoked": "Datagen permission revoked",
   "user.deactivated": "Account deactivated",
   "user.reactivated": "Account reactivated",
   "user.password_reset_created": "Password-reset link made",
@@ -87,6 +100,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
 
 export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   test: "Tests",
+  datagen_run: "Datagen runs",
   engine: "Engines",
   instance: "Settings",
   user: "Accounts",
@@ -99,13 +113,15 @@ export const SUBJECT_LABELS: Record<AuditSubject, string> = {
   webhook: "Webhooks",
 };
 
-const BLOCK_REASONS: Record<BlockReason, string> = {
+const BLOCK_REASONS: Record<BlockReason | DatagenBlockReason, string> = {
   bench_mismatch: "bench mismatch",
   bench_failed: "bench failed",
   too_slow: "too slow",
   build_failed: "build failed",
   time_losses: "too many time losses",
   file_failed: "file failed",
+  datagen_failed: "datagen failed",
+  chunk_invalid: "failed the checks",
 };
 
 // As they read mid-sentence; the first in a line is capitalised.
@@ -121,6 +137,9 @@ const SETTING_LABELS: Record<string, string> = {
   max_network_mb: "Network size cap in MB",
   pgn_retention_days: "PGN retention in days",
   pgn_max_mb: "PGN size cap in MB",
+  training_data_retention_days: "Training data retention in days",
+  training_data_max_mb: "Training data size limit in MB",
+  training_data_cap_mb: "Training data cap in MB",
   role: "role",
   engines: "Engine pins",
   name: "name",
@@ -139,6 +158,11 @@ const SETTING_LABELS: Record<string, string> = {
   is_default: "default",
   default_profile: "default profile",
   default_network: "default Network",
+  target_positions: "target positions",
+  extra_args: "extra arguments",
+  datagen_command: "datagen command",
+  datagen_extra_args: "datagen extra arguments",
+  datagen_build_profile: "datagen Build profile",
   credential: "credential",
   fork: "fork",
 };
@@ -150,7 +174,7 @@ export function actorLabel(entry: AuditEntry): string {
 }
 
 function text(value: unknown): string {
-  if (value === null || value === undefined) return "none";
+  if (value === null || value === undefined || value === "") return "none";
   if (typeof value === "boolean") return value ? "on" : "off";
   if (typeof value === "number") return count(value);
   return String(value);
@@ -215,11 +239,17 @@ function changes(details: Record<string, unknown>): string {
   return capitalised(parts.join(", "));
 }
 
+/** What an Invite gives whoever joins by it: `Member, with the datagen permission`. */
+function invited(details: Record<string, unknown>): string {
+  const permission = details.datagen_permission === true ? ", with the datagen permission" : "";
+  return `${roleLabel(details.role)}${permission}`;
+}
+
 function registered(details: Record<string, unknown>): string {
   const github = details.github === true ? ", with GitHub" : "";
   if (details.via === "setup") return `First admin${github}`;
   if (details.via === "open") return `Awaiting approval${github}`;
-  return `By Invite as ${roleLabel(details.role)}${github}`;
+  return `By Invite as ${invited(details)}${github}`;
 }
 
 function deleted(details: Record<string, unknown>): string {
@@ -310,6 +340,7 @@ export function entryDetail(entry: AuditEntry): string {
   const details: Record<string, unknown> = entry.details;
   switch (entry.action) {
     case "test.edited":
+    case "datagen_run.edited":
     case "instance.settings_changed":
     case "user.role_changed":
     case "worker.pins_changed":
@@ -318,14 +349,29 @@ export function entryDetail(entry: AuditEntry): string {
       return `${capitalised(text(details.verdict))} after ${text(details.pairs)} pairs`;
     case "test.finished":
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
-    case "test.worker_blocked": {
+    case "datagen_run.finished":
+      return entry.actor === null ? `At its target, with ${text(details.positions)} positions` : "";
+    case "datagen_run.paused":
+      return isPauseReason(details.reason) ? PAUSE_REASON_LABELS[details.reason] : "";
+    case "datagen_run.cancelled":
+      return details.reason === "training_data_not_restored"
+        ? "Its Training data wasn't in the restored backup"
+        : "";
+    case "datagen_run.training_data_deleted":
+      return typeof details.bytes === "number" ? sizeLabel(details.bytes) : "";
+    case "test.worker_blocked":
+    case "datagen_run.worker_blocked": {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);
-      return `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+      const why = `${text(details.worker)}: ${reason?.[1] ?? text(details.reason)}`;
+      return typeof details.detail === "string" ? `${why} (${details.detail})` : why;
     }
     case "test.worker_unblocked":
+    case "datagen_run.worker_unblocked":
       return `${text(details.worker)}, ${details.by === "restart" ? "when it restarted" : "by a retry"}`;
     case "test.created":
       return typeof details.title === "string" ? `“${details.title}”` : "";
+    case "datagen_run.created":
+      return `Target ${text(details.target_positions)} positions${details.priority ? `, priority ${text(details.priority)}` : ""}`;
     case "test.deleted":
       return deleted(details);
     case "user.registered":
@@ -334,7 +380,7 @@ export function entryDetail(entry: AuditEntry): string {
     case "user.github_unlinked":
       return `GitHub account ${text(details.github)}`;
     case "invite.created":
-      return `As ${roleLabel(details.role)}`;
+      return `As ${invited(details)}`;
     case "instance.sessions_ended":
       return counted(details, { sessions: "session" });
     case "instance.tokens_revoked":

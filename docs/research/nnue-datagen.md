@@ -69,6 +69,12 @@ Links: [Viridithas cli.rs](https://github.com/cosmobobak/viridithas/blob/master/
 | Stockfish binpack [V] | `BINP` blocks of chains: a 32-byte stem, then delta-encoded move and score | about 2 [I] | game |
 | text [V] | `FEN \| white-relative cp \| 1.0/0.5/0.0` | about 70 [I] | position |
 
+**Libraries that read viriformat** (checked 2026-12-23):
+- PyPI has none under the names `viriformat`, `marlinformat` or `bulletformat`, and a search found no other Python reader.
+- The format author's Rust crate, [`viriformat`](https://docs.rs/crate/viriformat/3.0.0) 3.0.0, reads it but doesn't suit checking uploads [V]. It checks a game's header only in debug builds, panics on an unknown piece or result when unpacking one, and gives the same end-of-file error for an empty, torn or unterminated stream.
+
+So the instance has its own reader, `plyforge.viriformat`.
+
 **What bullet reads [V]:**
 - Trainer loaders: `SfBinpackLoader`, `ViriBinpackLoader`, `MontyBinpackLoader`, `DirectSequentialDataLoader` (bulletformat), and text in memory.
 - `bullet-utils`: `convert` (marlinformat, cudadformat, text or ataxx into bulletformat), `interleave`, `shuffle`, `validate`, plus `viribinpack` subcommands (count, head, interleave, splat).

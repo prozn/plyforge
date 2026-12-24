@@ -24,7 +24,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const ME: User = { username: "bea", role: "admin", status: "active" };
+const ME: User = { username: "bea", role: "admin", status: "active", datagen_permission: false };
 const ID = "cafe1234-0000-4000-8000-000000000001";
 
 const SPSA_TEST: WorkerTest = {
@@ -138,6 +138,7 @@ const ADA: UserProfile = {
   cpu_hours: 0,
   engines: 0,
   owned_engines: [],
+  positions: 1_234_567,
   tests: 0,
   tokens: [],
   workers: [],
@@ -205,9 +206,21 @@ describe("a user page", () => {
 
     expect(container.textContent).toContain("#7 Tune LMR8 batches");
   });
+
+  it("shows the positions their workers generated", async () => {
+    await openPage("/users/ada", detail(IDLE));
+
+    expect(find("contribution")?.textContent).toContain("Positions generated1,234,567");
+  });
 });
 
 describe("the worker page", () => {
+  it("leaves out positions, which only a user page counts", async () => {
+    await openPage(`/workers/${ID}`, detail(IDLE));
+
+    expect(find("contribution")?.textContent).not.toContain("Positions");
+  });
+
   it("lists every live Batch with its Lane, test, pairs and lease", async () => {
     // More than the 10 Batches the history keeps to.
     const batches = Array.from({ length: 12 }, (_, i) => liveBatch(i));

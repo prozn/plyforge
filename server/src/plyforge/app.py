@@ -12,6 +12,7 @@ from plyforge.api import (
     audit,
     books,
     browser,
+    datagen_runs,
     engines,
     github,
     health,
@@ -40,6 +41,7 @@ from plyforge.networks import NetworkStore
 from plyforge.pgns import PgnStore
 from plyforge.security import Passwords
 from plyforge.services import Services
+from plyforge.training_data import TRAINING_DATA, TrainingDataStore, cut_back_uncommitted
 from plyforge.webhooks import POLL_SECONDS, TIMEOUT_SECONDS, Webhooks
 from plyforge.workers import extend_leases_after_downtime
 
@@ -115,6 +117,7 @@ def instance_services(  # noqa: PLR0913  # all but the settings are keyword-only
         books=BookStore(settings.data_dir / "books"),
         networks=NetworkStore(settings.data_dir / "networks"),
         pgns=PgnStore(settings.data_dir / "pgns"),
+        training_data=TrainingDataStore(settings.data_dir / TRAINING_DATA),
         passwords=passwords or Passwords(),
         webhooks=Webhooks(
             clock,
@@ -160,9 +163,11 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 logger.info(
                     "Extended %d Batch leases that ran out while Plyforge was down", extended
                 )
+            if cut := await cut_back_uncommitted(session, services.training_data):
+                logger.info("Cut uncommitted bytes off the Training data of %d Datagen runs", cut)
         logger.info("Plyforge is ready at %s", settings.public_url)
         async with anyio.create_task_group() as tasks:
-            tasks.start_soon(_prune_pgns_regularly, services)
+            tasks.start_soon(_apply_retention_regularly, services)
             tasks.start_soon(_run_webhooks, services)
             try:
                 yield
@@ -173,19 +178,23 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await services.database.dispose()
 
 
-# How often the PGN retention settings are applied, besides after each upload and each
-# change to them: often enough for an age counted in days.
-PGN_PRUNE_SECONDS = 3600.0
+# How often the PGN and Training data retention settings are applied, besides after each
+# upload and each change to them: often enough for an age counted in days.
+RETENTION_SECONDS = 3600.0
 
 
-async def _prune_pgns_regularly(services: Services) -> None:
+async def _apply_retention_regularly(services: Services) -> None:
     while True:
-        await anyio.sleep(PGN_PRUNE_SECONDS)
-        try:
-            async with services.database.session() as db:
-                await tests.prune_pgns(db, services)
-        except Exception:
-            logger.exception("Applying the PGN retention settings failed; retrying later")
+        await anyio.sleep(RETENTION_SECONDS)
+        for kind, apply in (
+            ("PGN", tests.prune_pgns),
+            ("Training data", datagen_runs.apply_training_data_limits),
+        ):
+            try:
+                async with services.database.session() as db:
+                    await apply(db, services)
+            except Exception:
+                logger.exception("Applying the %s retention settings failed; retrying later", kind)
 
 
 async def _run_webhooks(services: Services) -> None:
@@ -235,6 +244,7 @@ def build_app(web_dir: Path | None = None, *, trusted_proxies: str = "") -> Fast
     app.include_router(books.router)
     app.include_router(networks.router)
     app.include_router(tests.router)
+    app.include_router(datagen_runs.router)
     app.include_router(worker_tokens.router)
     app.include_router(api_tokens.router)
     app.include_router(workers.router)

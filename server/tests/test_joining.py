@@ -34,7 +34,12 @@ async def test_an_invite_joins_with_its_role_and_signs_in(instance: Instance) ->
     )
 
     assert joined.status_code == HTTPStatus.CREATED, joined.text
-    assert await _me(browser) == {"username": "grace", "role": "approver", "status": "active"}
+    assert await _me(browser) == {
+        "username": "grace",
+        "role": "approver",
+        "status": "active",
+        "datagen_permission": False,
+    }
 
 
 async def _register(
@@ -156,7 +161,12 @@ async def test_open_registration_makes_a_pending_account_that_can_only_wait(
 
     assert response.status_code == HTTPStatus.CREATED, response.text
     assert (await browser.get("/auth/registration")).json() == {"open": True, "github": False}
-    assert await _me(browser) == {"username": "grace", "role": "member", "status": "pending"}
+    assert await _me(browser) == {
+        "username": "grace",
+        "role": "member",
+        "status": "pending",
+        "datagen_permission": False,
+    }
     assert tests.status_code == HTTPStatus.FORBIDDEN
     assert tests.json()["type"] == "awaiting-approval"
 
@@ -184,7 +194,12 @@ async def test_an_admin_approves_a_pending_account_with_a_role(instance: Instanc
     )
 
     assert [u["username"] for u in pending.json()["items"]] == ["grace"]
-    assert approved.json() == {"username": "grace", "role": "approver", "status": "active"}
+    assert approved.json() == {
+        "username": "grace",
+        "role": "approver",
+        "status": "active",
+        "datagen_permission": False,
+    }
     assert (await browser.get("/api/v1/tests")).status_code == HTTPStatus.OK
 
 

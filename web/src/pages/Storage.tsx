@@ -28,8 +28,8 @@ import {
 } from "./storageLabels";
 
 /**
- * Storage, for admins: the disk `/data` is on and what uses it, how long PGNs are kept and
- * the largest Book and Network members may add.
+ * Storage, for admins: the disk `/data` is on and what uses it, how long PGNs and Training
+ * data are kept, and the largest Book and Network members may add.
  */
 export function Storage() {
   return (
@@ -39,6 +39,7 @@ export function Storage() {
         <DiskOverview />
         <div className="grid gap-6 lg:grid-cols-2">
           <PgnRetention />
+          <TrainingDataRetention />
           <UploadLimits />
         </div>
       </div>
@@ -47,8 +48,8 @@ export function Storage() {
 }
 
 /**
- * Saving instance settings. Every save applies PGN retention, which may delete PGNs, so
- * the storage totals are read again.
+ * Saving instance settings. Every save applies the retention limits, which may delete
+ * files, so the storage totals are read again.
  */
 function useUpdateSettings() {
   const queryClient = useQueryClient();
@@ -220,7 +221,10 @@ function PgnRetention() {
       pgn_max_mb: limitOf(form.get("pgn_max_mb")),
     };
     if (
-      tightensRetention(settings, after) &&
+      tightensRetention(
+        { days: settings.pgn_retention_days, maxMb: settings.pgn_max_mb },
+        { days: after.pgn_retention_days, maxMb: after.pgn_max_mb },
+      ) &&
       !window.confirm("This deletes the PGNs outside the new limits now. It can't be undone.")
     ) {
       return;
@@ -266,6 +270,97 @@ function PgnRetention() {
           <div>
             <Button type="submit" variant="outline" disabled={mutation.isPending}>
               Save retention
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The two limits that delete ended Datagen runs' Training data, each off when left blank,
+ * and the cap that pauses runs instead. Like PGN retention, it asks before it deletes. */
+function TrainingDataRetention() {
+  const settings = useGetInstanceSettings().data;
+  const mutation = useUpdateSettings();
+  if (!settings) return null;
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings) return;
+    const form = new FormData(event.currentTarget);
+    const after = {
+      training_data_retention_days: limitOf(form.get("training_data_retention_days")),
+      training_data_max_mb: limitOf(form.get("training_data_max_mb")),
+      training_data_cap_mb: Number(form.get("training_data_cap_mb")),
+    };
+    if (
+      tightensRetention(
+        { days: settings.training_data_retention_days, maxMb: settings.training_data_max_mb },
+        { days: after.training_data_retention_days, maxMb: after.training_data_max_mb },
+      ) &&
+      !window.confirm(
+        "This deletes the Training data outside the new limits now. It can't be undone.",
+      )
+    ) {
+      return;
+    }
+    mutation.mutate(after);
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Training data retention</h2>
+        </CardTitle>
+        <CardDescription>
+          Deletes the Training data of ended Datagen runs, oldest first. Runs still going keep
+          theirs.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={save} className="grid gap-4">
+          <Field label="Delete after a Datagen run ends" hint="Blank keeps it whatever its age.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="training_data_retention_days"
+                unit="days"
+                defaultValue={settings.training_data_retention_days}
+                placeholder="Never"
+              />
+            )}
+          </Field>
+          <Field label="Keep all Training data within" hint="Blank sets no limit.">
+            {(id) => (
+              <Amount
+                id={id}
+                name="training_data_max_mb"
+                unit="MB"
+                defaultValue={settings.training_data_max_mb}
+                placeholder="No limit"
+              />
+            )}
+          </Field>
+          <Field
+            label="Pause Datagen runs at"
+            hint="A cap on all Training data. Reaching it deletes nothing. By default, half the disk space that was free when the instance first set it."
+          >
+            {(id) => (
+              <Amount
+                id={id}
+                name="training_data_cap_mb"
+                unit="MB"
+                required
+                defaultValue={settings.training_data_cap_mb}
+              />
+            )}
+          </Field>
+          <FormError error={mutation.error} />
+          <div>
+            <Button type="submit" variant="outline" disabled={mutation.isPending}>
+              Save Training data limits
             </Button>
           </div>
         </form>

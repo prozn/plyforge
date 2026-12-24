@@ -18,7 +18,8 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from plyforge import models
+from plyforge import datagen_batches, models
+from plyforge.api.datagen_runs import apply_training_data_limits, publish_datagen_run
 from plyforge.api.deps import (
     CurrentWorker,
     CurrentWorkerToken,
@@ -29,28 +30,36 @@ from plyforge.api.deps import (
 )
 from plyforge.api.tests import prune_pgns, publish_test
 from plyforge.api.worker_views import publish_worker
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.file_store import live_file
 from plyforge.pgns import record_upload
 from plyforge.problems import Problem
 from plyforge.services import Services
+from plyforge.training_data import ChunkRejected, record_chunk
 from plyforge.workers import (
     SERVER_VERSION,
     offer_batch,
     record_bench,
     record_failure,
     record_report,
+    report_invalid,
     say_hello,
 )
 from plyforge_protocol import (
     FILE_SIZE_HEADER,
     SERVER_VERSION_HEADER,
     SHA256_PATTERN,
+    Batch,
     BatchOffer,
     BatchRequest,
     BenchFailure,
     BenchReply,
     BenchReport,
+    DatagenBench,
+    DatagenFailure,
+    DatagenReport,
     Failure,
+    FileFailure,
     Hello,
     ProblemType,
     Report,
@@ -97,13 +106,40 @@ async def _publish_batch_test(db: AsyncSession, services: Services, batch_id: in
         await publish_test(db, services, batch.test_id)
 
 
+async def _publish_work(db: AsyncSession, services: Services, work: WorkId) -> None:
+    """Tell the event streams that the test or Datagen run changed."""
+    if work.kind == WorkKind.TEST:
+        await publish_test(db, services, work.id)
+    else:
+        await publish_datagen_run(db, services, work.id)
+
+
+async def _publish_batch_run(db: AsyncSession, services: Services, batch_id: int) -> None:
+    """Tell the event streams that the datagen Batch's run changed."""
+    batch = await db.get_one(models.DatagenBatch, batch_id)
+    await publish_datagen_run(db, services, batch.run_id)
+
+
+async def _check_kind(
+    db: AsyncSession, worker: models.Worker, batch_id: int, *, datagen: bool
+) -> None:
+    """Refuse a message for a `datagen` Batch about one of the worker's Batches of a test,
+    or the other way round. Another worker's Batch is refused later, as one that doesn't
+    exist is."""
+    mistaken = await db.get(models.Batch if datagen else models.DatagenBatch, batch_id)
+    if mistaken is not None and mistaken.worker_id == worker.id:
+        raise report_invalid(
+            "The message is for the other kind of Batch: a test's or a Datagen run's."
+        )
+
+
 @router.post("/hello")
 async def hello(
     body: Hello, token: CurrentWorkerToken, worker_id: WorkerId, db: Db, services: ServicesDep
 ) -> Welcome:
     welcome, unblocked = await say_hello(db, services, token, worker_id, body)
-    for test_id in unblocked:
-        await publish_test(db, services, test_id)
+    for work in unblocked:
+        await _publish_work(db, services, work)
     publish_worker(services, worker_id)
     return welcome
 
@@ -113,19 +149,26 @@ async def request_batch(
     body: BatchRequest, worker: CurrentWorker, db: Db, services: ServicesDep
 ) -> BatchOffer:
     offer = await offer_batch(db, services, worker, body)
-    if offer.batch is not None:
+    if isinstance(offer.batch, Batch):
         await publish_test(db, services, offer.batch.test_id)
+    elif offer.batch is not None:
+        await publish_datagen_run(db, services, offer.batch.run_id)
     return offer
 
 
 @router.post("/batch/{batch_id}/bench")
 async def bench(
     batch_id: int,
-    body: BenchReport | BenchFailure,
+    body: BenchReport | BenchFailure | DatagenBench,
     worker: CurrentWorker,
     db: Db,
     services: ServicesDep,
-) -> BenchReply:
+) -> BenchReply | ReportReply:
+    await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenBench))
+    if isinstance(body, DatagenBench):
+        told = await datagen_batches.record_bench(db, services, worker, batch_id, body)
+        await _publish_batch_run(db, services, batch_id)
+        return told
     reply = await record_bench(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -139,6 +182,14 @@ async def failure(
     db: Db,
     services: ServicesDep,
 ) -> StopBatch:
+    datagen = isinstance(body, DatagenFailure) or (
+        isinstance(body, FileFailure) and await db.get(models.DatagenBatch, batch_id) is not None
+    )
+    await _check_kind(db, worker, batch_id, datagen=datagen)
+    if isinstance(body, DatagenFailure) or (datagen and isinstance(body, FileFailure)):
+        stop = await datagen_batches.record_failure(db, services, worker, batch_id, body)
+        await _publish_batch_run(db, services, batch_id)
+        return stop
     reply = await record_failure(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -146,8 +197,17 @@ async def failure(
 
 @router.post("/batch/{batch_id}/report")
 async def report(
-    batch_id: int, body: Report, worker: CurrentWorker, db: Db, services: ServicesDep
+    batch_id: int,
+    body: Report | DatagenReport,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
 ) -> ReportReply:
+    await _check_kind(db, worker, batch_id, datagen=isinstance(body, DatagenReport))
+    if isinstance(body, DatagenReport):
+        told = await datagen_batches.renew_lease(db, services, worker, batch_id)
+        await _publish_batch_run(db, services, batch_id)
+        return told
     reply = await record_report(db, services, worker, batch_id, body)
     await _publish_batch_test(db, services, batch_id)
     return reply
@@ -162,6 +222,36 @@ async def upload_pgn(
     test_id = await record_upload(db, services, worker, batch_id, request.stream())
     await publish_test(db, services, test_id)
     await prune_pgns(db, services)
+
+
+@router.put("/batch/{batch_id}/chunks/{index}")
+async def upload_chunk(  # noqa: PLR0913  # the request and its dependencies
+    *,
+    batch_id: int,
+    index: int,
+    request: Request,
+    worker: CurrentWorker,
+    db: Db,
+    services: ServicesDep,
+) -> ReportReply:
+    """A finished Chunk of a datagen Batch, as one viriformat file. The limits on Training
+    data then apply, as it grew."""
+    try:
+        reply = await record_chunk(
+            db,
+            services,
+            worker,
+            batch_id,
+            index,
+            body=request.stream(),
+            content_length=request.headers.get("content-length"),
+        )
+    except ChunkRejected:  # which Blocked the worker
+        await _publish_batch_run(db, services, batch_id)
+        raise
+    await _publish_batch_run(db, services, batch_id)
+    await apply_training_data_limits(db, services)
+    return reply
 
 
 async def _stored_file(db: AsyncSession, services: Services, sha256: str) -> FilePath:

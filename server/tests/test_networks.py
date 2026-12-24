@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from conftest import CSRF
+from conftest import CSRF, refuse_commits
 from plyforge.db import Database
 from plyforge.file_store import MB
 
@@ -399,7 +399,7 @@ async def test_a_network_whose_commit_postgres_refuses_publishes_no_file(
         if other_engine == "missing":
             instance.networks_dir.joinpath(hashlib.sha256(WEIGHTS).hexdigest()).unlink()
         before = stored(instance)
-        await refuse_commits_of_networks(own_database, refuse=True)
+        await refuse_commits(own_database, "networks", refuse=True)
         # A browser that sees the 500 the instance answers, as a real one would.
         browser = httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=instance.app, raise_app_exceptions=False),
@@ -412,35 +412,10 @@ async def test_a_network_whose_commit_postgres_refuses_publishes_no_file(
 
         assert refused.status_code == HTTPStatus.INTERNAL_SERVER_ERROR, refused.text
         assert stored(instance) == before
-        await refuse_commits_of_networks(own_database, refuse=False)
+        await refuse_commits(own_database, "networks", refuse=False)
         retried = await upload(instance.client, WEIGHTS)
         assert retried.status_code == HTTPStatus.CREATED, retried.text
         assert stored(instance) == [hashlib.sha256(WEIGHTS).hexdigest()]
-
-
-async def refuse_commits_of_networks(url: str, *, refuse: bool) -> None:
-    """Make Postgres refuse, at COMMIT, any transaction that adds a Network, through a
-    deferred constraint trigger, or stop refusing."""
-    engine = create_async_engine(url, poolclass=NullPool)
-    async with engine.begin() as connection:
-        if refuse:
-            await connection.execute(
-                text(
-                    "CREATE FUNCTION refuse_network() RETURNS trigger LANGUAGE plpgsql AS"
-                    " $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$"
-                )
-            )
-            await connection.execute(
-                text(
-                    "CREATE CONSTRAINT TRIGGER refuse_network AFTER INSERT ON networks"
-                    " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW"
-                    " EXECUTE FUNCTION refuse_network()"
-                )
-            )
-        else:
-            await connection.execute(text("DROP TRIGGER refuse_network ON networks"))
-            await connection.execute(text("DROP FUNCTION refuse_network()"))
-    await engine.dispose()
 
 
 async def test_an_engines_networks_list_by_name_with_deleted_ones_apart(

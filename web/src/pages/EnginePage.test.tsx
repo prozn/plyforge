@@ -2,6 +2,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Engine, User } from "@/api/generated/model";
+import { makeProfile } from "@/testing/datagen";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
@@ -11,6 +12,9 @@ const ENGINE: Engine = {
   repo_url: "https://example.test/stub.git",
   default_base_ref: "main",
   reference_nps: 1_000_000,
+  datagen_command: null,
+  datagen_extra_args: "",
+  datagen_build_profile: null,
   build_profiles: [],
   presets: [],
   owners: ["bea"],
@@ -20,7 +24,12 @@ const ENGINE: Engine = {
   tests: { total: 0, queued: 0, running: 0, last_created_at: null },
 };
 
-const OWNER: User = { username: "bea", role: "member", status: "active" };
+const OWNER: User = {
+  username: "bea",
+  role: "member",
+  status: "active",
+  datagen_permission: false,
+};
 
 interface Sent {
   method: string;
@@ -88,7 +97,7 @@ describe("the Engine page's tabs", () => {
 
   it.each([
     ["builds", ["Build profiles · 0", "Networks · 0"]],
-    ["defaults", ["Test defaults", "Presets · 0"]],
+    ["defaults", ["Test defaults", "Presets · 0", "Datagen"]],
   ])("opens the tab ?tab=%s names", async (tab, panels) => {
     serve(OWNER);
 
@@ -135,5 +144,49 @@ describe("the Engine page", () => {
     expect(banner?.textContent).toContain("Archived on");
     expect(banner?.textContent).toContain("Read-only apart from Unarchive and deleting Networks");
     expect(buttonIn(panel("Repository"), "Edit")).toBeUndefined();
+  });
+
+  it("sets how the Engine generates Training data", async () => {
+    const sent = serve(OWNER, {
+      ...ENGINE,
+      build_profiles: [makeProfile("default"), makeProfile("fast")],
+    });
+    await openPath("/settings/engines/stub?tab=defaults");
+    expect(panel("Datagen")?.textContent).toContain("Takes no Datagen runs");
+
+    await act(async () => buttonIn(panel("Datagen"), "Edit")?.click());
+    const form = panel("Datagen")?.querySelector<HTMLFormElement>("form");
+    const command = form?.querySelector<HTMLInputElement>('[name="datagen_command"]');
+    const chosen = form?.querySelector<HTMLSelectElement>('[name="datagen_build_profile"]');
+    if (!form || !command || !chosen) throw new Error("the form lacks its fields");
+    command.value = "{exe} datagen {games} {out} {seed} {extra}";
+    chosen.value = "fast";
+    await act(async () => form.requestSubmit());
+    await settle();
+
+    expect(sent.find((r) => r.method === "PATCH")?.body).toEqual({
+      datagen_command: "{exe} datagen {games} {out} {seed} {extra}",
+      datagen_extra_args: "",
+      datagen_build_profile: "fast",
+    });
+    expect(panel("Datagen")?.querySelector("form")).toBeNull();
+    expect(panel("Datagen")?.textContent).toContain("{exe} datagen {games} {out} {seed} {extra}");
+  });
+
+  it("takes no more Datagen runs once its command is cleared", async () => {
+    const sent = serve(OWNER, { ...ENGINE, datagen_command: "{exe} old" });
+    await openPath("/settings/engines/stub?tab=defaults");
+
+    await act(async () => buttonIn(panel("Datagen"), "Edit")?.click());
+    const form = panel("Datagen")?.querySelector<HTMLFormElement>("form");
+    const command = form?.querySelector<HTMLInputElement>('[name="datagen_command"]');
+    if (!form || !command) throw new Error("the form lacks its fields");
+    command.value = " ";
+    await act(async () => form.requestSubmit());
+
+    expect(sent.find((r) => r.method === "PATCH")?.body).toMatchObject({
+      datagen_command: null,
+      datagen_build_profile: null,
+    });
   });
 });

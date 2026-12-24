@@ -164,6 +164,15 @@
           "test.worker_blocked",
           "test.worker_unblocked",
           "test.pgns_deleted",
+          "datagen_run.created",
+          "datagen_run.paused",
+          "datagen_run.resumed",
+          "datagen_run.edited",
+          "datagen_run.finished",
+          "datagen_run.cancelled",
+          "datagen_run.worker_blocked",
+          "datagen_run.worker_unblocked",
+          "datagen_run.training_data_deleted",
           "engine.created",
           "engine.edited",
           "engine.archived",
@@ -192,6 +201,8 @@
           "user.approved",
           "user.rejected",
           "user.role_changed",
+          "user.datagen_granted",
+          "user.datagen_revoked",
           "user.deactivated",
           "user.reactivated",
           "user.password_reset_created",
@@ -345,6 +356,7 @@
         "description": "The kind of thing an audit entry is about.",
         "enum": [
           "test",
+          "datagen_run",
           "engine",
           "instance",
           "user",
@@ -1283,7 +1295,7 @@
         "type": "string"
       },
       "Contribution": {
-        "description": "The games a worker finished, by the time of each Batch's latest report.",
+        "description": "The Test games a worker finished, by the time of each Batch's latest report.",
         "properties": {
           "cpu_hours": {
             "title": "Cpu Hours",
@@ -1364,6 +1376,905 @@
           "credential"
         ],
         "title": "CredentialSet",
+        "type": "object"
+      },
+      "DatagenAction": {
+        "description": "What someone may do to a Datagen run from its page, as `TestAction` for a test.\n`edit` changes its target and extra arguments too.",
+        "enum": [
+          "pause",
+          "resume",
+          "edit",
+          "finish",
+          "cancel",
+          "delete_training_data"
+        ],
+        "title": "DatagenAction",
+        "type": "string"
+      },
+      "DatagenBlock": {
+        "description": "Why a worker is shut out of a Datagen run, until it restarts or someone retries it.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DatagenBlockReason"
+          },
+          "reported": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          },
+          "worker_id": {
+            "format": "uuid",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "worker",
+          "owner",
+          "reason",
+          "expected",
+          "reported",
+          "detail",
+          "file",
+          "since"
+        ],
+        "title": "DatagenBlock",
+        "type": "object"
+      },
+      "DatagenBlockReason": {
+        "description": "Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no\nmigration.",
+        "enum": [
+          "build_failed",
+          "bench_failed",
+          "bench_mismatch",
+          "datagen_failed",
+          "chunk_invalid",
+          "file_failed"
+        ],
+        "title": "DatagenBlockReason",
+        "type": "string"
+      },
+      "DatagenLog": {
+        "description": "The end of what a failed build, bench or datagen printed, at most 64 KB.",
+        "properties": {
+          "log": {
+            "title": "Log",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log"
+        ],
+        "title": "DatagenLog",
+        "type": "object"
+      },
+      "DatagenPauseReason": {
+        "description": "Why the instance paused a Datagen run by itself. Stored as text, so a new reason\nneeds no migration.",
+        "enum": [
+          "training_data_cap"
+        ],
+        "title": "DatagenPauseReason",
+        "type": "string"
+      },
+      "DatagenRun": {
+        "description": "Work that has workers play an Engine's own self-play games, in Chunks, and keeps\ntheir positions as Training data. It is scheduled like a Test but is not one.",
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "build_profile": {
+            "title": "Build Profile",
+            "type": "string"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_bytes": {
+            "title": "Data Bytes",
+            "type": "integer"
+          },
+          "data_deleted": {
+            "title": "Data Deleted",
+            "type": "boolean"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          },
+          "extra_args": {
+            "title": "Extra Args",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "games": {
+            "title": "Games",
+            "type": "integer"
+          },
+          "games_per_chunk": {
+            "title": "Games Per Chunk",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatagenPauseReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TestState"
+          },
+          "target_positions": {
+            "title": "Target Positions",
+            "type": "integer"
+          },
+          "throughput": {
+            "title": "Throughput",
+            "type": "integer"
+          },
+          "workers": {
+            "title": "Workers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "engine",
+          "author",
+          "revision",
+          "build_profile",
+          "network",
+          "target_positions",
+          "games_per_chunk",
+          "extra_args",
+          "priority",
+          "throughput",
+          "chunks",
+          "games",
+          "positions",
+          "data_bytes",
+          "data_deleted",
+          "pause_reason",
+          "workers",
+          "eta_seconds",
+          "blocks",
+          "actions",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "DatagenRun",
+        "type": "object"
+      },
+      "DatagenRunControlData": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by"
+        ],
+        "title": "DatagenRunControlData",
+        "type": "object"
+      },
+      "DatagenRunCreate": {
+        "additionalProperties": false,
+        "description": "A Datagen run to create: an Engine, by slug, one Revision of it, and how many\npositions its Training data should reach.",
+        "properties": {
+          "bench": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench"
+          },
+          "build_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Profile"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "games_per_chunk": {
+            "default": 250,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Games Per Chunk",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "priority": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s-]\\S*$",
+            "title": "Ref",
+            "type": "string"
+          },
+          "target_positions": {
+            "maximum": 100000000000.0,
+            "minimum": 1.0,
+            "title": "Target Positions",
+            "type": "integer"
+          },
+          "throughput": {
+            "default": 100,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Throughput",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "engine",
+          "ref",
+          "target_positions"
+        ],
+        "title": "DatagenRunCreate",
+        "type": "object"
+      },
+      "DatagenRunCreatedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.created",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunCreatedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunEventData": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url"
+        ],
+        "title": "DatagenRunEventData",
+        "type": "object"
+      },
+      "DatagenRunFinishedEnvelope": {
+        "description": "It reached its target.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.finished",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunFinishedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatagenRun"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "DatagenRunPage",
+        "type": "object"
+      },
+      "DatagenRunPausedData": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatagenPauseReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by",
+          "reason"
+        ],
+        "title": "DatagenRunPausedData",
+        "type": "object"
+      },
+      "DatagenRunPausedEnvelope": {
+        "description": "Someone paused it, or the instance did.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunPausedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.paused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunPausedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunProblemData": {
+        "description": "A worker was Blocked from the run.",
+        "properties": {
+          "problem": {
+            "const": "worker_blocked",
+            "title": "Problem",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DatagenBlockReason"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "problem",
+          "worker",
+          "reason"
+        ],
+        "title": "DatagenRunProblemData",
+        "type": "object"
+      },
+      "DatagenRunProblemEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunProblemData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.problem",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunProblemEnvelope",
+        "type": "object"
+      },
+      "DatagenRunResumedEnvelope": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunControlData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.resumed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunResumedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunStartedEnvelope": {
+        "description": "Its first Chunk was accepted.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunEventData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.started",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunStartedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunStoppedData": {
+        "properties": {
+          "action": {
+            "enum": [
+              "finish",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "url",
+          "by",
+          "action"
+        ],
+        "title": "DatagenRunStoppedData",
+        "type": "object"
+      },
+      "DatagenRunStoppedEnvelope": {
+        "description": "Someone finished it short of its target or cancelled it.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DatagenRunStoppedData"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_url": {
+            "title": "Instance Url",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "type": {
+            "const": "datagen_run.stopped",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "instance_url",
+          "type",
+          "data"
+        ],
+        "title": "DatagenRunStoppedEnvelope",
+        "type": "object"
+      },
+      "DatagenRunUpdate": {
+        "additionalProperties": false,
+        "description": "The settings a Datagen run may change until it ends. Its games per Chunk never do.\nEach applies from the run's next Batch, but the target at once: a run that already has\nthat many positions finishes. Only approvers may change its priority or throughput.",
+        "properties": {
+          "extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "target_positions": {
+            "anyOf": [
+              {
+                "maximum": 100000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Positions"
+          },
+          "throughput": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throughput"
+          }
+        },
+        "title": "DatagenRunUpdate",
+        "type": "object"
+      },
+      "DatagenRunUpdated": {
+        "description": "A Datagen run changed, as when a Chunk of it was accepted.",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/DatagenRun"
+          },
+          "type": {
+            "const": "datagen_run.updated",
+            "default": "datagen_run.updated",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "run"
+        ],
+        "title": "DatagenRunUpdated",
         "type": "object"
       },
       "DefaultKind": {
@@ -2169,6 +3080,32 @@
             ],
             "title": "Credential Set At"
           },
+          "datagen_build_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Build Profile"
+          },
+          "datagen_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Command"
+          },
+          "datagen_extra_args": {
+            "title": "Datagen Extra Args",
+            "type": "string"
+          },
           "default_base_ref": {
             "title": "Default Base Ref",
             "type": "string"
@@ -2233,7 +3170,10 @@
           "forks",
           "credential_set_at",
           "archived_at",
-          "tests"
+          "tests",
+          "datagen_command",
+          "datagen_extra_args",
+          "datagen_build_profile"
         ],
         "title": "Engine",
         "type": "object"
@@ -2459,8 +3399,47 @@
       },
       "EngineUpdate": {
         "additionalProperties": false,
-        "description": "The settings to change; those left out stay. A new slug leaves the old one leading\nto the Engine. A new repo URL is cloned before it is saved.",
+        "description": "The settings to change; those left out stay. A new slug leaves the old one leading\nto the Engine. A new repo URL is cloned before it is saved. `datagen_command` null\ntakes no more Datagen runs, and `datagen_build_profile` null leaves them the default\nBuild profile.",
         "properties": {
+          "datagen_build_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[\\w.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Build Profile"
+          },
+          "datagen_command": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Command"
+          },
+          "datagen_extra_args": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Extra Args"
+          },
           "default_base_ref": {
             "anyOf": [
               {
@@ -2907,6 +3886,32 @@
           "public_view": {
             "title": "Public View",
             "type": "boolean"
+          },
+          "training_data_cap_mb": {
+            "title": "Training Data Cap Mb",
+            "type": "integer"
+          },
+          "training_data_max_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Max Mb"
+          },
+          "training_data_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Retention Days"
           }
         },
         "required": [
@@ -2920,7 +3925,10 @@
           "max_book_mb",
           "max_network_mb",
           "pgn_retention_days",
-          "pgn_max_mb"
+          "pgn_max_mb",
+          "training_data_retention_days",
+          "training_data_max_mb",
+          "training_data_cap_mb"
         ],
         "title": "InstanceSettings",
         "type": "object"
@@ -3049,6 +4057,45 @@
               }
             ],
             "title": "Public View"
+          },
+          "training_data_cap_mb": {
+            "anyOf": [
+              {
+                "maximum": 1073741824.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Cap Mb"
+          },
+          "training_data_max_mb": {
+            "anyOf": [
+              {
+                "maximum": 1073741824.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Max Mb"
+          },
+          "training_data_retention_days": {
+            "anyOf": [
+              {
+                "maximum": 36500.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Data Retention Days"
           }
         },
         "title": "InstanceSettingsUpdate",
@@ -3166,6 +4213,10 @@
             "title": "Created By",
             "type": "string"
           },
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -3182,6 +4233,7 @@
         "required": [
           "id",
           "role",
+          "datagen_permission",
           "created_by",
           "created_at",
           "expires_at"
@@ -3191,6 +4243,11 @@
       },
       "InviteCreate": {
         "properties": {
+          "datagen_permission": {
+            "default": false,
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_in_days": {
             "default": 7,
             "maximum": 365.0,
@@ -3294,7 +4351,7 @@
         "type": "object"
       },
       "LeaderboardRow": {
-        "description": "A member's contribution: the games their workers finished, by the time of each\nBatch's latest report, and what they made.",
+        "description": "A member's contribution: the Test games their workers finished, by the time of each\nBatch's latest report, and what they made.",
         "properties": {
           "active_workers": {
             "title": "Active Workers",
@@ -3690,6 +4747,10 @@
             "title": "Created By",
             "type": "string"
           },
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -3710,6 +4771,7 @@
         "required": [
           "id",
           "role",
+          "datagen_permission",
           "created_by",
           "created_at",
           "expires_at",
@@ -6290,7 +7352,7 @@
         "type": "object"
       },
       "TestNetwork": {
-        "description": "A side's Network, by the hash the test was created with. Its name is the\nNetwork's own, from its Engine.",
+        "description": "A side's Network, or a Datagen run's, by the hash the test or run was created with.\nIts name is the Network's own, from its Engine.",
         "properties": {
           "name": {
             "title": "Name",
@@ -7019,6 +8081,10 @@
       },
       "User": {
         "properties": {
+          "datagen_permission": {
+            "title": "Datagen Permission",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -7033,7 +8099,8 @@
         "required": [
           "username",
           "role",
-          "status"
+          "status",
+          "datagen_permission"
         ],
         "title": "User",
         "type": "object"
@@ -7070,7 +8137,7 @@
         "type": "object"
       },
       "UserProfile": {
-        "description": "A user page: their Leaderboard row, contribution per worker token, their workers\nand the Engines they own.",
+        "description": "A user page: their Leaderboard row, positions generated, contribution per worker\ntoken, their workers and the Engines they own.",
         "properties": {
           "active_workers": {
             "title": "Active Workers",
@@ -7115,6 +8182,10 @@
             "title": "Owned Engines",
             "type": "array"
           },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -7157,6 +8228,7 @@
           "engines",
           "joined_at",
           "games_per_day",
+          "positions",
           "tokens",
           "workers",
           "owned_engines"
@@ -7177,6 +8249,17 @@
         "additionalProperties": false,
         "description": "An admin's change to an account. Approving a pending account makes it active,\nwith `role` if given. Deactivating one signs it out everywhere and revokes its\nworker and API tokens; its running tests carry on.",
         "properties": {
+          "datagen_permission": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datagen Permission"
+          },
           "role": {
             "anyOf": [
               {
@@ -7341,7 +8424,7 @@
         "type": "string"
       },
       "Webhook": {
-        "description": "An instance-wide webhook. Its filters on Engines and test types apply to `test.*`\nevents only; empty means any.",
+        "description": "An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`\nevents, and its test-type filter to `test.*` events only; empty means any.",
         "properties": {
           "auto_disabled_at": {
             "anyOf": [
@@ -7632,6 +8715,13 @@
           "test.paused",
           "test.resumed",
           "test.problem",
+          "datagen_run.created",
+          "datagen_run.started",
+          "datagen_run.finished",
+          "datagen_run.stopped",
+          "datagen_run.paused",
+          "datagen_run.resumed",
+          "datagen_run.problem",
           "worker.disabled",
           "worker.enabled",
           "worker.offline",
@@ -9590,6 +10680,863 @@
         ]
       }
     },
+    "/api/v1/datagen-runs": {
+      "get": {
+        "description": "The Datagen runs, newest first.",
+        "operationId": "list_datagen_runs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRunPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Datagen Runs",
+        "tags": [
+          "datagen"
+        ]
+      },
+      "post": {
+        "description": "Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if\nthey saved one that has it, else the Engine's repo's. It keeps the Engine's command\ntemplate and its Build profile's settings as they are now. Only members with the\ndatagen permission, which approvers and admins always have. One created while Training\ndata is at its cap is paused at once.",
+        "operationId": "create_datagen_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Create Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}": {
+      "get": {
+        "operationId": "get_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      },
+      "patch": {
+        "description": "Change a pending, running or paused Datagen run's target, extra arguments, priority\nor throughput. Running Batches carry on; the change applies from the run's next Batch.\nA run that already has as many positions as its new target finishes. Raising\nthe target needs the datagen permission, and only approvers may change the priority or\nthroughput.",
+        "operationId": "update_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Update Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/audit": {
+      "get": {
+        "description": "The run's History, newest first: its creation, who paused, resumed, edited or ended\nit, the workers Blocked from it and let back, when it reached its target, and its Training\ndata being deleted.",
+        "operationId": "list_datagen_run_audit_entries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "List Datagen Run Audit Entries",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a Datagen run: it ends marked as stopped short, and its workers drop the\nChunks they are playing. It keeps the Training data it has, and finished Chunks already\non their way still count.",
+        "operationId": "cancel_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Cancel Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/events": {
+      "get": {
+        "description": "One Datagen run's changes as Server-Sent Events, one each time a Chunk is accepted\namong them. Refetch the run once the stream opens: events carry no IDs and are not\nreplayed.",
+        "operationId": "stream_datagen_run_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/DatagenRunUpdated"
+                      },
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Stream Datagen Run Events",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/finish": {
+      "post": {
+        "description": "Finish a Datagen run now, short of its target. As when it reaches the target, its\nworkers finish the Chunks they are playing, which still count, and begin no more.",
+        "operationId": "finish_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Finish Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/pause": {
+      "post": {
+        "description": "Pause a pending or running Datagen run. Its workers stop at their next report or\nChunk, which still counts; the Chunks they don't finish go back to the run.",
+        "operationId": "pause_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Pause Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/resume": {
+      "post": {
+        "description": "Put a paused Datagen run back in the queue, so workers are offered it again. It is\npending until a worker takes a Batch of it, as a new run is. Needs the datagen\npermission, as creating one does, and is refused while Training data is at its cap.",
+        "operationId": "resume_datagen_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Resume Datagen Run",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/training-data": {
+      "delete": {
+        "description": "Delete an ended Datagen run's Training data for good, keeping the run's record: its\nsettings, counts and History. A Chunk still on its way is dropped. Open to the run's\nauthor and approvers.",
+        "operationId": "delete_training_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Training Data",
+        "tags": [
+          "datagen"
+        ]
+      },
+      "get": {
+        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going, and the file only ever grows at its end. So `Range:\nbytes=<length>-`, with the length of the copy you have, resumes a broken download or\nfetches just what was added since; it answers 416 when nothing was. Only restoring a\nbackup of the instance breaks that, and changes the `ETag`: send the one you got as\n`If-Range` to get the whole file then.",
+        "operationId": "download_training_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The part of the file that `Range` asks for"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Download Training Data",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/workers/{worker_id}/log": {
+      "get": {
+        "description": "What the build, bench or datagen printed that Blocked the worker from the run.",
+        "operationId": "get_datagen_log",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenLog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Get Datagen Log",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
+    "/api/v1/datagen-runs/{run_id}/workers/{worker_id}/retry": {
+      "post": {
+        "description": "Clear a worker's Block from the Datagen run, so it may be given its Batches again.\nOpen to the run's author, an Owner of its Engine and approvers.",
+        "operationId": "retry_datagen_worker",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Retry Datagen Worker",
+        "tags": [
+          "datagen"
+        ]
+      }
+    },
     "/api/v1/engines": {
       "get": {
         "description": "Engines by name. The test form lists only those not archived.",
@@ -9775,7 +11722,7 @@
         ]
       },
       "patch": {
-        "description": "Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its\nOwners and approvers may. A repo on another host drops the read credential, which is\nnever sent to another host: set one for the new host afterwards.",
+        "description": "Rename an Engine, change its repo URL, default Base ref, Reference NPS or datagen\nsettings. Its Owners and approvers may. A repo on another host drops the read\ncredential, which is never sent to another host: set one for the new host afterwards.",
         "operationId": "update_engine",
         "parameters": [
           {
@@ -11070,7 +13017,7 @@
     },
     "/api/v1/engines/{slug}/profiles/{name}": {
       "delete": {
-        "description": "Delete a Build profile no test uses. The default profile stays.",
+        "description": "Delete a Build profile no test or Datagen run uses. The default profile stays.",
         "operationId": "delete_build_profile",
         "parameters": [
           {
@@ -11329,7 +13276,7 @@
     },
     "/api/v1/events": {
       "get": {
-        "description": "Every test's changes, and workers' changes no test event shows, as Server-Sent\nEvents. Refetch what you show once the stream opens: events carry no IDs and are not\nreplayed.",
+        "description": "Every test's and Datagen run's changes, and workers' changes no test event shows, as\nServer-Sent Events. Refetch what you show once the stream opens: events carry no IDs and are not\nreplayed.",
         "operationId": "stream_events",
         "responses": {
           "200": {
@@ -11342,6 +13289,7 @@
                       "contentSchema": {
                         "discriminator": {
                           "mapping": {
+                            "datagen_run.updated": "#/components/schemas/DatagenRunUpdated",
                             "test.deleted": "#/components/schemas/TestDeleted",
                             "test.updated": "#/components/schemas/TestUpdated",
                             "worker.updated": "#/components/schemas/WorkerUpdated"
@@ -11354,6 +13302,9 @@
                           },
                           {
                             "$ref": "#/components/schemas/TestDeleted"
+                          },
+                          {
+                            "$ref": "#/components/schemas/DatagenRunUpdated"
                           },
                           {
                             "$ref": "#/components/schemas/WorkerUpdated"
@@ -13351,7 +15302,7 @@
         ]
       },
       "patch": {
-        "description": "Change an account's role, approve it, deactivate it or reactivate it. Admins only;\nthe instance always keeps at least one active admin.",
+        "description": "Change an account's role, grant or revoke its datagen permission, approve it,\ndeactivate it or reactivate it. Admins only; the instance always keeps at least one\nactive admin.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -15136,7 +17087,7 @@
     },
     "/auth/register": {
       "post": {
-        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole; without one, while registration is open, it is a pending account until an\nadmin approves it as a member or with another role. With `github`, the account\nsigns in with the GitHub account this browser just signed in with.",
+        "description": "Create an account and sign it in. An Invite makes it active with the Invite's\nrole and datagen permission; without one, while registration is open, it is a\npending account until an admin approves it as a member or with another role. With\n`github`, the account signs in with the GitHub account this browser just signed in\nwith.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -15402,6 +17353,286 @@
     }
   },
   "webhooks": {
+    "datagen_run.created": {
+      "post": {
+        "description": "A Datagen run was created.",
+        "operationId": "datagen_run_created_webhookdatagen_run_created_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunCreatedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Created Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.finished": {
+      "post": {
+        "description": "A Datagen run reached its target.",
+        "operationId": "datagen_run_finished_webhookdatagen_run_finished_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunFinishedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Finished Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.paused": {
+      "post": {
+        "description": "Someone paused a Datagen run, or the instance did as Training data reached its cap.",
+        "operationId": "datagen_run_paused_webhookdatagen_run_paused_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunPausedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Paused Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.problem": {
+      "post": {
+        "description": "A worker was Blocked from a Datagen run.",
+        "operationId": "datagen_run_problem_webhookdatagen_run_problem_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunProblemEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Problem Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.resumed": {
+      "post": {
+        "description": "Someone resumed a Datagen run.",
+        "operationId": "datagen_run_resumed_webhookdatagen_run_resumed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunResumedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Resumed Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.started": {
+      "post": {
+        "description": "A Datagen run's first Chunk was accepted.",
+        "operationId": "datagen_run_started_webhookdatagen_run_started_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunStartedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Started Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "datagen_run.stopped": {
+      "post": {
+        "description": "Someone finished a Datagen run short of its target or cancelled it.",
+        "operationId": "datagen_run_stopped_webhookdatagen_run_stopped_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatagenRunStoppedEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Datagen Run Stopped Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
     "test.created": {
       "post": {
         "description": "A test was created.",

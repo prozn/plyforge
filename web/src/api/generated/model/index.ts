@@ -90,6 +90,15 @@ export const AuditAction = {
   testworker_blocked: "test.worker_blocked",
   testworker_unblocked: "test.worker_unblocked",
   testpgns_deleted: "test.pgns_deleted",
+  datagen_runcreated: "datagen_run.created",
+  datagen_runpaused: "datagen_run.paused",
+  datagen_runresumed: "datagen_run.resumed",
+  datagen_runedited: "datagen_run.edited",
+  datagen_runfinished: "datagen_run.finished",
+  datagen_runcancelled: "datagen_run.cancelled",
+  datagen_runworker_blocked: "datagen_run.worker_blocked",
+  datagen_runworker_unblocked: "datagen_run.worker_unblocked",
+  datagen_runtraining_data_deleted: "datagen_run.training_data_deleted",
   enginecreated: "engine.created",
   engineedited: "engine.edited",
   enginearchived: "engine.archived",
@@ -118,6 +127,8 @@ export const AuditAction = {
   userapproved: "user.approved",
   userrejected: "user.rejected",
   userrole_changed: "user.role_changed",
+  userdatagen_granted: "user.datagen_granted",
+  userdatagen_revoked: "user.datagen_revoked",
   userdeactivated: "user.deactivated",
   userreactivated: "user.reactivated",
   userpassword_reset_created: "user.password_reset_created",
@@ -161,6 +172,7 @@ export type AuditSubject = (typeof AuditSubject)[keyof typeof AuditSubject];
 
 export const AuditSubject = {
   test: "test",
+  datagen_run: "datagen_run",
   engine: "engine",
   instance: "instance",
   user: "user",
@@ -536,7 +548,7 @@ export interface ClonedSide {
 }
 
 /**
- * The games a worker finished, by the time of each Batch's latest report.
+ * The Test games a worker finished, by the time of each Batch's latest report.
  */
 export interface Contribution {
   cpu_hours: number;
@@ -554,6 +566,295 @@ export interface CredentialSet {
    * @pattern ^\S+$
    */
   credential: string;
+}
+
+/**
+ * What someone may do to a Datagen run from its page, as `TestAction` for a test.
+ * `edit` changes its target and extra arguments too.
+ */
+export type DatagenAction = (typeof DatagenAction)[keyof typeof DatagenAction];
+
+export const DatagenAction = {
+  pause: "pause",
+  resume: "resume",
+  edit: "edit",
+  finish: "finish",
+  cancel: "cancel",
+  delete_training_data: "delete_training_data",
+} as const;
+
+/**
+ * Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no
+ * migration.
+ */
+export type DatagenBlockReason = (typeof DatagenBlockReason)[keyof typeof DatagenBlockReason];
+
+export const DatagenBlockReason = {
+  build_failed: "build_failed",
+  bench_failed: "bench_failed",
+  bench_mismatch: "bench_mismatch",
+  datagen_failed: "datagen_failed",
+  chunk_invalid: "chunk_invalid",
+  file_failed: "file_failed",
+} as const;
+
+/**
+ * Why a worker is shut out of a Datagen run, until it restarts or someone retries it.
+ */
+export interface DatagenBlock {
+  detail: string | null;
+  expected: number | null;
+  file: string | null;
+  owner: string;
+  reason: DatagenBlockReason;
+  reported: number[] | null;
+  since: string;
+  worker: string;
+  worker_id: string;
+}
+
+/**
+ * The end of what a failed build, bench or datagen printed, at most 64 KB.
+ */
+export interface DatagenLog {
+  log: string;
+}
+
+/**
+ * Why the instance paused a Datagen run by itself. Stored as text, so a new reason
+ * needs no migration.
+ */
+export type DatagenPauseReason = (typeof DatagenPauseReason)[keyof typeof DatagenPauseReason];
+
+export const DatagenPauseReason = {
+  training_data_cap: "training_data_cap",
+} as const;
+
+/**
+ * A side's Network, or a Datagen run's, by the hash the test or run was created with.
+ * Its name is the Network's own, from its Engine.
+ */
+export interface TestNetwork {
+  name: string;
+  sha256: string;
+}
+
+/**
+ * One side's Revision: the ref as typed and the commit it was pinned to.
+ */
+export interface Revision {
+  bench: number | null;
+  bench_typed: boolean;
+  ref: string;
+  sha: string;
+}
+
+/**
+ * Work that has workers play an Engine's own self-play games, in Chunks, and keeps
+ * their positions as Training data. It is scheduled like a Test but is not one.
+ */
+export interface DatagenRun {
+  actions: DatagenAction[];
+  author: string;
+  blocks: DatagenBlock[];
+  build_profile: string;
+  chunks: number;
+  created_at: string;
+  data_bytes: number;
+  data_deleted: boolean;
+  engine: string;
+  eta_seconds: number | null;
+  extra_args: string;
+  finished_at: string | null;
+  games: number;
+  games_per_chunk: number;
+  id: number;
+  network: TestNetwork | null;
+  pause_reason: DatagenPauseReason | null;
+  positions: number;
+  priority: number;
+  revision: Revision;
+  state: TestState;
+  target_positions: number;
+  throughput: number;
+  workers: number;
+}
+
+export interface DatagenRunControlData {
+  by: string;
+  run: DatagenRun;
+  url: string;
+}
+
+/**
+ * A Datagen run to create: an Engine, by slug, one Revision of it, and how many
+ * positions its Training data should reach.
+ */
+export interface DatagenRunCreate {
+  bench?: number | null;
+  build_profile?: string | null;
+  engine: string;
+  extra_args?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  games_per_chunk?: number;
+  network?: string | null;
+  /**
+   * @minimum -1000
+   * @maximum 1000
+   */
+  priority?: number;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\s-]\S*$
+   */
+  ref: string;
+  /**
+   * @minimum 1
+   * @maximum 100000000000
+   */
+  target_positions: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  throughput?: number;
+}
+
+export interface DatagenRunEventData {
+  run: DatagenRun;
+  url: string;
+}
+
+export interface DatagenRunCreatedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.created";
+}
+
+/**
+ * It reached its target.
+ */
+export interface DatagenRunFinishedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.finished";
+}
+
+export interface DatagenRunPage {
+  items: DatagenRun[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface DatagenRunPausedData {
+  by: string | null;
+  reason: DatagenPauseReason | null;
+  run: DatagenRun;
+  url: string;
+}
+
+/**
+ * Someone paused it, or the instance did.
+ */
+export interface DatagenRunPausedEnvelope {
+  data: DatagenRunPausedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.paused";
+}
+
+/**
+ * A worker was Blocked from the run.
+ */
+export interface DatagenRunProblemData {
+  problem: "worker_blocked";
+  reason: DatagenBlockReason;
+  run: DatagenRun;
+  url: string;
+  worker: string;
+}
+
+export interface DatagenRunProblemEnvelope {
+  data: DatagenRunProblemData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.problem";
+}
+
+export interface DatagenRunResumedEnvelope {
+  data: DatagenRunControlData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.resumed";
+}
+
+/**
+ * Its first Chunk was accepted.
+ */
+export interface DatagenRunStartedEnvelope {
+  data: DatagenRunEventData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.started";
+}
+
+export type DatagenRunStoppedDataAction =
+  (typeof DatagenRunStoppedDataAction)[keyof typeof DatagenRunStoppedDataAction];
+
+export const DatagenRunStoppedDataAction = {
+  finish: "finish",
+  cancel: "cancel",
+} as const;
+
+export interface DatagenRunStoppedData {
+  action: DatagenRunStoppedDataAction;
+  by: string;
+  run: DatagenRun;
+  url: string;
+}
+
+/**
+ * Someone finished it short of its target or cancelled it.
+ */
+export interface DatagenRunStoppedEnvelope {
+  data: DatagenRunStoppedData;
+  id: string;
+  instance_url: string;
+  timestamp: string;
+  type: "datagen_run.stopped";
+}
+
+/**
+ * The settings a Datagen run may change until it ends. Its games per Chunk never do.
+ * Each applies from the run's next Batch, but the target at once: a run that already has
+ * that many positions finishes. Only approvers may change its priority or throughput.
+ */
+export interface DatagenRunUpdate {
+  extra_args?: string | null;
+  priority?: number | null;
+  target_positions?: number | null;
+  throughput?: number | null;
+}
+
+/**
+ * A Datagen run changed, as when a Chunk of it was accepted.
+ */
+export interface DatagenRunUpdated {
+  run: DatagenRun;
+  type: "datagen_run.updated";
 }
 
 /**
@@ -1065,6 +1366,9 @@ export interface Engine {
   archived_at: string | null;
   build_profiles: BuildProfile[];
   credential_set_at: string | null;
+  datagen_build_profile: string | null;
+  datagen_command: string | null;
+  datagen_extra_args: string;
   default_base_ref: string;
   forks: Fork[];
   name: string;
@@ -1287,9 +1591,14 @@ export interface EnginePage {
 
 /**
  * The settings to change; those left out stay. A new slug leaves the old one leading
- * to the Engine. A new repo URL is cloned before it is saved.
+ * to the Engine. A new repo URL is cloned before it is saved. `datagen_command` null
+ * takes no more Datagen runs, and `datagen_build_profile` null leaves them the default
+ * Build profile.
  */
 export interface EngineUpdate {
+  datagen_build_profile?: string | null;
+  datagen_command?: string | null;
+  datagen_extra_args?: string | null;
   default_base_ref?: string | null;
   name?: string | null;
   reference_nps?: number | null;
@@ -1368,6 +1677,9 @@ export interface InstanceSettings {
   pgn_max_mb: number | null;
   pgn_retention_days: number | null;
   public_view: boolean;
+  training_data_cap_mb: number;
+  training_data_max_mb: number | null;
+  training_data_retention_days: number | null;
 }
 
 export interface InstanceSettingsUpdate {
@@ -1381,6 +1693,9 @@ export interface InstanceSettingsUpdate {
   pgn_max_mb?: number | null;
   pgn_retention_days?: number | null;
   public_view?: boolean | null;
+  training_data_cap_mb?: number | null;
+  training_data_max_mb?: number | null;
+  training_data_retention_days?: number | null;
 }
 
 /**
@@ -1438,12 +1753,14 @@ export const Role = {
 export interface Invite {
   created_at: string;
   created_by: string;
+  datagen_permission: boolean;
   expires_at: string;
   id: number;
   role: Role;
 }
 
 export interface InviteCreate {
+  datagen_permission?: boolean;
   /**
    * @minimum 1
    * @maximum 365
@@ -1476,7 +1793,7 @@ export const UserStatus = {
 } as const;
 
 /**
- * A member's contribution: the games their workers finished, by the time of each
+ * A member's contribution: the Test games their workers finished, by the time of each
  * Batch's latest report, and what they made.
  */
 export interface LeaderboardRow {
@@ -1571,6 +1888,7 @@ export interface NewApiToken {
 export interface NewInvite {
   created_at: string;
   created_by: string;
+  datagen_permission: boolean;
   expires_at: string;
   id: number;
   link: string;
@@ -1599,6 +1917,13 @@ export const WebhookEventType = {
   testpaused: "test.paused",
   testresumed: "test.resumed",
   testproblem: "test.problem",
+  datagen_runcreated: "datagen_run.created",
+  datagen_runstarted: "datagen_run.started",
+  datagen_runfinished: "datagen_run.finished",
+  datagen_runstopped: "datagen_run.stopped",
+  datagen_runpaused: "datagen_run.paused",
+  datagen_runresumed: "datagen_run.resumed",
+  datagen_runproblem: "datagen_run.problem",
   workerdisabled: "worker.disabled",
   workerenabled: "worker.enabled",
   workeroffline: "worker.offline",
@@ -1868,16 +2193,6 @@ export interface ResultsPoint {
   sprt_elo: Interval | null;
 }
 
-/**
- * One side's Revision: the ref as typed and the commit it was pinned to.
- */
-export interface Revision {
-  bench: number | null;
-  bench_typed: boolean;
-  ref: string;
-  sha: string;
-}
-
 export interface SetupRequest {
   /**
    * @minLength 8
@@ -2036,15 +2351,6 @@ export const TestAction = {
   cancel: "cancel",
   delete: "delete",
 } as const;
-
-/**
- * A side's Network, by the hash the test was created with. Its name is the
- * Network's own, from its Engine.
- */
-export interface TestNetwork {
-  name: string;
-  sha256: string;
-}
 
 /**
  * A test's Book as it was when the test was created.
@@ -2418,6 +2724,7 @@ export interface TokenContribution {
 }
 
 export interface User {
+  datagen_permission: boolean;
   role: Role;
   status: UserStatus;
   username: string;
@@ -2489,8 +2796,8 @@ export interface WorkerRow {
 }
 
 /**
- * A user page: their Leaderboard row, contribution per worker token, their workers
- * and the Engines they own.
+ * A user page: their Leaderboard row, positions generated, contribution per worker
+ * token, their workers and the Engines they own.
  */
 export interface UserProfile {
   active_workers: number;
@@ -2502,6 +2809,7 @@ export interface UserProfile {
   games_per_day: number[];
   joined_at: string;
   owned_engines: OwnedEngine[];
+  positions: number;
   role: Role;
   status: UserStatus;
   tests: number;
@@ -2523,6 +2831,7 @@ export const UserUpdateStatus = {
  * worker and API tokens; its running tests carry on.
  */
 export interface UserUpdate {
+  datagen_permission?: boolean | null;
   role?: Role | null;
   status?: UserUpdateStatus;
 }
@@ -2547,8 +2856,8 @@ export const VerdictFilter = {
 } as const;
 
 /**
- * An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
- * events only; empty means any.
+ * An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`
+ * events, and its test-type filter to `test.*` events only; empty means any.
  */
 export interface Webhook {
   auto_disabled_at: string | null;
@@ -2900,6 +3209,26 @@ export type UploadBookParams = {
   variant: BookVariant;
   plies?: number | null;
   filename?: string | null;
+};
+
+export type ListDatagenRunsParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+};
+
+export type ListDatagenRunAuditEntriesParams = {
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListEnginesParams = {

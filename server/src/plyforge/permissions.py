@@ -1,6 +1,6 @@
 """Who may do what. Roles stack: an admin is an approver, and an approver a member."""
 
-from plyforge.models import Book, DisableLevel, Engine, Role, Test, User
+from plyforge.models import Book, DatagenRun, DisableLevel, Engine, Role, Test, User
 
 _RANK = {Role.MEMBER: 0, Role.APPROVER: 1, Role.ADMIN: 2}
 
@@ -21,16 +21,27 @@ def may_set_scheduling(user: User) -> bool:
     return has_role(user, Role.APPROVER)
 
 
-def may_control(user: User, test: Test) -> bool:
-    """Pause, resume, finish, cancel, edit or delete: the test's author, or an approver."""
-    return test.author_id == user.id or has_role(user, Role.APPROVER)
+def may_generate_data(user: User) -> bool:
+    """The datagen permission, to create Datagen runs, resume them and raise their targets,
+    beside `may_control` for a run that exists. Approvers and admins always have it, and
+    a member while an admin grants it."""
+    return user.datagen_permission or has_role(user, Role.APPROVER)
 
 
-def may_retry(user: User, test: Test) -> bool:
-    """Retry a worker Blocked from the test: whoever may control it, or an Owner of
-    either side's Engine, who knows whether its build is fixed."""
-    owners = test.dev_engine.owner_ids | test.base_engine.owner_ids
-    return may_control(user, test) or user.id in owners
+def may_control(user: User, work: Test | DatagenRun) -> bool:
+    """Pause, resume, finish, cancel, edit or delete, or delete a Datagen run's Training
+    data: its author, or an approver."""
+    return work.author_id == user.id or has_role(user, Role.APPROVER)
+
+
+def may_retry(user: User, work: Test | DatagenRun) -> bool:
+    """Retry a worker Blocked from the test or Datagen run: whoever may control it, or an
+    Owner of its Engine, either side's for a test, who knows whether its build is fixed."""
+    if isinstance(work, DatagenRun):
+        owners = work.engine.owner_ids
+    else:
+        owners = work.dev_engine.owner_ids | work.base_engine.owner_ids
+    return may_control(user, work) or user.id in owners
 
 
 def may_retry_worker(user: User, owner_id: int) -> bool:

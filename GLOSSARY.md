@@ -72,7 +72,7 @@ The page ranking every member by the Test games their workers finished over the 
 _Avoid_: Users list, contributors page
 
 **Invite**:
-A single-use link from an admin that lets one person join with a chosen role, without waiting for approval.
+A single-use link from an admin that lets one person join with a chosen role, and the Datagen permission if the admin includes it, without waiting for approval.
 _Avoid_: Invitation code, referral
 
 **Audit log**:
@@ -80,7 +80,7 @@ The instance-wide record of who changed what and when, which approvers and admin
 _Avoid_: Activity feed, event log
 
 **History**:
-The collapsed section of a test's page listing that test's audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and its Verdict. It includes what the test's author and the instance did, which the audit log leaves out.
+The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, how it Ended, such as with a Verdict, and its PGNs or Training data being deleted. It includes what its author and the instance did, which the audit log leaves out.
 _Avoid_: Timeline, changelog (and not the results history behind the charts)
 
 ### Engines
@@ -139,11 +139,11 @@ Of a Test or Datagen run, waiting for a worker to take a Batch of it: newly crea
 _Avoid_: Waiting, pending (in the UI)
 
 **Paused**:
-Of a Test or Datagen run, held by someone until resumed: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
+Of a Test or Datagen run, held by someone, or for a Datagen run by the Training data cap, until someone resumes it: its workers stop at their next report, keeping the pairs or Chunks they reported, and it is offered no Batches. Resuming makes it Queued again.
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
-Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports already in flight still count; unlike finishing it by hand, it marks it as stopped short.
+Of a Test or Datagen run, ended early by someone, or for a Datagen run by a restore that lost its Training data, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
 _Avoid_: Aborted, killed
 
 **Ended**:
@@ -249,14 +249,22 @@ _Avoid_: Pruned, expired
 Work that has workers play an Engine's own self-play games with one Network and keep the positions they search as Training data, until a target number of positions is reached. It is scheduled alongside Tests but is not one.
 _Avoid_: Datagen test, data job
 
+**Datagen permission**:
+What a member needs to create Datagen runs, resume them and raise their targets: an admin grants or revokes it on their account, or includes it in their Invite; approvers and admins always have it. An author who loses it may still wind their runs down: pause, finish or cancel them, or lower their targets.
+_Avoid_: Datagen role, trainer
+
 **Training data**:
 The positions, with their search scores and game results, that a Datagen run produces, kept on the instance for its author to train the next Network on.
 _Avoid_: Dataset, FENs
+
+**Training data deleted**:
+Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended, or Training data retention does, or a restore from a backup that left it out, which also cancels a run still going.
+_Avoid_: Pruned, purged
 
 **Chunk**:
 A set number of games of a Datagen run, played by one engine thread from one seed. It counts only once it is complete; an unfinished Chunk is played again from the same seed, which gives the same games.
 _Avoid_: Shard, part
 
 **Training data retention**:
-The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data that, once reached, pauses Datagen runs instead of deleting anything. A Datagen run that is still going never loses its data.
+The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data, always set, that once reached pauses Datagen runs instead of deleting anything, until space is freed or the cap raised and someone resumes them. A Datagen run that is still going never loses its data to them.
 _Avoid_: Data quota, cleanup

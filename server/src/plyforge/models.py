@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     MetaData,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
@@ -27,6 +28,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from plyforge import stats
+from plyforge.fairness import WorkId, WorkKind
 from plyforge_protocol import PairResults
 
 NAMING_CONVENTION = {
@@ -79,6 +81,18 @@ def _enum(cls: type[enum.StrEnum], name: str) -> Enum:
     return Enum(cls, name=name, values_callable=lambda members: [m.value for m in members])
 
 
+def _text_enum(cls: type[enum.StrEnum]) -> Enum:
+    """A text column holding the enum's values, without a Postgres enum type, so values
+    can be added without a migration."""
+    return Enum(
+        cls,
+        native_enum=False,
+        create_constraint=False,
+        length=64,
+        values_callable=lambda members: [m.value for m in members],
+    )
+
+
 class InstanceState(Base):
     """The single row of instance-wide secrets created on first start."""
 
@@ -89,6 +103,9 @@ class InstanceState(Base):
     session_secret: Mapped[bytes] = mapped_column(LargeBinary)
     # Keyed hash of the current one-time setup token; None once an admin exists.
     setup_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # A new one at each restore of a backup, None before the first. Training data that grows
+    # on after a restore may differ from what it grew into before.
+    restore_id: Mapped[uuid.UUID | None]
 
 
 class InstanceSettings(Base):
@@ -125,6 +142,13 @@ class InstanceSettings(Base):
     # oldest closed tests' first.
     pgn_retention_days: Mapped[int | None]
     pgn_max_mb: Mapped[int | None]
+    # Training data retention, as for PGNs: the days an ended Datagen run's is kept, and
+    # the MB (MiB) that all of it is kept within by deleting the oldest ended runs' first.
+    training_data_retention_days: Mapped[int | None]
+    training_data_max_mb: Mapped[int | None]
+    # The MB (MiB) of Training data at which Datagen runs are paused. A start sets it from
+    # the disk's free space if it isn't set yet, which 0 stands for.
+    training_data_cap_mb: Mapped[int] = mapped_column(default=0, server_default=text("0"))
 
 
 # The name NAMING_CONVENTION gives the unique constraint on `User.github_id`.
@@ -150,6 +174,9 @@ class User(Base):
     github_login: Mapped[str | None] = mapped_column(String(39))
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     status: Mapped[UserStatus] = mapped_column(_enum(UserStatus, "user_status"))
+    # Whether an admin granted it the datagen permission. Approvers and admins have the
+    # permission without it: see `permissions.may_generate_data`.
+    datagen_permission: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_at: Mapped[datetime]
 
 
@@ -174,6 +201,8 @@ class Invite(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
+    # Whether whoever joins by it is granted the datagen permission.
+    datagen_permission: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
     expires_at: Mapped[datetime]
@@ -221,6 +250,11 @@ class Engine(Base):
     # The repo URL the credential was set for. It is only ever sent to that URL's
     # scheme, host and port, even if the repo moves while it is being set.
     credential_repo_url: Mapped[str | None] = mapped_column(String(2048))
+    # How workers run its own datagen, and the arguments that fill the template's
+    # `{extra}` unless a run gives its own (`plyforge_protocol.datagen`). None takes no
+    # Datagen runs.
+    datagen_command: Mapped[str | None] = mapped_column(Text)
+    datagen_extra_args: Mapped[str] = mapped_column(Text, server_default="")
 
     build_profiles: Mapped[list[BuildProfile]] = relationship(
         order_by="BuildProfile.id", lazy="selectin", cascade="all, delete-orphan"
@@ -256,6 +290,11 @@ class Engine(Base):
     @property
     def profile_names(self) -> frozenset[str]:
         return frozenset(profile.name for profile in self.build_profiles)
+
+    @property
+    def datagen_build_profile(self) -> BuildProfile | None:
+        """The Build profile chosen for its Datagen runs; None leaves them its default one."""
+        return next((p for p in self.build_profiles if p.is_datagen_default), None)
 
     def defaults_for(self, test_type: TestType) -> EngineDefaults | None:
         return next((row for row in self.defaults if row.type == test_type), None)
@@ -319,12 +358,20 @@ class BuildProfile(Base):
             unique=True,
             postgresql_where=text("is_default"),
         ),
+        Index(
+            "uq_build_profiles_one_datagen_default",
+            "engine_id",
+            unique=True,
+            postgresql_where=text("is_datagen_default"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(64))
     is_default: Mapped[bool]
+    # Whether its Engine's Datagen runs build it unless they say otherwise.
+    is_datagen_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Where `make` runs, relative to the repository root.
     build_dir: Mapped[str] = mapped_column(String(255))
     # The make targets it builds, in order, such as `profile-build`; empty builds make's
@@ -567,6 +614,32 @@ def states_allowing(action: TestAction) -> frozenset[TestState]:
     return frozenset(state for state, actions in ACTIONS.items() if action in actions)
 
 
+class DatagenAction(enum.StrEnum):
+    """What someone may do to a Datagen run from its page, as `TestAction` for a test.
+    `edit` changes its target and extra arguments too."""
+
+    PAUSE = "pause"
+    RESUME = "resume"
+    EDIT = "edit"
+    FINISH = "finish"
+    CANCEL = "cancel"
+    DELETE_TRAINING_DATA = "delete_training_data"
+
+
+# The actions each state allows a run, in the order its page shows them: a test's, but that
+# it is never deleted. Once it has ended, its Training data may be.
+DATAGEN_ACTIONS: dict[TestState, tuple[DatagenAction, ...]] = {
+    state: (DatagenAction.DELETE_TRAINING_DATA,)
+    if state in CLOSED_STATES
+    else tuple(DatagenAction(action.value) for action in actions if action != TestAction.DELETE)
+    for state, actions in ACTIONS.items()
+}
+
+
+def states_allowing_datagen(action: DatagenAction) -> frozenset[TestState]:
+    return frozenset(state for state, actions in DATAGEN_ACTIONS.items() if action in actions)
+
+
 class Verdict(enum.StrEnum):
     """How an SPRT ended: its LLR crossed the upper bound (passed) or the lower (failed)."""
 
@@ -742,6 +815,11 @@ class Test(Base):
     )
     # An SPSA test's parameters, schedule and current values; None for other types.
     spsa: Mapped[SpsaState | None] = relationship(lazy="selectin")
+
+    @property
+    def work(self) -> WorkId:
+        """The test, as the fairness rule knows it."""
+        return WorkId(WorkKind.TEST, self.id)
 
     @property
     def game_threads(self) -> int:
@@ -992,6 +1070,11 @@ class Batch(Base):
     )
 
     @property
+    def work(self) -> WorkId:
+        """What it was leased from, as the fairness rule knows it."""
+        return WorkId(WorkKind.TEST, self.test_id)
+
+    @property
     def results(self) -> PairResults:
         """The finished pairs of its latest report."""
         return PairResults(
@@ -1132,6 +1215,158 @@ class SpsaSample(Base):
     theta: Mapped[list[float]] = mapped_column(ARRAY(Float))
 
 
+class DatagenPauseReason(enum.StrEnum):
+    """Why the instance paused a Datagen run by itself. Stored as text, so a new reason
+    needs no migration."""
+
+    TRAINING_DATA_CAP = "training_data_cap"
+
+
+class DatagenRun(Base):
+    """A Datagen run. Like a Test it shares workers by priority and throughput, and it goes
+    through the same states, but it plays Chunks of the Engine's own self-play games.
+
+    A Chunk not yet accepted has no row: its seed follows from the run and its index
+    (`plyforge.chunks`). The run's Training data is one file under the instance's `/data`,
+    of which only the first `data_bytes` count (`plyforge.training_data`).
+    """
+
+    __tablename__ = "datagen_runs"
+    __table_args__ = (
+        CheckConstraint("throughput > 0", name="throughput_positive"),
+        CheckConstraint("games_per_chunk > 0", name="games_per_chunk_positive"),
+        # Its Network is one of its own Engine's.
+        ForeignKeyConstraint(
+            ["engine_id", "network_sha256"],
+            ["networks.engine_id", "networks.sha256"],
+            name="fk_datagen_runs_network_networks",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    state: Mapped[TestState] = mapped_column(_enum(TestState, "test_state"))
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    priority: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    throughput: Mapped[int] = mapped_column(default=100, server_default=text("100"))
+
+    engine_id: Mapped[int] = mapped_column(ForeignKey("engines.id"))
+    profile_id: Mapped[int] = mapped_column(ForeignKey("build_profiles.id"))
+    ref: Mapped[str] = mapped_column(String(255))
+    sha: Mapped[str] = mapped_column(String(40))
+    # Snapshots taken when the run was created, as a Test's are: the Build profile's name,
+    # where the commit is fetched from, how it builds, as a `BuildSnapshot`, and the
+    # Engine's command template.
+    profile_name: Mapped[str] = mapped_column(String(64))
+    repo_url: Mapped[str] = mapped_column(String(2048))
+    build: Mapped[dict[str, JsonValue]] = mapped_column(JSONB)
+    command: Mapped[str] = mapped_column(Text)
+    extra_args: Mapped[str] = mapped_column(Text)
+    # The node count its `bench` must give; None when nobody typed one and the Build
+    # profile doesn't check it against the commit.
+    bench: Mapped[int | None]
+    bench_typed: Mapped[bool]
+    network_sha256: Mapped[str | None] = mapped_column(String(64))
+
+    # It finishes once its accepted Chunks hold this many positions.
+    target_positions: Mapped[int] = mapped_column(BigInteger)
+    games_per_chunk: Mapped[int]
+    # What its accepted Chunks add up to. `data_bytes` is the committed length of its
+    # Training data's file, which may be longer while a Chunk is being appended, and 0 once
+    # the Training data is deleted.
+    chunks: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    games: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    positions: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    data_bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    # When its Training data was deleted, after which it takes no more Chunks.
+    data_deleted_at: Mapped[datetime | None]
+    # Why the instance paused it; None when someone did, and once it is resumed or ends.
+    pause_reason: Mapped[DatagenPauseReason | None] = mapped_column(_text_enum(DatagenPauseReason))
+
+    author: Mapped[User] = relationship(lazy="selectin")
+    engine: Mapped[Engine] = relationship(lazy="selectin")
+    network: Mapped[Network | None] = relationship(
+        primaryjoin="and_(Network.engine_id == foreign(DatagenRun.engine_id), "
+        "Network.sha256 == foreign(DatagenRun.network_sha256))",
+        viewonly=True,
+        lazy="selectin",
+    )
+    blocks: Mapped[list[DatagenBlock]] = relationship(
+        lazy="selectin", viewonly=True, order_by="DatagenBlock.created_at"
+    )
+
+    @property
+    def work(self) -> WorkId:
+        """The run, as the fairness rule knows it."""
+        return WorkId(WorkKind.DATAGEN, self.id)
+
+
+# A Test's Batches and Datagen runs' share their IDs, so an ID names one Batch, whichever
+# kind it is, and the higher of two is the newer.
+BATCH_IDS = Sequence("batches_id_seq")
+
+
+class DatagenBatch(Base):
+    """Chunks of a Datagen run leased to a worker, on all its CPUs, to play one per thread
+    at a time."""
+
+    __tablename__ = "datagen_batches"
+
+    id: Mapped[int] = mapped_column(
+        BATCH_IDS, server_default=BATCH_IDS.next_value(), primary_key=True
+    )
+    run_id: Mapped[int] = mapped_column(ForeignKey("datagen_runs.id"), index=True)
+    worker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workers.id"), index=True)
+    # The indexes of the Chunks leased, how many of them it had accepted, and the positions
+    # in those: a user page adds them up, and a run may have tens of thousands of Chunks.
+    chunks: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    chunks_accepted: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    positions: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    # As a Test's Batch has them.
+    lane_threads: Mapped[int]
+    lane_cpus: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    superseded: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    created_at: Mapped[datetime]
+    lease_expires_at: Mapped[datetime]
+    # When its latest report or Chunk arrived; None until the first.
+    reported_at: Mapped[datetime | None]
+    ended: Mapped[BatchEnd | None] = mapped_column(_enum(BatchEnd, "batch_end"))
+
+    @property
+    def work(self) -> WorkId:
+        """What it was leased from, as the fairness rule knows it."""
+        return WorkId(WorkKind.DATAGEN, self.run_id)
+
+
+class DatagenChunk(Base):
+    """A Chunk whose games are in its run's Training data."""
+
+    __tablename__ = "datagen_chunks"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("datagen_runs.id"), primary_key=True)
+    index: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    # The Batch it was played in.
+    batch_id: Mapped[int] = mapped_column(ForeignKey("datagen_batches.id"), index=True)
+    positions: Mapped[int]
+    bytes: Mapped[int]
+    accepted_at: Mapped[datetime]
+
+
+class DatagenBlockReason(enum.StrEnum):
+    """Why a worker is Blocked from a Datagen run. Stored as text, so a new reason needs no
+    migration."""
+
+    BUILD_FAILED = "build_failed"
+    BENCH_FAILED = "bench_failed"
+    BENCH_MISMATCH = "bench_mismatch"
+    # Its datagen exited with another status than 0, or wrote no file.
+    DATAGEN_FAILED = "datagen_failed"
+    # It uploaded a Chunk that fails the instance's checks.
+    CHUNK_INVALID = "chunk_invalid"
+    FILE_FAILED = "file_failed"
+
+
 class BlockReason(enum.StrEnum):
     BENCH_MISMATCH = "bench_mismatch"
     BENCH_FAILED = "bench_failed"
@@ -1180,6 +1415,32 @@ class TestBlock(Base):
     created_at: Mapped[datetime]
 
 
+class DatagenBlock(Base):
+    """A worker shut out of one Datagen run until it restarts or someone retries it.
+
+    A bench mismatch records the bench expected and the one each thread reported; a failed
+    build, bench or datagen, what went wrong and the end of its output; a Chunk that fails
+    the instance's checks, which Chunk and why; a file the worker couldn't fetch or verify,
+    its SHA-256 and what went wrong.
+    """
+
+    __tablename__ = "datagen_blocks"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("datagen_runs.id"), primary_key=True)
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workers.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    reason: Mapped[DatagenBlockReason] = mapped_column(_text_enum(DatagenBlockReason))
+    expected: Mapped[int | None]
+    reported: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    detail: Mapped[str | None] = mapped_column(Text)
+    log: Mapped[str | None] = mapped_column(Text)
+    file: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    worker: Mapped[Worker] = relationship(lazy="joined")
+
+
 class AuditAction(enum.StrEnum):
     """What an audit entry records. Stored as text, so a new action needs no migration."""
 
@@ -1194,6 +1455,16 @@ class AuditAction(enum.StrEnum):
     TEST_WORKER_BLOCKED = "test.worker_blocked"
     TEST_WORKER_UNBLOCKED = "test.worker_unblocked"
     TEST_PGNS_DELETED = "test.pgns_deleted"
+    DATAGEN_RUN_CREATED = "datagen_run.created"
+    DATAGEN_RUN_PAUSED = "datagen_run.paused"
+    DATAGEN_RUN_RESUMED = "datagen_run.resumed"
+    DATAGEN_RUN_EDITED = "datagen_run.edited"
+    # By someone, or at its target by the instance.
+    DATAGEN_RUN_FINISHED = "datagen_run.finished"
+    DATAGEN_RUN_CANCELLED = "datagen_run.cancelled"
+    DATAGEN_RUN_WORKER_BLOCKED = "datagen_run.worker_blocked"
+    DATAGEN_RUN_WORKER_UNBLOCKED = "datagen_run.worker_unblocked"
+    DATAGEN_RUN_TRAINING_DATA_DELETED = "datagen_run.training_data_deleted"
     ENGINE_CREATED = "engine.created"
     ENGINE_EDITED = "engine.edited"
     ENGINE_ARCHIVED = "engine.archived"
@@ -1223,6 +1494,8 @@ class AuditAction(enum.StrEnum):
     USER_APPROVED = "user.approved"
     USER_REJECTED = "user.rejected"
     USER_ROLE_CHANGED = "user.role_changed"
+    USER_DATAGEN_GRANTED = "user.datagen_granted"
+    USER_DATAGEN_REVOKED = "user.datagen_revoked"
     USER_DEACTIVATED = "user.deactivated"
     USER_REACTIVATED = "user.reactivated"
     USER_PASSWORD_RESET_CREATED = "user.password_reset_created"  # noqa: S105  # an action, not a secret
@@ -1269,6 +1542,7 @@ class AuditSubject(enum.StrEnum):
     """The kind of thing an audit entry is about."""
 
     TEST = "test"
+    DATAGEN_RUN = "datagen_run"
     ENGINE = "engine"
     INSTANCE = "instance"
     USER = "user"
@@ -1279,18 +1553,6 @@ class AuditSubject(enum.StrEnum):
     BOOK = "book"
     NETWORK = "network"
     WEBHOOK = "webhook"
-
-
-def _text_enum(cls: type[enum.StrEnum]) -> Enum:
-    """A text column holding the enum's values, without a Postgres enum type, so values
-    can be added without a migration."""
-    return Enum(
-        cls,
-        native_enum=False,
-        create_constraint=False,
-        length=64,
-        values_callable=lambda members: [m.value for m in members],
-    )
 
 
 class AuditEntry(Base):
@@ -1344,6 +1606,18 @@ class WebhookEventType(enum.StrEnum):
     TEST_RESUMED = "test.resumed"
     # A worker was Blocked from it, which may show its "Build failing" badge.
     TEST_PROBLEM = "test.problem"
+    DATAGEN_RUN_CREATED = "datagen_run.created"
+    # Its first Chunk was accepted.
+    DATAGEN_RUN_STARTED = "datagen_run.started"
+    # It reached its target, also by an edit that lowered it.
+    DATAGEN_RUN_FINISHED = "datagen_run.finished"
+    # Someone finished it short of its target or cancelled it.
+    DATAGEN_RUN_STOPPED = "datagen_run.stopped"
+    # By someone, or by the instance when Training data reached its cap.
+    DATAGEN_RUN_PAUSED = "datagen_run.paused"
+    DATAGEN_RUN_RESUMED = "datagen_run.resumed"
+    # A worker was Blocked from it.
+    DATAGEN_RUN_PROBLEM = "datagen_run.problem"
     WORKER_DISABLED = "worker.disabled"
     WORKER_ENABLED = "worker.enabled"
     # Not seen past the instance's inactive threshold.
@@ -1355,7 +1629,9 @@ class WebhookEventType(enum.StrEnum):
 # The types a webhook may subscribe to: all but the test event.
 SUBSCRIBABLE_EVENTS = tuple(t for t in WebhookEventType if t != WebhookEventType.WEBHOOK_TEST)
 # What a new webhook is told of unless it says otherwise.
-DEFAULT_EVENTS = tuple(t for t in SUBSCRIBABLE_EVENTS if t.value.startswith("test."))
+DEFAULT_EVENTS = tuple(
+    t for t in SUBSCRIBABLE_EVENTS if t.value.startswith(("test.", "datagen_run."))
+)
 
 
 class WebhookFormat(enum.StrEnum):
@@ -1385,8 +1661,8 @@ class Webhook(Base):
     # `whsec_` and the base64 of the signing key. Kept as is: signing needs it.
     secret: Mapped[str] = mapped_column(String(100))
     event_types: Mapped[list[str]] = mapped_column(JSONB)
-    # Filters on `test.*` events, empty for any: the Engines (by ID) either side of the
-    # test uses, and the test types.
+    # Filters, empty for any: the Engines (by ID) that either side of a test, or a Datagen
+    # run, uses, and for `test.*` events only, the test types.
     engine_ids: Mapped[list[int]] = mapped_column(JSONB)
     test_types: Mapped[list[str]] = mapped_column(JSONB)
     enabled: Mapped[bool]

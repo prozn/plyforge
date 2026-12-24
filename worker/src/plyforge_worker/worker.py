@@ -8,7 +8,6 @@ the file cache, lives outside them, and `lanes` shares the CPUs out.
 import contextlib
 import gzip
 import logging
-import shutil
 import time
 from dataclasses import dataclass, field
 from importlib.metadata import version
@@ -20,6 +19,7 @@ import httpx2
 from plyforge_protocol import (
     BuildFailure,
     CpuSet,
+    DatagenBatch,
     Failure,
     FileFailure,
     Hello,
@@ -29,9 +29,11 @@ from plyforge_protocol import (
     Welcome,
     choose_compiler,
 )
+from plyforge_worker.batch_dirs import batch_dir, clear_batch_dirs
 from plyforge_worker.bench import bench_engines
 from plyforge_worker.builds import BuildError, EngineBuilds
-from plyforge_worker.delivery import BATCH_GONE, MAX_BACKOFF_SECONDS, deliver
+from plyforge_worker.datagen import DatagenLane
+from plyforge_worker.delivery import BATCH_GONE, MAX_BACKOFF_SECONDS, deliver, log_disabled
 from plyforge_worker.fastchess import FastchessBinary
 from plyforge_worker.files import DEFAULT_FILE_CACHE_BYTES, FileCache, FileError, file_cache_dir
 from plyforge_worker.games import GamesError, PairTally, Part, fastchess_command, play, tally_for
@@ -49,7 +51,6 @@ if TYPE_CHECKING:
         Batch,
         BatchOffer,
         BuildSpec,
-        Disabled,
         Perturbation,
         ReportReply,
         Side,
@@ -99,24 +100,6 @@ def _reported_pgn(runs: list[PgnRun], reported: set[int]) -> bytes | None:
     return gzip.compress(text.encode()) if text else None
 
 
-def _clear_fastchess_dirs(games: Path) -> None:
-    """Remove the directories fastchess played in under `games`, if any. One left behind
-    only takes space, never a reason to stop."""
-
-    def warn(_function: object, path: str, error: BaseException) -> None:
-        if not isinstance(error, FileNotFoundError):
-            logger.warning("Can't remove %s: %s", path, error)
-
-    shutil.rmtree(games, onexc=warn)
-
-
-def _log_disabled(disabled: Disabled, wait: float | None = None) -> None:
-    """Say that the instance disabled this worker, by whom and why, which only someone
-    re-enabling it there undoes."""
-    then = f"; asking again in {wait / 60:.0f} min" if wait is not None else ""
-    logger.warning("This worker is disabled by %s: %s%s", disabled.by, disabled.reason, then)
-
-
 def _log_idle(batch: Batch, part: Part, timing: RunTime) -> None:
     """Log how much of a fastchess run's slot time went unplayed: nothing for a run
     that took no time."""
@@ -142,20 +125,6 @@ def _compiled(compilers: Mapping[Side, UsedCompiler]) -> dict[str, UsedCompiler 
 def _listed(tools: Mapping[str, str]) -> str:
     """Tools and their versions, such as `git 2.53.0, gcc 15.2.0`."""
     return ", ".join(f"{name} {version}" for name, version in tools.items()) or "no tools"
-
-
-def _no_compiler(spec: BuildSpec, machine: Machine) -> str:
-    wanted = " or ".join(str(c) for c in spec.compilers)
-    flags = f" seeing {', '.join(spec.cpu_flags)}" if spec.cpu_flags else ""
-    return (
-        f"No accepted compiler: the Build profile wants {wanted}{flags}; this worker has "
-        f"{_listed(machine.capabilities.tools)}"
-    )
-
-
-def _games_root(home: Path) -> Path:
-    """Where fastchess plays, one directory per Batch, in the worker's home."""
-    return home / "games"
 
 
 @dataclass
@@ -284,6 +253,61 @@ class Shared:
         """The fastchess binary, the pinned release downloaded once for all Lanes."""
         return self._fastchess or await self._release.path()
 
+    async def build(
+        self,
+        spec: BuildSpec,
+        machine: Machine,
+        compiler: UsedCompiler | None,
+        files: Mapping[str, Path],
+    ) -> Path:
+        """Build an engine on `machine` with `compiler`, the first its Build profile accepts,
+        or raise BuildError, as when that is None: the machine has none of them. `files` is
+        where the Batch's files are, by SHA-256."""
+        if compiler is None:
+            wanted = " or ".join(str(c) for c in spec.compilers)
+            flags = f" seeing {', '.join(spec.cpu_flags)}" if spec.cpu_flags else ""
+            raise BuildError(
+                f"No accepted compiler: the Build profile wants {wanted}{flags}; this worker "
+                f"has {_listed(machine.capabilities.tools)}",
+                "",
+            )
+        tool = machine.toolchain.tools[compiler.compiler]
+        return await self.builds.build(spec, str(compiler), tool.make_vars, files)
+
+    async def fetch_files(
+        self, batch: Batch | DatagenBatch, stop: anyio.Event
+    ) -> dict[str, Path] | FileFailure:
+        """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
+        set: its test or Datagen run stopped or the lease ran out. A part-downloaded file is resumed
+        next time. Returns where each file is in the cache, empty when `stop` cut the
+        fetch short, or what went wrong if a file's hash didn't match or the instance
+        doesn't hold it; a transfer that breaks off is retried until it is done.
+        Raises InstanceProblem when the instance refuses the worker itself."""
+        paths: dict[str, Path] = {}
+        failure: FileFailure | None = None
+        refused: InstanceProblem | None = None
+        async with anyio.create_task_group() as tasks:
+
+            async def give_up_on_stop() -> None:
+                await stop.wait()
+                tasks.cancel_scope.cancel()
+
+            tasks.start_soon(give_up_on_stop)
+            try:
+                paths = await self.files.fetch(batch.files, self.instance)
+            except FileError as error:
+                logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
+                detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
+                failure = FileFailure(file=error.sha256, error=detail)
+            except InstanceProblem as problem:  # raised below, outside the task group
+                refused = problem
+            tasks.cancel_scope.cancel()
+        if refused is not None:
+            raise refused
+        if failure is not None:
+            return failure
+        return paths
+
 
 class Lane:
     """The CPUs one Batch is leased to: it fetches the Batch's files, builds and benches
@@ -398,7 +422,7 @@ class Lane:
         with self._shared.files.in_use(batch.files):
             files: dict[str, Path] = {}
             if batch.files:
-                fetched = await self._fetch_files(batch, stop)
+                fetched = await self._shared.fetch_files(batch, stop)
                 if isinstance(fetched, FileFailure):
                     await self._send_failure(batch, "file failure", fetched)
                     return False
@@ -437,7 +461,7 @@ class Lane:
             return False
         if not isinstance(reply, PlayBatch):
             if reply.disabled is not None:
-                _log_disabled(reply.disabled)
+                log_disabled(reply.disabled)
             logger.warning("Batch %d: not played; the instance said stop", batch.id)
             return False
         if stop.is_set():  # a report during the bench said the test is done
@@ -448,45 +472,37 @@ class Lane:
 
         # fastchess autosaves its tournament state where it runs: here, not wherever the
         # worker was started.
-        games_dir = _games_root(self._shared.home) / str(batch.id)
+        with batch_dir(self._shared.home, batch.id) as games_dir:
 
-        async def run(part: Part, pairs: PairTally) -> None:
-            """Play the part's pairs into `pairs`."""
-            pgn_runs = playing.pgn_runs
-            pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
-            if pgnout is not None:
-                pgn_runs.append((pairs, pgnout))
-            command = fastchess_command(
-                fastchess,
-                batch,
-                (dev, base),
-                reply.tc,
-                self._machine.syzygy,
-                book=None if batch.book is None else files[batch.book.sha256],
-                affinity=cpus,
-                part=part,
-                pgnout=pgnout,
-            )
-            timing = await play(
-                command,
-                part.pair_count,
-                pairs,
-                stop,
-                cpus=cpus,
-                cwd=games_dir,
-                clock=self._shared.run_clock,
-            )
-            _log_idle(batch, part, timing)
+            async def run(part: Part, pairs: PairTally) -> None:
+                """Play the part's pairs into `pairs`."""
+                pgn_runs = playing.pgn_runs
+                pgnout = self._pgnout(batch, len(pgn_runs)) if batch.save_pgns else None
+                if pgnout is not None:
+                    pgn_runs.append((pairs, pgnout))
+                command = fastchess_command(
+                    fastchess,
+                    batch,
+                    (dev, base),
+                    reply.tc,
+                    self._machine.syzygy,
+                    book=None if batch.book is None else files[batch.book.sha256],
+                    affinity=cpus,
+                    part=part,
+                    pgnout=pgnout,
+                )
+                timing = await play(
+                    command,
+                    part.pair_count,
+                    pairs,
+                    stop,
+                    cpus=cpus,
+                    cwd=games_dir,
+                    clock=self._shared.run_clock,
+                )
+                _log_idle(batch, part, timing)
 
-        _clear_fastchess_dirs(games_dir)
-        games_dir.mkdir(parents=True, exist_ok=True)
-        try:
             await playing.play_parts(run)
-        finally:
-            _clear_fastchess_dirs(games_dir)
-            # The last Lane to finish leaves no `games` behind.
-            with contextlib.suppress(OSError):
-                games_dir.parent.rmdir()
         return True
 
     async def _build_both(
@@ -517,12 +533,10 @@ class Lane:
         spec = batch.dev if side == "dev" else batch.base
         machine = self._machine
         compiler = choose_compiler(spec.compilers, machine.capabilities, spec.cpu_flags)
-        try:
-            if compiler is None:
-                raise BuildError(_no_compiler(spec, machine), "")
+        if compiler is not None:
             compilers[side] = compiler
-            tool = machine.toolchain.tools[compiler.compiler]
-            return await self._shared.builds.build(spec, str(compiler), tool.make_vars, files)
+        try:
+            return await self._shared.build(spec, machine, compiler, files)
         except BuildError as error:
             logger.error("Batch %d: %s build failed: %s\n%s", batch.id, side, error, error.log)
             failure = BuildFailure(
@@ -530,38 +544,6 @@ class Lane:
             )
         await self._send_failure(batch, "build failure", failure)
         return None
-
-    async def _fetch_files(self, batch: Batch, stop: anyio.Event) -> dict[str, Path] | FileFailure:
-        """Fetch the Batch's files into the file cache, giving up as soon as `stop` is
-        set: the test stopped or the lease ran out. A part-downloaded file is resumed
-        next time. Returns where each file is in the cache, empty when `stop` cut the
-        fetch short, or what went wrong if a file's hash didn't match or the instance
-        doesn't hold it; a transfer that breaks off is retried until it is done.
-        Raises InstanceProblem when the instance refuses the worker itself."""
-        paths: dict[str, Path] = {}
-        failure: FileFailure | None = None
-        refused: InstanceProblem | None = None
-        async with anyio.create_task_group() as tasks:
-
-            async def give_up_on_stop() -> None:
-                await stop.wait()
-                tasks.cancel_scope.cancel()
-
-            tasks.start_soon(give_up_on_stop)
-            try:
-                paths = await self._shared.files.fetch(batch.files, self._shared.instance)
-            except FileError as error:
-                logger.error("Batch %d: file %s failed: %s", batch.id, error.sha256, error)
-                detail = str(error).replace("\x00", "\ufffd")[:500] or "the download failed"
-                failure = FileFailure(file=error.sha256, error=detail)
-            except InstanceProblem as problem:  # raised below, outside the task group
-                refused = problem
-            tasks.cancel_scope.cancel()
-        if refused is not None:
-            raise refused
-        if failure is not None:
-            return failure
-        return paths
 
     async def _send_failure(self, batch: Batch, what: str, failure: Failure) -> None:
         """Tell the instance, which Blocks this worker from the test. The failure is sent
@@ -594,7 +576,7 @@ class Lane:
         if reply is not None:
             playing.accepted(finished, reply)
             if reply.disabled is not None:
-                _log_disabled(reply.disabled)
+                log_disabled(reply.disabled)
         return reply
 
 
@@ -683,9 +665,8 @@ class Worker:
         self._changed_machine = None
         self._uploader.wake()
         self._retry_after = welcome.retry_after
-        # A hello is a restart, with no Lane playing: any directory fastchess played
-        # in was left by a worker killed mid-Batch.
-        _clear_fastchess_dirs(_games_root(self._home))
+        # A hello is a restart, with no Lane playing.
+        clear_batch_dirs(self._home)
         logger.info("Said hello: %s", _listed(machine.capabilities.tools))
         return welcome
 
@@ -751,7 +732,7 @@ class Worker:
     async def _request_batch(self, free: CpuSet, playing: list[int]) -> BatchOffer:
         offer = await self._instance.request_batch(free, playing)
         if offer.disabled is not None:
-            _log_disabled(offer.disabled, offer.retry_after)
+            log_disabled(offer.disabled, offer.retry_after)
         return offer
 
     async def work_once(self) -> float | None:
@@ -767,9 +748,13 @@ class Worker:
         machine = await self._current_machine()
         self._update_if_due()
 
-        async def play(batch: Batch) -> None:
+        async def play(batch: Batch | DatagenBatch) -> None:
             # As last probed, which may be since the first Lane was leased.
-            await Lane(self._shared, self._machine or machine, batch.lane).play(batch)
+            latest = self._machine or machine
+            if isinstance(batch, DatagenBatch):
+                await DatagenLane(self._shared, latest, batch.lane).play(batch)
+            else:
+                await Lane(self._shared, latest, batch.lane).play(batch)
 
         async def step_due() -> bool:
             return self._update_due() is not None or await self._capabilities_changed()

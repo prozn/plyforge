@@ -15,6 +15,11 @@ export function profileNamed(engine: Engine, name: string | null): BuildProfile 
   );
 }
 
+/** The Build profile a Datagen run of the Engine builds unless it picks another. */
+export function datagenProfile(engine: Engine): BuildProfile | undefined {
+  return profileNamed(engine, engine.datagen_build_profile);
+}
+
 /** The Reference NPS a test snapshots from its Dev profile: the profile's, or the Engine's. */
 export function referenceNps(engine: Engine, profile: BuildProfile | undefined): number {
   return profile?.reference_nps ?? engine.reference_nps;

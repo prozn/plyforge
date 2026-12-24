@@ -45,3 +45,11 @@ export async function registerStub(page: Page): Promise<void> {
     expect(engine.ok()).toBe(true);
   }
 }
+
+/** Whether the page is no wider than the screen, so nothing scrolls sideways. */
+export async function expectToFitTheScreen(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+}

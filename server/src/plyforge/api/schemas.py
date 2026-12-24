@@ -21,6 +21,8 @@ from pydantic import (
 from plyforge.api.redaction import public_worker_name, short_commit_ref
 from plyforge.book_lifecycle import DefaultKind
 from plyforge.defaults import (
+    DEFAULT_PRIORITY,
+    DEFAULT_THROUGHPUT,
     ClonedPath,
     DraftOverrides,
     Hash,
@@ -29,6 +31,7 @@ from plyforge.defaults import (
     Priority,
     ProfileName,
     SettingPath,
+    Sha256,
     SidedSettings,
     Source,
     SpsaParameter,
@@ -44,6 +47,9 @@ from plyforge.models import (
     BookFormat,
     BookState,
     BookVariant,
+    DatagenAction,
+    DatagenBlockReason,
+    DatagenPauseReason,
     DeliveryState,
     DisableLevel,
     NetworkState,
@@ -64,12 +70,15 @@ from plyforge.stats import EloModel
 from plyforge_protocol import (
     DEFAULT_NETWORK_MAKE_VARIABLE,
     MAX_BENCH,
+    MAX_GAMES_PER_CHUNK,
     MAX_MAKE_TARGETS,
     MAX_MAKE_VARIABLES,
     AcceptedCompiler,
     BuildDir,
     Compiler,
     CpuFlag,
+    DatagenArguments,
+    DatagenCommand,
     DrawAdjudication,
     MakeTarget,
     MakeVariable,
@@ -111,6 +120,9 @@ class User(Model):
     role: Role
     # A pending account awaits an admin's approval and may do nothing else.
     status: UserStatus
+    # Whether an admin granted it the datagen permission, to create Datagen runs,
+    # resume them and raise their targets. Approvers and admins may without it.
+    datagen_permission: bool
 
 
 class Page[T](Model):
@@ -153,6 +165,7 @@ class UserUpdate(Model):
 
     role: Role | None = None
     status: Literal[UserStatus.ACTIVE, UserStatus.DEACTIVATED] | None = None
+    datagen_permission: bool | None = None
 
 
 class NewPasswordReset(Model):
@@ -175,6 +188,8 @@ class PasswordChange(Model):
 
 class InviteCreate(Model):
     role: Role = Role.MEMBER
+    # Grants whoever joins by it the datagen permission.
+    datagen_permission: bool = False
     expires_in_days: Annotated[int, Field(ge=1, le=365)] = 7
 
 
@@ -183,6 +198,7 @@ class Invite(Model):
 
     id: int
     role: Role
+    datagen_permission: bool
     created_by: str
     created_at: datetime
     expires_at: datetime
@@ -276,6 +292,13 @@ class InstanceSettings(Model):
     # oldest closed tests' first. A running test's PGNs are never deleted.
     pgn_retention_days: int | None
     pgn_max_mb: int | None
+    # Training data retention, each off when None: the same for ended Datagen runs' Training
+    # data. A run that is still going never loses any.
+    training_data_retention_days: int | None
+    training_data_max_mb: int | None
+    # Once all Training data takes this many MB (MiB), queued and running Datagen runs are
+    # paused, and none is resumed. It starts at half the disk's free space.
+    training_data_cap_mb: int
 
 
 class InstanceSettingsUpdate(Model):
@@ -293,6 +316,10 @@ class InstanceSettingsUpdate(Model):
     # Null switches that retention rule off; leaving it out keeps it as it is.
     pgn_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
     pgn_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
+    training_data_retention_days: Annotated[int, Field(ge=1, le=36_500)] | None = None
+    training_data_max_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
+    # The cap has no off: null keeps it as it is.
+    training_data_cap_mb: Annotated[int, Field(ge=1, le=1 << 30)] | None = None
 
 
 class VerdictFilter(enum.StrEnum):
@@ -516,6 +543,14 @@ class Engine(Model):
     # Archived Engines are read-only, apart from unarchiving, and take no new tests.
     archived_at: datetime | None
     tests: EngineTests
+    # How workers run its own datagen, with `{exe}`, `{games}`, `{out}`, `{seed}` and
+    # `{extra}` in it; None takes no Datagen runs.
+    datagen_command: str | None
+    # What fills the command's `{extra}` in a Datagen run that gives none of its own.
+    datagen_extra_args: str
+    # The Build profile a Datagen run builds unless it says otherwise; None for the
+    # Engine's default one.
+    datagen_build_profile: str | None
 
     def public_view(self) -> Engine:
         if self.credential_set_at is None:
@@ -713,7 +748,9 @@ class EngineCreate(BuildSettings):
 
 class EngineUpdate(Model):
     """The settings to change; those left out stay. A new slug leaves the old one leading
-    to the Engine. A new repo URL is cloned before it is saved."""
+    to the Engine. A new repo URL is cloned before it is saved. `datagen_command` null
+    takes no more Datagen runs, and `datagen_build_profile` null leaves them the default
+    Build profile."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -722,6 +759,9 @@ class EngineUpdate(Model):
     repo_url: RepoUrl | None = None
     default_base_ref: Ref | None = None
     reference_nps: Nps | None = None
+    datagen_command: DatagenCommand | None = None
+    datagen_extra_args: DatagenArguments | None = None
+    datagen_build_profile: ProfileName | None = None
 
 
 class CredentialSet(Model):
@@ -916,11 +956,143 @@ class TestBook(Model):
 
 
 class TestNetwork(Model):
-    """A side's Network, by the hash the test was created with. Its name is the
-    Network's own, from its Engine."""
+    """A side's Network, or a Datagen run's, by the hash the test or run was created with.
+    Its name is the Network's own, from its Engine."""
 
     sha256: str
     name: str
+
+
+# What a Datagen run may ask for: the target's cap keeps its Training data under about
+# half a terabyte, and its Chunks countable.
+TargetPositions = Annotated[int, Field(ge=1, le=100_000_000_000)]
+GamesPerChunk = Annotated[int, Field(ge=1, le=MAX_GAMES_PER_CHUNK)]
+
+
+class DatagenRunCreate(Model):
+    """A Datagen run to create: an Engine, by slug, one Revision of it, and how many
+    positions its Training data should reach."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    engine: str
+    ref: Ref
+    # Left out, it is read from the commit, if the Build profile checks benches.
+    bench: Bench | None = None
+    # One of the Engine's Networks, by hash, or null for none. Left out, its default one.
+    network: Sha256 | None = None
+    # Left out, the Engine's Build profile for datagen, or else its default one.
+    build_profile: ProfileName | None = None
+    target_positions: TargetPositions
+    # Fixed for the run's life. 250 games take one thread about 5 minutes.
+    games_per_chunk: GamesPerChunk = 250
+    # Left out, the Engine's; empty for none.
+    extra_args: DatagenArguments | None = None
+    # As a test's, and only approvers may give others. An Engine's defaults for them are
+    # its tests', so a run doesn't take them.
+    priority: Priority = DEFAULT_PRIORITY
+    throughput: Throughput = DEFAULT_THROUGHPUT
+
+
+class DatagenRunUpdate(Model):
+    """The settings a Datagen run may change until it ends. Its games per Chunk never do.
+    Each applies from the run's next Batch, but the target at once: a run that already has
+    that many positions finishes. Only approvers may change its priority or throughput."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    priority: Priority | None = None
+    throughput: Throughput | None = None
+    target_positions: TargetPositions | None = None
+    # Empty for none.
+    extra_args: DatagenArguments | None = None
+
+
+class DatagenBlock(Model):
+    """Why a worker is shut out of a Datagen run, until it restarts or someone retries it."""
+
+    worker_id: uuid.UUID
+    # The worker's name, and the member whose worker token it connects with.
+    worker: str
+    owner: str
+    reason: DatagenBlockReason
+    # A bench mismatch: the bench expected (None when the run had none yet and the threads
+    # disagreed) and the one each thread reported.
+    expected: int | None
+    reported: list[int] | None
+    # What went wrong, for any other reason. A failed build, bench or datagen also has a log:
+    # `GET /datagen-runs/{run_id}/workers/{worker_id}/log`.
+    detail: str | None
+    # A file the worker couldn't fetch, or whose SHA-256 didn't match: its SHA-256.
+    file: str | None
+    since: datetime
+
+    def public_view(self) -> DatagenBlock:
+        # As a test's Block: worker-reported details may contain paths or a log excerpt.
+        return self.model_copy(
+            update={"worker": public_worker_name(self.owner, self.worker_id), "detail": None}
+        )
+
+
+class DatagenLog(Model):
+    """The end of what a failed build, bench or datagen printed, at most 64 KB."""
+
+    log: str
+
+
+class DatagenRun(Model):
+    """Work that has workers play an Engine's own self-play games, in Chunks, and keeps
+    their positions as Training data. It is scheduled like a Test but is not one."""
+
+    id: int
+    state: TestState
+    engine: str
+    author: str
+    revision: Revision
+    # By its name when the run was created.
+    build_profile: str
+    network: TestNetwork | None
+    # It finishes once its accepted Chunks hold this many positions.
+    target_positions: int
+    games_per_chunk: int
+    extra_args: str
+    priority: int
+    throughput: int
+    # Its accepted Chunks, the games and positions they hold, and their size in bytes,
+    # which is the length of the Training data's file: 0 once that is deleted.
+    chunks: int
+    games: int
+    positions: int
+    data_bytes: int
+    data_deleted: bool
+    # Why the instance paused it; None unless it is paused, or when someone paused it.
+    pause_reason: DatagenPauseReason | None
+    # The workers playing it now.
+    workers: int
+    # About how long until its positions reach the target, at its positions per game so
+    # far and the recent pace of the threads playing it (ADR 0004). None before its first
+    # Chunk, while no worker is playing it and once it has ended.
+    eta_seconds: float | None
+    # The workers Blocked from it, the first Blocked first.
+    blocks: list[DatagenBlock]
+    # What its state, and whether it has Training data, let its author and approvers do to it.
+    actions: list[DatagenAction]
+    created_at: datetime
+    finished_at: datetime | None
+
+    def public_view(self, *, private: bool) -> DatagenRun:
+        """What visitors see; `private` for a run of a private repository."""
+        return self.model_copy(
+            update={
+                "revision": self.revision.public_view() if private else self.revision,
+                "blocks": [block.public_view() for block in self.blocks],
+                "actions": [],
+            }
+        )
+
+
+class DatagenRunPage(Page[DatagenRun]):
+    pass
 
 
 class TestPgns(Model):
@@ -1274,8 +1446,18 @@ class WorkerUpdated(Model):
     worker_id: uuid.UUID
 
 
-# What the instance's event stream sends: every test's events, and the workers'.
-InstanceEvent = Annotated[TestUpdated | TestDeleted | WorkerUpdated, Field(discriminator="type")]
+class DatagenRunUpdated(Model):
+    """A Datagen run changed, as when a Chunk of it was accepted."""
+
+    type: Literal["datagen_run.updated"] = "datagen_run.updated"
+    run: DatagenRun
+
+
+# What the instance's event stream sends: every test's and Datagen run's events, and the
+# workers'.
+InstanceEvent = Annotated[
+    TestUpdated | TestDeleted | DatagenRunUpdated | WorkerUpdated, Field(discriminator="type")
+]
 
 
 class SideValues(Model):
@@ -1855,20 +2037,20 @@ class LiveBatch(WorkerBatchProgress):
 
 
 class Contribution(Model):
-    """The games a worker finished, by the time of each Batch's latest report."""
+    """The Test games a worker finished, by the time of each Batch's latest report."""
 
     games: int
     games_7d: int
     games_30d: int
-    # Each Batch's games at once, times the threads one takes, times the time from
-    # handing it out to its latest report.
+    # The threads playing each Batch, a Datagen run's too, times the time from handing it
+    # out to its latest report.
     cpu_hours: float
     # The last 30 days', oldest first, ending today (UTC).
     games_per_day: list[int]
 
 
 class LeaderboardRow(Model):
-    """A member's contribution: the games their workers finished, by the time of each
+    """A member's contribution: the Test games their workers finished, by the time of each
     Batch's latest report, and what they made."""
 
     username: str
@@ -1879,8 +2061,7 @@ class LeaderboardRow(Model):
     games: int
     games_7d: int
     games_30d: int
-    # As a worker's: each Batch's games at once, times the threads one takes, times the
-    # time from handing it out to its latest report.
+    # As a worker's, Datagen runs included.
     cpu_hours: float
     # The tests they wrote and the Engines they own, archived ones included.
     tests: int
@@ -1923,11 +2104,13 @@ class OwnedEngine(Model):
 
 
 class UserProfile(LeaderboardRow):
-    """A user page: their Leaderboard row, contribution per worker token, their workers
-    and the Engines they own."""
+    """A user page: their Leaderboard row, positions generated, contribution per worker
+    token, their workers and the Engines they own."""
 
     # Their games on each of the last 30 days, oldest first, ending today (UTC).
     games_per_day: list[int]
+    # In the accepted Chunks their workers played, Training data since deleted included.
+    positions: int
     # Their tokens not revoked, and revoked ones that connected workers; most games first.
     tokens: list[TokenContribution]
     # Active workers first, as the Workers table sorts them, then the others by when they
@@ -2011,8 +2194,8 @@ def _subscribable(types: list[WebhookEventType] | None) -> list[WebhookEventType
 
 
 class Webhook(Model):
-    """An instance-wide webhook. Its filters on Engines and test types apply to `test.*`
-    events only; empty means any."""
+    """An instance-wide webhook. Its Engine filter applies to `test.*` and `datagen_run.*`
+    events, and its test-type filter to `test.*` events only; empty means any."""
 
     id: int
     name: str
@@ -2048,7 +2231,7 @@ class WebhookCreate(Model):
     name: WebhookName
     url: WebhookUrl
     format: WebhookFormat = WebhookFormat.JSON
-    # Every `test.*` event if not given.
+    # Every `test.*` and `datagen_run.*` event if not given.
     event_types: list[WebhookEventType] | None = None
     engines: list[Slug] = []
     test_types: list[TestType] = []
@@ -2141,6 +2324,36 @@ class TestProblemData(TestEventData):
     reason: BlockReason
 
 
+class DatagenRunEventData(Model):
+    run: DatagenRun
+    # The run's page.
+    url: str
+
+
+class DatagenRunControlData(DatagenRunEventData):
+    # Who resumed or stopped it.
+    by: str
+
+
+class DatagenRunStoppedData(DatagenRunControlData):
+    # How it was stopped: finished by hand or cancelled.
+    action: Literal["finish", "cancel"]
+
+
+class DatagenRunPausedData(DatagenRunEventData):
+    # Who paused it; None when the instance did, for `reason`.
+    by: str | None
+    reason: DatagenPauseReason | None
+
+
+class DatagenRunProblemData(DatagenRunEventData):
+    """A worker was Blocked from the run."""
+
+    problem: Literal["worker_blocked"]
+    worker: str
+    reason: DatagenBlockReason
+
+
 class WorkerEventData(Model):
     worker: WorkerRow
     # The worker's page.
@@ -2209,6 +2422,49 @@ class TestResumedEnvelope(Envelope):
 class TestProblemEnvelope(Envelope):
     type: Literal["test.problem"]
     data: TestProblemData
+
+
+class DatagenRunCreatedEnvelope(Envelope):
+    type: Literal["datagen_run.created"]
+    data: DatagenRunEventData
+
+
+class DatagenRunStartedEnvelope(Envelope):
+    """Its first Chunk was accepted."""
+
+    type: Literal["datagen_run.started"]
+    data: DatagenRunEventData
+
+
+class DatagenRunFinishedEnvelope(Envelope):
+    """It reached its target."""
+
+    type: Literal["datagen_run.finished"]
+    data: DatagenRunEventData
+
+
+class DatagenRunStoppedEnvelope(Envelope):
+    """Someone finished it short of its target or cancelled it."""
+
+    type: Literal["datagen_run.stopped"]
+    data: DatagenRunStoppedData
+
+
+class DatagenRunPausedEnvelope(Envelope):
+    """Someone paused it, or the instance did."""
+
+    type: Literal["datagen_run.paused"]
+    data: DatagenRunPausedData
+
+
+class DatagenRunResumedEnvelope(Envelope):
+    type: Literal["datagen_run.resumed"]
+    data: DatagenRunControlData
+
+
+class DatagenRunProblemEnvelope(Envelope):
+    type: Literal["datagen_run.problem"]
+    data: DatagenRunProblemData
 
 
 class WorkerDisabledEnvelope(Envelope):

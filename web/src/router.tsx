@@ -19,11 +19,15 @@ import { AwaitingApproval } from "@/pages/AwaitingApproval";
 import { Books } from "@/pages/Books";
 import { BuildLog } from "@/pages/BuildLog";
 import { Dashboard } from "@/pages/Dashboard";
+import { DatagenReport } from "@/pages/DatagenReport";
+import { DatagenRuns } from "@/pages/DatagenRuns";
+import { mayGenerateData } from "@/pages/datagenLabels";
 import { EnginePage } from "@/pages/EnginePage";
 import { Engines } from "@/pages/Engines";
 import { type EngineTab, engineTabParam } from "@/pages/engineTabs";
 import { githubErrorParam } from "@/pages/githubSignIn";
 import { Leaderboard } from "@/pages/Leaderboard";
+import { NewDatagenRun } from "@/pages/NewDatagenRun";
 import { NewTest } from "@/pages/NewTest";
 import { Register } from "@/pages/Register";
 import { ResetPassword } from "@/pages/ResetPassword";
@@ -241,6 +245,33 @@ const buildLogRoute = createRoute({
   component: BuildLog,
 });
 
+const datagenRunsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/datagen",
+  component: DatagenRuns,
+});
+
+const newDatagenRunRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/datagen/new",
+  beforeLoad: (opened) => {
+    const { me } = requireMember(opened);
+    if (!mayGenerateData(me)) throw redirect({ to: "/datagen" });
+    return { me };
+  },
+  component: NewDatagenRun,
+});
+
+const datagenRunRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/datagen/$runId",
+  params: {
+    parse: ({ runId }) => ({ runId: Number(runId) }),
+    stringify: ({ runId }) => ({ runId: String(runId) }),
+  },
+  component: DatagenReport,
+});
+
 const workersRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workers",
@@ -367,6 +398,9 @@ const routeTree = rootRoute.addChildren([
     newTestRoute,
     testRoute,
     buildLogRoute,
+    datagenRunsRoute,
+    newDatagenRunRoute,
+    datagenRunRoute,
     workersRoute,
     workerRoute,
     leaderboardRoute,

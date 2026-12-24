@@ -1,8 +1,8 @@
 """A bare git repo holding a stub C engine, standing in for an engine's git host.
 
-The engine answers the UCI handshake and `bench`, builds with `make EXE=<name>` in
-its `src/` directory, and each commit's message ends in a `Bench: N` line. Tests
-clone it over `file://`; `just e2e` mounts one into the instance's container.
+The engine answers the UCI handshake, `bench` and `datagen`, builds with
+`make EXE=<name>` in its `src/` directory, and each commit's message ends in a
+`Bench: N` line. Tests clone it over `file://`; `just e2e` mounts one into the instance's container.
 
     uv run python tools/stub_engine.py /path/to/stub-engine.git
 """
@@ -25,6 +25,12 @@ NO_BINARY = "stub engine: nothing to build here"
 # What `make` prints, failing, for a commit made with `network=...` when the Network it
 # expects doesn't arrive as it should.
 WRONG_NETWORK = "stub engine: not the expected Network"
+# The stub engine's datagen settings, as an Engine has them: its command template, and
+# extra arguments, which it accepts and ignores (but for `--hold`, in `engine.c`).
+DATAGEN_COMMAND = "{exe} datagen 1 {games} {out} --seed {seed} {extra}"
+DATAGEN_ARGS = "--soft-nodes 5000"
+# What `datagen` prints, failing, for a commit made with `breaks="datagen"`.
+DATAGEN_ERROR = "stub engine: datagen fails at this commit"
 
 _GIT_ENV = {
     "GIT_AUTHOR_NAME": "Stub Author",
@@ -101,7 +107,7 @@ class StubEngineRepo:
         message: str,
         branch: str = "main",
         bench_line: bool = True,
-        breaks: Literal["bench", "build", "binary"] | None = None,
+        breaks: Literal["bench", "build", "binary", "datagen", "datagen file"] | None = None,
         network: bytes | Literal["unset"] | None = None,
     ) -> str:
         """Commit a change of bench to `branch` (created from HEAD if new); returns its SHA.
@@ -109,7 +115,9 @@ class StubEngineRepo:
         The message ends in a `Bench: N` line unless `bench_line` is False. `breaks`
         breaks the engine: with "bench", its `bench` prints nothing and exits with
         status 1; with "build", compiling it stops at an `#error` naming BUILD_ERROR;
-        with "binary", `make` prints NO_BINARY and succeeds without building anything.
+        with "binary", `make` prints NO_BINARY and succeeds without building anything;
+        with "datagen", its `datagen` prints DATAGEN_ERROR and exits with status 1; with
+        "datagen file", its `datagen` exits with status 0 but writes no file.
 
         `network` makes `make` check `EVALFILE`: given bytes, it must be set on
         make's command line to a path, from `src/`, whose file holds those bytes; given
@@ -121,6 +129,10 @@ class StubEngineRepo:
             header += "#define BENCH_CRASHES 1\n"
         elif breaks == "build":
             header += f"#error {BUILD_ERROR}\n"
+        elif breaks == "datagen":
+            header += f'#define DATAGEN_FAILS "{DATAGEN_ERROR}"\n'
+        elif breaks == "datagen file":
+            header += "#define DATAGEN_WRITES_NOTHING 1\n"
         (self._work / BUILD_DIR / "bench.h").write_text(header)
         makefile = (SOURCES / "Makefile").read_text()
         if breaks == "binary":

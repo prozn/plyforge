@@ -331,9 +331,15 @@ async def test_invites_and_joining_by_one_are_logged(instance: Instance) -> None
         "via": "invite",
         "invite_id": int(invite_id),
         "role": "approver",
+        "datagen_permission": False,
         "github": False,
     }
-    assert log["items"][-1]["details"] == {"via": "setup", "role": "admin", "github": False}
+    assert log["items"][-1]["details"] == {
+        "via": "setup",
+        "role": "admin",
+        "datagen_permission": False,
+        "github": False,
+    }
 
 
 async def test_registrations_approvals_and_role_changes_are_logged(instance: Instance) -> None:
@@ -364,7 +370,12 @@ async def test_registrations_approvals_and_role_changes_are_logged(instance: Ins
         ("user.registered", "ada", "ada"),
     ]
     assert log["items"][4]["details"] == {"role": {"from": "member", "to": "approver"}}
-    assert log["items"][-2]["details"] == {"via": "open", "role": "member", "github": False}
+    assert log["items"][-2]["details"] == {
+        "via": "open",
+        "role": "member",
+        "datagen_permission": False,
+        "github": False,
+    }
     # A rejected account is deleted; its entries keep it by name, and find it by name.
     assert log["items"][6]["actor"] == "cat"
     by_cat = await _log(instance.client, actor="cat")

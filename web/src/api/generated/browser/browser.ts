@@ -671,9 +671,10 @@ export const getRegisterUrl = () => {
 
 /**
  * Create an account and sign it in. An Invite makes it active with the Invite's
- * role; without one, while registration is open, it is a pending account until an
- * admin approves it as a member or with another role. With `github`, the account
- * signs in with the GitHub account this browser just signed in with.
+ * role and datagen permission; without one, while registration is open, it is a
+ * pending account until an admin approves it as a member or with another role. With
+ * `github`, the account signs in with the GitHub account this browser just signed in
+ * with.
  * @summary Register
  */
 export const register = async (
@@ -733,9 +734,10 @@ export type RegisterMutationVariables = { data: RegisterRequest };
 
 /**
  * Create an account and sign it in. An Invite makes it active with the Invite's
- * role; without one, while registration is open, it is a pending account until an
- * admin approves it as a member or with another role. With `github`, the account
- * signs in with the GitHub account this browser just signed in with.
+ * role and datagen permission; without one, while registration is open, it is a
+ * pending account until an admin approves it as a member or with another role. With
+ * `github`, the account signs in with the GitHub account this browser just signed in
+ * with.
  * @summary Register
  */
 export const useRegister = <TError = ValidationProblemDetail | ProblemDetail, TContext = unknown>(

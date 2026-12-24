@@ -20,20 +20,23 @@ from plyforge.auth import session_key, session_user
 from plyforge.csrf import SAFE_METHODS
 from plyforge.defaults import SchedulingSetting
 from plyforge.events import PublicStreamLimit
+from plyforge.fairness import WorkId, WorkKind
 from plyforge.models import (
     ApiToken,
+    DatagenRun,
     Engine,
     EngineSlug,
     InstanceSettings,
     Role,
     Test,
+    TestState,
     TokenScope,
     User,
     UserStatus,
     Worker,
     WorkerToken,
 )
-from plyforge.permissions import has_role
+from plyforge.permissions import has_role, may_control, may_generate_data
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import note_refused_protocol, worker_token_hash
@@ -239,6 +242,30 @@ async def get_approver(user: CurrentUser) -> User:
 ApproverUser = Annotated[User, Depends(get_approver)]
 
 
+def check_datagen_permission(user: User, loc: list[str | int] | None = None) -> None:
+    """Refuse someone without the datagen permission, at the field `loc` that asked for
+    what needs it, if one did."""
+    if may_generate_data(user):
+        return
+    type_ = "datagen-permission-required"
+    detail = "Only members with the datagen permission may do that. An admin can grant it."
+    raise Problem(
+        HTTPStatus.FORBIDDEN,
+        type_,
+        detail,
+        errors=None if loc is None else [ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
+
+
+async def get_datagen_auditor(auditor: CurrentAuditor) -> Auditor:
+    """Records the changes of a member with the datagen permission, refusing others."""
+    check_datagen_permission(auditor.actor)
+    return auditor
+
+
+DatagenAuditor = Annotated[Auditor, Depends(get_datagen_auditor)]
+
+
 async def get_admin(user: CurrentUser) -> User:
     if not has_role(user, Role.ADMIN):
         raise Problem(HTTPStatus.FORBIDDEN, "admin-only", "Only admins may do that.")
@@ -313,6 +340,21 @@ def test_not_found(test_id: int) -> Problem:
     return Problem(HTTPStatus.NOT_FOUND, "test-not-found", f"There is no test {test_id}.")
 
 
+def datagen_run_not_found(run_id: int) -> Problem:
+    return Problem(
+        HTTPStatus.NOT_FOUND, "datagen-run-not-found", f"There is no Datagen run {run_id}."
+    )
+
+
+async def _check_work(db: AsyncSession, work: WorkId) -> None:
+    """Refuse work that doesn't exist."""
+    if work.kind == WorkKind.TEST:
+        if await db.get(Test, work.id) is None:
+            raise test_not_found(work.id)
+    elif await db.get(DatagenRun, work.id) is None:
+        raise datagen_run_not_found(work.id)
+
+
 def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Problem:
     """Refuse a change to a test's or a layer's priority or throughput by someone who
     may not set it, located where the request gave it, so a form shows it beside the
@@ -327,12 +369,52 @@ def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Pr
     )
 
 
+def _named(work: Test | DatagenRun) -> tuple[str, str, str]:
+    """How problems name a test or Datagen run: the start of their `type`, its noun, and
+    which one it is."""
+    if isinstance(work, DatagenRun):
+        return "datagen-run", "run", f"Datagen run {work.id}"
+    return "test", "test", f"test {work.id}"
+
+
+def check_control(user: User, work: Test | DatagenRun) -> None:
+    """Refuse someone who may not control the test or Datagen run."""
+    if may_control(user, work):
+        return
+    prefix, noun, name = _named(work)
+    raise Problem(
+        HTTPStatus.FORBIDDEN,
+        f"{prefix}-forbidden",
+        f"Only the {noun}'s author or an approver may control {name}.",
+    )
+
+
+def _state_word(state: TestState) -> str:
+    """The state as people read it: a pending test is Queued (GLOSSARY)."""
+    return "queued" if state == TestState.PENDING else state.value
+
+
+def check_state(work: Test | DatagenRun, allowed: frozenset[TestState]) -> None:
+    """Refuse an action that only the `allowed` states take, unless the test or Datagen run
+    is in one."""
+    if work.state in allowed:
+        return
+    needed = " or ".join(_state_word(state) for state in TestState if state in allowed)
+    prefix, noun, name = _named(work)
+    raise Problem(
+        HTTPStatus.CONFLICT,
+        f"{prefix}-state-conflict",
+        f"{name[0].upper()}{name[1:]} is {_state_word(work.state)}; "
+        f"only a {needed} {noun} allows that.",
+    )
+
+
 type Events = ObjectReceiveStream[InstanceEvent]
 
 
 @asynccontextmanager
 async def _subscribe(
-    request: Request, response: Response, services: Services, test_id: int | None = None
+    request: Request, response: Response, services: Services, work: WorkId | None = None
 ) -> AsyncGenerator[Events]:
     """Admit and subscribe before sending headers, releasing the DB connection for
     the lifetime of the stream."""
@@ -340,8 +422,8 @@ async def _subscribe(
         async with services.database.session() as db:
             caller = await _authenticate(request, response, db, services)
             member = await _view_member(request, db, caller, opening_stream=True)
-            if test_id is not None and await db.get(Test, test_id) is None:
-                raise test_not_found(test_id)
+            if work is not None:
+                await _check_work(db, work)
             credential = None
             if caller is not None:
                 credential = (
@@ -351,7 +433,7 @@ async def _subscribe(
                 )
             try:
                 events = stack.enter_context(
-                    services.events.subscribe(test_id, credential, public=member is None)
+                    services.events.subscribe(work, credential, public=member is None)
                 )
             except PublicStreamLimit as error:
                 raise Problem(
@@ -365,8 +447,9 @@ async def _subscribe(
 async def subscribe_to_instance(
     request: Request, response: Response, services: ServicesDep
 ) -> AsyncIterator[Events]:
-    """Every test's events, from before the response starts until it ends, or the session
-    or API token it was opened with does, or, for a visitor, the Public view closes."""
+    """Every test's and Datagen run's events, from before the response starts until it ends,
+    or the session or API token it was opened with does, or, for a visitor, the Public view
+    closes."""
     async with _subscribe(request, response, services) as events:
         yield events
 
@@ -379,11 +462,22 @@ async def subscribe_to_test(
 ) -> AsyncIterator[Events]:
     """One test's events, from before the response starts, so the browser's refetch once
     the stream opens misses nothing. It ends as the instance's stream does."""
-    async with _subscribe(request, response, services, test_id) as events:
+    async with _subscribe(request, response, services, WorkId(WorkKind.TEST, test_id)) as events:
         yield events
 
 
 TestEvents = Annotated[Events, Depends(subscribe_to_test)]
+
+
+async def subscribe_to_datagen_run(
+    run_id: int, request: Request, response: Response, services: ServicesDep
+) -> AsyncIterator[Events]:
+    """One Datagen run's events, as `subscribe_to_test` gives a test's."""
+    async with _subscribe(request, response, services, WorkId(WorkKind.DATAGEN, run_id)) as events:
+        yield events
+
+
+DatagenRunEvents = Annotated[Events, Depends(subscribe_to_datagen_run)]
 
 
 async def _valid_worker_token(

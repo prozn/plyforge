@@ -5,7 +5,7 @@ import type { InstanceSettings, User } from "@/api/generated/model";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const ADMIN: User = { username: "ada", role: "admin", status: "active" };
+const ADMIN: User = { username: "ada", role: "admin", status: "active", datagen_permission: false };
 
 const SETTINGS: InstanceSettings = {
   open_registration: false,
@@ -19,6 +19,9 @@ const SETTINGS: InstanceSettings = {
   max_network_mb: 512,
   pgn_retention_days: null,
   pgn_max_mb: null,
+  training_data_retention_days: null,
+  training_data_max_mb: null,
+  training_data_cap_mb: 20480,
 };
 
 /** The instance as the Access page sees it. Returns the settings changes the page sent. */

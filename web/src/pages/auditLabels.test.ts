@@ -28,6 +28,47 @@ describe("entryDetail", () => {
     expect(entryDetail(revoked)).toBe("1 API token, 2 worker tokens");
   });
 
+  it("says what a Datagen run's edit changed and what finished it", () => {
+    const edited = entry({
+      action: "datagen_run.edited",
+      details: {
+        target_positions: { from: 1_000_000, to: 2_000_000 },
+        extra_args: { from: "", to: "--nodes 5000" },
+        priority: { from: 0, to: 5 },
+      },
+    });
+    const atTarget = entry({
+      action: "datagen_run.finished",
+      actor: null,
+      details: { positions: 2_000_123 },
+    });
+
+    expect(entryDetail(edited)).toBe(
+      "Target positions 1,000,000 → 2,000,000, extra arguments none → --nodes 5000, priority 0 → 5",
+    );
+    expect(entryDetail(atTarget)).toBe("At its target, with 2,000,123 positions");
+    const dataDeleted = entry({
+      action: "datagen_run.training_data_deleted",
+      details: { bytes: 294_912 },
+    });
+    expect(ACTION_LABELS[dataDeleted.action]).toBe("Training data deleted");
+    expect(entryDetail(dataDeleted)).toBe("288 KB");
+    const notRestored = entry({
+      action: "datagen_run.cancelled",
+      actor: null,
+      details: { reason: "training_data_not_restored" },
+    });
+    expect(entryDetail(notRestored)).toBe("Its Training data wasn't in the restored backup");
+    const atCap = entry({
+      action: "datagen_run.paused",
+      actor: null,
+      details: { reason: "training_data_cap" },
+    });
+    expect(entryDetail(atCap)).toBe("Training data cap reached");
+    expect(entryDetail({ ...atCap, actor: "ada", details: {} })).toBe("");
+    expect(entryDetail({ ...atTarget, actor: "ada", details: {} })).toBe("");
+  });
+
   it("quotes a created test's title, if it has one", () => {
     const titled = entry({ details: { priority: 0, throughput: 100, title: "Faster movegen" } });
     expect(entryDetail(titled)).toBe("“Faster movegen”");
@@ -210,7 +251,26 @@ describe("entryDetail", () => {
       details: { worker_id: "x", worker: "box-1", by: "retry" },
     });
 
+    const fromRun = entry({
+      action: "datagen_run.worker_blocked",
+      subject_type: "datagen_run",
+      details: { worker_id: "x", worker: "box-1", reason: "datagen_failed" },
+    });
+
+    const badChunk = entry({
+      action: "datagen_run.worker_blocked",
+      subject_type: "datagen_run",
+      details: {
+        worker_id: "x",
+        worker: "box-1",
+        reason: "chunk_invalid",
+        detail: "Chunk 7: The file is empty.",
+      },
+    });
+
+    expect(entryDetail(badChunk)).toBe("box-1: failed the checks (Chunk 7: The file is empty.)");
     expect(entryDetail(blocked)).toBe("box-1: bench mismatch");
+    expect(entryDetail(fromRun)).toBe("box-1: datagen failed");
     expect(entryDetail(restarted)).toBe("box-1, when it restarted");
     expect(entryDetail(retried)).toBe("box-1, by a retry");
   });
@@ -259,6 +319,15 @@ describe("entryDetail", () => {
       details: { role: { from: "member", to: "admin" } },
     });
 
+    const permitted = { role: "member", datagen_permission: true };
+    const invited = entry({ action: "invite.created", details: permitted });
+    const joinedPermitted = entry({
+      action: "user.registered",
+      details: { via: "invite", github: false, ...permitted },
+    });
+
+    expect(entryDetail(invited)).toBe("As Member, with the datagen permission");
+    expect(entryDetail(joinedPermitted)).toBe("By Invite as Member, with the datagen permission");
     expect(entryDetail(joined)).toBe("By Invite as Approver, with GitHub");
     expect(entryDetail(pending)).toBe("Awaiting approval");
     expect(entryDetail(role)).toBe("Role Member → Admin");
@@ -335,6 +404,24 @@ describe("entryDetail", () => {
     expect(ACTION_LABELS[restored.action]).toBe("Book restored");
     expect(entryDetail(restored)).toBe("File missing → Live, from book.epd.gz");
     expect(entryDetail(unnamed)).toBe("Deleted → Live");
+  });
+
+  it("gives a new Datagen run's target", () => {
+    const created = entry({
+      action: "datagen_run.created",
+      subject_type: "datagen_run",
+      details: { target_positions: 1_000_000 },
+    });
+
+    expect(ACTION_LABELS[created.action]).toBe("Datagen run created");
+    expect(entryDetail(created)).toBe("Target 1,000,000 positions");
+    const urgent = { target_positions: 1_000_000, priority: 5, throughput: 100 };
+    expect(entryDetail({ ...created, details: urgent })).toBe(
+      "Target 1,000,000 positions, priority 5",
+    );
+    expect(entryDetail({ ...created, details: { ...urgent, priority: 0 } })).toBe(
+      "Target 1,000,000 positions",
+    );
   });
 
   it("gives a Network's Engine, size and source", () => {

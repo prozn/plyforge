@@ -90,7 +90,8 @@ To run a `plyforge` command against the dev instance, stop `just serve` and use
 config, so the next `just serve` prints a new setup link.
 
 The stub engine that the tests use (`tools/stub_engine.py`) builds and answers UCI but
-can't play legal moves, so real fastchess games need a real engine.
+can't play legal moves, so real fastchess games need a real engine. Its `datagen` writes
+well-formed Training data, but the games in it aren't legal chess either.
 
 ## Coding standards
 
@@ -136,7 +137,8 @@ count too.
   such as a test's history, is one object rather than a list of resources.
 - The SPA talks only to `/api/v1`, apart from the browser-only flows under `/auth`.
 - Record every change people make in the audit log (`plyforge.audit`). A route takes
-  `CurrentAuditor`, or `AdminAuditor` for admins only, in place of the signed-in user,
+  `CurrentAuditor`, or `AdminAuditor` for admins only and `DatagenAuditor` for the
+  datagen permission, in place of the signed-in user,
   or `SessionAuditor` for what no API token may do: managing tokens, and setting a
   password or an Engine credential (`AdminSessionAuditor` for webhooks, admins only).
   It calls `auditor.record(action, subject, details=…)` before it commits, so the
@@ -185,6 +187,10 @@ compilers, git hosts, the clock, randomness and outgoing HTTP.
   examples in the research, never from re-deriving the formulas in the test. A case from
   elsewhere, such as the ETA cases recorded from Fishtest's maths, has its source named
   in the file. Nothing downloads or runs Fishtest's code.
+- **viriformat** (`server/tests/test_viriformat.py`): the reader runs against Training data
+  recorded from a real engine in `server/tests/data/viriformat/`, whose README says where
+  each recording came from and how to make another. Corrupt cases are derived from a
+  recording in the test.
 - **Toolchain probe** (`worker/tests/test_toolchain_probe.py`): the probe table runs
   against recorded tool outputs in `tools/toolchain_outputs/` through the fake command
   runner in `tools/fake_toolchain.py`, which the worker's scenario tests use too.

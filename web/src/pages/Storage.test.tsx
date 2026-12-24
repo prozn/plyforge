@@ -5,7 +5,7 @@ import type { InstanceSettings, InstanceStorage, User } from "@/api/generated/mo
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const ADMIN: User = { username: "ada", role: "admin", status: "active" };
+const ADMIN: User = { username: "ada", role: "admin", status: "active", datagen_permission: false };
 
 const SETTINGS: InstanceSettings = {
   open_registration: false,
@@ -19,6 +19,9 @@ const SETTINGS: InstanceSettings = {
   max_network_mb: 512,
   pgn_retention_days: null,
   pgn_max_mb: null,
+  training_data_retention_days: null,
+  training_data_max_mb: null,
+  training_data_cap_mb: 20480,
 };
 
 const NONE = { bytes: 0, orphaned_files: 0, orphaned_bytes: 0 };
@@ -155,6 +158,37 @@ describe("Storage", () => {
     const patches = sent.filter((request) => request.method === "PATCH");
     expect(patches.map((request) => request.body)).toEqual([
       { pgn_retention_days: 60, pgn_max_mb: null },
+    ]);
+  });
+
+  it("shows the Training data cap, and asks before a limit deletes any but not to change it", async () => {
+    const stored = { books: NONE, networks: NONE, pgns: NONE, disk: DISK };
+    const sent = serve([stored]);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await openPage();
+    const card = section("Training data retention");
+    const form = card?.querySelector("form");
+    const cap = container.querySelector<HTMLInputElement>("input[name='training_data_cap_mb']");
+    expect(cap?.value).toBe("20480");
+    expect(card?.textContent).toContain("= 20 GB");
+
+    typeInto("training_data_retention_days", "30");
+    await act(async () => form?.requestSubmit());
+    await settle();
+    typeInto("training_data_retention_days", "");
+    typeInto("training_data_cap_mb", "1000");
+    await act(async () => form?.requestSubmit());
+    await settle();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const patches = sent.filter((request) => request.method === "PATCH");
+    expect(patches.map((request) => request.body)).toEqual([
+      {
+        training_data_retention_days: null,
+        training_data_max_mb: null,
+        training_data_cap_mb: 1000,
+      },
     ]);
   });
 

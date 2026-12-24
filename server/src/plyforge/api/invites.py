@@ -21,6 +21,7 @@ def _invite_view(invite: models.Invite) -> Invite:
     return Invite(
         id=invite.id,
         role=invite.role,
+        datagen_permission=invite.datagen_permission,
         created_by=invite.created_by.username,
         created_at=invite.created_at,
         expires_at=invite.expires_at,
@@ -38,6 +39,7 @@ async def create_invite(
     invite = models.Invite(
         token_hash=token_hash,
         role=body.role,
+        datagen_permission=body.datagen_permission,
         created_by=auditor.actor,
         created_at=now,
         expires_at=now + timedelta(days=body.expires_in_days),
@@ -47,7 +49,11 @@ async def create_invite(
     auditor.record(
         models.AuditAction.INVITE_CREATED,
         of_invite(invite),
-        details={"role": invite.role, "expires_at": invite.expires_at.isoformat()},
+        details={
+            "role": invite.role,
+            "datagen_permission": invite.datagen_permission,
+            "expires_at": invite.expires_at.isoformat(),
+        },
     )
     await db.commit()
     return NewInvite(

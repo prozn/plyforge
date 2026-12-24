@@ -8,6 +8,7 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
   await signIn(page);
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText([
     "Tests",
+    "Datagen",
     "Workers",
     "Leaderboard",
     "Settings",
@@ -44,6 +45,9 @@ test("an admin finds every Settings section, and Settings opens Engines", async 
   }
   await sections.getByText("Storage", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "PGN retention" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Training data retention" })).toBeVisible();
+  // Set from the free space at the first start.
+  await expect(page.getByLabel("Pause Datagen runs at")).toHaveValue(/^[1-9]\d*$/);
   await expect(page.getByRole("heading", { name: "Free disk space" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Upload limits" })).toBeVisible();
 });

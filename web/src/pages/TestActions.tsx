@@ -12,9 +12,9 @@ import {
 } from "@/api/generated";
 import type { Test, TestAction, TestUpdate, User } from "@/api/generated/model";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { problemMessages } from "@/lib/problems";
-import { Field } from "./Field";
+import { ActionBar } from "./ActionBar";
+import { SchedulingFields } from "./SchedulingFields";
 import { controlActions } from "./testLabels";
 
 export type StateAction = Exclude<TestAction, "edit" | "delete">;
@@ -24,15 +24,6 @@ export const CALLS: Record<StateAction, (testId: number) => Promise<Test>> = {
   resume: resumeTest,
   finish: finishTest,
   cancel: cancelTest,
-};
-
-export const TEST_ACTION_LABELS: Record<TestAction, string> = {
-  pause: "Pause",
-  resume: "Resume",
-  edit: "Edit",
-  finish: "Finish",
-  cancel: "Cancel",
-  delete: "Delete",
 };
 
 // Asked before the actions that can't be undone.
@@ -79,21 +70,13 @@ export function TestActions({ test, me }: { test: Test; me: User }) {
   if (actions.length === 0) return null;
   return (
     <div className="w-full space-y-2">
-      <div className="flex flex-wrap gap-2" data-testid="test-actions">
-        {actions.map((action) => (
-          <Button
-            key={action}
-            variant="outline"
-            size="sm"
-            className={action === "delete" ? "text-negative" : undefined}
-            disabled={busy}
-            aria-pressed={action === "edit" ? editing : undefined}
-            onClick={() => run(action)}
-          >
-            {TEST_ACTION_LABELS[action]}
-          </Button>
-        ))}
-      </div>
+      <ActionBar
+        actions={actions}
+        editing={editing}
+        busy={busy}
+        onAction={run}
+        testId="test-actions"
+      />
       {error && (
         <p className="text-sm text-negative" role="alert">
           {problemMessages(error).join(" ")}
@@ -142,36 +125,7 @@ function SchedulingForm({
       className="bg-card flex max-w-xl flex-wrap items-end gap-3 rounded-lg border p-3"
       aria-label="Scheduling"
     >
-      <Field label="Priority" hint="Workers play only the highest priority they may">
-        {(id) => (
-          <Input
-            id={id}
-            name="priority"
-            type="number"
-            min={-1000}
-            max={1000}
-            step={1}
-            required
-            defaultValue={test.priority}
-            className="w-28"
-          />
-        )}
-      </Field>
-      <Field label="Throughput" hint="Share of threads within the priority, 100 by default">
-        {(id) => (
-          <Input
-            id={id}
-            name="throughput"
-            type="number"
-            min={1}
-            max={10000}
-            step={1}
-            required
-            defaultValue={test.throughput}
-            className="w-28"
-          />
-        )}
-      </Field>
+      <SchedulingFields priority={test.priority} throughput={test.throughput} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={save.isPending}>
           Save

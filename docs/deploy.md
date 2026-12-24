@@ -158,9 +158,9 @@ PLYFORGE_PORT=127.0.0.1:8000
 ## Backups
 
 `plyforge backup` writes one tar archive to standard output: the database, and
-`/data` (Books, Networks and Saved PGNs). It leaves out the Engine repository mirrors,
-which the instance clones again when it next needs them. Run it while the instance
-is up:
+`/data` (Books, Networks and Saved PGNs). It leaves out Training data unless you ask for
+it, and the Engine repository mirrors, which the instance clones again when it next needs
+them. Run it while the instance is up:
 
 ```sh
 docker compose exec -T app plyforge backup > plyforge-$(date +%F).tar
@@ -168,6 +168,15 @@ docker compose exec -T app plyforge backup > plyforge-$(date +%F).tar
 
 `--no-pgns` leaves Saved PGNs out, to keep the archive small. After restoring such
 a backup, the tests that saved PGNs show "PGNs deleted".
+
+`--with-training-data` includes Training data, which can be many GB: a Datagen run's
+positions take about 4 bytes each. Restoring a backup taken without it keeps every
+Datagen run's record, but:
+
+- Runs that had Training data when the backup was taken show it as deleted.
+- Those of them that were still queued, running or paused are cancelled, because the
+  positions they had counted are gone. Create a new run to generate the data again.
+- Runs that had no Training data yet carry on.
 
 The archive holds the whole database, which includes the instance's secrets: the
 session secret, the GitHub sign-in client secret, Engine Read credentials and webhook
@@ -201,12 +210,14 @@ was at an earlier point in time.
 To move an instance, back it up with the app stopped, so nothing changes after the
 backup is taken. Restore it on the new host, where it replaces whatever the new
 instance had. Accounts, sessions, tokens and links carry over as they are, so people
-stay signed in and workers keep their tokens:
+stay signed in and workers keep their tokens. `--with-training-data` moves Training data
+too; without it, the Datagen runs that have some lose it, and those still going are
+cancelled:
 
 ```sh
 # On the old host
 docker compose stop app
-docker compose run --rm -T app plyforge backup > plyforge-move.tar
+docker compose run --rm -T app plyforge backup --with-training-data > plyforge-move.tar
 
 # On the new host, installed as usual
 docker compose stop app
@@ -226,6 +237,13 @@ tokens work again, a used Invite can be used again, a password changed since is 
 old one again, a rejected account is pending again, and sessions that signed out are
 signed in again. Accounts that joined since are gone, and their members join again.
 The audit log goes back too, so the restored instance can't show what happened since.
+
+Training data goes back as well, and a Datagen run that carries on may add to it in
+another order than before. **After going back, download a Datagen run's Training data again
+from the start** rather than fetching only the bytes after the copy you have, or the two
+parts may not match. After `plyforge restore`, a client that sends the `ETag` of its
+earlier download as `If-Range`, as browsers do, gets the whole file by itself. After
+loading a dump taken before an upgrade, no client does.
 
 So check access before anyone can use the instance again. The `plyforge access`
 commands run in a one-off container while the app is stopped. `docker compose run`
@@ -259,7 +277,8 @@ doesn't publish the app's port, so the instance stays private until you start it
    diff access-now.txt access-restored.txt
    ```
 
-   The report lists each account with its role, its status, how it signs in (a
+   The report lists each account with its role, the datagen
+   permission if an admin granted it, its status, how it signs in (a
    password, a linked GitHub account or both) and how many sessions it has. Then it
    lists the API and worker tokens that aren't revoked, the unused Invites, the
    password-reset links, and whether a first-admin setup link is waiting. Its first
@@ -277,7 +296,7 @@ doesn't publish the app's port, so the instance stays private until you start it
    | What the diff or the audit log shows | Command |
    |---|---|
    | Accounts deactivated since | `deactivate USERNAME …` |
-   | An account whose role was lowered, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right in step 5 |
+   | An account whose role was lowered, whose datagen permission was revoked, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right in step 5 |
    | Tokens that were revoked since | `revoke-tokens`, which revokes every API and worker token. Members make new ones and give their workers the new worker tokens |
    | Invites used, revoked or expired since, or password-reset links used since | `revoke-links`, which revokes every unused Invite and password-reset link. Admins make new ones for whoever still needs them |
 
@@ -293,6 +312,8 @@ doesn't publish the app's port, so the instance stays private until you start it
    [started privately](#starting-the-instance-privately):
    - **Role lowered since:** reactivate the account and set its role in the same
      change.
+   - **Datagen permission revoked since:** turn it off on the Users page, then
+     reactivate the account.
    - **Password changed or reset since, or GitHub unlinked since:** leave it
      deactivated. Its restored password or GitHub account signs in again as soon as it
      is reactivated, so do that later, with its member at hand. Reactivate it and,
@@ -428,10 +449,11 @@ also revokes its tokens.
 
 The bundled `postgres` image changes major version only in a major Plyforge release.
 A new major version of Postgres can't read the old one's files, so move the data
-across with a backup:
+across with a backup. `--with-training-data` matters here: the restore replaces `/data`,
+so Training data the backup leaves out is lost.
 
 ```sh
-docker compose exec -T app plyforge backup > before-postgres-upgrade.tar
+docker compose exec -T app plyforge backup --with-training-data > before-postgres-upgrade.tar
 docker compose down
 docker volume rm plyforge_db        # the database's volume; the backup holds it
 # edit compose.yml, or pull the new release's, for the new postgres image

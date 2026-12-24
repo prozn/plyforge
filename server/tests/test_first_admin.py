@@ -12,7 +12,12 @@ async def test_first_admin_is_created_from_the_setup_link_and_signed_in(instance
 
     me = await instance.client.get("/api/v1/me")
     assert me.status_code == HTTPStatus.OK
-    assert me.json() == {"username": "ada", "role": "admin", "status": "active"}
+    assert me.json() == {
+        "username": "ada",
+        "role": "admin",
+        "status": "active",
+        "datagen_permission": False,
+    }
 
 
 async def test_setup_link_stops_working_once_an_admin_exists(instance: Instance) -> None:

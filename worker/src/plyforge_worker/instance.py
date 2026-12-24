@@ -16,6 +16,8 @@ from plyforge_protocol import (
     BenchFailure,
     BenchReply,
     BenchReport,
+    DatagenBench,
+    DatagenReport,
     Failure,
     Hello,
     Report,
@@ -80,11 +82,15 @@ class InstanceClient:
             await self._post(f"/worker/batch/{batch_id}/bench", body)
         )
 
+    async def datagen_bench(self, batch_id: int, report: DatagenBench) -> ReportReply:
+        body = report.model_dump(mode="json")
+        return ReportReply.model_validate(await self._post(f"/worker/batch/{batch_id}/bench", body))
+
     async def failure(self, batch_id: int, failure: Failure) -> StopBatch:
         body = failure.model_dump(mode="json")
         return StopBatch.model_validate(await self._post(f"/worker/batch/{batch_id}/failure", body))
 
-    async def report(self, batch_id: int, report: Report) -> ReportReply:
+    async def report(self, batch_id: int, report: Report | DatagenReport) -> ReportReply:
         body = report.model_dump(mode="json")
         return ReportReply.model_validate(
             await self._post(f"/worker/batch/{batch_id}/report", body)
@@ -92,13 +98,13 @@ class InstanceClient:
 
     async def upload_pgn(self, batch_id: int, body: bytes) -> None:
         """`PUT /worker/batch/{id}/pgn` with a gzip PGN."""
-        headers = {**self._headers, "Content-Type": "application/gzip"}
-        response = await self._http.put(
-            f"/worker/batch/{batch_id}/pgn", content=body, headers=headers
-        )
-        self._note_version(response)
-        if response.is_error:
-            raise _problem(response)
+        await self._put(f"/worker/batch/{batch_id}/pgn", body, "application/gzip")
+
+    async def upload_chunk(self, batch_id: int, index: int, body: bytes) -> ReportReply:
+        """`PUT /worker/batch/{id}/chunks/{index}` with a finished Chunk's viriformat."""
+        path = f"/worker/batch/{batch_id}/chunks/{index}"
+        reply = await self._put(path, body, "application/octet-stream")
+        return ReportReply.model_validate(reply.json())
 
     @contextlib.asynccontextmanager
     async def file(self, sha256: str, offset: int = 0) -> AsyncGenerator[httpx2.Response]:
@@ -113,6 +119,14 @@ class InstanceClient:
                 await reply.aread()  # an error, or a redirect, which is no file either
                 raise _problem(reply)
             yield reply
+
+    async def _put(self, path: str, body: bytes, content_type: str) -> httpx2.Response:
+        headers = {**self._headers, "Content-Type": content_type}
+        response = await self._http.put(path, content=body, headers=headers)
+        self._note_version(response)
+        if response.is_error:
+            raise _problem(response)
+        return response
 
     async def _post(self, path: str, body: object) -> object:
         response = await self._http.post(path, json=body, headers=self._headers)

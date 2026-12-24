@@ -83,7 +83,7 @@ async function click(element: HTMLElement | undefined) {
 
 describe("the Books page", () => {
   it("offers Delete to the member who added a Book, and not to other members", async () => {
-    serve({ username: "cy", role: "member", status: "active" }, [
+    serve({ username: "cy", role: "member", status: "active", datagen_permission: false }, [
       book("Theirs", { added_by: "bea" }),
       book("Mine", { added_by: "cy" }),
     ]);
@@ -96,7 +96,9 @@ describe("the Books page", () => {
   });
 
   it("offers approvers Delete on anyone's Book", async () => {
-    serve({ username: "dee", role: "approver", status: "active" }, [book("Theirs")]);
+    serve({ username: "dee", role: "approver", status: "active", datagen_permission: false }, [
+      book("Theirs"),
+    ]);
 
     await openPage();
 
@@ -105,9 +107,13 @@ describe("the Books page", () => {
 
   it("deletes a Book once nothing uses it, though the list still showed it in use", async () => {
     const listed = book("Openings", IN_USE);
-    const sent = serve({ username: "bea", role: "member", status: "active" }, [listed], {
-      [listed.sha256]: { ...listed, in_use_by: [] },
-    });
+    const sent = serve(
+      { username: "bea", role: "member", status: "active", datagen_permission: false },
+      [listed],
+      {
+        [listed.sha256]: { ...listed, in_use_by: [] },
+      },
+    );
     const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
     await openPage();
@@ -120,13 +126,17 @@ describe("the Books page", () => {
 
   it("shows what still uses a Book, and deletes nothing", async () => {
     const listed = book("Openings");
-    const sent = serve({ username: "bea", role: "member", status: "active" }, [listed], {
-      [listed.sha256]: {
-        ...listed,
-        ...IN_USE,
-        defaults: [{ kind: "preset", type: null, engine: "stub", preset: "Fast" }],
+    const sent = serve(
+      { username: "bea", role: "member", status: "active", datagen_permission: false },
+      [listed],
+      {
+        [listed.sha256]: {
+          ...listed,
+          ...IN_USE,
+          defaults: [{ kind: "preset", type: null, engine: "stub", preset: "Fast" }],
+        },
       },
-    });
+    );
     const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
     await openPage();
@@ -144,7 +154,9 @@ describe("the Books page", () => {
   });
 
   it("keeps Add Book closed until asked, so the table has the page's width", async () => {
-    serve({ username: "bea", role: "member", status: "active" }, [book("Openings")]);
+    serve({ username: "bea", role: "member", status: "active", datagen_permission: false }, [
+      book("Openings"),
+    ]);
 
     await openPage();
 
@@ -154,7 +166,10 @@ describe("the Books page", () => {
   });
 
   it("uploads the chosen file as the body, with its name and variant, then closes", async () => {
-    const sent = serve({ username: "bea", role: "member", status: "active" }, []);
+    const sent = serve(
+      { username: "bea", role: "member", status: "active", datagen_permission: false },
+      [],
+    );
     await openPage();
     await click(buttonNamed("Add Book"));
     const file = new File(["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\n"], "b.epd");

@@ -87,7 +87,9 @@ async def test_lists_are_paged_with_limit_offset_and_total(instance: Instance) -
     past_the_end = await instance.client.get("/api/v1/users", params={"offset": 5})
 
     assert first.json() == {
-        "items": [{"username": "ada", "role": "admin", "status": "active"}],
+        "items": [
+            {"username": "ada", "role": "admin", "status": "active", "datagen_permission": False}
+        ],
         "total": 1,
         "limit": 1,
         "offset": 0,

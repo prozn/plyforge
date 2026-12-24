@@ -33,6 +33,9 @@ async def test_a_member_registers_an_engine_as_its_owner_with_a_default_build_pr
         "repo_url": stub_engine.url,
         "default_base_ref": "main",
         "reference_nps": 1_000_000,
+        "datagen_command": None,
+        "datagen_extra_args": "",
+        "datagen_build_profile": None,
         "build_profiles": [
             {
                 "name": "default",

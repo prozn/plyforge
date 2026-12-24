@@ -70,7 +70,8 @@ from plyforge.defaults import (
 )
 from plyforge.mirrors import MirrorError, mirror_name, repo_url_allowed
 from plyforge.permissions import may_edit_engine, may_reassign_owners, may_set_scheduling
-from plyforge.problems import RESPONSES, Invalid, Problem, listed
+from plyforge.problems import RESPONSES, Invalid, Problem, ValidationIssue, listed
+from plyforge_protocol import MAX_BENCH
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -154,6 +155,35 @@ async def commit_bench(
         return await services.mirrors.commit_bench(source.mirror, sha)
     except MirrorError as error:
         raise _unreachable(engine, source, error) from error
+
+
+async def checked_bench(  # noqa: PLR0913  # the commit, then how a problem names and places it
+    services: Services,
+    engine: models.Engine,
+    source: RepoSource,
+    sha: str,
+    *,
+    commit: str,
+    loc: list[str | int],
+) -> int:
+    """The bench of the commit's `Bench:` line, which it must have when its Build profile
+    checks benches and none was typed. A problem calls it `commit`, such as `The Dev
+    commit`, and is located at `loc`, where a bench could have been typed."""
+    bench = await commit_bench(services, engine, source, sha)
+    if bench is None:
+        type_ = "bench-missing"
+        detail = f"{commit} {sha[:12]} has no Bench: line. Type its bench."
+    elif bench > MAX_BENCH:
+        type_ = "bench-out-of-range"
+        detail = f"{commit} {sha[:12]} says Bench: {bench}, more than {MAX_BENCH}. Type its bench."
+    else:
+        return bench
+    raise Problem(
+        HTTPStatus.UNPROCESSABLE_CONTENT,
+        type_,
+        detail,
+        errors=[ValidationIssue(loc=loc, msg=detail, type=type_)],
+    )
 
 
 def profile_named(engine: models.Engine, name: str | None) -> models.BuildProfile:
@@ -280,7 +310,15 @@ def _view(engine: models.Engine, tests: EngineTests) -> Engine:
         credential_set_at=engine.credential_set_at,
         archived_at=engine.archived_at,
         tests=tests,
+        datagen_command=engine.datagen_command,
+        datagen_extra_args=engine.datagen_extra_args,
+        datagen_build_profile=_datagen_profile_name(engine),
     )
+
+
+def _datagen_profile_name(engine: models.Engine) -> str | None:
+    profile = engine.datagen_build_profile
+    return None if profile is None else profile.name
 
 
 async def engine_view(db: Db, engine: models.Engine) -> Engine:
@@ -295,6 +333,9 @@ def _settings(engine: models.Engine) -> dict[str, JsonValue]:
         "repo_url": engine.repo_url,
         "default_base_ref": engine.default_base_ref,
         "reference_nps": engine.reference_nps,
+        "datagen_command": engine.datagen_command,
+        "datagen_extra_args": engine.datagen_extra_args,
+        "datagen_build_profile": _datagen_profile_name(engine),
     }
 
 
@@ -347,6 +388,7 @@ async def create_engine(
         credential=body.credential,
         credential_set_at=None if body.credential is None else now,
         credential_repo_url=None if body.credential is None else body.repo_url,
+        datagen_extra_args="",
         ownerships=[models.EngineOwner(user=auditor.actor)],
         forks=[],
         defaults=[],
@@ -419,9 +461,9 @@ async def update_engine(
     services: ServicesDep,
     auditor: CurrentAuditor,
 ) -> Engine:
-    """Rename an Engine, change its repo URL, default Base ref or Reference NPS. Its
-    Owners and approvers may. A repo on another host drops the read credential, which is
-    never sent to another host: set one for the new host afterwards."""
+    """Rename an Engine, change its repo URL, default Base ref, Reference NPS or datagen
+    settings. Its Owners and approvers may. A repo on another host drops the read
+    credential, which is never sent to another host: set one for the new host afterwards."""
     check_editor_of_live_engine(auditor.actor, engine)
     before = _settings(engine)
     if body.repo_url is not None and body.repo_url != engine.repo_url:
@@ -436,12 +478,38 @@ async def update_engine(
         engine.repo_url = body.repo_url
     if body.slug is not None and body.slug != engine.slug:
         await _rename(db, engine, body.slug)
-    for field in ("name", "default_base_ref", "reference_nps"):
+    for field in ("name", "default_base_ref", "reference_nps", "datagen_extra_args"):
         if (value := getattr(body, field)) is not None:
             setattr(engine, field, value)
+    if "datagen_command" in body.model_fields_set:
+        engine.datagen_command = body.datagen_command
+    if "datagen_build_profile" in body.model_fields_set:
+        await _set_datagen_profile(db, engine, body.datagen_build_profile)
     if changes := _changes(before, _settings(engine)):
         auditor.record(models.AuditAction.ENGINE_EDITED, of_engine(engine), details=changes)
     return await _commit_view(db, engine)
+
+
+def given_profile(engine: models.Engine, name: str, field: str) -> models.BuildProfile:
+    """The Engine's Build profile called `name`, which the request's `field` gave."""
+    if name not in engine.profile_names:
+        msg = f"{engine.name} has no Build profile called {name}."
+        raise Invalid([ValidationIssue(loc=["body", field], msg=msg, type="profile_not_found")])
+    return profile_named(engine, name)
+
+
+async def _set_datagen_profile(db: Db, engine: models.Engine, name: str | None) -> None:
+    """Have the Engine's Datagen runs build its Build profile `name`, or for None its
+    default one."""
+    # Taking turns with other changes to its profiles, such as deleting this one.
+    await _lock(db, engine)
+    chosen = None if name is None else given_profile(engine, name, "datagen_build_profile")
+    for profile in engine.build_profiles:
+        profile.is_datagen_default = False
+    # The old one must lose its flag before the new one gains it.
+    await db.flush()
+    if chosen is not None:
+        chosen.is_datagen_default = True
 
 
 async def _rename(db: Db, engine: models.Engine, slug: str) -> None:
@@ -805,7 +873,7 @@ async def update_build_profile(
 async def delete_build_profile(
     engine: PathEngine, name: str, db: Db, auditor: CurrentAuditor
 ) -> Engine:
-    """Delete a Build profile no test uses. The default profile stays."""
+    """Delete a Build profile no test or Datagen run uses. The default profile stays."""
     check_editor_of_live_engine(auditor.actor, engine)
     await _lock(db, engine)
     profile = profile_named(engine, name)
@@ -815,21 +883,23 @@ async def delete_build_profile(
             "build-profile-default",
             f"{name} is {engine.name}'s default Build profile. Make another the default first.",
         )
-    used = await db.scalar(
-        select(
-            exists().where(
-                or_(
-                    models.Test.dev_profile_id == profile.id,
-                    models.Test.base_profile_id == profile.id,
-                )
-            )
-        )
+    tests = exists().where(
+        or_(models.Test.dev_profile_id == profile.id, models.Test.base_profile_id == profile.id)
     )
-    if used:
+    runs = exists().where(models.DatagenRun.profile_id == profile.id)
+    for what, used in (("Tests", tests), ("Datagen runs", runs)):
+        if await db.scalar(select(used)):
+            raise Problem(
+                HTTPStatus.CONFLICT,
+                "build-profile-in-use",
+                f"{what} were built with {name}, so it stays.",
+            )
+    if profile.is_datagen_default:
         raise Problem(
             HTTPStatus.CONFLICT,
             "build-profile-in-use",
-            f"Tests were built with {name}, so it stays.",
+            f"{engine.name}'s Datagen runs build {name} by default, so it stays. Choose "
+            "another for them first.",
         )
     if naming := [label for label, _ in _layers_naming(engine, name)]:
         verb = "names" if len(naming) == 1 else "name"

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from anyio.abc import TaskGroup
 
-    from plyforge_protocol import Batch
+    from plyforge_protocol import Batch, DatagenBatch
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class Lanes:
         cpus: CpuSet,
         *,
         request: Callable[[CpuSet, list[int]], Awaitable[BatchOffer]],
-        play: Callable[[Batch], Awaitable[None]],
+        play: Callable[[Batch | DatagenBatch], Awaitable[None]],
         step_due: Callable[[], Awaitable[bool]],
         rest_seconds: float,
     ) -> None:
@@ -134,7 +134,7 @@ class Lanes:
                 self._fail(error)
             return BatchOffer()
 
-    async def _play_lane(self, batch: Batch) -> None:
+    async def _play_lane(self, batch: Batch | DatagenBatch) -> None:
         try:
             await self._play(batch)
         except Exception as error:  # raised by `work` once every Lane is done

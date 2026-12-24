@@ -44,7 +44,7 @@ export async function fakeWorker(
       Authorization: `Bearer ${(await token.json()).token}`,
       "X-Plyforge-Worker-Id": crypto.randomUUID(),
       // PROTOCOL_VERSION in protocol/src/plyforge_protocol/__init__.py.
-      "X-Plyforge-Protocol-Version": "20",
+      "X-Plyforge-Protocol-Version": "21",
     },
   });
   const hello = await worker.post("/worker/hello", {
@@ -93,6 +93,34 @@ export async function batchOf(
     if (batch.test_id === testId) return batch;
   }
   throw new Error(`the worker was never offered a Batch of test ${testId}`);
+}
+
+export type DatagenBatch = { id: number; run_id: number; chunks: { index: number }[] };
+
+/** A Batch of the given Datagen run, for a worker of one thread. As for `batchOf`, tests
+ * other specs left behind may come first. */
+export async function datagenBatchOf(
+  worker: APIRequestContext,
+  runId: number,
+): Promise<DatagenBatch> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const offer = await worker.post("/worker/batch", {
+      data: { free: { threads: 1 }, playing: [] },
+    });
+    await expect(offer).toBeOK();
+    const { batch } = await offer.json();
+    if (batch === null) break;
+    if (batch.kind === "datagen" && batch.run_id === runId) return batch;
+  }
+  throw new Error(`the worker was never offered a Batch of Datagen run ${runId}`);
+}
+
+/** Benches a datagen Batch of one thread, at the stub's bench. */
+export async function benchDatagen(worker: APIRequestContext, batch: DatagenBatch) {
+  const reply = await worker.post(`/worker/batch/${batch.id}/bench`, {
+    data: { bench: { nodes: [STUB_BENCH], nps: [1_000_000] } },
+  });
+  await expect(reply).toBeOK();
 }
 
 /** A cumulative report of whole Perturbations, Dev winning every pair of each. */

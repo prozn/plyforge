@@ -14,6 +14,7 @@ const route = getRouteApi("/_app");
 
 const NAV = [
   { to: "/", label: "Tests" },
+  { to: "/datagen", label: "Datagen" },
   { to: "/workers", label: "Workers" },
   { to: "/leaderboard", label: "Leaderboard" },
 ] as const;
@@ -57,7 +58,7 @@ export function AppShell() {
               className="h-8 w-auto"
             />
           </Link>
-          <nav aria-label="Main" className="hidden items-center gap-1 self-stretch text-sm sm:flex">
+          <nav aria-label="Main" className="hidden items-center gap-1 self-stretch text-sm md:flex">
             <NavLinks />
           </nav>
           <div className="ml-auto flex items-center gap-1">
@@ -79,7 +80,7 @@ export function AppShell() {
             <Button
               variant="ghost"
               size="sm"
-              className="sm:hidden"
+              className="md:hidden"
               aria-label="Menu"
               aria-expanded={menuOpen}
               aria-controls="app-menu"
@@ -93,7 +94,7 @@ export function AppShell() {
           <nav
             id="app-menu"
             aria-label="Main"
-            className="flex flex-col border-t px-4 pt-2 pb-4 text-sm sm:hidden"
+            className="flex flex-col border-t px-4 pt-2 pb-4 text-sm md:hidden"
           >
             <NavLinks
               onNavigate={closeMenu}

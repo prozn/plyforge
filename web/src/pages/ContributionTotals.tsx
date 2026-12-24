@@ -4,14 +4,22 @@ import { statLabel, statValue } from "@/components/ui/stat";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** Games over the last 30 days, the Leaderboard's measure, beside a bar for each day;
- * then the shorter and longer totals. */
-export function ContributionTotals({ totals }: { totals: Contribution }) {
+/** Test games over the last 30 days, the Leaderboard's measure, beside a bar for each day;
+ * then the shorter and longer totals, CPU-hours and, on a user page, the positions their
+ * workers generated. */
+export function ContributionTotals({
+  totals,
+  positions,
+}: {
+  totals: Contribution;
+  positions?: number;
+}) {
   const minor: [string, number][] = [
     ["Last 7 days", totals.games_7d],
     ["All time", totals.games],
     ["CPU-hours", Math.round(totals.cpu_hours)],
   ];
+  if (positions !== undefined) minor.push(["Positions generated", positions]);
   return (
     <section
       className="bg-card grid gap-x-8 gap-y-4 rounded-lg border px-4 py-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-end"
@@ -28,7 +36,12 @@ export function ContributionTotals({ totals }: { totals: Contribution }) {
           <span>today</span>
         </div>
       </div>
-      <dl className="grid grid-cols-3 gap-6">
+      <dl
+        className={cn(
+          "grid gap-x-6 gap-y-3",
+          positions === undefined ? "grid-cols-3" : "grid-cols-2 lg:grid-cols-4",
+        )}
+      >
         {minor.map(([label, value]) => (
           <div key={label}>
             <dt className={statLabel}>{label}</dt>
