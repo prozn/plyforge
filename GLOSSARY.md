@@ -143,7 +143,7 @@ Of a Test or Datagen run, held by someone, or for a Datagen run by the Training 
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
-Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
+Of a Test or Datagen run, ended early by someone, or for a Datagen run by a restore that lost its Training data, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
 _Avoid_: Aborted, killed
 
 **Ended**:

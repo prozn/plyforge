@@ -137,6 +137,18 @@ def mark_deleted(run: models.DatagenRun, now: datetime) -> None:
     run.data_deleted_at = now
 
 
+def record_deletion(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
+    """`mark_deleted`, noting in the run's History that the instance did it."""
+    audit.record_datagen_run_event(
+        db,
+        now,
+        models.AuditAction.DATAGEN_RUN_TRAINING_DATA_DELETED,
+        run,
+        {"bytes": run.data_bytes},
+    )
+    mark_deleted(run, now)
+
+
 async def forget_missing(db: AsyncSession, store: TrainingDataStore, now: datetime) -> list[int]:
     """Mark deleted the Training data that `store` doesn't hold, as after restoring a backup
     taken without it, and return its runs. One that was still going is cancelled first: its
@@ -160,14 +172,7 @@ async def forget_missing(db: AsyncSession, store: TrainingDataStore, now: dateti
                 {"reason": "training_data_not_restored"},
             )
             await db.flush()  # so the History has the cancellation before the deletion
-        audit.record_datagen_run_event(
-            db,
-            now,
-            models.AuditAction.DATAGEN_RUN_TRAINING_DATA_DELETED,
-            each,
-            {"bytes": each.data_bytes},
-        )
-        mark_deleted(each, now)
+        record_deletion(db, each, now)
     await db.commit()
     return gone
 

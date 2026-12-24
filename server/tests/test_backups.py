@@ -9,6 +9,8 @@ run inside the tests' Postgres container (`pg_tools`).
 import os
 import subprocess
 import sys
+import uuid
+from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,7 +24,6 @@ from test_datagen_controls import act, happened, view
 from test_datagen_runs import (
     THREE_GAMES,
     create_run,
-    datagen_worker,
     download,
     lease,
     send_chunk,
@@ -30,13 +31,14 @@ from test_datagen_runs import (
 )
 from test_pgns import pgn_of, saving_test, upload
 
-from conftest import drawn_pairs, raw_worker
+from conftest import drawn_pairs, raw_worker, worker_client
 from plyforge.db import Database, run_migrations
+from plyforge.workers import LEASE
 
 if TYPE_CHECKING:
     from stub_engine import StubEngineRepo
 
-    from conftest import Instance, NewDatabase, StartInstance
+    from conftest import NewDatabase, StartInstance
 
 PLYFORGE = Path(sys.executable).parent / "plyforge"
 
@@ -135,15 +137,6 @@ async def test_a_backup_brings_a_whole_instance_back_in_place_of_another(
         )
 
 
-async def _run_with_a_chunk(instance: Instance) -> dict:
-    """A paused Datagen run with one Chunk, so the next run is the one a worker is offered."""
-    run = await create_run(instance.client, games_per_chunk=3)
-    async with datagen_worker(instance) as worker:
-        accepted = await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
-        assert accepted.status_code == HTTPStatus.OK, accepted.text
-    return await act(instance.client, run, "pause")
-
-
 @pytest.mark.parametrize("kept", [False, True], ids=["default", "with Training data"])
 async def test_a_backup_holds_training_data_only_if_asked_and_a_restore_marks_what_is_gone(
     start_instance: StartInstance,
@@ -154,14 +147,20 @@ async def test_a_backup_holds_training_data_only_if_asked_and_a_restore_marks_wh
 ) -> None:
     """Restored over itself, as when going back to an earlier point in time. Every run keeps
     its record. Without its Training data, one that was still going is cancelled, as its
-    counts are of positions that are gone, and one that had none yet carries on."""
+    counts are of positions that are gone, and one that had none yet carries on. The worker
+    that was playing sends its next Chunk after the restore, once its lease ran out while the
+    instance was down."""
     url = await _migrated(new_database)
     async with start_instance(database=Database.connect(url), database_url=url) as old:
         await set_up_datagen(old, stub_engine)
-        ended = await _run_with_a_chunk(old)
-        await act(old.client, ended, "finish")
-        going = await _run_with_a_chunk(old)
-        await act(old.client, going, "resume")
+        token, worker_id = (await old.new_worker_token())["token"], uuid.uuid4()
+        async with raw_worker(old, token, threads=2, worker_id=worker_id) as worker:
+            ended = await create_run(old.client, games_per_chunk=3)
+            await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
+            await act(old.client, ended, "finish")
+            going = await create_run(old.client, games_per_chunk=3)
+            playing = await lease(worker)
+            await send_chunk(worker, playing, 0, THREE_GAMES)
         fresh = await create_run(old.client)
         runs = [ended, going, fresh]
         before = [await view(old, run) for run in runs]
@@ -181,12 +180,16 @@ async def test_a_backup_holds_training_data_only_if_asked_and_a_restore_marks_wh
     )
     assert restore.returncode == 0, restore.stderr.decode()
 
+    old.clock.advance(LEASE + timedelta(minutes=1))
     async with start_instance(database=Database.connect(url), database_url=url) as new:
         new.client.cookies.update(cookies)
         after = [await view(new, run) for run in runs]
         downloads = [await download(new, run) for run in (ended, going)]
         resumed = await download(new, going, range="bytes=50-", if_range=begun.headers["etag"])
         histories = [await happened(new, run) for run in (ended, going)]
+        async with worker_client(new, token, worker_id) as client:
+            late = await client.put(f"/worker/batch/{playing['id']}/chunks/1", content=THREE_GAMES)
+        settled = await view(new, going)
 
     if kept:
         assert after == before
@@ -194,13 +197,16 @@ async def test_a_backup_holds_training_data_only_if_asked_and_a_restore_marks_wh
         # Chunks accepted since the backup may come back in another order, so a copy begun
         # before the restore starts again.
         assert (resumed.status_code, resumed.content) == (HTTPStatus.OK, THREE_GAMES)
+        assert (late.status_code, settled["chunks"]) == (HTTPStatus.OK, 2)
         return
+    assert (late.status_code, settled) == (HTTPStatus.GONE, after[1])
     gone = {"data_bytes": 0, "data_deleted": True, "actions": []}
+    stopped = {"state": "cancelled", "workers": 0, "eta_seconds": None}
     cancelled_at = after[1]["finished_at"]
     assert cancelled_at is not None
     assert after == [
         {**before[0], **gone},
-        {**before[1], **gone, "state": "cancelled", "finished_at": cancelled_at},
+        {**before[1], **gone, **stopped, "finished_at": cancelled_at},
         before[2],
     ]
     assert [(each.status_code, each.json()["type"]) for each in downloads] == [

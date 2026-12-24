@@ -260,7 +260,7 @@ def restore(settings: Settings, archive_in: IO[bytes], now: datetime) -> None:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     run_migrations(url)
-    anyio.run(_settle, settings, now)
+    anyio.run(_record_restore, settings, now)
 
 
 def _unpack(archive_in: IO[bytes], dump: IO[bytes], staging: Path, known: set[str]) -> None:
@@ -367,7 +367,7 @@ def _replace_data(data_dir: Path, unpacked: Path) -> None:
             child.replace(data_dir / child.name)
 
 
-async def _settle(settings: Settings, now: datetime) -> None:
+async def _record_restore(settings: Settings, now: datetime) -> None:
     """Note the restore in the restored database, and what files the backup left out."""
     database = Database.connect(settings.database_url)
     try:
