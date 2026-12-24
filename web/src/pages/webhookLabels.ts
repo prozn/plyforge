@@ -34,10 +34,12 @@ export const SUBSCRIBABLE_EVENTS = Object.keys(EVENT_LABELS).filter(
   (type): type is SubscribableEvent => Object.hasOwn(EVENT_LABELS, type),
 );
 
+const ofKind = (prefix: string) => SUBSCRIBABLE_EVENTS.filter((type) => type.startsWith(prefix));
+const TEST_EVENTS = ofKind("test.");
+const DATAGEN_RUN_EVENTS = ofKind("datagen_run.");
+
 /** What a new webhook is told of unless the admin chooses: every test and Datagen run event. */
-export const DEFAULT_EVENTS = SUBSCRIBABLE_EVENTS.filter(
-  (type) => type.startsWith("test.") || type.startsWith("datagen_run."),
-);
+export const DEFAULT_EVENTS = [...TEST_EVENTS, ...DATAGEN_RUN_EVENTS];
 
 /** An event type's label, the test event's included. */
 export function eventLabel(type: WebhookEventType): string {
@@ -83,11 +85,10 @@ function eventsSummary(events: WebhookEventType[]): string {
   const chosen = SUBSCRIBABLE_EVENTS.filter((type) => events.includes(type));
   const isAll = (types: SubscribableEvent[]) =>
     chosen.length === types.length && types.every((type) => chosen.includes(type));
-  const ofKind = (prefix: string) => SUBSCRIBABLE_EVENTS.filter((t) => t.startsWith(prefix));
   if (isAll(SUBSCRIBABLE_EVENTS)) return "All events";
   if (isAll(DEFAULT_EVENTS)) return "Test and Datagen run events";
-  if (isAll(ofKind("test."))) return "Test events";
-  if (isAll(ofKind("datagen_run."))) return "Datagen run events";
+  if (isAll(TEST_EVENTS)) return "Test events";
+  if (isAll(DATAGEN_RUN_EVENTS)) return "Datagen run events";
   return `${chosen.length} event${chosen.length === 1 ? "" : "s"}`;
 }
 

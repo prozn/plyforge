@@ -251,6 +251,9 @@ async def record_chunk(  # noqa: PLR0913  # the Chunk, its upload and what recor
                 run.games += run.games_per_chunk
                 run.positions += positions
                 run.data_bytes = length
+                if run.state == models.TestState.PENDING:
+                    # Paused and resumed before the worker heard of the pause: it is playing.
+                    run.state = models.TestState.RUNNING
                 if run.chunks == 1:
                     await services.webhooks.emit(
                         db, models.WebhookEventType.DATAGEN_RUN_STARTED, work=run

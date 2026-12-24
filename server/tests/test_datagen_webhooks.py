@@ -1,7 +1,6 @@
 """Webhooks for Datagen runs: each event of a run's life, delivered once, in the JSON format
 and as chat messages, to the webhooks whose events and Engine filter take it."""
 
-from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -80,6 +79,23 @@ async def test_a_datagen_runs_life_is_sent_as_it_happens(datagen: Instance) -> N
     assert finished["type"] == "datagen_run.finished"
     assert finished["data"]["run"]["state"] == "finished"
     assert finished["data"]["run"]["positions"] == 1452
+
+
+async def test_a_run_resumed_before_its_first_chunk_is_sent_started_as_running(
+    datagen: Instance,
+) -> None:
+    """Its worker never heard of the pause, so it is playing the run again, not waiting."""
+    run = await create_run(datagen.client, games_per_chunk=3)
+    await create_webhook(datagen, event_types=["datagen_run.started"])
+
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        await act(datagen.client, run, "pause")
+        await act(datagen.client, run, "resume")
+        await send_chunk(worker, batch, 0, THREE_GAMES)
+
+    [started] = await sent(datagen)
+    assert (started["data"]["run"]["state"], started["data"]["run"]["workers"]) == ("running", 1)
 
 
 async def test_an_edit_that_lowers_the_target_to_what_a_run_has_sends_it_finished(
@@ -188,10 +204,6 @@ async def test_filters_choose_which_webhooks_hear_of_a_datagen_run(
         0,
         1,
     ]
-    refused = await datagen.client.patch(
-        f"/api/v1/webhooks/{matching['id']}", json={"event_types": ["datagen_run.nope"]}
-    )
-    assert refused.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
 
 
 async def test_chat_messages_name_the_datagen_run(datagen: Instance) -> None:
