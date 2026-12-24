@@ -257,6 +257,10 @@ _Avoid_: Datagen role, trainer
 The positions, with their search scores and game results, that a Datagen run produces, kept on the instance for its author to train the next Network on.
 _Avoid_: Dataset, FENs
 
+**Training data deleted**:
+Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended.
+_Avoid_: Pruned, purged
+
 **Chunk**:
 A set number of games of a Datagen run, played by one engine thread from one seed. It counts only once it is complete; an unfinished Chunk is played again from the same seed, which gives the same games.
 _Avoid_: Shard, part

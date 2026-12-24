@@ -98,6 +98,7 @@ export const AuditAction = {
   datagen_runcancelled: "datagen_run.cancelled",
   datagen_runworker_blocked: "datagen_run.worker_blocked",
   datagen_runworker_unblocked: "datagen_run.worker_unblocked",
+  datagen_runtraining_data_deleted: "datagen_run.training_data_deleted",
   enginecreated: "engine.created",
   engineedited: "engine.edited",
   enginearchived: "engine.archived",
@@ -579,6 +580,7 @@ export const DatagenAction = {
   edit: "edit",
   finish: "finish",
   cancel: "cancel",
+  delete_training_data: "delete_training_data",
 } as const;
 
 /**
@@ -649,6 +651,7 @@ export interface DatagenRun {
   chunks: number;
   created_at: string;
   data_bytes: number;
+  data_deleted: boolean;
   engine: string;
   eta_seconds: number | null;
   extra_args: string;

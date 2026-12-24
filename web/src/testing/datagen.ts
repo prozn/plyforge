@@ -19,6 +19,7 @@ export function makeRun(overrides: Partial<DatagenRun> = {}): DatagenRun {
     games: 500,
     positions: 68_400,
     data_bytes: 294_912,
+    data_deleted: false,
     workers: 1,
     eta_seconds: 7300,
     blocks: [],

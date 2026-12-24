@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import {
   cancelDatagenRun,
+  deleteTrainingData,
   finishDatagenRun,
   getGetDatagenRunQueryKey,
   pauseDatagenRun,
@@ -20,13 +21,14 @@ import { SchedulingFields } from "./SchedulingFields";
 import { Messages } from "./SettingLine";
 import { moderates } from "./testLabels";
 
-type StateAction = Exclude<DatagenAction, "edit">;
+type CallAction = Exclude<DatagenAction, "edit">;
 
-const CALLS: Record<StateAction, (runId: number) => Promise<DatagenRun>> = {
+const CALLS: Record<CallAction, (runId: number) => Promise<DatagenRun>> = {
   pause: pauseDatagenRun,
   resume: resumeDatagenRun,
   finish: finishDatagenRun,
   cancel: cancelDatagenRun,
+  delete_training_data: deleteTrainingData,
 };
 
 // Asked before the actions that can't be undone.
@@ -35,6 +37,8 @@ const CONFIRMATIONS: Partial<Record<DatagenAction, string>> = {
     "Finish this Datagen run now, short of its target? Chunks being played still count. It can't be resumed.",
   cancel:
     "Cancel this Datagen run? Chunks being played are dropped, and its Training data so far is kept. It can't be resumed.",
+  delete_training_data:
+    "Delete this Datagen run's Training data? Its settings, counts and History stay, but nobody can download the data again. This can't be undone.",
 };
 
 /**
@@ -48,7 +52,7 @@ export function DatagenActions({ run, me }: { run: DatagenRun; me: User }) {
     queryClient.setQueryData<DatagenRun>(getGetDatagenRunQueryKey(run.id), updated);
   };
   const change = useMutation({
-    mutationFn: (action: StateAction) => CALLS[action](run.id),
+    mutationFn: (action: CallAction) => CALLS[action](run.id),
     onSuccess: show,
   });
 

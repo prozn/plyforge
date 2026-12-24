@@ -574,7 +574,8 @@ export const getListDatagenRunAuditEntriesUrl = (
 
 /**
  * The run's History, newest first: its creation, who paused, resumed, edited or ended
- * it, the workers Blocked from it and let back, and when it reached its target.
+ * it, the workers Blocked from it and let back, when it reached its target, and its Training
+ * data being deleted.
  * @summary List Datagen Run Audit Entries
  */
 export const listDatagenRunAuditEntries = async (
@@ -633,7 +634,8 @@ export type ListDatagenRunAuditEntriesQueryError = ValidationProblemDetail | Pro
 
 /**
  * The run's History, newest first: its creation, who paused, resumed, edited or ended
- * it, the workers Blocked from it and let back, and when it reached its target.
+ * it, the workers Blocked from it and let back, when it reached its target, and its Training
+ * data being deleted.
  * @summary List Datagen Run Audit Entries
  */
 export function useListDatagenRunAuditEntries<
@@ -660,7 +662,8 @@ export function useListDatagenRunAuditEntries<
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The run's History, newest first: its creation, who paused, resumed, edited or ended
- * it, the workers Blocked from it and let back, and when it reached its target.
+ * it, the workers Blocked from it and let back, when it reached its target, and its Training
+ * data being deleted.
  * @summary List Datagen Run Audit Entries
  */
 export function useListDatagenRunAuditEntries<
@@ -687,7 +690,8 @@ export function useListDatagenRunAuditEntries<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The run's History, newest first: its creation, who paused, resumed, edited or ended
- * it, the workers Blocked from it and let back, and when it reached its target.
+ * it, the workers Blocked from it and let back, when it reached its target, and its Training
+ * data being deleted.
  * @summary List Datagen Run Audit Entries
  */
 export function useListDatagenRunAuditEntries<
@@ -706,7 +710,8 @@ export function useListDatagenRunAuditEntries<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The run's History, newest first: its creation, who paused, resumed, edited or ended
- * it, the workers Blocked from it and let back, and when it reached its target.
+ * it, the workers Blocked from it and let back, when it reached its target, and its Training
+ * data being deleted.
  * @summary List Datagen Run Audit Entries
  */
 export function useListDatagenRunAuditEntries<
@@ -1259,13 +1264,108 @@ export const useResumeDatagenRun = <
 > => {
   return useMutation(getResumeDatagenRunMutationOptions(options), queryClient);
 };
+export const getDeleteTrainingDataUrl = (runId: number) => {
+  return `/api/v1/datagen-runs/${runId}/training-data`;
+};
+
+/**
+ * Delete an ended Datagen run's Training data for good, keeping the run's record: its
+ * settings, counts and History. A Chunk still on its way is dropped. Open to the run's
+ * author and approvers.
+ * @summary Delete Training Data
+ */
+export const deleteTrainingData = async (
+  runId: number,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<DatagenRun> => {
+  return apiFetch<DatagenRun>(getDeleteTrainingDataUrl(runId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteTrainingDataMutationKey = () => ["deleteTrainingData"] as const;
+
+export const getDeleteTrainingDataMutationOptions = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteTrainingData>>,
+    TError,
+    DeleteTrainingDataMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteTrainingData>>,
+  TError,
+  DeleteTrainingDataMutationVariables,
+  TContext
+> => {
+  const mutationKey = getDeleteTrainingDataMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteTrainingData>>,
+    DeleteTrainingDataMutationVariables
+  > = (props) => {
+    const { runId } = props ?? {};
+
+    return deleteTrainingData(runId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteTrainingDataMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteTrainingData>>
+>;
+
+export type DeleteTrainingDataMutationError = ValidationProblemDetail | ProblemDetail;
+export type DeleteTrainingDataMutationVariables = { runId: number };
+
+/**
+ * Delete an ended Datagen run's Training data for good, keeping the run's record: its
+ * settings, counts and History. A Chunk still on its way is dropped. Open to the run's
+ * author and approvers.
+ * @summary Delete Training Data
+ */
+export const useDeleteTrainingData = <
+  TError = ValidationProblemDetail | ProblemDetail,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof deleteTrainingData>>,
+      TError,
+      DeleteTrainingDataMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof deleteTrainingData>>,
+  TError,
+  DeleteTrainingDataMutationVariables,
+  TContext
+> => {
+  return useMutation(getDeleteTrainingDataMutationOptions(options), queryClient);
+};
 export const getDownloadTrainingDataUrl = (runId: number) => {
   return `/api/v1/datagen-runs/${runId}/training-data`;
 };
 
 /**
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
- * while the run is going.
+ * while the run is going, and the file only ever grows at its end. So `Range:
+ * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+ * fetches just what was added since; it answers 416 when nothing was.
  * @summary Download Training Data
  */
 export const downloadTrainingData = async (
@@ -1318,7 +1418,9 @@ export type DownloadTrainingDataQueryError = ValidationProblemDetail | ProblemDe
 
 /**
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
- * while the run is going.
+ * while the run is going, and the file only ever grows at its end. So `Range:
+ * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+ * fetches just what was added since; it answers 416 when nothing was.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1344,7 +1446,9 @@ export function useDownloadTrainingData<
 ): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
- * while the run is going.
+ * while the run is going, and the file only ever grows at its end. So `Range:
+ * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+ * fetches just what was added since; it answers 416 when nothing was.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1370,7 +1474,9 @@ export function useDownloadTrainingData<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
- * while the run is going.
+ * while the run is going, and the file only ever grows at its end. So `Range:
+ * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+ * fetches just what was added since; it answers 416 when nothing was.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<
@@ -1388,7 +1494,9 @@ export function useDownloadTrainingData<
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 /**
  * The Training data of the Chunks accepted so far, as one viriformat file. It works
- * while the run is going.
+ * while the run is going, and the file only ever grows at its end. So `Range:
+ * bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+ * fetches just what was added since; it answers 416 when nothing was.
  * @summary Download Training Data
  */
 export function useDownloadTrainingData<

@@ -111,6 +111,7 @@ async def test_an_approver_creates_a_datagen_run_with_the_engines_settings(
         "games": 0,
         "positions": 0,
         "data_bytes": 0,
+        "data_deleted": False,
         "workers": 0,
         "eta_seconds": None,
         "blocks": [],
@@ -356,8 +357,10 @@ async def send_chunk(worker: RawWorker, batch: dict, index: int, content: bytes)
     return await worker.client.put(f"/worker/batch/{batch['id']}/chunks/{index}", content=content)
 
 
-async def download(instance: Instance, run: dict) -> httpx2.Response:
-    return await instance.client.get(f"{RUNS}/{run['id']}/training-data")
+async def download(instance: Instance, run: dict, **headers: str) -> httpx2.Response:
+    """The run's Training data, or the part that a `range` header asks for."""
+    named = {name.replace("_", "-"): value for name, value in headers.items()}
+    return await instance.client.get(f"{RUNS}/{run['id']}/training-data", headers=named)
 
 
 async def test_a_run_finishes_at_its_target_and_takes_the_chunks_in_flight(
@@ -634,6 +637,82 @@ async def test_only_members_download_training_data(datagen: Instance) -> None:
 
     assert theirs.content == THREE_GAMES
     assert refused.status_code == HTTPStatus.UNAUTHORIZED
+
+
+async def test_a_range_of_the_training_data_ends_at_the_committed_length(
+    datagen: Instance,
+) -> None:
+    run = await create_run(datagen.client, games_per_chunk=3)
+    path = TrainingDataStore(datagen.data_dir / "training-data").path(run["id"])
+    first, second = THREE_GAMES, ONE_GAME * 3
+
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        await send_chunk(worker, batch, 0, first)
+        with path.open("ab") as data:
+            data.write(b"a Chunk not yet committed")
+        resumed = await download(datagen, run, range="bytes=100-")
+        nothing_new = await download(datagen, run, range=f"bytes={len(first)}-")
+        await send_chunk(worker, batch, 1, second)
+        added = await download(datagen, run, range=f"bytes={len(first)}-")
+
+    assert resumed.status_code == HTTPStatus.PARTIAL_CONTENT
+    assert resumed.content == first[100:]
+    assert resumed.headers["content-range"] == f"bytes 100-{len(first) - 1}/{len(first)}"
+    assert resumed.headers["content-length"] == str(len(first) - 100)
+    assert nothing_new.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
+    assert nothing_new.json()["type"] == "range-not-satisfiable"
+    assert nothing_new.headers["content-range"] == f"bytes */{len(first)}"
+    assert added.status_code == HTTPStatus.PARTIAL_CONTENT
+    assert added.content == second
+
+
+async def test_which_ranges_a_download_honours(datagen: Instance) -> None:
+    """One range of bytes gets that part. Several, or a header that isn't one, get the whole
+    file, as RFC 9110 has a server ignore those."""
+    run = await create_run(datagen.client, games_per_chunk=3)
+    async with datagen_worker(datagen) as worker:
+        await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
+    whole = await download(datagen, run)
+    size = len(THREE_GAMES)
+
+    parts = {
+        "bytes=0-9": THREE_GAMES[:10],
+        "bytes=10-10": THREE_GAMES[10:11],
+        f"bytes=10-{size * 2}": THREE_GAMES[10:],
+        "bytes=-5": THREE_GAMES[-5:],
+        f"bytes=-{size * 2}": THREE_GAMES,
+    }
+    ignored = ("bytes=0-1,5-6", "bytes=9-3", "bytes=-", "bytes=x-", "games=0-1")
+
+    assert whole.headers["accept-ranges"] == "bytes"
+    for header, content in parts.items():
+        part = await download(datagen, run, range=header)
+        assert (part.status_code, part.content) == (HTTPStatus.PARTIAL_CONTENT, content), header
+    for header in ignored:
+        answer = await download(datagen, run, range=header)
+        assert (answer.status_code, answer.content) == (HTTPStatus.OK, THREE_GAMES), header
+    empty = await download(datagen, run, range="bytes=-0")
+    assert empty.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
+
+
+async def test_a_download_resumes_under_its_etag_though_the_file_has_grown(
+    datagen: Instance,
+) -> None:
+    """As a browser resumes one: `If-Range` asks for the rest only of the file it began."""
+    run = await create_run(datagen.client, games_per_chunk=3)
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        await send_chunk(worker, batch, 0, THREE_GAMES)
+        begun = await download(datagen, run)
+        await send_chunk(worker, batch, 1, ONE_GAME * 3)
+    whole = THREE_GAMES + ONE_GAME * 3
+
+    resumed = await download(datagen, run, range="bytes=50-", if_range=begun.headers["etag"])
+    another = await download(datagen, run, range="bytes=50-", if_range='"another"')
+
+    assert (resumed.status_code, resumed.content) == (HTTPStatus.PARTIAL_CONTENT, whole[50:])
+    assert (another.status_code, another.content) == (HTTPStatus.OK, whole)
 
 
 async def test_a_datagen_run_and_a_test_share_the_workers(

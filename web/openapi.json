@@ -172,6 +172,7 @@
           "datagen_run.cancelled",
           "datagen_run.worker_blocked",
           "datagen_run.worker_unblocked",
+          "datagen_run.training_data_deleted",
           "engine.created",
           "engine.edited",
           "engine.archived",
@@ -1384,7 +1385,8 @@
           "resume",
           "edit",
           "finish",
-          "cancel"
+          "cancel",
+          "delete_training_data"
         ],
         "title": "DatagenAction",
         "type": "string"
@@ -1540,6 +1542,10 @@
             "title": "Data Bytes",
             "type": "integer"
           },
+          "data_deleted": {
+            "title": "Data Deleted",
+            "type": "boolean"
+          },
           "engine": {
             "title": "Engine",
             "type": "string"
@@ -1637,6 +1643,7 @@
           "games",
           "positions",
           "data_bytes",
+          "data_deleted",
           "workers",
           "eta_seconds",
           "blocks",
@@ -10414,7 +10421,7 @@
     },
     "/api/v1/datagen-runs/{run_id}/audit": {
       "get": {
-        "description": "The run's History, newest first: its creation, who paused, resumed, edited or ended\nit, the workers Blocked from it and let back, and when it reached its target.",
+        "description": "The run's History, newest first: its creation, who paused, resumed, edited or ended\nit, the workers Blocked from it and let back, when it reached its target, and its Training\ndata being deleted.",
         "operationId": "list_datagen_run_audit_entries",
         "parameters": [
           {
@@ -10776,9 +10783,9 @@
       }
     },
     "/api/v1/datagen-runs/{run_id}/training-data": {
-      "get": {
-        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going.",
-        "operationId": "download_training_data",
+      "delete": {
+        "description": "Delete an ended Datagen run's Training data for good, keeping the run's record: its\nsettings, counts and History. A Chunk still on its way is dropped. Open to the run's\nauthor and approvers.",
+        "operationId": "delete_training_data",
         "parameters": [
           {
             "in": "path",
@@ -10793,9 +10800,98 @@
         "responses": {
           "200": {
             "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatagenRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetail"
+                }
+              }
+            },
+            "description": "The request failed validation"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Delete Training Data",
+        "tags": [
+          "datagen"
+        ]
+      },
+      "get": {
+        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going, and the file only ever grows at its end. So `Range:\nbytes=<length>-`, with the length of the copy you have, resumes a broken download or\nfetches just what was added since; it answers 416 when nothing was.",
+        "operationId": "download_training_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
               "application/octet-stream": {}
             },
             "description": "Successful Response"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The part of the file that `Range` asks for"
           },
           "422": {
             "content": {

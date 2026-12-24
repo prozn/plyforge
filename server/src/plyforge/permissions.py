@@ -29,7 +29,8 @@ def may_generate_data(user: User) -> bool:
 
 
 def may_control(user: User, work: Test | DatagenRun) -> bool:
-    """Pause, resume, finish, cancel, edit or delete: its author, or an approver."""
+    """Pause, resume, finish, cancel, edit or delete, or delete a Datagen run's Training
+    data: its author, or an approver."""
     return work.author_id == user.id or has_role(user, Role.APPROVER)
 
 

@@ -613,12 +613,15 @@ class DatagenAction(enum.StrEnum):
     EDIT = "edit"
     FINISH = "finish"
     CANCEL = "cancel"
+    DELETE_TRAINING_DATA = "delete_training_data"
 
 
-# The actions each state allows a run, in the order its page shows them: a test's, but for
-# deleting it.
+# The actions each state allows a run, in the order its page shows them: a test's, but that
+# it is never deleted. Once it has ended, its Training data may be.
 DATAGEN_ACTIONS: dict[TestState, tuple[DatagenAction, ...]] = {
-    state: tuple(DatagenAction(action.value) for action in actions if action != TestAction.DELETE)
+    state: (DatagenAction.DELETE_TRAINING_DATA,)
+    if state in CLOSED_STATES
+    else tuple(DatagenAction(action.value) for action in actions if action != TestAction.DELETE)
     for state, actions in ACTIONS.items()
 }
 
@@ -1253,11 +1256,14 @@ class DatagenRun(Base):
     target_positions: Mapped[int] = mapped_column(BigInteger)
     games_per_chunk: Mapped[int]
     # What its accepted Chunks add up to. `data_bytes` is the committed length of its
-    # Training data's file, which may be longer while a Chunk is being appended.
+    # Training data's file, which may be longer while a Chunk is being appended, and 0 once
+    # the Training data is deleted.
     chunks: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     games: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     positions: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     data_bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    # When its Training data was deleted, after which it takes no more Chunks.
+    data_deleted_at: Mapped[datetime | None]
 
     author: Mapped[User] = relationship(lazy="selectin")
     engine: Mapped[Engine] = relationship(lazy="selectin")
@@ -1437,6 +1443,7 @@ class AuditAction(enum.StrEnum):
     DATAGEN_RUN_CANCELLED = "datagen_run.cancelled"
     DATAGEN_RUN_WORKER_BLOCKED = "datagen_run.worker_blocked"
     DATAGEN_RUN_WORKER_UNBLOCKED = "datagen_run.worker_unblocked"
+    DATAGEN_RUN_TRAINING_DATA_DELETED = "datagen_run.training_data_deleted"
     ENGINE_CREATED = "engine.created"
     ENGINE_EDITED = "engine.edited"
     ENGINE_ARCHIVED = "engine.archived"

@@ -71,8 +71,9 @@ test("a Datagen run is created, played to its target and downloaded", async ({ p
     await expect(state).toHaveText("Finished");
     await expect(page.getByTestId("datagen-positions")).toContainText("100% of 968");
 
-    // It has ended, so nothing is left to control, and its History says how it went.
-    await expect(actions).toHaveCount(0);
+    // It has ended, so only its Training data is left to delete, and its History says how it
+    // went.
+    await expect(actions.getByRole("button")).toHaveText(["Delete Training data"]);
     const history = page.getByTestId("datagen-history");
     await history.getByRole("heading", { name: "History" }).click();
     await expect(history.getByTestId("audit-entry")).toContainText([
@@ -113,6 +114,14 @@ test("a Datagen run is created, played to its target and downloaded", async ({ p
     await expect(visitor.getByTestId("datagen-positions")).toContainText("968");
     await expect(visitor.getByTestId("download-training-data")).toHaveCount(0);
     await expect(visitor.getByTestId("datagen-history")).toHaveCount(0);
+
+    // Its author gives up the data but keeps the run.
+    await page.goto(`/datagen/${runId}`);
+    page.once("dialog", (dialog) => dialog.accept());
+    await actions.getByRole("button", { name: "Delete Training data" }).click();
+    await expect(page.getByTestId("datagen-data-size")).toContainText("Deleted");
+    await expect(page.getByTestId("download-training-data")).toHaveCount(0);
+    await expect(page.getByTestId("datagen-positions")).toContainText("968");
   } finally {
     await visitorContext.close();
     await worker.dispose();

@@ -64,9 +64,14 @@ async def batch_of(db: AsyncSession, worker: models.Worker, batch_id: int) -> mo
 
 
 def in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
-    """Whether the run finished while the Batch was being played: finishing ended its lease.
-    One that ended before then, as a disabled worker's does, gave its Chunks back."""
-    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
+    """Whether the run finished while the Batch was being played, and still takes its Chunks:
+    finishing ended its lease. One that ended before then, as a disabled worker's does, gave
+    its Chunks back, and a run whose Training data was deleted since takes none."""
+    return (
+        run.finished_at is not None
+        and run.data_deleted_at is None
+        and batch.lease_expires_at >= run.finished_at
+    )
 
 
 async def check_leased(

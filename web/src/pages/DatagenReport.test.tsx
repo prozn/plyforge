@@ -75,6 +75,9 @@ function serve(run: DatagenRun, me: User | null = MEMBER) {
       if (init?.method === "PATCH" && url.pathname === "/api/v1/datagen-runs/7") {
         return Response.json({ ...run, ...JSON.parse(String(init.body)) });
       }
+      if (init?.method === "DELETE" && url.pathname === "/api/v1/datagen-runs/7/training-data") {
+        return Response.json({ ...run, data_bytes: 0, data_deleted: true, actions: [] });
+      }
       if (url.pathname === "/api/v1/datagen-runs/7/audit") {
         return Response.json({ items: [CREATED], total: 1, limit: 25, offset: 0 });
       }
@@ -186,6 +189,36 @@ describe("a Datagen run's controls", () => {
     expect(form()?.textContent).toContain(
       "The run already has 68,400 positions, so saving finishes it.",
     );
+  });
+});
+
+describe("deleting a Datagen run's Training data", () => {
+  const ended = makeRun({ author: "bea", state: "finished", actions: ["delete_training_data"] });
+
+  it("asks first, then shows it is gone", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    serve(ended);
+    await openPath("/datagen/7");
+    expect(labels()).toEqual(["Delete Training data"]);
+
+    await press("Delete Training data");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(download()).not.toBeNull();
+
+    confirm.mockReturnValue(true);
+    await press("Delete Training data");
+    expect(download()).toBeNull();
+    expect(actions()).toEqual([]);
+    expect(stat("data-size")).toBe("Deleted");
+    expect(stat("positions")).toContain("68,400");
+  });
+
+  it("is not offered to a member with no say over the run", async () => {
+    serve({ ...ended, author: "ada" });
+    await openPath("/datagen/7");
+    expect(actions()).toEqual([]);
+    expect(download()).not.toBeNull();
   });
 });
 

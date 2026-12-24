@@ -34,6 +34,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "datagen_run.cancelled": "Datagen run cancelled",
   "datagen_run.worker_blocked": "Worker Blocked",
   "datagen_run.worker_unblocked": "Worker let back",
+  "datagen_run.training_data_deleted": "Training data deleted",
   "engine.created": "Engine registered",
   "engine.edited": "Engine edited",
   "engine.archived": "Engine archived",
@@ -346,6 +347,8 @@ export function entryDetail(entry: AuditEntry): string {
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
     case "datagen_run.finished":
       return entry.actor === null ? `At its target, with ${text(details.positions)} positions` : "";
+    case "datagen_run.training_data_deleted":
+      return typeof details.bytes === "number" ? sizeLabel(details.bytes) : "";
     case "test.worker_blocked":
     case "datagen_run.worker_blocked": {
       const reason = Object.entries(BLOCK_REASONS).find(([key]) => key === details.reason);

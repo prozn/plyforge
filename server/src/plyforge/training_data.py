@@ -4,7 +4,8 @@ A Datagen run's Training data is `/data/training-data/<run id>.vf`, every accept
 viriformat one after another, which is viriformat itself. The run's `data_bytes` says how
 much of the file is committed. Bytes past that are a Chunk whose commit failed or has yet
 to happen: they are never served, and they are cut off when the instance starts and before
-the next Chunk is appended.
+the next Chunk is appended. Deleting the Training data commits a `data_bytes` of 0 and
+then removes the file, so one that a crash leaves behind goes the same way.
 """
 
 import contextlib
@@ -79,18 +80,33 @@ class TrainingDataStore:
             return data.tell()
 
     def cut_back(self, run_id: int, committed: int) -> bool:
-        """Cut the run's file back to its first `committed` bytes, if it is longer. Returns
-        whether it was. Blocking."""
+        """Cut the run's file back to its first `committed` bytes, if it is longer, removing
+        it if that leaves none. Returns whether it was. Blocking."""
         if self._size(run_id) <= committed:
             return False
+        if not committed:
+            self.remove(run_id)
+            return True
         os.truncate(self.path(run_id), committed)
         return True
 
-    async def read(self, run_id: int, length: int) -> AsyncIterator[bytes] | None:
-        """The first `length` bytes of the run's file, or None when it doesn't hold them."""
-        if await anyio.to_thread.run_sync(self._size, run_id) < length:
+    def remove(self, run_id: int) -> None:
+        """Delete the run's file, if it has one. A download under way still gets the rest of
+        it. Blocking."""
+        self.path(run_id).unlink(missing_ok=True)
+
+    async def read(self, run_id: int, committed: int, part: range) -> AsyncIterator[bytes] | None:
+        """The bytes in `part` of the run's file, or None when the file doesn't hold the
+        `committed` bytes it should."""
+        try:
+            file = await anyio.open_file(self.path(run_id), "rb")
+        except FileNotFoundError:
             return None
-        return _read_up_to(await anyio.open_file(self.path(run_id), "rb"), length)
+        if await file.seek(0, os.SEEK_END) < committed:
+            await file.aclose()
+            return None
+        await file.seek(part.start)
+        return _read_up_to(file, len(part))
 
     def _size(self, run_id: int) -> int:
         try:
@@ -108,8 +124,9 @@ async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[byte
 
 async def cut_back_uncommitted(db: AsyncSession, store: TrainingDataStore) -> int:
     """Cut every run's file back to its committed length, dropping a Chunk that a crash
-    left there uncommitted. Returns how many were longer. It locks the runs: Postgres may
-    still be finishing a commit of the process that crashed."""
+    left there uncommitted, or the file of a run whose Training data was deleted. Returns
+    how many were longer. It locks the runs: Postgres may still be finishing a commit of the
+    process that crashed."""
     run = models.DatagenRun
     runs = (await db.execute(select(run.id, run.data_bytes).with_for_update())).all()
     cut = await anyio.to_thread.run_sync(

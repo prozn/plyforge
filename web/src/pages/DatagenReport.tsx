@@ -28,7 +28,7 @@ import { count, dateTime } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
 import { DatagenActions } from "./DatagenActions";
-import { datagenBlockLabel, positionsPerGame, progressLabel } from "./datagenLabels";
+import { datagenBlockLabel, dataSizeLabel, positionsPerGame, progressLabel } from "./datagenLabels";
 import { shortSha } from "./Field";
 import { sizeLabel } from "./fileLabels";
 import { History } from "./History";
@@ -115,7 +115,7 @@ function Stats({ run }: { run: DatagenRun }) {
   const stats: [label: string, value: string, note?: string][] = [
     ["Positions", count(run.positions), `${progressLabel(run)} of ${count(run.target_positions)}`],
     ["Games", count(run.games), `in ${count(run.chunks)} ${run.chunks === 1 ? "Chunk" : "Chunks"}`],
-    ["Data size", sizeLabel(run.data_bytes)],
+    ["Data size", dataSizeLabel(run)],
     ["Positions per game", positionsPerGame(run)],
     [
       "ETA",
