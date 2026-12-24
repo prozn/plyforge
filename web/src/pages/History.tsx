@@ -1,6 +1,6 @@
 import { keepPreviousData, type UseQueryOptions, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { AuditPage, ListTestAuditEntriesParams } from "@/api/generated/model";
+import type { AuditPage } from "@/api/generated/model";
 import { AuditTable } from "./AuditEntries";
 import { Pager } from "./Pager";
 
@@ -14,7 +14,7 @@ export function History<E>({
   testId,
 }: {
   of: string;
-  entries: (params: ListTestAuditEntriesParams) => UseQueryOptions<AuditPage, E>;
+  entries: (params: { limit: number; offset: number }) => UseQueryOptions<AuditPage, E>;
   testId: string;
 }) {
   const [open, setOpen] = useState(false);

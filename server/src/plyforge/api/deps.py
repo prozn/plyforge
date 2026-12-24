@@ -353,17 +353,22 @@ def scheduling_forbidden(setting: SchedulingSetting, loc: list[str | int]) -> Pr
     )
 
 
+def _named(work: Test | DatagenRun) -> tuple[str, str, str]:
+    """How problems name a test or Datagen run: the start of their `type`, its noun, and
+    which one it is."""
+    if isinstance(work, DatagenRun):
+        return "datagen-run", "run", f"Datagen run {work.id}"
+    return "test", "test", f"test {work.id}"
+
+
 def check_control(user: User, work: Test | DatagenRun) -> None:
     """Refuse someone who may not control the test or Datagen run."""
     if may_control(user, work):
         return
-    if isinstance(work, DatagenRun):
-        type_, noun, name = "datagen-run-forbidden", "run", f"Datagen run {work.id}"
-    else:
-        type_, noun, name = "test-forbidden", "test", f"test {work.id}"
+    prefix, noun, name = _named(work)
     raise Problem(
         HTTPStatus.FORBIDDEN,
-        type_,
+        f"{prefix}-forbidden",
         f"Only the {noun}'s author or an approver may control {name}.",
     )
 
@@ -379,14 +384,12 @@ def check_state(work: Test | DatagenRun, allowed: frozenset[TestState]) -> None:
     if work.state in allowed:
         return
     needed = " or ".join(_state_word(state) for state in TestState if state in allowed)
-    if isinstance(work, DatagenRun):
-        type_, noun, name = "datagen-run-state-conflict", "run", f"Datagen run {work.id}"
-    else:
-        type_, noun, name = "test-state-conflict", "test", f"Test {work.id}"
+    prefix, noun, name = _named(work)
     raise Problem(
         HTTPStatus.CONFLICT,
-        type_,
-        f"{name} is {_state_word(work.state)}; only a {needed} {noun} allows that.",
+        f"{prefix}-state-conflict",
+        f"{name[0].upper()}{name[1:]} is {_state_word(work.state)}; "
+        f"only a {needed} {noun} allows that.",
     )
 
 

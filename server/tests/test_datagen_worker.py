@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, StartWorker
@@ -139,15 +138,11 @@ async def pause(datagen: Instance, run: dict) -> None:
     await act(datagen.client, run, "pause")
 
 
-async def cancel(datagen: Instance, run: dict) -> None:
-    await act(datagen.client, run, "cancel")
-
-
 async def lose_leases(datagen: Instance, _run: dict) -> None:
     datagen.clock.advance(LEASE)
 
 
-@pytest.mark.parametrize("stop", [pause, cancel, lose_leases])
+@pytest.mark.parametrize("stop", [pause, lose_leases])
 async def test_threads_play_at_once_and_upload_as_they_finish_until_stopped(
     *,
     datagen: Instance,
@@ -307,7 +302,7 @@ async def test_a_network_the_instance_lost_blocks_the_worker(
 
 
 async def test_a_stop_during_the_network_download_ends_the_batch_quietly(
-    datagen: Instance, connection: AsyncConnection, start_worker: StartWorker
+    datagen: Instance, start_worker: StartWorker
 ) -> None:
     await upload(datagen.client, WEIGHTS, name="Main")
     run = await create_run(datagen.client, network=WEIGHTS_SHA)

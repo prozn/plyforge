@@ -146,6 +146,27 @@ async def test_ending_a_run_by_hand_still_takes_the_chunks_in_flight(
     )
 
 
+async def test_a_restart_does_not_bring_back_the_leases_of_an_ended_run(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    """Ended by hand, so after the instance last heard from a worker, as a lease that ran
+    out while it was down is."""
+    async with start_instance() as before:
+        await set_up_datagen(before, stub_engine)
+        run = await create_run(before.client)
+        async with datagen_worker(before) as worker:
+            await lease(worker)
+        before.clock.advance(timedelta(minutes=1))
+        await act(before.client, run, "cancel")
+        before.clock.advance(timedelta(minutes=1))
+
+    async with start_instance() as after:
+        # The log is all that shows it until the workers pages show datagen Batches.
+        messages = after.caplog.messages
+
+    assert not [message for message in messages if message.startswith("Extended")]
+
+
 async def test_an_action_the_run_is_past_is_refused(datagen: Instance) -> None:
     """Cancelled stands for both ends, and the actions' shared check for each of them."""
     run = await create_run(datagen.client)
