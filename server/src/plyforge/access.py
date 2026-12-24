@@ -117,7 +117,7 @@ async def report(db: AsyncSession) -> str:
             for token, name in worker_tokens
         ],
         "Unused Invites": [
-            f"{invite.role}, by {name}, expires {_time(invite.expires_at)}"
+            f"{_role(invite)}, by {name}, expires {_time(invite.expires_at)}"
             for invite, name in invites.tuples()
         ],
         "Password-reset links": [
@@ -155,7 +155,13 @@ def _account(user: User, sessions: int) -> str:
     ]
     sign_in = " and ".join(methods) or "no sign-in method"
     plural = "" if sessions == 1 else "s"
-    return f"{user.username}: {user.role}, {user.status}, {sign_in}, {sessions} session{plural}"
+    return f"{user.username}: {_role(user)}, {user.status}, {sign_in}, {sessions} session{plural}"
+
+
+def _role(granted: User | Invite) -> str:
+    """The role, and the datagen permission if an admin granted it."""
+    permission = " with the datagen permission" if granted.datagen_permission else ""
+    return f"{granted.role}{permission}"
 
 
 def _time(at: datetime | None, never: str = "never") -> str:

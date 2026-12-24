@@ -119,6 +119,9 @@ class User(Model):
     role: Role
     # A pending account awaits an admin's approval and may do nothing else.
     status: UserStatus
+    # Whether an admin granted it the datagen permission, to create Datagen runs.
+    # Approvers and admins may create them without it.
+    datagen_permission: bool
 
 
 class Page[T](Model):
@@ -161,6 +164,7 @@ class UserUpdate(Model):
 
     role: Role | None = None
     status: Literal[UserStatus.ACTIVE, UserStatus.DEACTIVATED] | None = None
+    datagen_permission: bool | None = None
 
 
 class NewPasswordReset(Model):
@@ -183,6 +187,8 @@ class PasswordChange(Model):
 
 class InviteCreate(Model):
     role: Role = Role.MEMBER
+    # Grants whoever joins by it the datagen permission.
+    datagen_permission: bool = False
     expires_in_days: Annotated[int, Field(ge=1, le=365)] = 7
 
 
@@ -191,6 +197,7 @@ class Invite(Model):
 
     id: int
     role: Role
+    datagen_permission: bool
     created_by: str
     created_at: datetime
     expires_at: datetime

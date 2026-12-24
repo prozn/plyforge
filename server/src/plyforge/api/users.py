@@ -1,5 +1,5 @@
-"""Accounts: listing them, and an admin's approvals, role changes, deactivations and
-password-reset links."""
+"""Accounts: listing them, and an admin's approvals, role changes, datagen permissions,
+deactivations and password-reset links."""
 
 from http import HTTPStatus
 
@@ -67,8 +67,9 @@ async def _find_user(db: Db, username: str) -> models.User:
 async def update_user(
     username: str, body: UserUpdate, db: Db, services: ServicesDep, auditor: AdminAuditor
 ) -> User:
-    """Change an account's role, approve it, deactivate it or reactivate it. Admins only;
-    the instance always keeps at least one active admin."""
+    """Change an account's role, grant or revoke its datagen permission, approve it,
+    deactivate it or reactivate it. Admins only; the instance always keeps at least one
+    active admin."""
     admins = await lock_active_admins(db)
     user = await _find_user(db, username)
     leaves = (
@@ -80,22 +81,30 @@ async def update_user(
             "last-admin",
             f"{user.username} is the only active admin. Make someone else an admin first.",
         )
-    role, status = user.role, user.status
+    role, status, permitted = user.role, user.status, user.datagen_permission
     if body.role is not None:
         user.role = body.role
+    if body.datagen_permission is not None:
+        user.datagen_permission = body.datagen_permission
     if body.status == models.UserStatus.ACTIVE:
         user.status = models.UserStatus.ACTIVE
     elif body.status == models.UserStatus.DEACTIVATED and user.status != body.status:
         await deactivate(db, services, user)
-    _audit_update(auditor, user, role, status)
+    _audit_update(auditor, user, role, status, permitted=permitted)
     await db.commit()
     return User.model_validate(user)
 
 
 def _audit_update(
-    auditor: Auditor, user: models.User, role: models.Role, status: models.UserStatus
+    auditor: Auditor,
+    user: models.User,
+    role: models.Role,
+    status: models.UserStatus,
+    *,
+    permitted: bool,
 ) -> None:
-    """Record how an update changed the account, which was `role` and `status` before."""
+    """Record how an update changed the account, which was `role` and `status` before, and
+    was granted the datagen permission if `permitted`."""
     subject = of_user(user)
     if user.status != status:
         action = {
@@ -111,6 +120,13 @@ def _audit_update(
             models.AuditAction.USER_ROLE_CHANGED,
             subject,
             details={"role": {"from": role, "to": user.role}},
+        )
+    if user.datagen_permission != permitted:
+        auditor.record(
+            models.AuditAction.USER_DATAGEN_GRANTED
+            if user.datagen_permission
+            else models.AuditAction.USER_DATAGEN_REVOKED,
+            subject,
         )
 
 

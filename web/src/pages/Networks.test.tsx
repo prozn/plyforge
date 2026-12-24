@@ -33,7 +33,12 @@ const ENGINE: Engine = {
   tests: { total: 0, queued: 0, running: 0, last_created_at: null },
 };
 
-const OWNER: User = { username: "bea", role: "member", status: "active" };
+const OWNER: User = {
+  username: "bea",
+  role: "member",
+  status: "active",
+  datagen_permission: false,
+};
 
 function network(name: string, overrides: Partial<Network> = {}): Network {
   return {
@@ -278,7 +283,9 @@ describe("the Engine page's Networks", () => {
   });
 
   it("offers other members neither Upload, Delete nor a choice of default", async () => {
-    serve({ username: "cy", role: "member", status: "active" }, [network("Next")]);
+    serve({ username: "cy", role: "member", status: "active", datagen_permission: false }, [
+      network("Next"),
+    ]);
 
     await openPage();
 
@@ -390,7 +397,9 @@ describe("the Engine page's Networks", () => {
   });
 
   it("offers approvers Upload and a choice of default on an Engine they don't own", async () => {
-    serve({ username: "dee", role: "approver", status: "active" }, [network("Next")]);
+    serve({ username: "dee", role: "approver", status: "active", datagen_permission: false }, [
+      network("Next"),
+    ]);
 
     await openPage();
 

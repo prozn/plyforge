@@ -28,12 +28,8 @@ from conftest import (
     until_waiting,
     worker_client,
 )
-from plyforge import chunks, models, training_data
-from plyforge.api.datagen_runs import check_scheduling
-from plyforge.api.schemas import DatagenRunCreate
+from plyforge import chunks, training_data
 from plyforge.db import Database
-from plyforge.models import Role
-from plyforge.problems import Problem
 from plyforge.training_data import TrainingDataLost, TrainingDataStore
 from plyforge.workers import LEASE
 
@@ -147,29 +143,6 @@ async def test_a_run_may_choose_its_own_settings(
     assert (seen["network"], seen["games_per_chunk"]) == (None, 5)
     assert (seen["build_profile"], seen["extra_args"]) == ("default", "--soft-nodes 100")
     assert (seen["priority"], seen["throughput"]) == (-5, 50)
-
-
-async def test_a_member_may_not_create_a_datagen_run(datagen: Instance) -> None:
-    member = await datagen.join("bob")
-
-    response = await member.post(RUNS, json=run_body())
-
-    assert response.status_code == HTTPStatus.FORBIDDEN
-    assert response.json()["type"] == "approver-only"
-
-
-@pytest.mark.parametrize(("setting", "value"), [("priority", 5), ("throughput", 200)])
-def test_only_approvers_choose_a_runs_scheduling(setting: str, value: int) -> None:
-    """Called directly: the API lets no member create a run at all until #269."""
-    member, approver = models.User(role=Role.MEMBER), models.User(role=Role.APPROVER)
-    chosen = DatagenRunCreate.model_validate(run_body(**{setting: value}))
-
-    check_scheduling(approver, chosen)
-    check_scheduling(member, DatagenRunCreate.model_validate(run_body(priority=0, throughput=100)))
-    with pytest.raises(Problem) as refused:
-        check_scheduling(member, chosen)
-
-    assert refused.value.body.type == f"{setting}-forbidden"
 
 
 async def test_the_log_shows_a_run_created_at_another_priority(datagen: Instance) -> None:

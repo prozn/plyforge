@@ -6,7 +6,12 @@ import { makeRun } from "@/testing/datagen";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const MEMBER: User = { username: "bea", role: "member", status: "active" };
+const MEMBER: User = {
+  username: "bea",
+  role: "member",
+  status: "active",
+  datagen_permission: false,
+};
 
 const BLOCK: DatagenBlock = {
   worker_id: "0b7c9a52-5d0e-4c8e-9a43-0f1d2b3c4d5e",

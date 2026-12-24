@@ -3,10 +3,16 @@ import type {
   DatagenBlock,
   DatagenBlockReason,
   DatagenRun,
+  User,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { shortHash } from "./fileLabels";
-import { mayControl, type Viewer } from "./testLabels";
+import { mayControl, moderates, type Viewer } from "./testLabels";
+
+/** Whether the viewer has the datagen permission: granted by an admin, or as an approver. */
+export function mayCreateDatagenRuns(viewer: Pick<User, "role" | "datagen_permission">): boolean {
+  return viewer.datagen_permission || moderates(viewer);
+}
 
 const SCALES: Record<string, number> = { "": 1, k: 1e3, m: 1e6, b: 1e9 };
 

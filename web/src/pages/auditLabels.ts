@@ -62,6 +62,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   "user.approved": "Account approved",
   "user.rejected": "Account rejected",
   "user.role_changed": "Role changed",
+  "user.datagen_granted": "Datagen permission granted",
+  "user.datagen_revoked": "Datagen permission revoked",
   "user.deactivated": "Account deactivated",
   "user.reactivated": "Account reactivated",
   "user.password_reset_created": "Password-reset link made",
@@ -232,11 +234,17 @@ function changes(details: Record<string, unknown>): string {
   return capitalised(parts.join(", "));
 }
 
+/** What an Invite gives whoever joins by it: `Member, with the datagen permission`. */
+function invited(details: Record<string, unknown>): string {
+  const permission = details.datagen_permission === true ? ", with the datagen permission" : "";
+  return `${roleLabel(details.role)}${permission}`;
+}
+
 function registered(details: Record<string, unknown>): string {
   const github = details.github === true ? ", with GitHub" : "";
   if (details.via === "setup") return `First admin${github}`;
   if (details.via === "open") return `Awaiting approval${github}`;
-  return `By Invite as ${roleLabel(details.role)}${github}`;
+  return `By Invite as ${invited(details)}${github}`;
 }
 
 function deleted(details: Record<string, unknown>): string {
@@ -359,7 +367,7 @@ export function entryDetail(entry: AuditEntry): string {
     case "user.github_unlinked":
       return `GitHub account ${text(details.github)}`;
     case "invite.created":
-      return `As ${roleLabel(details.role)}`;
+      return `As ${invited(details)}`;
     case "instance.sessions_ended":
       return counted(details, { sessions: "session" });
     case "instance.tokens_revoked":

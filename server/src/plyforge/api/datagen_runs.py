@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from plyforge import datagen_batches, models, network_lifecycle, pace
 from plyforge.api.audit import entries_page
 from plyforge.api.deps import (
-    ApproverAuditor,
     CurrentAuditor,
     CurrentUser,
+    DatagenAuditor,
     DatagenRunEvents,
     Db,
     ServicesDep,
@@ -196,7 +196,7 @@ def _refused(field: str, type_: str, message: str) -> Invalid:
     return Invalid([ValidationIssue(loc=["body", field], msg=message, type=type_)])
 
 
-def check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
+def _check_scheduling(user: models.User, body: DatagenRunCreate) -> None:
     """Only an approver may choose a priority or throughput other than the default, as for
     a test."""
     if may_set_scheduling(user):
@@ -237,12 +237,13 @@ async def create_datagen_run(
     body: DatagenRunCreate,
     db: Db,
     services: ServicesDep,
-    auditor: ApproverAuditor,
+    auditor: DatagenAuditor,
 ) -> DatagenRun:
     """Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
     they saved one that has it, else the Engine's repo's. It keeps the Engine's command
-    template and its Build profile's settings as they are now. Approvers only."""
-    check_scheduling(auditor.actor, body)
+    template and its Build profile's settings as they are now. Only members with the
+    datagen permission, which approvers and admins always have."""
+    _check_scheduling(auditor.actor, body)
     engine = await find_engine(db, body.engine)
     refuse_archived(engine)
     if engine.datagen_command is None:

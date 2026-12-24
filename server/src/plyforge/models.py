@@ -164,6 +164,9 @@ class User(Base):
     github_login: Mapped[str | None] = mapped_column(String(39))
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     status: Mapped[UserStatus] = mapped_column(_enum(UserStatus, "user_status"))
+    # Whether an admin granted it the datagen permission. Approvers and admins have the
+    # permission without it: see `permissions.may_create_datagen_runs`.
+    datagen_permission: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_at: Mapped[datetime]
 
 
@@ -188,6 +191,8 @@ class Invite(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
+    # Whether whoever joins by it is granted the datagen permission.
+    datagen_permission: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
     expires_at: Mapped[datetime]
@@ -1461,6 +1466,8 @@ class AuditAction(enum.StrEnum):
     USER_APPROVED = "user.approved"
     USER_REJECTED = "user.rejected"
     USER_ROLE_CHANGED = "user.role_changed"
+    USER_DATAGEN_GRANTED = "user.datagen_granted"
+    USER_DATAGEN_REVOKED = "user.datagen_revoked"
     USER_DEACTIVATED = "user.deactivated"
     USER_REACTIVATED = "user.reactivated"
     USER_PASSWORD_RESET_CREATED = "user.password_reset_created"  # noqa: S105  # an action, not a secret

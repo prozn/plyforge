@@ -239,7 +239,8 @@ export const getCreateDatagenRunUrl = () => {
 /**
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
- * template and its Build profile's settings as they are now. Approvers only.
+ * template and its Build profile's settings as they are now. Only members with the
+ * datagen permission, which approvers and admins always have.
  * @summary Create Datagen Run
  */
 export const createDatagenRun = async (
@@ -302,7 +303,8 @@ export type CreateDatagenRunMutationVariables = { data: DatagenRunCreate };
 /**
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
- * template and its Build profile's settings as they are now. Approvers only.
+ * template and its Build profile's settings as they are now. Only members with the
+ * datagen permission, which approvers and admins always have.
  * @summary Create Datagen Run
  */
 export const useCreateDatagenRun = <

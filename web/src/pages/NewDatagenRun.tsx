@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { createDatagenRun } from "@/api/generated";
 import type { DatagenRunCreate, Engine } from "@/api/generated/model";
@@ -16,9 +16,11 @@ import { FILE_STATE_LABELS } from "./fileLabels";
 import { fieldErrors } from "./newTestForm";
 import { SchedulingFields } from "./SchedulingFields";
 import { Messages } from "./SettingLine";
-import { networkLabel } from "./testLabels";
+import { moderates, networkLabel } from "./testLabels";
 import { useEnginesQuery } from "./useEngines";
 import { useNetworksQuery } from "./useNetworks";
+
+const route = getRouteApi("/_app/datagen/new");
 
 // About 5 minutes for one thread of a typical engine, as the API defaults to.
 const GAMES_PER_CHUNK = 250;
@@ -78,6 +80,9 @@ function RunForm({
   onEngine: (slug: string) => void;
 }) {
   const navigate = useNavigate();
+  const { me } = route.useRouteContext();
+  // Priority and throughput are the approvers'; members leave the server its defaults.
+  const scheduling = moderates(me);
   const networksQuery = useNetworksQuery(engine.slug);
   const networks = networksQuery.data ?? [];
   // The Revision as of leaving its field, to look its Bench up.
@@ -117,8 +122,10 @@ function RunForm({
       target_positions: targetPositions,
       games_per_chunk: Number(form.get("games_per_chunk")),
       extra_args: String(form.get("extra_args")).trim(),
-      priority: Number(form.get("priority")),
-      throughput: Number(form.get("throughput")),
+      ...(scheduling && {
+        priority: Number(form.get("priority")),
+        throughput: Number(form.get("throughput")),
+      }),
     });
   }
 
@@ -242,7 +249,9 @@ function RunForm({
         hint="For the Engine's datagen command. Starts as its own."
         errors={problems.fields.extra_args}
       />
-      <SchedulingFields priority={PRIORITY} throughput={THROUGHPUT} errors={problems.fields} />
+      {scheduling && (
+        <SchedulingFields priority={PRIORITY} throughput={THROUGHPUT} errors={problems.fields} />
+      )}
       <Messages errors={[...problems.rest, ...elsewhere]} />
       <Button
         type="submit"

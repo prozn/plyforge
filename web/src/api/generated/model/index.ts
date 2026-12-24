@@ -126,6 +126,8 @@ export const AuditAction = {
   userapproved: "user.approved",
   userrejected: "user.rejected",
   userrole_changed: "user.role_changed",
+  userdatagen_granted: "user.datagen_granted",
+  userdatagen_revoked: "user.datagen_revoked",
   userdeactivated: "user.deactivated",
   userreactivated: "user.reactivated",
   userpassword_reset_created: "user.password_reset_created",
@@ -1619,12 +1621,14 @@ export const Role = {
 export interface Invite {
   created_at: string;
   created_by: string;
+  datagen_permission: boolean;
   expires_at: string;
   id: number;
   role: Role;
 }
 
 export interface InviteCreate {
+  datagen_permission?: boolean;
   /**
    * @minimum 1
    * @maximum 365
@@ -1752,6 +1756,7 @@ export interface NewApiToken {
 export interface NewInvite {
   created_at: string;
   created_by: string;
+  datagen_permission: boolean;
   expires_at: string;
   id: number;
   link: string;
@@ -2580,6 +2585,7 @@ export interface TokenContribution {
 }
 
 export interface User {
+  datagen_permission: boolean;
   role: Role;
   status: UserStatus;
   username: string;
@@ -2685,6 +2691,7 @@ export const UserUpdateStatus = {
  * worker and API tokens; its running tests carry on.
  */
 export interface UserUpdate {
+  datagen_permission?: boolean | null;
   role?: Role | null;
   status?: UserUpdateStatus;
 }

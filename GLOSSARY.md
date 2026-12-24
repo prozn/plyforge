@@ -72,7 +72,7 @@ The page ranking every member by the Test games their workers finished over the 
 _Avoid_: Users list, contributors page
 
 **Invite**:
-A single-use link from an admin that lets one person join with a chosen role, without waiting for approval.
+A single-use link from an admin that lets one person join with a chosen role, and the Datagen permission if the admin includes it, without waiting for approval.
 _Avoid_: Invitation code, referral
 
 **Audit log**:
@@ -248,6 +248,10 @@ _Avoid_: Pruned, expired
 **Datagen run**:
 Work that has workers play an Engine's own self-play games with one Network and keep the positions they search as Training data, until a target number of positions is reached. It is scheduled alongside Tests but is not one.
 _Avoid_: Datagen test, data job
+
+**Datagen permission**:
+What a member needs to create Datagen runs: an admin grants or revokes it on their account, or includes it in their Invite; approvers and admins always have it. Losing it leaves the author's existing runs theirs to control.
+_Avoid_: Datagen role, trainer
 
 **Training data**:
 The positions, with their search scores and game results, that a Datagen run produces, kept on the instance for its author to train the next Network on.

@@ -16,7 +16,7 @@ afterEach(() => {
   vi.mocked(copyText).mockClear();
 });
 
-const ME: User = { username: "bea", role: "member", status: "active" };
+const ME: User = { username: "bea", role: "member", status: "active", datagen_permission: false };
 
 const BUILD_LOG: BuildLog = {
   worker: "box-1",

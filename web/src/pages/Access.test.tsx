@@ -5,7 +5,7 @@ import type { InstanceSettings, User } from "@/api/generated/model";
 import { container } from "@/testing/dom";
 import { openPath, settle } from "@/testing/page";
 
-const ADMIN: User = { username: "ada", role: "admin", status: "active" };
+const ADMIN: User = { username: "ada", role: "admin", status: "active", datagen_permission: false };
 
 const SETTINGS: InstanceSettings = {
   open_registration: false,

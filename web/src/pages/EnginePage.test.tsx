@@ -24,7 +24,12 @@ const ENGINE: Engine = {
   tests: { total: 0, queued: 0, running: 0, last_created_at: null },
 };
 
-const OWNER: User = { username: "bea", role: "member", status: "active" };
+const OWNER: User = {
+  username: "bea",
+  role: "member",
+  status: "active",
+  datagen_permission: false,
+};
 
 interface Sent {
   method: string;

@@ -36,7 +36,7 @@ from plyforge.models import (
     Worker,
     WorkerToken,
 )
-from plyforge.permissions import has_role, may_control
+from plyforge.permissions import has_role, may_control, may_create_datagen_runs
 from plyforge.problems import Problem, ValidationIssue
 from plyforge.services import Services
 from plyforge.workers import note_refused_protocol, worker_token_hash
@@ -248,6 +248,20 @@ async def get_approver_auditor(_: ApproverUser, auditor: CurrentAuditor) -> Audi
 
 
 ApproverAuditor = Annotated[Auditor, Depends(get_approver_auditor)]
+
+
+async def get_datagen_auditor(auditor: CurrentAuditor) -> Auditor:
+    """Records the changes of a member with the datagen permission, refusing others."""
+    if not may_create_datagen_runs(auditor.actor):
+        raise Problem(
+            HTTPStatus.FORBIDDEN,
+            "datagen-permission-required",
+            "Only members with the datagen permission may do that. An admin can grant it.",
+        )
+    return auditor
+
+
+DatagenAuditor = Annotated[Auditor, Depends(get_datagen_auditor)]
 
 
 async def get_admin(user: CurrentUser) -> User:

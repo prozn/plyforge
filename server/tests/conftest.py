@@ -281,10 +281,10 @@ class Instance:
         assert response.status_code == HTTPStatus.CREATED, response.text
         return httpx2.URL(response.json()["link"]).params["invite"]
 
-    async def join(self, username: str, role: str = "member") -> httpx2.AsyncClient:
+    async def join(self, username: str, role: str = "member", **body: object) -> httpx2.AsyncClient:
         """A new browser signed in as `username`, who joined by an Invite with `role`
         from the signed-in admin."""
-        token = await self.invite(role)
+        token = await self.invite(role, **body)
         browser = await self.browser()
         response = await browser.post(
             "/auth/register",

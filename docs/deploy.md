@@ -260,7 +260,8 @@ doesn't publish the app's port, so the instance stays private until you start it
    diff access-now.txt access-restored.txt
    ```
 
-   The report lists each account with its role, its status, how it signs in (a
+   The report lists each account with its role, the datagen
+   permission if an admin granted it, its status, how it signs in (a
    password, a linked GitHub account or both) and how many sessions it has. Then it
    lists the API and worker tokens that aren't revoked, the unused Invites, the
    password-reset links, and whether a first-admin setup link is waiting. Its first
@@ -278,7 +279,7 @@ doesn't publish the app's port, so the instance stays private until you start it
    | What the diff or the audit log shows | Command |
    |---|---|
    | Accounts deactivated since | `deactivate USERNAME …` |
-   | An account whose role was lowered, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right in step 5 |
+   | An account whose role was lowered, whose datagen permission was revoked, whose GitHub account was unlinked, or whose password was changed or reset since | `deactivate USERNAME …` for now. Put it right in step 5 |
    | Tokens that were revoked since | `revoke-tokens`, which revokes every API and worker token. Members make new ones and give their workers the new worker tokens |
    | Invites used, revoked or expired since, or password-reset links used since | `revoke-links`, which revokes every unused Invite and password-reset link. Admins make new ones for whoever still needs them |
 
@@ -294,6 +295,8 @@ doesn't publish the app's port, so the instance stays private until you start it
    [started privately](#starting-the-instance-privately):
    - **Role lowered since:** reactivate the account and set its role in the same
      change.
+   - **Datagen permission revoked since:** turn it off on the Users page, then
+     reactivate the account.
    - **Password changed or reset since, or GitHub unlinked since:** leave it
      deactivated. Its restored password or GitHub account signs in again as soon as it
      is reactivated, so do that later, with its member at hand. Reactivate it and,
