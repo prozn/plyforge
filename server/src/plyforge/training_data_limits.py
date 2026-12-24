@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from plyforge import audit, models
 from plyforge.file_store import MB, disk_space
 from plyforge.problems import Problem
-from plyforge.training_data import mark_deleted
+from plyforge.training_data import record_deletion
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -108,14 +108,7 @@ async def _delete(db: AsyncSession, run_ids: Collection[int], now: datetime) -> 
     )
     deleted = []
     for run in runs:
-        audit.record_datagen_run_event(
-            db,
-            now,
-            models.AuditAction.DATAGEN_RUN_TRAINING_DATA_DELETED,
-            run,
-            {"bytes": run.data_bytes},
-        )
-        mark_deleted(run, now)
+        record_deletion(db, run, now)
         deleted.append(run.id)
     return deleted
 

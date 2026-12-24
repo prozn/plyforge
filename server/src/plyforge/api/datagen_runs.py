@@ -592,13 +592,17 @@ async def download_training_data(
     """The Training data of the Chunks accepted so far, as one viriformat file. It works
     while the run is going, and the file only ever grows at its end. So `Range:
     bytes=<length>-`, with the length of the copy you have, resumes a broken download or
-    fetches just what was added since; it answers 416 when nothing was."""
+    fetches just what was added since; it answers 416 when nothing was. Only restoring a
+    backup of the instance breaks that, and changes the `ETag`: send the one you got as
+    `If-Range` to get the whole file then."""
     run = await _find_run(db, run_id)
     _check_has_data(run)
     length = run.data_bytes
+    restore_id = await db.scalar(select(models.InstanceState.restore_id))
     await db.commit()
-    # The same however long the file has grown, as what a client has of it stays right.
-    etag = f'"datagen-run-{run_id}"'
+    # The same however long the file has grown, as what a client has of it stays right, until
+    # a restore takes it back to an earlier length, from which it may grow differently.
+    etag = f'"datagen-run-{run_id}{"" if restore_id is None else f"-{restore_id}"}"'
     part = byte_ranges.requested(range_, length) if if_range in {None, etag} else None
     wanted = part or range(length)
     if (content := await services.training_data.read(run_id, length, wanted)) is None:

@@ -10922,7 +10922,7 @@
         ]
       },
       "get": {
-        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going, and the file only ever grows at its end. So `Range:\nbytes=<length>-`, with the length of the copy you have, resumes a broken download or\nfetches just what was added since; it answers 416 when nothing was.",
+        "description": "The Training data of the Chunks accepted so far, as one viriformat file. It works\nwhile the run is going, and the file only ever grows at its end. So `Range:\nbytes=<length>-`, with the length of the copy you have, resumes a broken download or\nfetches just what was added since; it answers 416 when nothing was. Only restoring a\nbackup of the instance breaks that, and changes the `ETag`: send the one you got as\n`If-Range` to get the whole file then.",
         "operationId": "download_training_data",
         "parameters": [
           {

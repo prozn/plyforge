@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import anyio
 from sqlalchemy import select
 
-from plyforge import datagen_batches, models, viriformat
+from plyforge import audit, datagen_batches, models, viriformat
 from plyforge.file_store import MB, FileTooLarge, receive
 from plyforge.problems import Problem
 from plyforge_protocol import ProblemType, ReportReply
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 # bytes each.
 MAX_CHUNK_BYTES = 64 * MB
 _READ_BYTES = MB
+# The folder of the Training data files, under the instance's `/data`.
+TRAINING_DATA = "training-data"
 
 
 class TrainingDataLost(Exception):
@@ -70,7 +72,7 @@ class TrainingDataStore:
         of whatever an uncommitted append left there, and return the new length, once it is
         on the disk. Hold the run's lock until that length is committed. Blocking."""
         path = self.path(run_id)
-        if self._size(run_id) < committed:
+        if not self.holds(run_id, committed):
             raise TrainingDataLost(f"{path} is shorter than the {committed} bytes committed")
         path.touch()
         with path.open("r+b") as data, chunk.open("rb") as source:
@@ -110,6 +112,10 @@ class TrainingDataStore:
         await file.seek(part.start)
         return _read_up_to(file, len(part))
 
+    def holds(self, run_id: int, committed: int) -> bool:
+        """Whether the run's file has all of its `committed` bytes. Blocking."""
+        return self._size(run_id) >= committed
+
     def _size(self, run_id: int) -> int:
         try:
             return self.path(run_id).stat().st_size
@@ -129,6 +135,46 @@ def mark_deleted(run: models.DatagenRun, now: datetime) -> None:
     commits, and only then removes the file: a start removes one it doesn't get to."""
     run.data_bytes = 0
     run.data_deleted_at = now
+
+
+def record_deletion(db: AsyncSession, run: models.DatagenRun, now: datetime) -> None:
+    """`mark_deleted`, noting in the run's History that the instance did it."""
+    audit.record_datagen_run_event(
+        db,
+        now,
+        models.AuditAction.DATAGEN_RUN_TRAINING_DATA_DELETED,
+        run,
+        {"bytes": run.data_bytes},
+    )
+    mark_deleted(run, now)
+
+
+async def forget_missing(db: AsyncSession, store: TrainingDataStore, now: datetime) -> list[int]:
+    """Mark deleted the Training data that `store` doesn't hold, as after restoring a backup
+    taken without it, and return its runs. One that was still going is cancelled first: its
+    counts are of positions that are gone, so it can't go on towards its target."""
+    run = models.DatagenRun
+    rows = (await db.execute(select(run.id, run.data_bytes).where(run.data_bytes > 0))).all()
+    gone = await anyio.to_thread.run_sync(
+        lambda: [run_id for run_id, committed in rows if not store.holds(run_id, committed)]
+    )
+    lost = await db.scalars(
+        select(run).where(run.id.in_(gone)).order_by(run.id).with_for_update(of=run)
+    )
+    for each in lost:
+        if each.state not in models.CLOSED_STATES:
+            await datagen_batches.end_run(db, each, models.TestState.CANCELLED, now)
+            audit.record_datagen_run_event(
+                db,
+                now,
+                models.AuditAction.DATAGEN_RUN_CANCELLED,
+                each,
+                {"reason": "training_data_not_restored"},
+            )
+            await db.flush()  # so the History has the cancellation before the deletion
+        record_deletion(db, each, now)
+    await db.commit()
+    return gone
 
 
 async def cut_back_uncommitted(db: AsyncSession, store: TrainingDataStore) -> int:

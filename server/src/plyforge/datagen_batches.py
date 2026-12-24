@@ -79,9 +79,12 @@ async def check_leased(
     db: AsyncSession, batch: models.DatagenBatch, run: models.DatagenRun, now: datetime
 ) -> None:
     """Refuse a call whose lease is over, unless the run still takes the Batch's Chunks
-    (`takes_in_flight`). The call's stamp on the worker is committed first: it tells a restart the
-    instance was up after the lease ran out."""
-    if now < batch.lease_expires_at or takes_in_flight(batch, run):
+    (`takes_in_flight`). A lease on a run whose Training data was deleted is over whatever
+    its time: a start may have extended one that ran out before a restore cancelled the run.
+    The call's stamp on the worker is committed first: it tells a restart the instance was up
+    after the lease ran out."""
+    live = now < batch.lease_expires_at and run.data_deleted_at is None
+    if live or takes_in_flight(batch, run):
         return
     await db.commit()
     raise Problem(

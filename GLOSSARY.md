@@ -143,7 +143,7 @@ Of a Test or Datagen run, held by someone, or for a Datagen run by the Training 
 _Avoid_: Suspended, on hold
 
 **Cancelled**:
-Of a Test or Datagen run, ended early by someone, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
+Of a Test or Datagen run, ended early by someone, or for a Datagen run by a restore that lost its Training data, with no Verdict. Unlike a Verdict it freezes nothing, so reports and Chunks already in flight still count; unlike finishing it by hand, it marks it as stopped short.
 _Avoid_: Aborted, killed
 
 **Ended**:
@@ -258,7 +258,7 @@ The positions, with their search scores and game results, that a Datagen run pro
 _Avoid_: Dataset, FENs
 
 **Training data deleted**:
-Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended, or Training data retention does.
+Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended, or Training data retention does, or a restore from a backup that left it out, which also cancels a run still going.
 _Avoid_: Pruned, purged
 
 **Chunk**:
@@ -266,5 +266,5 @@ A set number of games of a Datagen run, played by one engine thread from one see
 _Avoid_: Shard, part
 
 **Training data retention**:
-The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data, always set, that once reached pauses Datagen runs instead of deleting anything, until space is freed or the cap raised and someone resumes them. A Datagen run that is still going never loses its data.
+The admin's limits on the Training data an instance keeps: an age after a Datagen run ends and a total size, both off unless set, which give up the oldest Ended runs' data first; and a cap on all Training data, always set, that once reached pauses Datagen runs instead of deleting anything, until space is freed or the cap raised and someone resumes them. A Datagen run that is still going never loses its data to them.
 _Avoid_: Data quota, cleanup
