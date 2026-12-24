@@ -53,6 +53,13 @@ describe("entryDetail", () => {
     });
     expect(ACTION_LABELS[dataDeleted.action]).toBe("Training data deleted");
     expect(entryDetail(dataDeleted)).toBe("288 KB");
+    const atCap = entry({
+      action: "datagen_run.paused",
+      actor: null,
+      details: { reason: "training_data_cap" },
+    });
+    expect(entryDetail(atCap)).toBe("Training data cap reached");
+    expect(entryDetail({ ...atCap, actor: "ada", details: {} })).toBe("");
     expect(entryDetail({ ...atTarget, actor: "ada", details: {} })).toBe("");
   });
 

@@ -64,20 +64,20 @@ describe("mbEquivalent", () => {
 });
 
 describe("tightensRetention", () => {
-  const off = { pgn_retention_days: null, pgn_max_mb: null };
+  const off = { days: null, maxMb: null };
 
   it("is true when a limit is added or lowered", () => {
-    expect(tightensRetention(off, { ...off, pgn_retention_days: 30 })).toBe(true);
-    expect(tightensRetention(off, { ...off, pgn_max_mb: 100 })).toBe(true);
-    const set = { pgn_retention_days: 30, pgn_max_mb: 100 };
-    expect(tightensRetention(set, { ...set, pgn_retention_days: 29 })).toBe(true);
-    expect(tightensRetention(set, { ...set, pgn_max_mb: 99 })).toBe(true);
+    expect(tightensRetention(off, { ...off, days: 30 })).toBe(true);
+    expect(tightensRetention(off, { ...off, maxMb: 100 })).toBe(true);
+    const set = { days: 30, maxMb: 100 };
+    expect(tightensRetention(set, { ...set, days: 29 })).toBe(true);
+    expect(tightensRetention(set, { ...set, maxMb: 99 })).toBe(true);
   });
 
   it("is false when limits are kept, raised or removed", () => {
-    const set = { pgn_retention_days: 30, pgn_max_mb: 100 };
+    const set = { days: 30, maxMb: 100 };
     expect(tightensRetention(set, set)).toBe(false);
-    expect(tightensRetention(set, { pgn_retention_days: 60, pgn_max_mb: 200 })).toBe(false);
+    expect(tightensRetention(set, { days: 60, maxMb: 200 })).toBe(false);
     expect(tightensRetention(set, off)).toBe(false);
     expect(tightensRetention(off, off)).toBe(false);
   });

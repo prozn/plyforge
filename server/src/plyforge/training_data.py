@@ -4,8 +4,9 @@ A Datagen run's Training data is `/data/training-data/<run id>.vf`, every accept
 viriformat one after another, which is viriformat itself. The run's `data_bytes` says how
 much of the file is committed. Bytes past that are a Chunk whose commit failed or has yet
 to happen: they are never served, and they are cut off when the instance starts and before
-the next Chunk is appended. Deleting the Training data commits a `data_bytes` of 0 and
-then removes the file, so one that a crash leaves behind goes the same way.
+the next Chunk is appended. Deleting the Training data, by hand or for the limits of
+`plyforge.training_data_limits`, commits a `data_bytes` of 0 and then removes the file, so
+one that a crash leaves behind goes the same way.
 """
 
 import contextlib
@@ -26,6 +27,7 @@ from plyforge_protocol import ProblemType, ReportReply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
+    from datetime import datetime
 
     from anyio import AsyncFile
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -120,6 +122,13 @@ async def _read_up_to(file: AsyncFile[bytes], length: int) -> AsyncIterator[byte
         while length and (content := await file.read(min(length, _READ_BYTES))):
             length -= len(content)
             yield content
+
+
+def mark_deleted(run: models.DatagenRun, now: datetime) -> None:
+    """Record that the ended run's Training data is deleted. The caller holds the run's lock,
+    commits, and only then removes the file: a start removes one it doesn't get to."""
+    run.data_bytes = 0
+    run.data_deleted_at = now
 
 
 async def cut_back_uncommitted(db: AsyncSession, store: TrainingDataStore) -> int:

@@ -2,6 +2,7 @@ import type {
   DatagenAction,
   DatagenBlock,
   DatagenBlockReason,
+  DatagenPauseReason,
   DatagenRun,
   User,
 } from "@/api/generated/model";
@@ -60,6 +61,15 @@ export function dataSizeLabel(run: Pick<DatagenRun, "data_bytes" | "data_deleted
 export function progressLabel(run: Pick<DatagenRun, "positions" | "target_positions">): string {
   if (run.positions >= run.target_positions) return "100%";
   return `${(Math.floor((run.positions / run.target_positions) * 1000) / 10).toFixed(1)}%`;
+}
+
+/** Why the instance paused a run by itself. */
+export const PAUSE_REASON_LABELS: Record<DatagenPauseReason, string> = {
+  training_data_cap: "Training data cap reached",
+};
+
+export function isPauseReason(value: unknown): value is DatagenPauseReason {
+  return typeof value === "string" && Object.hasOwn(PAUSE_REASON_LABELS, value);
 }
 
 const FAILURES: Record<Exclude<DatagenBlockReason, "bench_mismatch" | "file_failed">, string> = {

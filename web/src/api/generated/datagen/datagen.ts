@@ -240,7 +240,8 @@ export const getCreateDatagenRunUrl = () => {
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
  * template and its Build profile's settings as they are now. Only members with the
- * datagen permission, which approvers and admins always have.
+ * datagen permission, which approvers and admins always have. One created while Training
+ * data is at its cap is paused at once.
  * @summary Create Datagen Run
  */
 export const createDatagenRun = async (
@@ -304,7 +305,8 @@ export type CreateDatagenRunMutationVariables = { data: DatagenRunCreate };
  * Create a Datagen run, pinning its Revision to a commit: the caller's fork's, if
  * they saved one that has it, else the Engine's repo's. It keeps the Engine's command
  * template and its Build profile's settings as they are now. Only members with the
- * datagen permission, which approvers and admins always have.
+ * datagen permission, which approvers and admins always have. One created while Training
+ * data is at its cap is paused at once.
  * @summary Create Datagen Run
  */
 export const useCreateDatagenRun = <
@@ -1178,7 +1180,7 @@ export const getResumeDatagenRunUrl = (runId: number) => {
 /**
  * Put a paused Datagen run back in the queue, so workers are offered it again. It is
  * pending until a worker takes a Batch of it, as a new run is. Needs the datagen
- * permission, as creating one does.
+ * permission, as creating one does, and is refused while Training data is at its cap.
  * @summary Resume Datagen Run
  */
 export const resumeDatagenRun = async (
@@ -1239,7 +1241,7 @@ export type ResumeDatagenRunMutationVariables = { runId: number };
 /**
  * Put a paused Datagen run back in the queue, so workers are offered it again. It is
  * pending until a worker takes a Batch of it, as a new run is. Needs the datagen
- * permission, as creating one does.
+ * permission, as creating one does, and is refused while Training data is at its cap.
  * @summary Resume Datagen Run
  */
 export const useResumeDatagenRun = <

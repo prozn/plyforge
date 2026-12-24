@@ -123,6 +123,18 @@ describe("a Datagen run's controls", () => {
     expect(labels()).toEqual(["Resume"]);
   });
 
+  it("come with why the instance paused the run, until it is resumed", async () => {
+    const why = () => container.querySelector('[data-testid="datagen-pause-reason"]')?.textContent;
+    const paused = makeRun({ state: "paused", pause_reason: "training_data_cap" });
+    const send = serve(paused);
+    await openPath("/datagen/7");
+    expect(why()).toContain("Training data cap reached");
+
+    const resumed = { ...paused, state: "pending", pause_reason: null };
+    await send({ type: "datagen_run.updated", run: resumed });
+    expect(why()).toBeUndefined();
+  });
+
   it("are hidden from a member with no say over the run, and from visitors", async () => {
     serve(makeRun());
     await openPath("/datagen/7");

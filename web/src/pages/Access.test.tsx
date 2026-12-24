@@ -19,6 +19,9 @@ const SETTINGS: InstanceSettings = {
   max_network_mb: 512,
   pgn_retention_days: null,
   pgn_max_mb: null,
+  training_data_retention_days: null,
+  training_data_max_mb: null,
+  training_data_cap_mb: 20480,
 };
 
 /** The instance as the Access page sees it. Returns the settings changes the page sent. */

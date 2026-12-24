@@ -16,7 +16,12 @@ import {
 } from "@/components/ui/table";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { dataSizeLabel, mayGenerateData, progressLabel } from "./datagenLabels";
+import {
+  dataSizeLabel,
+  mayGenerateData,
+  PAUSE_REASON_LABELS,
+  progressLabel,
+} from "./datagenLabels";
 import { PageHeader } from "./Field";
 import { Pager } from "./Pager";
 import { StateBadge } from "./TestReport";
@@ -105,6 +110,9 @@ function Row({ run }: { run: DatagenRun }) {
       </TableCell>
       <TableCell>
         <StateBadge test={{ state: run.state, verdict: null }} />
+        {run.pause_reason && (
+          <div className="text-warning text-xs">{PAUSE_REASON_LABELS[run.pause_reason]}</div>
+        )}
       </TableCell>
       <TableCell className="text-right">{count(run.positions)}</TableCell>
       <TableCell className="text-right">{count(run.target_positions)}</TableCell>

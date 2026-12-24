@@ -161,6 +161,7 @@ async def end_run(
     """Close the run as `state`, ending its leases. The Chunks of the Batches being played
     are still taken (`takes_in_flight`). The caller holds the run's lock, and commits."""
     run.state = state
+    run.pause_reason = None
     run.finished_at = now
     await end_leases(db, run, now, models.BatchEnd.STOPPED)
 

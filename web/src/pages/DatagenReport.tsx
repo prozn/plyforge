@@ -28,7 +28,13 @@ import { count, dateTime } from "@/lib/format";
 import { problemMessages } from "@/lib/problems";
 import { cn } from "@/lib/utils";
 import { DatagenActions } from "./DatagenActions";
-import { datagenBlockLabel, dataSizeLabel, positionsPerGame, progressLabel } from "./datagenLabels";
+import {
+  datagenBlockLabel,
+  dataSizeLabel,
+  PAUSE_REASON_LABELS,
+  positionsPerGame,
+  progressLabel,
+} from "./datagenLabels";
 import { shortSha } from "./Field";
 import { sizeLabel } from "./fileLabels";
 import { History } from "./History";
@@ -81,6 +87,12 @@ export function DatagenReport() {
           >
             Download Training data ({sizeLabel(run.data_bytes)})
           </a>
+        )}
+        {run.pause_reason && (
+          <p className="text-warning w-full text-sm" data-testid="datagen-pause-reason">
+            {PAUSE_REASON_LABELS[run.pause_reason]}. The run can be resumed once Training data is
+            deleted or an admin raises the cap.
+          </p>
         )}
         {me && <DatagenActions run={run} me={me} />}
       </header>

@@ -8,6 +8,7 @@ import type {
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
 import { isVariant, VARIANT_LABELS } from "./bookLabels";
+import { isPauseReason, PAUSE_REASON_LABELS } from "./datagenLabels";
 import { FILE_STATE_LABELS, isFileState, shortHash, sizeLabel } from "./fileLabels";
 import { isTestState, TEST_STATE_LABELS, testTypeLabel } from "./testLabels";
 import { formatAuditSettingValue, isRecord, TEST_SETTING_AUDIT_LABELS } from "./testSettings";
@@ -136,6 +137,9 @@ const SETTING_LABELS: Record<string, string> = {
   max_network_mb: "Network size cap in MB",
   pgn_retention_days: "PGN retention in days",
   pgn_max_mb: "PGN size cap in MB",
+  training_data_retention_days: "Training data retention in days",
+  training_data_max_mb: "Training data size limit in MB",
+  training_data_cap_mb: "Training data cap in MB",
   role: "role",
   engines: "Engine pins",
   name: "name",
@@ -347,6 +351,8 @@ export function entryDetail(entry: AuditEntry): string {
       return entry.actor === null ? `At its last pair, after ${text(details.pairs)} pairs` : "";
     case "datagen_run.finished":
       return entry.actor === null ? `At its target, with ${text(details.positions)} positions` : "";
+    case "datagen_run.paused":
+      return isPauseReason(details.reason) ? PAUSE_REASON_LABELS[details.reason] : "";
     case "datagen_run.training_data_deleted":
       return typeof details.bytes === "number" ? sizeLabel(details.bytes) : "";
     case "test.worker_blocked":
