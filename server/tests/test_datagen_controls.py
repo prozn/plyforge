@@ -14,6 +14,7 @@ from test_datagen_runs import (
     create_run,
     datagen,
     datagen_worker,
+    download,
     history,
     lease,
     send_chunk,
@@ -24,6 +25,7 @@ from test_fairness import new_test
 
 from conftest import race
 from plyforge.db import Database
+from plyforge.training_data import TrainingDataStore
 from plyforge.workers import LEASE
 
 if TYPE_CHECKING:
@@ -396,6 +398,125 @@ async def test_a_controls_event_reaches_the_runs_stream(datagen: Instance) -> No
         event = await stream.next_event()
 
     assert (event["type"], event["run"]["state"]) == ("datagen_run.updated", "paused")
+
+
+async def delete_data(browser: httpx2.AsyncClient, run: dict) -> httpx2.Response:
+    return await browser.delete(f"{RUNS}/{run['id']}/training-data")
+
+
+async def with_data(instance: Instance, run: dict) -> dict:
+    """Have a worker play the run's first Chunk, of three games."""
+    async with datagen_worker(instance) as worker:
+        accepted = await send_chunk(worker, await lease(worker), 0, THREE_GAMES)
+    assert accepted.status_code == HTTPStatus.OK, accepted.text
+    return await view(instance, run)
+
+
+async def test_an_author_deletes_an_ended_runs_training_data_and_keeps_its_record(
+    datagen: Instance,
+) -> None:
+    bob = await datagen.join("bob", datagen_permission=True)
+    run = await create_run(bob, games_per_chunk=3, target_positions=484)
+    ended = await with_data(datagen, run)
+    path = TrainingDataStore(datagen.data_dir / "training-data").path(run["id"])
+    assert path.is_file()
+
+    async with datagen.events(f"{RUNS}/{run['id']}/events") as stream:
+        deleted = await delete_data(bob, run)
+        event = await stream.next_event()
+
+    gone = await download(datagen, run)
+    again = await delete_data(bob, run)
+    assert (ended["state"], ended["data_deleted"]) == ("finished", False)
+    assert ended["actions"] == ["delete_training_data"]
+    assert deleted.status_code == HTTPStatus.OK, deleted.text
+    after = {**ended, "data_deleted": True, "data_bytes": 0, "actions": []}
+    assert deleted.json() == await view(datagen, run) == event["run"] == after
+    assert (gone.status_code, gone.json()["type"]) == (HTTPStatus.GONE, "training-data-deleted")
+    assert (again.status_code, again.json()["type"]) == (HTTPStatus.GONE, "training-data-deleted")
+    assert not path.exists()
+    assert (await happened(datagen, run))[-1] == (
+        "training_data_deleted",
+        "bob",
+        {"bytes": len(THREE_GAMES)},
+    )
+
+
+async def test_an_approver_deletes_anyones_training_data_and_other_members_may_not(
+    datagen: Instance,
+) -> None:
+    bob = await datagen.join("bob", datagen_permission=True)
+    run = await create_run(bob, games_per_chunk=3, target_positions=484)
+    await with_data(datagen, run)
+    vic = await datagen.join("vic", role="approver")
+    carol = await datagen.join("carol", datagen_permission=True)
+
+    refused = await delete_data(carol, run)
+    kept = await download(datagen, run)
+    deleted = await delete_data(vic, run)
+
+    assert refused.status_code == HTTPStatus.FORBIDDEN
+    assert refused.json()["type"] == "datagen-run-forbidden"
+    assert kept.content == THREE_GAMES
+    assert deleted.json()["data_deleted"] is True
+    log = await datagen.client.get("/api/v1/audit", params={"subject_type": "datagen_run"})
+    assert [(entry["action"], entry["actor"]) for entry in log.json()["items"]] == [
+        ("datagen_run.training_data_deleted", "vic")
+    ]
+
+
+async def test_only_an_ended_run_with_training_data_has_it_deleted(datagen: Instance) -> None:
+    going = await create_run(datagen.client, games_per_chunk=3)
+    await with_data(datagen, going)
+    empty = await create_run(datagen.client)
+    cancelled = await act(datagen.client, empty, "cancel")
+
+    running = await delete_data(datagen.client, going)
+    await act(datagen.client, going, "pause")
+    paused = await delete_data(datagen.client, going)
+    nothing = await delete_data(datagen.client, empty)
+
+    for refused in (running, paused):
+        assert refused.status_code == HTTPStatus.CONFLICT
+        assert refused.json()["type"] == "datagen-run-state-conflict"
+    assert (await download(datagen, going)).content == THREE_GAMES
+    assert cancelled["actions"] == []
+    assert (nothing.status_code, nothing.json()["type"]) == (404, "no-training-data")
+
+
+async def test_a_chunk_in_flight_when_the_training_data_is_deleted_is_dropped(
+    datagen: Instance,
+) -> None:
+    run = await create_run(datagen.client, games_per_chunk=3)
+    async with datagen_worker(datagen) as worker:
+        batch = await lease(worker)
+        await send_chunk(worker, batch, 0, THREE_GAMES)
+        await act(datagen.client, run, "finish")
+        deleted = await delete_data(datagen.client, run)
+        late = await send_chunk(worker, batch, 1, THREE_GAMES)
+        # Sent again after a dropped connection, say.
+        repeated = await send_chunk(worker, batch, 0, THREE_GAMES)
+
+    assert (late.status_code, late.json()["type"]) == (HTTPStatus.GONE, "lease-expired")
+    assert (repeated.status_code, repeated.json()["action"]) == (HTTPStatus.OK, "stop")
+    assert await view(datagen, run) == deleted.json()
+
+
+async def test_training_data_a_crash_left_after_its_deletion_goes_at_the_next_start(
+    start_instance: StartInstance, stub_engine: StubEngineRepo
+) -> None:
+    async with start_instance() as before:
+        await set_up_datagen(before, stub_engine)
+        run = await create_run(before.client, games_per_chunk=3, target_positions=484)
+        await with_data(before, run)
+        await delete_data(before.client, run)
+        path = TrainingDataStore(before.data_dir / "training-data").path(run["id"])
+        path.write_bytes(THREE_GAMES)  # as if it had stopped before it got to the file
+
+    async with start_instance():
+        left = path.exists()
+
+    assert not left
 
 
 @pytest.fixture

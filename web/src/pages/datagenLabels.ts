@@ -6,7 +6,7 @@ import type {
   User,
 } from "@/api/generated/model";
 import { count } from "@/lib/format";
-import { shortHash } from "./fileLabels";
+import { shortHash, sizeLabel } from "./fileLabels";
 import { mayControl, moderates, type Viewer } from "./testLabels";
 
 /** Whether the viewer has the datagen permission, to create Datagen runs, resume them and
@@ -48,6 +48,11 @@ export function datagenActions(
 /** The average positions a game has held so far, such as `136.8`; "–" before the first. */
 export function positionsPerGame(run: Pick<DatagenRun, "positions" | "games">): string {
   return run.games === 0 ? "–" : (run.positions / run.games).toFixed(1);
+}
+
+/** The size of the run's Training data, such as `288 KB`, or that it was deleted. */
+export function dataSizeLabel(run: Pick<DatagenRun, "data_bytes" | "data_deleted">): string {
+  return run.data_deleted ? "Deleted" : sizeLabel(run.data_bytes);
 }
 
 /** The share of the target reached, rounded down so that only a run at its target, or

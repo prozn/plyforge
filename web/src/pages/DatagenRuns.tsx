@@ -16,9 +16,8 @@ import {
 } from "@/components/ui/table";
 import { count, dayLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { mayGenerateData, progressLabel } from "./datagenLabels";
+import { dataSizeLabel, mayGenerateData, progressLabel } from "./datagenLabels";
 import { PageHeader } from "./Field";
-import { sizeLabel } from "./fileLabels";
 import { Pager } from "./Pager";
 import { StateBadge } from "./TestReport";
 import { formatDuration } from "./testLabels";
@@ -110,7 +109,7 @@ function Row({ run }: { run: DatagenRun }) {
       <TableCell className="text-right">{count(run.positions)}</TableCell>
       <TableCell className="text-right">{count(run.target_positions)}</TableCell>
       <TableCell className="text-right">{progressLabel(run)}</TableCell>
-      <TableCell className="text-right whitespace-nowrap">{sizeLabel(run.data_bytes)}</TableCell>
+      <TableCell className="text-right whitespace-nowrap">{dataSizeLabel(run)}</TableCell>
       <TableCell className="text-right whitespace-nowrap">
         {formatDuration(run.eta_seconds)}
       </TableCell>

@@ -1047,11 +1047,12 @@ class DatagenRun(Model):
     priority: int
     throughput: int
     # Its accepted Chunks, the games and positions they hold, and their size in bytes,
-    # which is the length of the Training data's file.
+    # which is the length of the Training data's file: 0 once that is deleted.
     chunks: int
     games: int
     positions: int
     data_bytes: int
+    data_deleted: bool
     # The workers playing it now.
     workers: int
     # About how long until its positions reach the target, at its positions per game so
@@ -1060,7 +1061,7 @@ class DatagenRun(Model):
     eta_seconds: float | None
     # The workers Blocked from it, the first Blocked first.
     blocks: list[DatagenBlock]
-    # What its state lets its author and approvers do to it.
+    # What its state, and whether it has Training data, let its author and approvers do to it.
     actions: list[DatagenAction]
     created_at: datetime
     finished_at: datetime | None

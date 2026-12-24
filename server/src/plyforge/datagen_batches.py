@@ -63,25 +63,31 @@ async def batch_of(db: AsyncSession, worker: models.Worker, batch_id: int) -> mo
     return batch
 
 
-def in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
-    """Whether the run finished while the Batch was being played: finishing ended its lease.
-    One that ended before then, as a disabled worker's does, gave its Chunks back."""
-    return run.finished_at is not None and batch.lease_expires_at >= run.finished_at
+def takes_in_flight(batch: models.DatagenBatch, run: models.DatagenRun) -> bool:
+    """Whether the ended run still takes the Batch's Chunks: it does if the Batch was being
+    played when it finished, which ended the lease. A lease that ended before then, as a
+    disabled worker's does, gave its Chunks back. A run whose Training data was deleted
+    takes none."""
+    return (
+        run.finished_at is not None
+        and run.data_deleted_at is None
+        and batch.lease_expires_at >= run.finished_at
+    )
 
 
 async def check_leased(
     db: AsyncSession, batch: models.DatagenBatch, run: models.DatagenRun, now: datetime
 ) -> None:
-    """Refuse a call whose lease ran out, unless its Batch was in flight when the run
-    finished. The call's stamp on the worker is committed first: it tells a restart the
+    """Refuse a call whose lease is over, unless the run still takes the Batch's Chunks
+    (`takes_in_flight`). The call's stamp on the worker is committed first: it tells a restart the
     instance was up after the lease ran out."""
-    if now < batch.lease_expires_at or in_flight(batch, run):
+    if now < batch.lease_expires_at or takes_in_flight(batch, run):
         return
     await db.commit()
     raise Problem(
         HTTPStatus.GONE,
         ProblemType.LEASE_EXPIRED,
-        "The Batch's lease ran out; its unfinished Chunks went back to the Datagen run.",
+        "The Batch's lease is over; the Datagen run takes no more of its Chunks.",
     )
 
 
@@ -128,7 +134,7 @@ async def _settle_lease(
         run.state = models.TestState.RUNNING
         batch.lease_expires_at = now + LEASE
         return "continue"
-    elif run.state == models.TestState.FINISHED and in_flight(batch, run):
+    elif run.state == models.TestState.FINISHED and takes_in_flight(batch, run):
         return "finish"
     return "stop"
 
@@ -153,7 +159,7 @@ async def end_run(
     db: AsyncSession, run: models.DatagenRun, state: models.TestState, now: datetime
 ) -> None:
     """Close the run as `state`, ending its leases. The Chunks of the Batches being played
-    are still taken (`in_flight`). The caller holds the run's lock, and commits."""
+    are still taken (`takes_in_flight`). The caller holds the run's lock, and commits."""
     run.state = state
     run.finished_at = now
     await end_leases(db, run, now, models.BatchEnd.STOPPED)

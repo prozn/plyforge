@@ -47,6 +47,12 @@ describe("entryDetail", () => {
       "Target positions 1,000,000 → 2,000,000, extra arguments none → --nodes 5000, priority 0 → 5",
     );
     expect(entryDetail(atTarget)).toBe("At its target, with 2,000,123 positions");
+    const dataDeleted = entry({
+      action: "datagen_run.training_data_deleted",
+      details: { bytes: 294_912 },
+    });
+    expect(ACTION_LABELS[dataDeleted.action]).toBe("Training data deleted");
+    expect(entryDetail(dataDeleted)).toBe("288 KB");
     expect(entryDetail({ ...atTarget, actor: "ada", details: {} })).toBe("");
   });
 

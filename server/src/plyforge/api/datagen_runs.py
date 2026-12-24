@@ -1,20 +1,22 @@
-"""Datagen runs: creating, following and controlling them, and downloading their Training
-data."""
+"""Datagen runs: creating, following and controlling them, and downloading and deleting
+their Training data."""
 
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterable, Sequence
 from datetime import datetime
 from http import HTTPStatus
+from typing import Annotated
 
-from fastapi import APIRouter
+import anyio
+from fastapi import APIRouter, Header
 from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plyforge import datagen_batches, models, network_lifecycle, pace
+from plyforge import byte_ranges, datagen_batches, models, network_lifecycle, pace
 from plyforge.api.audit import entries_page
 from plyforge.api.deps import (
     CurrentAuditor,
@@ -140,6 +142,7 @@ def _view_of(
         games=run.games,
         positions=run.positions,
         data_bytes=run.data_bytes,
+        data_deleted=run.data_deleted_at is not None,
         workers=workers,
         eta_seconds=eta_seconds,
         created_at=run.created_at,
@@ -158,8 +161,16 @@ def _view_of(
             )
             for block in run.blocks
         ],
-        actions=list(models.DATAGEN_ACTIONS[run.state]),
+        actions=_actions(run),
     )
+
+
+def _actions(run: models.DatagenRun) -> list[models.DatagenAction]:
+    """What the run's state allows, but for deleting Training data it doesn't have."""
+    actions = models.DATAGEN_ACTIONS[run.state]
+    if run.data_bytes:
+        return list(actions)
+    return [a for a in actions if a != models.DatagenAction.DELETE_TRAINING_DATA]
 
 
 async def _find_run(db: AsyncSession, run_id: int) -> models.DatagenRun:
@@ -343,7 +354,8 @@ async def list_datagen_run_audit_entries(
     run_id: int, _: CurrentUser, db: Db, paging: PagingQuery
 ) -> AuditPage:
     """The run's History, newest first: its creation, who paused, resumed, edited or ended
-    it, the workers Blocked from it and let back, and when it reached its target."""
+    it, the workers Blocked from it and let back, when it reached its target, and its Training
+    data being deleted."""
     run = await _find_run(db, run_id)
     return await entries_page(db, history_of(run.work), paging)
 
@@ -515,34 +527,94 @@ async def get_datagen_log(run_id: int, worker_id: uuid.UUID, _: CurrentUser, db:
     return DatagenLog(log=block.log)
 
 
+def _check_has_data(run: models.DatagenRun) -> None:
+    """Refuse a call for the Training data of a run that has none."""
+    if run.data_deleted_at is not None:
+        raise Problem(
+            HTTPStatus.GONE,
+            "training-data-deleted",
+            "The Datagen run's Training data was deleted.",
+        )
+    if not run.data_bytes:
+        raise Problem(
+            HTTPStatus.NOT_FOUND, "no-training-data", "The Datagen run has no Training data."
+        )
+
+
+_VIRIFORMAT = {"content": {"application/octet-stream": {}}}
+
+
 @router.get(
     "/{run_id}/training-data",
     response_class=StreamingResponse,
-    responses={HTTPStatus.OK: {"content": {"application/octet-stream": {}}}},
+    responses={
+        HTTPStatus.OK: _VIRIFORMAT,
+        HTTPStatus.PARTIAL_CONTENT: {
+            **_VIRIFORMAT,
+            "description": "The part of the file that `Range` asks for",
+        },
+    },
 )
 async def download_training_data(
-    run_id: int, _: CurrentUser, db: Db, services: ServicesDep
+    run_id: int,
+    _: CurrentUser,
+    db: Db,
+    services: ServicesDep,
+    range_: Annotated[str | None, Header(alias="Range")] = None,
+    if_range: Annotated[str | None, Header(alias="If-Range")] = None,
 ) -> StreamingResponse:
     """The Training data of the Chunks accepted so far, as one viriformat file. It works
-    while the run is going."""
+    while the run is going, and the file only ever grows at its end. So `Range:
+    bytes=<length>-`, with the length of the copy you have, resumes a broken download or
+    fetches just what was added since; it answers 416 when nothing was."""
     run = await _find_run(db, run_id)
+    _check_has_data(run)
     length = run.data_bytes
-    if not length:
-        raise Problem(
-            HTTPStatus.NOT_FOUND, "no-training-data", "The Datagen run has no Training data yet."
-        )
     await db.commit()
-    if (content := await services.training_data.read(run_id, length)) is None:
+    # The same however long the file has grown, as what a client has of it stays right.
+    etag = f'"datagen-run-{run_id}"'
+    part = byte_ranges.requested(range_, length) if if_range in {None, etag} else None
+    wanted = part or range(length)
+    if (content := await services.training_data.read(run_id, length, wanted)) is None:
         raise Problem(
             HTTPStatus.GONE,
             "training-data-missing",
             "The Datagen run's Training data is no longer on the instance.",
         )
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'attachment; filename="plyforge-datagen-run-{run_id}.vf"',
+        "Content-Length": str(len(wanted)),
+        "ETag": etag,
+    }
+    if part is not None:
+        headers["Content-Range"] = f"bytes {part.start}-{part.stop - 1}/{length}"
     return StreamingResponse(
         content,
+        status_code=HTTPStatus.OK if part is None else HTTPStatus.PARTIAL_CONTENT,
         media_type="application/octet-stream",
-        headers={
-            "Content-Disposition": f'attachment; filename="plyforge-datagen-run-{run_id}.vf"',
-            "Content-Length": str(length),
-        },
+        headers=headers,
     )
+
+
+@router.delete("/{run_id}/training-data")
+async def delete_training_data(
+    run_id: int, db: Db, services: ServicesDep, auditor: CurrentAuditor
+) -> DatagenRun:
+    """Delete an ended Datagen run's Training data for good, keeping the run's record: its
+    settings, counts and History. A Chunk still on its way is dropped. Open to the run's
+    author and approvers."""
+    run = await _locked_for(db, auditor, run_id, models.DatagenAction.DELETE_TRAINING_DATA)
+    _check_has_data(run)
+    auditor.datagen_run_change(
+        models.AuditAction.DATAGEN_RUN_TRAINING_DATA_DELETED,
+        run,
+        details={"bytes": run.data_bytes},
+    )
+    run.data_bytes = 0
+    run.data_deleted_at = services.clock.now()
+    # The file goes only once that is committed: a start removes one this doesn't get to.
+    await db.commit()
+    await anyio.to_thread.run_sync(services.training_data.remove, run_id)
+    await publish_datagen_run(db, services, run_id)
+    return await _view(db, services, run)

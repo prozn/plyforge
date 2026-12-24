@@ -80,7 +80,7 @@ The instance-wide record of who changed what and when, which approvers and admin
 _Avoid_: Activity feed, event log
 
 **History**:
-The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, and how it Ended, such as with a Verdict. It includes what its author and the instance did, which the audit log leaves out.
+The collapsed section of a Test's or Datagen run's page listing its audit entries: its creation, pauses and resumes, edits, workers Blocked and let back, how it Ended, such as with a Verdict, and its PGNs or Training data being deleted. It includes what its author and the instance did, which the audit log leaves out.
 _Avoid_: Timeline, changelog (and not the results history behind the charts)
 
 ### Engines
@@ -256,6 +256,10 @@ _Avoid_: Datagen role, trainer
 **Training data**:
 The positions, with their search scores and game results, that a Datagen run produces, kept on the instance for its author to train the next Network on.
 _Avoid_: Dataset, FENs
+
+**Training data deleted**:
+Of a Datagen run, having lost its Training data for good while keeping its record: its settings, counts and History. Its author or an approver deletes it, once the run has Ended.
+_Avoid_: Pruned, purged
 
 **Chunk**:
 A set number of games of a Datagen run, played by one engine thread from one seed. It counts only once it is complete; an unfinished Chunk is played again from the same seed, which gives the same games.
