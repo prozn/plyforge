@@ -41,7 +41,9 @@ async def batches_playing(
         live = live.where(models.Batch.test_id.in_(test_ids))
     if worker_ids is not None:
         live = live.where(models.Batch.worker_id.in_(worker_ids))
-    batches = await db.scalars(live.order_by(models.Batch.id))
+    # Read afresh: the session may hold one as it was before another request's report.
+    fresh = live.order_by(models.Batch.id).execution_options(populate_existing=True)
+    batches = await db.scalars(fresh)
     return [batch for batch in batches if finished_pairs(batch) < batch.pair_count]
 
 
@@ -64,7 +66,8 @@ async def datagen_batches_playing(
         playing = playing.where(batch.run_id.in_(run_ids))
     if worker_id is not None:
         playing = playing.where(batch.worker_id == worker_id)
-    return list(await db.scalars(playing.order_by(batch.id)))
+    fresh = playing.order_by(batch.id).execution_options(populate_existing=True)
+    return list(await db.scalars(fresh))
 
 
 async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:

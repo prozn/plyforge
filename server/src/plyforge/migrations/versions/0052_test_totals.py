@@ -32,10 +32,17 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
-    for name in ("reported_wins", "reported_losses", "reported_draws", "pairs_settled"):
+    # Games may outnumber a 32-bit integer, where pairs can't.
+    for name in ("reported_wins", "reported_losses", "reported_draws"):
         op.add_column(
-            "tests", sa.Column(name, sa.Integer(), server_default=sa.text("0"), nullable=False)
+            "tests", sa.Column(name, sa.BigInteger(), server_default=sa.text("0"), nullable=False)
         )
+    for name in ("verdict_wins", "verdict_losses", "verdict_draws"):
+        op.alter_column("tests", name, type_=sa.BigInteger())
+    op.add_column(
+        "tests",
+        sa.Column("pairs_settled", sa.Integer(), server_default=sa.text("0"), nullable=False),
+    )
     op.add_column(
         "tests",
         sa.Column("reported_endings", postgresql.JSONB(), server_default="{}", nullable=False),
@@ -83,6 +90,8 @@ def upgrade() -> None:
         "batches",
         ["test_id", sa.literal_column("(pair_start + pair_count)")],
     )
+    op.create_index("ix_spsa_samples_test_id_at", "spsa_samples", ["test_id", "at"])
+    op.drop_index("ix_spsa_samples_test_id", "spsa_samples")
 
 
 def downgrade() -> None:

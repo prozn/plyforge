@@ -504,10 +504,12 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
     and events go out in the order the changes were committed: an earlier request can't
     publish older totals after a later one.
     """
+    # Locked before it is read: a query that waits for the lock sees the test's new row, but
+    # everything it joins, such as the latest point, as it was before the wait.
+    await db.execute(select(models.Test.id).where(models.Test.id == test_id).with_for_update())
     rows = await db.execute(
         _tests_with_authors()
         .where(models.Test.id == test_id)
-        .with_for_update(of=models.Test)
         # The session may hold the test as it was before another request's report.
         .execution_options(populate_existing=True)
     )

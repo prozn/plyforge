@@ -775,18 +775,19 @@ class Test(Base):
     # SPRT only, once its LLR crossed a bound: the verdict and the totals it froze.
     verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict, "verdict"))
     verdict_pentanomial: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
-    verdict_wins: Mapped[int | None]
-    verdict_losses: Mapped[int | None]
-    verdict_draws: Mapped[int | None]
+    verdict_wins: Mapped[int | None] = mapped_column(BigInteger)
+    verdict_losses: Mapped[int | None] = mapped_column(BigInteger)
+    verdict_draws: Mapped[int | None] = mapped_column(BigInteger)
     verdict_endings: Mapped[dict[str, int] | None] = mapped_column(JSONB)
     # Running totals over every Batch's latest report, so reading a test never reads its
-    # Batches (ADR 0009). `count_report` keeps them, under the test's lock.
+    # Batches (ADR 0009). `count_report` keeps them, under the test's lock. A test with no
+    # maximum may play more games than a 32-bit integer holds, though not more pairs.
     reported_pentanomial: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), server_default="{0,0,0,0,0}"
     )
-    reported_wins: Mapped[int] = mapped_column(server_default=text("0"))
-    reported_losses: Mapped[int] = mapped_column(server_default=text("0"))
-    reported_draws: Mapped[int] = mapped_column(server_default=text("0"))
+    reported_wins: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    reported_losses: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    reported_draws: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     reported_endings: Mapped[dict[str, int]] = mapped_column(JSONB, server_default="{}")
     # Whether any worker has built its engines.
     built: Mapped[bool] = mapped_column(server_default=text("false"))
@@ -1242,9 +1243,11 @@ class SpsaSample(Base):
     Iterations completed, the games played and the time."""
 
     __tablename__ = "spsa_samples"
+    # By time too, as each event finds the test's latest.
+    __table_args__ = (Index("ix_spsa_samples_test_id_at", "test_id", "at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"), index=True)
+    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"))
     iteration: Mapped[int]
     games: Mapped[int]
     at: Mapped[datetime]

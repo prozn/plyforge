@@ -273,7 +273,13 @@ async def test_0052_adds_up_what_each_earlier_tests_batches_reported(empty_datab
     engine = create_async_engine(empty_database, poolclass=NullPool)
     async with engine.begin() as connection:
         for statement in (
-            # Leaves out the rows these name, which the migration never reads.
+            "INSERT INTO users (id, username, github_id, status, role, created_at) "
+            "VALUES (1, 'alice', 1, 'active', 'admin', now())",
+            "INSERT INTO engines (id, slug, name, repo_url, default_base_ref, created_by_id, "
+            "created_at) VALUES (1, 'stub', 'Stub', 'https://example.com/stub', 'main', 1, now())",
+            "INSERT INTO build_profiles (id, engine_id, name, build_dir, is_default) "
+            "VALUES (1, 1, 'default', 'src', true)",
+            # Leaves out the workers the Batches name, which the migration never reads.
             "SET LOCAL session_replication_role = replica",
             "INSERT INTO tests (id, type, state, author_id, created_at, tc, opening_seed, "
             "dev_engine_id, dev_profile_id, dev_profile_name, dev_repo_url, dev_ref, dev_sha, "
@@ -287,6 +293,10 @@ async def test_0052_adds_up_what_each_earlier_tests_batches_reported(empty_datab
             "pentanomial::integer[], wins, losses, draws, endings::jsonb, built FROM (VALUES "
             """('{1,0,2,0,3}', 6, 2, 4, '{"normal": 11, "time_forfeit": 1}', true), """
             """('{0,1,0,1,0}', 1, 1, 2, '{"normal": 4}', false), """
+            # More draws together than a 32-bit integer holds, as an SPRT with no maximum
+            # may play.
+            "('{0,0,1000000000,0,0}', 0, 0, 2000000000, '{}', false), "
+            "('{0,0,1000000000,0,0}', 0, 0, 2000000000, '{}', false), "
             "('{0,0,0,0,0}', 0, 0, 0, '{}', false)"
             ") AS reports (pentanomial, wins, losses, draws, endings, built)",
         ):
@@ -304,6 +314,6 @@ async def test_0052_adds_up_what_each_earlier_tests_batches_reported(empty_datab
         totals = [tuple(row) for row in rows]
     await engine.dispose()
     assert totals == [
-        ([1, 1, 2, 1, 3], 7, 3, 6, {"normal": 15, "time_forfeit": 1}, True),
+        ([1, 1, 2_000_000_002, 1, 3], 7, 3, 4_000_000_006, {"normal": 15, "time_forfeit": 1}, True),
         ([0, 0, 0, 0, 0], 0, 0, 0, {}, False),
     ]
