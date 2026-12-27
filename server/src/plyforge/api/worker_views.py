@@ -559,13 +559,13 @@ async def _recent_batches(
 async def blocked_tests(
     db: AsyncSession, worker_id: uuid.UUID
 ) -> list[tuple[models.TestBlock, models.Test]]:
-    """The worker's Blocks, newest first, each with its test, whose Batches and Blocks
-    are left unloaded."""
+    """The worker's Blocks, newest first, each with its test, whose Blocks are
+    left unloaded."""
     rows = await db.execute(
         select(models.TestBlock, models.Test)
         .join(models.Test, models.Test.id == models.TestBlock.test_id)
         .where(models.TestBlock.worker_id == worker_id)
-        .options(lazyload(models.Test.batches), lazyload(models.Test.blocks))
+        .options(lazyload(models.Test.blocks))
         .order_by(models.TestBlock.created_at.desc(), models.TestBlock.test_id)
     )
     return [(block, test) for block, test in rows]

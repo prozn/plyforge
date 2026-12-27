@@ -2,7 +2,7 @@
 Datagen run will finish (ADR 0004)."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -14,7 +14,7 @@ from plyforge_protocol import parse_pair_ranges
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Collection, Iterable
+    from collections.abc import Collection, Iterable, Mapping, Sequence
     from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,7 +41,9 @@ async def batches_playing(
         live = live.where(models.Batch.test_id.in_(test_ids))
     if worker_ids is not None:
         live = live.where(models.Batch.worker_id.in_(worker_ids))
-    batches = await db.scalars(live.order_by(models.Batch.id))
+    # Read afresh: the session may hold one as it was before another request's report.
+    fresh = live.order_by(models.Batch.id).execution_options(populate_existing=True)
+    batches = await db.scalars(fresh)
     return [batch for batch in batches if finished_pairs(batch) < batch.pair_count]
 
 
@@ -64,7 +66,8 @@ async def datagen_batches_playing(
         playing = playing.where(batch.run_id.in_(run_ids))
     if worker_id is not None:
         playing = playing.where(batch.worker_id == worker_id)
-    return list(await db.scalars(playing.order_by(batch.id)))
+    fresh = playing.order_by(batch.id).execution_options(populate_existing=True)
+    return list(await db.scalars(fresh))
 
 
 async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:
@@ -94,18 +97,40 @@ async def current_work(db: AsyncSession, worker_id: uuid.UUID) -> WorkId | None:
     return max(newest, key=lambda batch: batch[0])[1] if newest else None
 
 
-def by_test(batches: Iterable[models.Batch]) -> dict[int, list[models.Batch]]:
-    grouped: dict[int, list[models.Batch]] = {}
-    for batch in batches:
-        grouped.setdefault(batch.test_id, []).append(batch)
-    return grouped
+@dataclass(frozen=True)
+class Played:
+    """What a worker has played of a test over every Batch it has had of it: the pairs it
+    finished, and the slot-seconds from handing each Batch out to its latest report."""
+
+    pairs: int = 0
+    slot_seconds: float = 0.0
 
 
-def _slot_seconds(batch: models.Batch) -> float:
-    """Its slots times the seconds from handing it out to its latest report."""
-    if batch.reported_at is None:
-        return 0.0
-    return batch.concurrency * (batch.reported_at - batch.created_at).total_seconds()
+async def played(
+    db: AsyncSession, test_ids: Collection[int], worker_ids: Collection[uuid.UUID]
+) -> dict[tuple[int, uuid.UUID], Played]:
+    """What each of the workers has played of each of the tests, by test and worker ID; a
+    pair with no Batch is left out. Added up by the database, as a long test has thousands
+    of Batches."""
+    if not test_ids or not worker_ids:
+        return {}
+    batch = models.Batch
+    seconds = func.extract("epoch", batch.reported_at - batch.created_at)
+    rows = await db.execute(
+        select(
+            batch.test_id,
+            batch.worker_id,
+            # Two games a pair, as every report was checked to have.
+            func.sum(batch.wins + batch.losses + batch.draws) / 2,
+            func.coalesce(func.sum(batch.concurrency * seconds), 0),
+        )
+        .where(batch.test_id.in_(test_ids), batch.worker_id.in_(worker_ids))
+        .group_by(batch.test_id, batch.worker_id)
+    )
+    return {
+        (test_id, worker_id): Played(int(pairs), float(slot_seconds))
+        for test_id, worker_id, pairs, slot_seconds in rows
+    }
 
 
 @dataclass(frozen=True)
@@ -122,39 +147,56 @@ class Pace:
         return self.pairs / self.slot_seconds
 
 
-def worker_pace(test: models.Test, worker_id: uuid.UUID, slots: int) -> Pace:
-    """The worker's pace on the test, to play on `slots` slots: the pairs it finished
-    over every Batch it has had of the test, over each Batch's slot-seconds, starting
-    from one round of pairs on the `slots` slots at the nominal pace of
+def worker_pace(test: models.Test, played: Played, slots: int) -> Pace:
+    """The pace of a worker that has `played` so much of the test, to play on `slots`
+    slots: starting from one round of pairs on the `slots` slots at the nominal pace of
     `planned_pair_seconds`. So its next Batch keeps the pace a slot of its last one
     showed, whatever slots that one had."""
-    played = [b for b in test.batches if b.worker_id == worker_id]
-    finished = sum(finished_pairs(b) for b in played)
-    slot_seconds = sum(_slot_seconds(b) for b in played)
     nominal = planned_pair_seconds(test.tc, test.reference_nps)
-    return Pace(pairs=finished + slots, slot_seconds=slot_seconds + slots * nominal)
+    return Pace(pairs=played.pairs + slots, slot_seconds=played.slot_seconds + slots * nominal)
 
 
-def batch_rate(test: models.Test, batch: models.Batch) -> float:
-    """The pairs a second a Batch of the test being played adds: its worker at its pace
-    on the Batch's slots."""
-    return batch.concurrency * worker_pace(test, batch.worker_id, batch.concurrency).per_slot
+@dataclass(frozen=True)
+class Pool:
+    """The Batches of one test being played now, and what their workers have played of it."""
+
+    batches: Sequence[models.Batch] = ()
+    played: Mapping[uuid.UUID, Played] = field(default_factory=dict)
+
+    @property
+    def workers(self) -> int:
+        return len({batch.worker_id for batch in self.batches})
+
+    def rate(self, test: models.Test) -> float:
+        """The pairs a second its Batches add up to: each its worker's pace on its slots."""
+        return sum(
+            batch.concurrency
+            * worker_pace(
+                test, self.played.get(batch.worker_id, Played()), batch.concurrency
+            ).per_slot
+            for batch in self.batches
+        )
+
+    def eta_seconds(self, test: models.Test, remaining_pairs: float) -> float | None:
+        """How long its Batches need for `remaining_pairs`; None when there are none."""
+        rate = self.rate(test)
+        return remaining_pairs / rate if rate > 0 else None
 
 
-def pool_rate(test: models.Test, playing: Iterable[models.Batch]) -> float:
-    """The pairs a second the test's Batches being played add up to."""
-    return sum(batch_rate(test, batch) for batch in playing)
-
-
-def eta_seconds(
-    test: models.Test, remaining_pairs: float, playing: Iterable[models.Batch]
-) -> float | None:
-    """How long the test's Batches being played need for `remaining_pairs`; None when
-    none is."""
-    rate = pool_rate(test, playing)
-    if rate <= 0:
-        return None
-    return remaining_pairs / rate
+async def pools(db: AsyncSession, batches: Iterable[models.Batch]) -> dict[int, Pool]:
+    """The Pool of each test with some of `batches`, those being played now, by test ID."""
+    by_test: dict[int, list[models.Batch]] = {}
+    for batch in batches:
+        by_test.setdefault(batch.test_id, []).append(batch)
+    workers = {batch.worker_id for playing in by_test.values() for batch in playing}
+    each = await played(db, by_test.keys(), workers)
+    return {
+        test_id: Pool(
+            playing,
+            {worker_id: found for (of, worker_id), found in each.items() if of == test_id},
+        )
+        for test_id, playing in by_test.items()
+    }
 
 
 # How many of a Datagen run's newest Batches with an accepted Chunk show its recent pace.

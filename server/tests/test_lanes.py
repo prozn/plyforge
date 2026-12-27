@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 import pytest
+from sqlalchemy import event
 from test_spsa_perturbations import (
     LEASE,
     create_spsa_test,
@@ -34,6 +35,9 @@ from plyforge.db import Database
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    import httpx2
+    from sqlalchemy import CursorResult
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartInstance
@@ -862,3 +866,115 @@ async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
     assert disabled.is_success, disabled.text
     assert offer.json()["batch"] is None, offer.text
     assert offer.json()["disabled"]["reason"] == "flaky RAM"
+
+
+async def test_a_lane_reads_no_more_rows_however_many_batches_the_test_has_had(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """Every Lane's calls take turns on their test, so calls that slowed down as it went on
+    would in time leave no database connection for anything else (ADR 0009)."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    read = 0
+
+    def count(  # what SQLAlchemy passes
+        _connection: object,
+        _clause: object,
+        _many: object,
+        _params: object,
+        _options: object,
+        result: CursorResult,
+    ) -> None:
+        nonlocal read
+        read += max(result.rowcount, 0)
+
+    event.listen(connection.sync_connection, "after_execute", count)
+    reads = []
+    async with raw_worker(instance, token, 1, hello_body=pinned(1)) as worker:
+        for _ in range(6):
+            read = 0
+            batch = await lease(worker, 0)
+            results = []
+            upcoming = batch["perturbation"]
+            while upcoming is not None:
+                # At the nominal pace of 64 seconds a pair, so its Batches keep their size.
+                instance.clock.advance(timedelta(seconds=64 * upcoming["pair_count"]))
+                results.append((upcoming, played(upcoming)))
+                response = await worker.report(batch["id"], **report_of(*results))
+                assert response.status_code == HTTPStatus.OK, response.text
+                upcoming = response.json()["perturbation"]
+            reads.append(read)
+
+    # The first has less to read: no history point, and no earlier Batch.
+    assert reads[0] > 0
+    assert len(set(reads[1:])) == 1, reads
+
+
+async def test_every_event_of_two_lanes_reporting_at_once_matches_its_statistics(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        token = await start(instance, stub_engine)
+        test_id = await new_spsa_test(instance)
+        async with (
+            raw_worker(instance, token, 2, hello_body=pinned(2)) as worker,
+            instance.events(f"/api/v1/tests/{test_id}/events") as stream,
+        ):
+            first, second = await lease(worker, 0, 1), await lease(worker, 1)
+            for _ in range(4):  # each lease's and each bench's event
+                await stream.next_event()
+
+            async def finish_one(batch: dict) -> httpx2.Response:
+                perturbation = batch["perturbation"]
+                return await worker.report(
+                    batch["id"], **report_of((perturbation, played(perturbation)))
+                )
+
+            replies = await race(
+                own_database,
+                "SELECT 1 FROM tests FOR UPDATE",
+                lambda: finish_one(first),
+                lambda: finish_one(second),
+                at="SELECT tests.id, tests.type",
+            )
+            assert all(reply.is_success for reply in replies)
+            events = [await stream.next_event() for _ in replies]
+
+    for told in events:
+        test = told["test"]
+        pairs = sum(test["results"]["pentanomial"])
+        assert test["spsa_progress"]["iterations"] == pairs
+        assert test["stats"] is not None
+        assert (test["stats"]["pairs"], told["point"]["pairs"]) == (pairs, pairs)
+    assert sum(events[-1]["test"]["results"]["pentanomial"]) == 2 * PAIRS_A_PERTURBATION
+
+
+async def test_no_event_shows_a_batch_another_report_finished_as_still_played(
+    start_instance: StartInstance, own_database: str, stub_engine: StubEngineRepo
+) -> None:
+    """A report sent again beside a later one, as after a lost reply."""
+    async with start_instance(database=Database.connect(own_database)) as instance:
+        token = await start(instance, stub_engine)
+        test_id = await new_fixed_games_test(instance)
+        async with (
+            raw_worker(instance, token, 1, hello_body=pinned(1)) as worker,
+            instance.events(f"/api/v1/tests/{test_id}/events") as stream,
+        ):
+            batch = await lease(worker, 0)
+            for _ in range(2):  # the lease's and the bench's event
+                await stream.next_event()
+            replies = await race(
+                own_database,
+                "SELECT 1 FROM tests FOR UPDATE",
+                lambda: worker.report(batch["id"], **drawn_pairs("0", 1)),
+                lambda: worker.report(batch["id"], **drawn_pairs("0-13", 14)),
+                at="SELECT tests.id, tests.type",
+            )
+            assert all(reply.is_success for reply in replies)
+            events = [(await stream.next_event())["test"] for _ in replies]
+
+    assert batch["pair_count"] == PAIRS_A_SLOT
+    for test in events:
+        finished = sum(test["results"]["pentanomial"]) == PAIRS_A_SLOT
+        assert test["workers"] == (0 if finished else 1)
+    assert events[-1]["workers"] == 0

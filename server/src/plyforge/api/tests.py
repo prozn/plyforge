@@ -17,6 +17,7 @@ from fastapi.sse import EventSourceResponse
 from psycopg.errors import DeadlockDetected
 from pydantic import JsonValue, ValidationError
 from sqlalchemy import ColumnElement, Row, Select, delete, func, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -299,20 +300,38 @@ def _sampled(ids: list[int], *where: ColumnElement[bool]) -> Select[int, models.
     )
 
 
-async def playing_of(
-    db: AsyncSession, tests: Iterable[models.Test], now: datetime
-) -> dict[int, list[models.Batch]]:
-    """The tests' Batches being played now, by test ID."""
-    return pace.by_test(await pace.batches_playing(db, now, test_ids={test.id for test in tests}))
+@dataclass(frozen=True)
+class _Beside:
+    """What a view of some tests shows beside the tests' own rows, each by test ID."""
+
+    pools: dict[int, pace.Pool]
+    trends: Trends
+    # The games and bytes of the PGNs their workers uploaded.
+    pgns: dict[int, tuple[int, int]]
+
+
+async def _beside(db: AsyncSession, tests: Iterable[models.Test], now: datetime) -> _Beside:
+    """Reads the Batches being played, the trend lines and the PGNs' totals."""
+    tests = list(tests)
+    ids = {test.id for test in tests}
+    file = models.PgnFile
+    pgns = await db.execute(
+        select(file.test_id, func.sum(file.games), func.sum(file.bytes))
+        .where(file.test_id.in_(ids))
+        .group_by(file.test_id)
+    )
+    return _Beside(
+        pools=await pace.pools(db, await pace.batches_playing(db, now, test_ids=ids)),
+        trends=await trends_of(db, tests),
+        pgns={test_id: (int(games), int(size)) for test_id, games, size in pgns},
+    )
 
 
 async def load_view(
     db: AsyncSession, test: models.Test, author: str, now: datetime, *, public: bool = False
 ) -> Test:
-    """`view_of` one test, reading the Batches being played and its trend lines."""
-    playing = await playing_of(db, [test], now)
-    trends = await trends_of(db, [test])
-    return view_of(test, author, playing.get(test.id, []), trends, public=public)
+    """`view_of` one test, reading what it shows beside the test's row."""
+    return view_of(test, author, await _beside(db, [test], now), public=public)
 
 
 async def trends_of(db: AsyncSession, tests: Iterable[models.Test]) -> Trends:
@@ -357,8 +376,7 @@ def endings_of(test: models.Test) -> GameEndings:
 def view_of(
     test: models.Test,
     author: str,
-    playing: Sequence[models.Batch],
-    trends: Trends,
+    beside: _Beside,
     *,
     public: bool = False,
 ) -> Test:
@@ -366,11 +384,9 @@ def view_of(
     sprt = test.sprt
     test_stats = stats_of(test)
     remaining = _remaining_pairs(test, test_stats)
-    pgns = TestPgns(
-        games=sum(file.games for file in test.pgn_files),
-        bytes=sum(file.bytes for file in test.pgn_files),
-        deleted=test.pgns_deleted_at is not None,
-    )
+    pool = beside.pools.get(test.id, pace.Pool())
+    pgn_games, pgn_bytes = beside.pgns.get(test.id, (0, 0))
+    pgns = TestPgns(games=pgn_games, bytes=pgn_bytes, deleted=test.pgns_deleted_at is not None)
     view = Test(
         id=test.id,
         type=test.type,
@@ -427,11 +443,11 @@ def view_of(
         ),
         endings=endings_of(test),
         stats=test_stats,
-        llr_trend=trends.llr.get(test.id),
-        elo_trend=trends.elo.get(test.id),
-        workers=len({batch.worker_id for batch in playing}),
+        llr_trend=beside.trends.llr.get(test.id),
+        elo_trend=beside.trends.elo.get(test.id),
+        workers=pool.workers,
         build_failing=test.build_failing,
-        eta_seconds=None if remaining is None else pace.eta_seconds(test, remaining, playing),
+        eta_seconds=None if remaining is None else pool.eta_seconds(test, remaining),
         sources={
             SettingPath(path): Source(source) for path, source in test.setting_sources.items()
         },
@@ -488,14 +504,16 @@ async def publish_test(db: AsyncSession, services: Services, test_id: int) -> No
     and events go out in the order the changes were committed: an earlier request can't
     publish older totals after a later one.
     """
+    # Locked before it is read: a query that waits for the lock sees the test's new row, but
+    # everything it joins, such as the latest point, as it was before the wait.
+    await db.execute(select(models.Test.id).where(models.Test.id == test_id).with_for_update())
     rows = await db.execute(
         _tests_with_authors()
         .where(models.Test.id == test_id)
-        .with_for_update(of=models.Test)
-        # The session may hold Batches it loaded before another request's report.
+        # The session may hold the test as it was before another request's report.
         .execution_options(populate_existing=True)
     )
-    row = rows.unique().one_or_none()
+    row = rows.one_or_none()
     if row is None:  # deleted since the change committed, and the streams told so
         await db.commit()
         return
@@ -934,7 +952,6 @@ async def create_test(
         preset=body.preset,
         title=body.title,
         description=body.description,
-        batches=[],
     )
     if body.type == models.TestType.SPSA:
         parameters, schedule = _spsa_schedule(settings)
@@ -1058,13 +1075,13 @@ async def clone_test(test_id: int, user: CurrentUser, db: Db, services: Services
 
 
 def _tests_with_authors() -> Select[models.Test, str]:
-    """Tests with their authors' usernames. Batches and the latest history point join
-    into the same statement, so the results and their statistics come from one snapshot
-    even while reports commit (ADR 0003). Read rows with `.unique()`."""
+    """Tests with their authors' usernames. The latest history point joins into the
+    same statement, so the results and their statistics come from one snapshot even while
+    reports commit (ADR 0003)."""
     return (
         select(models.Test, models.User.username)
         .join(models.User, models.User.id == models.Test.author_id)
-        .options(joinedload(models.Test.batches), joinedload(models.Test.latest_point))
+        .options(joinedload(models.Test.latest_point))
     )
 
 
@@ -1111,12 +1128,8 @@ async def list_tests(
 
     async def _to_items(found: Sequence[Row[models.Test, str]]) -> list[Test]:
         tests = [test for test, _ in found]
-        playing = await playing_of(db, tests, now)
-        trends = await trends_of(db, tests)
-        return [
-            view_of(test, author, playing.get(test.id, []), trends, public=viewer is None)
-            for test, author in found
-        ]
+        beside = await _beside(db, tests, now)
+        return [view_of(test, author, beside, public=viewer is None) for test, author in found]
 
     return await paged_tuples(
         db,
@@ -1132,7 +1145,7 @@ async def find_test_view(
 ) -> Test | None:
     """The test as the API shows it at `now`, if it exists."""
     rows = await db.execute(_tests_with_authors().where(models.Test.id == test_id))
-    row = rows.unique().one_or_none()
+    row = rows.one_or_none()
     if row is None:
         return None
     test, author = row
@@ -1166,7 +1179,12 @@ async def download_test_pgns(
     test = await _find_test(db, test_id)
     if test.pgns_deleted_at is not None:
         raise Problem(HTTPStatus.GONE, "pgns-deleted", "The test's PGNs were deleted.")
-    paths = [services.pgns.path(test.id, row.batch_id) for row in test.pgn_files]
+    uploaded = await db.scalars(
+        select(models.PgnFile.batch_id)
+        .where(models.PgnFile.test_id == test.id)
+        .order_by(models.PgnFile.batch_id)
+    )
+    paths = [services.pgns.path(test.id, batch_id) for batch_id in uploaded]
     if not paths:
         raise Problem(HTTPStatus.NOT_FOUND, "no-pgns", "The test has no PGNs yet.")
     await db.commit()
@@ -1429,10 +1447,9 @@ async def _delete(db: AsyncSession, services: Services, auditor: Auditor, test_i
     await anyio.to_thread.run_sync(services.pgns.remove_test, test_id)
 
 
-def _compilers_label(batch: models.Batch) -> str | None:
+def _compilers_label(dev: str | None, base: str | None) -> str | None:
     """The compilers a Batch's engines were built with: one, such as `gcc 15.2.0`, when
     both sides agree or only one is known; otherwise each side's."""
-    dev, base = batch.dev_compiler, batch.base_compiler
     if dev is None or base is None or dev == base:
         return dev or base
     return f"Dev {dev}, Base {base}"
@@ -1443,7 +1460,40 @@ async def workers_of_test(
 ) -> TestWorkers:
     """The workers that have had a Batch of the test or are Blocked from it."""
     blocks = {block.worker_id: block for block in test.blocks}
-    ids = {batch.worker_id for batch in test.batches} | blocks.keys()
+    batch = models.Batch
+    totals = {
+        worker_id: (int(games) // GAMES_PER_PAIR, last_report_at)
+        for worker_id, games, last_report_at in await db.execute(
+            select(
+                batch.worker_id,
+                func.sum(batch.wins + batch.losses + batch.draws),
+                func.max(batch.reported_at),
+            )
+            .where(batch.test_id == test.id)
+            .group_by(batch.worker_id)
+        )
+    }
+    # Each from the worker's newest Batch that has one.
+    benched = await db.execute(
+        select(batch.worker_id, batch.nps_factor)
+        .ext(distinct_on(batch.worker_id))
+        .where(batch.test_id == test.id, batch.nps_factor.is_not(None))
+        .order_by(batch.worker_id, batch.id.desc())
+    )
+    nps_factors = dict(benched.all())
+    compilers = {
+        worker_id: _compilers_label(dev, base)
+        for worker_id, dev, base in await db.execute(
+            select(batch.worker_id, batch.dev_compiler, batch.base_compiler)
+            .ext(distinct_on(batch.worker_id))
+            .where(
+                batch.test_id == test.id,
+                or_(batch.dev_compiler.is_not(None), batch.base_compiler.is_not(None)),
+            )
+            .order_by(batch.worker_id, batch.id.desc())
+        )
+    }
+    ids = totals.keys() | blocks.keys()
     rows = await db.execute(
         with_disabler(
             select(models.Worker, models.User.username)
@@ -1455,12 +1505,7 @@ async def workers_of_test(
     playing = {batch.worker_id for batch in await pace.batches_playing(db, now, test_ids={test.id})}
     workers: list[TestWorker] = []
     for worker, owner, disabled_by in rows:
-        batches = [batch for batch in test.batches if batch.worker_id == worker.id]
-        benched = [batch for batch in batches if batch.nps_factor is not None]
-        latest = max(benched, key=lambda b: b.id, default=None)
-        built = [b for b in batches if b.dev_compiler is not None or b.base_compiler is not None]
-        compiled = max(built, key=lambda b: b.id, default=None)
-        reports = [batch.reported_at for batch in batches if batch.reported_at is not None]
+        pairs, last_report_at = totals.get(worker.id, (0, None))
         block = blocks.get(worker.id)
         status = TestWorkerStatus.IDLE
         if block is not None:
@@ -1475,13 +1520,13 @@ async def workers_of_test(
                 owner=owner,
                 cpu=capabilities.cpu,
                 threads=capabilities.threads,
-                nps_factor=latest.nps_factor if latest else None,
-                compiler=None if compiled is None else _compilers_label(compiled),
-                pairs=sum(pace.finished_pairs(batch) for batch in batches),
+                nps_factor=nps_factors.get(worker.id),
+                compiler=compilers.get(worker.id),
+                pairs=pairs,
                 status=status,
                 block=None if block is None else block_of(block),
                 disabled=disabled_view(worker, disabled_by),
-                last_report_at=max(reports, default=None),
+                last_report_at=last_report_at,
             )
         )
     if public:

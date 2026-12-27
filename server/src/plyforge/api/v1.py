@@ -248,8 +248,7 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
         .where(models.Test.state == models.TestState.RUNNING)
     )
     batches = await pace.batches_playing(db, now)
-    # The tests being played that are still open, with every Batch, since a worker's
-    # pace spans its Batches.
+    # The tests being played that are still open.
     tests = await db.scalars(
         select(models.Test).where(
             models.Test.id.in_({batch.test_id for batch in batches}),
@@ -258,7 +257,8 @@ async def get_instance_totals(user: Viewer, db: Db, services: ServicesDep) -> In
     )
     by_id = {test.id: test for test in tests.all()}
     playing = [(batch, by_id[batch.test_id]) for batch in batches if batch.test_id in by_id]
-    pairs_per_second = sum(pace.batch_rate(test, batch) for batch, test in playing)
+    pools = await pace.pools(db, [batch for batch, _ in playing])
+    pairs_per_second = sum(pool.rate(by_id[test_id]) for test_id, pool in pools.items())
     busy: Counter[uuid.UUID] = Counter()
     for batch, test in playing:
         busy[batch.worker_id] += batch.concurrency * test.game_threads
