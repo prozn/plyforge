@@ -316,6 +316,9 @@ async def download_file(
     itself, never gzip-encoded, so offsets always count the file's own bytes; a whole
     file is gzip-encoded for a worker that accepts it."""
     path = await _stored_file(db, services, sha256)
+    # The session stays open until the reply is sent, which may take minutes: release its
+    # connection now.
+    await db.commit()
     size = path.stat().st_size
     headers = {
         "Accept-Ranges": "bytes",

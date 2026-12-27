@@ -30,6 +30,11 @@ class PrivateGitHost:
         self.token = token
         # Every request, as (method, path), for checking who fetched what.
         self.requests: list[tuple[str, str]] = []
+        # Clear it to leave requests unanswered, as a slow host does, until it is set.
+        self.answering = threading.Event()
+        self.answering.set()
+        # Set once a request waits for that.
+        self.waiting = threading.Event()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
@@ -71,6 +76,9 @@ class PrivateGitHost:
 
             def _serve(self) -> None:
                 host.requests.append((self.command, self.path))
+                if not host.answering.is_set():
+                    host.waiting.set()
+                    host.answering.wait()
                 if not host._authorized(self.headers.get("Authorization")):
                     self.send_response(HTTPStatus.UNAUTHORIZED)
                     self.send_header("WWW-Authenticate", 'Basic realm="private"')

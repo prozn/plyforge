@@ -1141,6 +1141,7 @@ async def resolve_revision(
 ) -> ResolvedRevision:
     """Pin a branch, tag or commit to the commit it names now, with that commit's bench,
     as a test created now would: as one of the caller's Dev Revisions with `fork`."""
+    await db.commit()  # hold no connection during the fetch, which may take minutes
     sha, source = await pin_revision(services, engine, query.ref, user if query.fork else None)
     return ResolvedRevision(
         ref=query.ref,

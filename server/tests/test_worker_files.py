@@ -9,11 +9,13 @@ only; a transfer that breaks off is retried until it is done.
 
 import gzip
 import hashlib
+import uuid
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import anyio
+import httpx2
 import pytest
 from file_hook import FileHook
 from report_hook import ReportHook
@@ -25,9 +27,11 @@ from plyforge_protocol import FILE_SIZE_HEADER
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from starlette.types import Message, Receive, Scope, Send
     from stub_engine import StubEngineRepo
 
-    from conftest import Instance, StartWorker
+    from conftest import Instance, StartInstance, StartWorker
+    from plyforge.db import Database
 
 THREADS = 2
 EPD_SHA = hashlib.sha256(EPD).hexdigest()
@@ -137,6 +141,47 @@ async def test_a_byte_range_is_of_the_files_own_bytes_never_gzip_encoded(
         assert refused.headers["content-type"] == "application/problem+json"
         assert refused.json()["type"] == "range-not-satisfiable"
         assert refused.headers["content-range"] == f"bytes */{len(EPD)}"
+
+
+async def test_a_slow_download_holds_no_database_connection(
+    start_instance: StartInstance, one_connection: Database, stub_engine: StubEngineRepo
+) -> None:
+    """Workers on slow links would otherwise use up the pool, and every page would fail."""
+    async with start_instance(database=one_connection) as instance:
+        await book_test(instance, stub_engine)
+        token = (await instance.new_worker_token())["token"]
+        sending, resume = anyio.Event(), anyio.Event()
+
+        async def slow_link(scope: Scope, receive: Receive, send: Send) -> None:
+            async def send_slowly(message: Message) -> None:
+                if message["type"] == "http.response.body":
+                    sending.set()
+                    await resume.wait()
+                await send(message)
+
+            await instance.app(scope, receive, send_slowly)
+
+        downloads: list[httpx2.Response] = []
+
+        async def download(client: httpx2.AsyncClient) -> None:
+            downloads.append(await client.get(f"/worker/files/{EPD_SHA}"))
+
+        worker_id = uuid.uuid4()
+        async with (
+            raw_worker(instance, token, THREADS, worker_id),
+            worker_client(
+                instance, token, worker_id, transport=httpx2.ASGITransport(app=slow_link)
+            ) as client,
+            anyio.create_task_group() as tasks,
+        ):
+            tasks.start_soon(download, client)
+            with anyio.fail_after(10):
+                await sending.wait()
+            page = await instance.client.get("/api/v1/me")
+            resume.set()
+
+    assert page.status_code == HTTPStatus.OK, page.text
+    assert [response.content for response in downloads] == [EPD]
 
 
 async def test_only_an_authenticated_worker_may_download_a_file(

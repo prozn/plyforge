@@ -6,6 +6,7 @@ from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import anyio
 import pytest
 from private_git_host import PrivateGitHost
 from stub_engine import DATAGEN_COMMAND, StubEngineRepo
@@ -16,7 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from conftest import Instance, StartWorker
+    from conftest import Instance, StartInstance, StartWorker
+    from plyforge.db import Database
 
 GAMES = 12
 TOKEN = "glpat-private-read"  # noqa: S105  # the fake host's token
@@ -414,3 +416,36 @@ async def test_the_public_view_shortens_a_datagen_runs_private_revision(
 
     assert created.json()["revision"]["sha"] == sha
     assert shown["revision"]["ref"] == shown["revision"]["sha"] == sha[:8]
+
+
+async def test_a_slow_git_host_holds_no_database_connection(
+    start_instance: StartInstance,
+    one_connection: Database,
+    private_host: PrivateGitHost,
+    private_engine: StubEngineRepo,
+) -> None:
+    """The test form looks a Revision up as it is typed, and each fetch may take minutes."""
+    statuses: list[int] = []
+    async with start_instance(database=one_connection) as instance:
+        await instance.create_first_admin()
+        url = private_host.url("stub-engine.git")
+        await _register(instance, url, credential=TOKEN, confirm_unverified=True)
+
+        async def look_up() -> None:
+            response = await instance.client.get(
+                "/api/v1/engines/stub/revision", params={"ref": "patch"}
+            )
+            statuses.append(response.status_code)
+
+        private_host.answering.clear()
+        try:
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(look_up)
+                assert await anyio.to_thread.run_sync(private_host.waiting.wait, 10)
+                page = await instance.client.get("/api/v1/me")
+                private_host.answering.set()
+        finally:
+            private_host.answering.set()
+
+    assert page.status_code == HTTPStatus.OK, page.text
+    assert statuses == [HTTPStatus.OK]
