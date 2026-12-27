@@ -293,13 +293,14 @@ def _slot_speeds(
     return (known + speeds)[-slots:]
 
 
-def pairs_per_slot(test: models.Test, worker_id: uuid.UUID, slots: int, batch_minutes: int) -> int:
-    """The whole pairs one of the worker's `slots` game slots plays of the test in about
-    `batch_minutes`, at its pace per slot there (`pace.worker_pace`); at least one.
-    Before the worker reports any pairs of the test, that is the nominal pace."""
-    played = pace.worker_pace(test, worker_id, slots)
+def pairs_per_slot(test: models.Test, played: pace.Played, slots: int, batch_minutes: int) -> int:
+    """The whole pairs one of the `slots` game slots of a worker that has `played` so much of
+    the test plays of it in about `batch_minutes`, at its pace per slot there
+    (`pace.worker_pace`); at least one. Before the worker reports any pairs of the test, that
+    is the nominal pace."""
+    rate = pace.worker_pace(test, played, slots)
     # One division, so a pace that fills the Batch exactly isn't rounded a pair short.
-    return max(1, math.floor(batch_minutes * 60 * played.pairs / played.slot_seconds))
+    return max(1, math.floor(batch_minutes * 60 * rate.pairs / rate.slot_seconds))
 
 
 async def note_refused_protocol(
@@ -467,34 +468,68 @@ def _pair_set(ranges: str) -> set[int]:
     return {n for pairs in parse_pair_ranges(ranges) for n in pairs}
 
 
-def claimed_pairs(test: models.Test, now: datetime) -> list[range]:
-    """The pairs no new Batch may take: every pair of a live lease, and the finished
-    pairs of an expired one. The rest go to the next Batch."""
-    claimed: list[range] = []
-    for batch in test.batches:
-        if now < batch.lease_expires_at:
-            claimed.append(_batch_pairs(batch))
-        else:
-            claimed.extend(parse_pair_ranges(batch.finished))
-    return claimed
+@dataclass(frozen=True)
+class _Claims:
+    """The claims on a test's pairs from `start`, below which every pair is finished, up to
+    `last`: what the Batches that reach past it hold."""
+
+    start: int
+    last: int
+    # The pairs no new Batch may take: every pair of a live lease, and the finished pairs
+    # of an expired one. The rest go to the next Batch.
+    claimed: list[range]
+    # Each finished run of pairs, of live leases too.
+    finished: list[range]
+    # Every pair of each expired Batch.
+    expired: list[range]
+
+    def settled(self) -> int:
+        """The first pair not finished."""
+        return _reach(self.start, self.finished)
+
+    def first_free(self, limit: int) -> range | None:
+        """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end
+        or the end of an expired Batch they belonged to."""
+        start = _reach(self.start, self.claimed)
+        ends = [pairs.start for pairs in self.claimed if pairs.start > start]
+        # Pairs of an expired Batch go out again within its range, never merged with others.
+        ends += [pairs.stop for pairs in self.expired if start in pairs]
+        stop = min([*ends, self.last, start + limit])
+        return range(start, stop) if start < stop else None
 
 
-def first_free_pairs(test: models.Test, now: datetime, limit: int) -> range | None:
-    """Up to `limit` contiguous unclaimed pairs, lowest first, never past the test's end
-    or the end of an expired Batch they belonged to."""
-    last = _LAST_PAIR if test.pairs is None else test.pairs
-    start, end = 0, last
-    for pairs in sorted(claimed_pairs(test, now), key=lambda r: r.start):
-        if pairs.start > start:
-            end = pairs.start
+def _reach(start: int, runs: Iterable[range]) -> int:
+    """The first number from `start` in none of `runs`."""
+    for run in sorted(runs, key=lambda run: run.start):
+        if run.start > start:
             break
-        start = max(start, pairs.stop)
-    # Pairs of an expired Batch go out again within its range, never merged with others.
-    for batch in test.batches:
-        if now >= batch.lease_expires_at and start in _batch_pairs(batch):
-            end = min(end, batch.pair_start + batch.pair_count)
-    stop = min(end, last, start + limit)
-    return range(start, stop) if start < stop else None
+        start = max(start, run.stop)
+    return start
+
+
+async def _claims(db: AsyncSession, test: models.Test, now: datetime) -> _Claims:
+    batch = models.Batch
+    rows = await db.execute(
+        select(batch.pair_start, batch.pair_count, batch.lease_expires_at, batch.finished).where(
+            batch.test_id == test.id, batch.pair_start + batch.pair_count > test.pairs_settled
+        )
+    )
+    claims = _Claims(
+        start=test.pairs_settled,
+        last=_LAST_PAIR if test.pairs is None else test.pairs,
+        claimed=[],
+        finished=[],
+        expired=[],
+    )
+    for pair_start, pair_count, lease_expires_at, finished in rows:
+        pairs, done = range(pair_start, pair_start + pair_count), parse_pair_ranges(finished)
+        claims.finished.extend(done)
+        if now < lease_expires_at:
+            claims.claimed.append(pairs)
+        else:
+            claims.claimed.extend(done)
+            claims.expired.append(pairs)
+    return claims
 
 
 async def _threads_playing(
@@ -625,7 +660,7 @@ async def _offered_tests(
         test
         for test in open_tests.all()
         if not unmet(capabilities, Requirements.of_test(test), pins)
-        and first_free_pairs(test, now, 1) is not None
+        and (await _claims(db, test, now)).first_free(1) is not None
     ]
 
 
@@ -732,10 +767,14 @@ async def _offer_pairs(
     if lane is None:
         return None
     slots = lane.concurrency
-    limit = slots * pairs_per_slot(test, worker.id, slots, asking.batch_minutes)
+    each = await pace.played(db, [test.id], [worker.id])
+    played = each.get((test.id, worker.id), pace.Played())
+    limit = slots * pairs_per_slot(test, played, slots, asking.batch_minutes)
     if test.spsa is not None:
         limit = tuning.batch_pairs(test.spsa, limit)
-    pairs = first_free_pairs(test, now, limit)
+    claims = await _claims(db, test, now)
+    test.pairs_settled = claims.settled()
+    pairs = claims.first_free(limit)
     if pairs is None:
         return None
     await _supersede(db, asking.left)
@@ -1162,9 +1201,15 @@ async def _end_leases(
 ) -> None:
     """End every live lease the worker has on the test, one per Lane, as `_end_lease`
     does. The caller holds the test's lock."""
-    for batch in test.batches:
-        if batch.worker_id == worker.id:
-            _end(batch, now, why)
+    live = await db.scalars(
+        select(models.Batch).where(
+            models.Batch.test_id == test.id,
+            models.Batch.worker_id == worker.id,
+            models.Batch.lease_expires_at > now,
+        )
+    )
+    for batch in live:
+        _end(batch, now, why)
     await db.commit()
 
 
@@ -1196,7 +1241,7 @@ async def record_bench(
     """
     batch, test, now = await _leased_batch(db, services, worker, batch_id)
     # Whatever the bench says, the worker built both engines to run it.
-    batch.built = True
+    batch.built = test.built = True
     if test.state not in models.OPEN_STATES:
         # Paused or ended while the worker built or benched: nothing to play, nothing to
         # Block.
@@ -1286,19 +1331,24 @@ async def record_failure(
     return StopBatch()
 
 
-def _time_loss_block(test: models.Test, worker_id: uuid.UUID) -> models.TestBlock | None:
+async def _time_loss_block(
+    db: AsyncSession, test: models.Test, worker_id: uuid.UUID
+) -> models.TestBlock | None:
     """A Block if the worker's time forfeits on the test pass MAX_TIME_FORFEIT_SHARE of
     its games there, since it last restarted or was retried, once those games reach
     MIN_TIME_FORFEIT_GAMES. A test that doesn't play on time never gives one."""
     if not plays_on_time(test.tc):
         return None
-    batches = [
-        batch
-        for batch in test.batches
-        if batch.worker_id == worker_id and not batch.time_loss_count_reset
-    ]
-    games = sum(batch.wins + batch.losses + batch.draws for batch in batches)
-    forfeits = sum(batch.endings.get(Termination.TIME_FORFEIT, 0) for batch in batches)
+    batch = models.Batch
+    row = await db.execute(
+        select(
+            func.sum(batch.wins + batch.losses + batch.draws),
+            func.sum(batch.endings[Termination.TIME_FORFEIT.value].as_integer()),
+        ).where(
+            batch.test_id == test.id, batch.worker_id == worker_id, ~batch.time_loss_count_reset
+        )
+    )
+    games, forfeits = (total or 0 for total in row.one())
     if games < MIN_TIME_FORFEIT_GAMES or forfeits <= games * MAX_TIME_FORFEIT_SHARE:
         return None
     return models.TestBlock(
@@ -1358,8 +1408,7 @@ async def record_report(
     _check_counts_follow(batch, known, finished, report)
     if known <= finished:
         batch.finished = format_pair_ranges(finished)
-        batch.results = report.results
-        batch.endings = _endings(report)
+        test.count_report(batch, report.results, _endings(report))
         batch.reported_at = now
         tuning.apply(db, test, perturbations, now)
     elif not finished < known:  # neither older nor newer: the reports disagree
@@ -1380,7 +1429,7 @@ async def record_report(
     stop = test.state not in models.OPEN_STATES or disabled is not None
     perturbation = None
     # Blocked even once the test has finished, so the workers table shows the machine.
-    if (block := _time_loss_block(test, worker.id)) is not None:
+    if (block := await _time_loss_block(db, test, worker.id)) is not None:
         await _block(db, services, worker, batch, block, now=now)
         stop = True
     elif test.state == models.TestState.PAUSED or disabled is not None:

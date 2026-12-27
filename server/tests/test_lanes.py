@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 import pytest
+from sqlalchemy import event
 from test_spsa_perturbations import (
     LEASE,
     create_spsa_test,
@@ -34,6 +35,8 @@ from plyforge.db import Database
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from sqlalchemy import CursorResult
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from stub_engine import StubEngineRepo
 
     from conftest import Instance, RawWorker, StartInstance
@@ -862,3 +865,45 @@ async def test_a_lease_waiting_while_its_worker_is_disabled_gets_nothing(
     assert disabled.is_success, disabled.text
     assert offer.json()["batch"] is None, offer.text
     assert offer.json()["disabled"]["reason"] == "flaky RAM"
+
+
+async def test_a_lane_reads_no_more_rows_however_many_batches_the_test_has_had(
+    instance: Instance, stub_engine: StubEngineRepo, connection: AsyncConnection
+) -> None:
+    """Every Lane's calls take turns on their test, so calls that slowed down as it went on
+    would in time leave no database connection for anything else (ADR 0009)."""
+    token = await start(instance, stub_engine)
+    await new_spsa_test(instance)
+    read = 0
+
+    def count(  # what SQLAlchemy passes
+        _connection: object,
+        _clause: object,
+        _many: object,
+        _params: object,
+        _options: object,
+        result: CursorResult,
+    ) -> None:
+        nonlocal read
+        read += max(result.rowcount, 0)
+
+    event.listen(connection.sync_connection, "after_execute", count)
+    reads = []
+    async with raw_worker(instance, token, 1, hello_body=pinned(1)) as worker:
+        for _ in range(6):
+            read = 0
+            batch = await lease(worker, 0)
+            results = []
+            upcoming = batch["perturbation"]
+            while upcoming is not None:
+                # At the nominal pace of 64 seconds a pair, so its Batches keep their size.
+                instance.clock.advance(timedelta(seconds=64 * upcoming["pair_count"]))
+                results.append((upcoming, played(upcoming)))
+                response = await worker.report(batch["id"], **report_of(*results))
+                assert response.status_code == HTTPStatus.OK, response.text
+                upcoming = response.json()["perturbation"]
+            reads.append(read)
+
+    # The first has less to read: no history point, and no earlier Batch.
+    assert reads[0] > 0
+    assert len(set(reads[1:])) == 1, reads

@@ -265,3 +265,45 @@ async def test_0051_adds_up_the_positions_of_each_earlier_datagen_batch(
         positions = list(rows.scalars())
     await engine.dispose()
     assert positions == [895, 137, 0]
+
+
+async def test_0052_adds_up_what_each_earlier_tests_batches_reported(empty_database: str) -> None:
+    """A test with no Batch keeps empty totals."""
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config(empty_database), "0051")
+    engine = create_async_engine(empty_database, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in (
+            # Leaves out the rows these name, which the migration never reads.
+            "SET LOCAL session_replication_role = replica",
+            "INSERT INTO tests (id, type, state, author_id, created_at, tc, opening_seed, "
+            "dev_engine_id, dev_profile_id, dev_profile_name, dev_repo_url, dev_ref, dev_sha, "
+            "dev_build, base_engine_id, base_profile_id, base_profile_name, base_repo_url, "
+            "base_ref, base_sha, base_build) SELECT id, 'fixed_games', 'running', 1, now(), "
+            "'10+0.1', 1, 1, 1, 'default', '', 'patch', '', '{}', 1, 1, 'default', '', 'main', "
+            "'', '{}' FROM generate_series(1, 2) AS id",
+            "INSERT INTO batches (test_id, worker_id, pair_start, pair_count, concurrency, "
+            "lane_threads, created_at, lease_expires_at, pentanomial, wins, losses, draws, "
+            "endings, built) SELECT 1, gen_random_uuid(), 0, 9, 1, 1, now(), now(), "
+            "pentanomial::integer[], wins, losses, draws, endings::jsonb, built FROM (VALUES "
+            """('{1,0,2,0,3}', 6, 2, 4, '{"normal": 11, "time_forfeit": 1}', true), """
+            """('{0,1,0,1,0}', 1, 1, 2, '{"normal": 4}', false), """
+            "('{0,0,0,0,0}', 0, 0, 0, '{}', false)"
+            ") AS reports (pentanomial, wins, losses, draws, endings, built)",
+        ):
+            await connection.execute(text(statement))
+
+    await anyio.to_thread.run_sync(run_migrations, empty_database)
+
+    async with engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                "SELECT reported_pentanomial, reported_wins, reported_losses, reported_draws, "
+                "reported_endings, built FROM tests ORDER BY id"
+            )
+        )
+        totals = [tuple(row) for row in rows]
+    await engine.dispose()
+    assert totals == [
+        ([1, 1, 2, 1, 3], 7, 3, 6, {"normal": 15, "time_forfeit": 1}, True),
+        ([0, 0, 0, 0, 0], 0, 0, 0, {}, False),
+    ]

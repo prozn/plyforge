@@ -779,6 +779,20 @@ class Test(Base):
     verdict_losses: Mapped[int | None]
     verdict_draws: Mapped[int | None]
     verdict_endings: Mapped[dict[str, int] | None] = mapped_column(JSONB)
+    # Running totals over every Batch's latest report, so reading a test never reads its
+    # Batches (ADR 0009). `count_report` keeps them, under the test's lock.
+    reported_pentanomial: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), server_default="{0,0,0,0,0}"
+    )
+    reported_wins: Mapped[int] = mapped_column(server_default=text("0"))
+    reported_losses: Mapped[int] = mapped_column(server_default=text("0"))
+    reported_draws: Mapped[int] = mapped_column(server_default=text("0"))
+    reported_endings: Mapped[dict[str, int]] = mapped_column(JSONB, server_default="{}")
+    # Whether any worker has built its engines.
+    built: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Every pair below this one is finished, so an offer looks for free pairs only among
+    # the Batches that reach past it. It may lag behind: an offer moves it up.
+    pairs_settled: Mapped[int] = mapped_column(server_default=text("0"))
     # The newest history point, whose statistics are those of the results. Set with
     # each point; None before the first pair finishes. The FK closes a cycle with
     # results_points, so it is added once both tables exist.
@@ -804,12 +818,9 @@ class Test(Base):
         viewonly=True,
         lazy="selectin",
     )
-    batches: Mapped[list[Batch]] = relationship(order_by="Batch.id", lazy="selectin")
+    # Its Batches and their PGN files have no relationship here on purpose: a long test has
+    # thousands, so read the totals above, or query the few that are needed (ADR 0009).
     blocks: Mapped[list[TestBlock]] = relationship(lazy="selectin")
-    # Deleted with the test by the database's cascade.
-    pgn_files: Mapped[list[PgnFile]] = relationship(
-        order_by="PgnFile.batch_id", lazy="selectin", passive_deletes=True
-    )
     latest_point: Mapped[ResultsPoint | None] = relationship(
         foreign_keys=[latest_point_id], lazy="selectin", post_update=True
     )
@@ -862,25 +873,46 @@ class Test(Base):
     @property
     def reported_results(self) -> PairResults:
         """The finished pairs of every Batch, including any after an SPRT's verdict."""
-        return sum((batch.results for batch in self.batches), start=PairResults.empty())
+        return PairResults(
+            pentanomial=list(self.reported_pentanomial),
+            wins=self.reported_wins,
+            losses=self.reported_losses,
+            draws=self.reported_draws,
+        )
+
+    def count_report(self, batch: Batch, results: PairResults, endings: dict[str, int]) -> None:
+        """Store the Batch's latest cumulative report, and count it in the test's totals in
+        place of the Batch's last one. The caller holds the test's lock."""
+        last = batch.results
+        self.reported_pentanomial = [
+            total - old + new
+            for total, old, new in zip(
+                self.reported_pentanomial, last.pentanomial, results.pentanomial, strict=True
+            )
+        ]
+        self.reported_wins += results.wins - last.wins
+        self.reported_losses += results.losses - last.losses
+        self.reported_draws += results.draws - last.draws
+        self.reported_endings = {
+            ending: self.reported_endings.get(ending, 0)
+            - batch.endings.get(ending, 0)
+            + endings.get(ending, 0)
+            for ending in self.reported_endings.keys() | endings.keys()
+        }
+        batch.results = results
+        batch.endings = endings
 
     @property
     def build_failing(self) -> bool:
         """Whether some worker is Blocked by a failed build and no worker has built the
         engines."""
         failed = any(block.reason == BlockReason.BUILD_FAILED for block in self.blocks)
-        return failed and not any(batch.built for batch in self.batches)
+        return failed and not self.built
 
     @property
     def endings(self) -> dict[str, int]:
         """How the games counted in the results ended, by fastchess termination."""
-        if self.verdict_endings is not None:
-            return dict(self.verdict_endings)
-        totals: dict[str, int] = {}
-        for batch in self.batches:
-            for ending, count in batch.endings.items():
-                totals[ending] = totals.get(ending, 0) + count
-        return totals
+        return dict(self.reported_endings if self.verdict_endings is None else self.verdict_endings)
 
 
 class ResultsPoint(Base):
@@ -1022,6 +1054,10 @@ class Batch(Base):
     """Pairs leased to one Lane of a worker, with the latest cumulative report it sent."""
 
     __tablename__ = "batches"
+    __table_args__ = (
+        # The Batches that reach past a test's settled pairs, for offers.
+        Index("ix_batches_test_id_pair_stop", "test_id", text("(pair_start + pair_count)")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     test_id: Mapped[int] = mapped_column(ForeignKey("tests.id", ondelete="CASCADE"), index=True)

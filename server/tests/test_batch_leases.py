@@ -503,3 +503,34 @@ async def test_a_time_control_with_no_time_is_refused(
     ]
 
     assert [r.status_code for r in replies] == [HTTPStatus.UNPROCESSABLE_CONTENT] * 4
+
+
+async def test_pairs_a_dead_worker_left_go_out_again_behind_later_finished_ones(
+    instance: Instance, stub_engine: StubEngineRepo
+) -> None:
+    """Offers skip the finished pairs at the start of the test, but never past a gap."""
+    _, token = await setup_test(instance, stub_engine, games=2000)
+
+    async with (
+        raw_worker(instance, token, threads=1) as dies,
+        raw_worker(instance, token, threads=1) as goes_on,
+    ):
+        left = await dies.request_batch()
+        assert left is not None
+        start, stop = left["pair_start"], left["pair_start"] + left["pair_count"]
+        assert (await dies.report(left["id"], **drawn_pairs(f"{start}-{start + 1}", 2))).is_success
+        played = []
+        for _ in range(3):
+            batch = await goes_on.request_batch()
+            assert batch is not None
+            first, last = batch["pair_start"], batch["pair_start"] + batch["pair_count"] - 1
+            pairs = f"{first}-{last}"
+            reported = await goes_on.report(batch["id"], **drawn_pairs(pairs, last - first + 1))
+            assert reported.is_success, reported.text
+            played.append((first, last + 1))
+            instance.clock.advance(LEASE / 2)
+
+    # The first lease was live for the first two offers and ran out before the third.
+    (second_start, second_stop), (third_start, _), reissued = played
+    assert (second_start, third_start) == (stop, second_stop)
+    assert reissued == (start + 2, stop)
