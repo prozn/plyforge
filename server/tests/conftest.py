@@ -473,6 +473,13 @@ async def own_database(empty_database: str) -> str:
     return empty_database
 
 
+@pytest.fixture
+def one_connection(own_database: str) -> Database:
+    """A database whose pool holds a single connection, so a request that keeps it while
+    it waits on something slow makes every other request fail."""
+    return Database(create_async_engine(own_database, pool_size=1, max_overflow=0, pool_timeout=1))
+
+
 @asynccontextmanager
 async def _holding(url: str, lock: str) -> AsyncGenerator[None]:
     """A transaction elsewhere that holds the lock `lock` takes for the block, which
