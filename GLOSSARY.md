@@ -134,6 +134,14 @@ _Avoid_: SSPA
 How an SPRT ended: passed when its log-likelihood ratio crossed the upper bound, failed when it crossed the lower; its results stay as they were at that moment.
 _Avoid_: Result, outcome (which mean the games)
 
+**Work**:
+What workers are given to play: a Test or a Datagen run. A worker plays one piece of Work at a time.
+_Avoid_: Job, task, workload
+
+**Playing**:
+Of a worker, connected and holding a live Batch, its newest on that Lane, of Work that hasn't Ended. A connected worker that isn't Playing is Idle; one the instance hasn't heard from lately is Offline, even while it still holds a live Batch.
+_Avoid_: Busy, running (which is a state of the work)
+
 **Queued**:
 Of a Test or Datagen run, waiting for a worker to take a Batch of it: newly created, or resumed after a pause. Stored as the `pending` state.
 _Avoid_: Waiting, pending (in the UI)
