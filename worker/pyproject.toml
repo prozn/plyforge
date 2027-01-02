@@ -6,8 +6,8 @@ requires-python = ">=3.14"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 dependencies = [
-  "anyio==4.16.0",
-  "httpx2==2.18.1",
+  "anyio==4.17.0",
+  "httpx2==2.18.4",
   # Its own version: a worker relaunched as an older one speaks that one's protocol.
   "plyforge-protocol==1.2.1",
   "pydantic==2.14.4",
